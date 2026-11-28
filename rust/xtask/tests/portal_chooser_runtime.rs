@@ -87,7 +87,11 @@ fn application(home: &Path) -> Child {
         .env("GDK_BACKEND", "wayland")
         .env("GTK_USE_PORTAL", "1")
         .env("GSETTINGS_BACKEND", "keyfile")
-        .env("NO_AT_BRIDGE", "1")
+        // software drawing and no accessibility bus: neither exists in a headless session
+        .env("GSK_RENDERER", "cairo")
+        .env("GDK_DISABLE", "gl,vulkan")
+        .env("GTK_A11Y", "none")
+        .env("GDK_DEBUG", "portals")
         .env_remove("DISPLAY")
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -146,7 +150,12 @@ async function run(){
  const report={};
  const read=name=>{try{return lord.fs.read(name);}catch{return'';}};
  const key=name=>{__lordKey(0,1,name,'',name,0);__lordKey(0,0,name,'',name,0);};
- report.openShown=await until(()=>created.length===1);
+ // what went wrong is reported as soon as a step fails: the session has little time left then
+ const capture=async()=>{const source=lord.media.screenshot('screenshots');await media.saveImage(source,@IMAGE@);media.close(source);};
+ const give=async()=>{for(const [name,file] of [['openError','open'],['saveError','save']])report[name]=read(file+'.status')+read(file+'.err').slice(-1500);
+  report.asked=created.map(c=>c.mode);await capture();console.log('portal_chooser-observation '+JSON.stringify(report));};
+ report.openShown=await until(()=>created.length===1,500);
+ if(!report.openShown){await give();return;}
  report.openMode=created[0]?.mode;
  report.openListed=await until(()=>drawn.includes('foto.png'));
  await sleep(300);
@@ -156,7 +165,7 @@ async function run(){
  report.saveShown=await until(()=>created.length===2);
  report.saveMode=created[1]?.mode;
  await sleep(500);
- const source=lord.media.screenshot('screenshots');await media.saveImage(source,@IMAGE@);media.close(source);
+ await capture();
  key('Enter');
  report.saveAnswered=await until(()=>read('save.status').trim()==='0');
  report.saved=read('save.out');report.saveError=read('save.status')+read('save.err').slice(0,400);

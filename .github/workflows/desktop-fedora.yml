@@ -349,6 +349,19 @@ jobs:
       - name: The title bar closes isolated system apps
         if: matrix.gpu == 1
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test isolated_close_runtime -- --ignored --nocapture
+      - name: A GTK application opens and saves through the file portal
+        if: matrix.gpu == 1
+        env:
+          AXIA_PORTAL_CHOOSER_OUTPUT: ${{ runner.temp }}/axia-portal-chooser
+        run: |
+          dnf install -y --setopt=install_weak_deps=False zenity
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test portal_chooser_runtime -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-portal-chooser
+          path: ${{ runner.temp }}/axia-portal-chooser
+          if-no-files-found: warn
       - name: Native screenshot editor, image jobs and ownership
         if: matrix.gpu == 1
         env:
