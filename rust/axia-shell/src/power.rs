@@ -3,6 +3,9 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, CStr};
 
+#[path = "power_dialog.rs"]
+pub(crate) mod dialog;
+
 #[derive(Default)]
 struct BatteryRefresh {
     next: f64,

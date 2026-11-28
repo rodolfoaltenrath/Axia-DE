@@ -1,6 +1,7 @@
 // Runs inside a real axia-server/QuickJS process against the Rust bridge.
-// Legacy power, wallpaper and MIME coverage. The selector is checked by
-// rust/xtask/tests/switcher_runtime.rs and the offline switcher-check command.
+// Legacy wallpaper and MIME coverage. The selector is checked by
+// rust/xtask/tests/switcher_runtime.rs and the offline switcher-check command, Restart and Shut
+// Down by rust/xtask/tests/power_dialog_runtime.rs.
 import { createElement as h, useEffect } from 'react';
 import { render, View } from '@lordos/runtime';
 import { registerBuiltinApp } from '../../sdk/windows.js';
@@ -8,48 +9,15 @@ import { registerBuiltinApp } from '../../sdk/windows.js';
 import { findWallpaper } from '../../sdk/wallpapers.js';
 import { settings } from '../../sdk/settings.js';
 import { defaultOpenerId } from '../../sdk/defaults.js';
-import { askPower, canPower, powerAsk, PowerDialog } from '../../sdk/power.jsx';
 
 const check = (ok, message) => { if (!ok) throw new Error('switcher smoke: ' + message); };
 function Harness() {
   useEffect(() => { const timer = setTimeout(runTests, 100); return () => clearTimeout(timer); }, []);
-  return h(View, { style: { width: 1000, height: 700, backgroundColor: '#487383' } }, h(PowerDialog));
+  return h(View, { style: { width: 1000, height: 700, backgroundColor: '#487383' } });
 }
 
 render(h(Harness));
 function runTests() {
-  check(typeof lord.session.hostPower === 'function' && !lord.session.hostPower(),
-    'headless tests cannot request host power');
-  const nativeSession = lord.session;
-  try {
-    // Test only the UI contract. No native power method is ever called.
-    lord.session = { hostPower: () => true, managed: () => false, power: () => { throw new Error('unexpected power request'); } };
-    check(canPower(), 'Fedora host power is offered without the LordOS session daemon');
-    askPower('reboot');
-    check(powerAsk.get()?.host && powerAsk.get()?.state === 'ask', 'restart requires confirmation');
-    for (const why of ['denied', 'inhibited', 'unavailable']) {
-      powerAsk.set({ ...powerAsk.get(), state: 'sent' });
-      globalThis.__lordHw('session-power', { ok: false, why });
-      check(powerAsk.get()?.state === why, 'host refusal reaches the dialog: ' + why);
-    }
-    // The LordOS session daemon's channel is gone with the remote desktop: only the host (logind) powers off.
-    lord.session = { managed: () => true, onMonitor: () => true, power: () => false };
-    check(!canPower(), 'without host power there is no restart or shut down');
-  } finally {
-    lord.session = nativeSession;
-    powerAsk.set(null);
-  }
-  console.log('session power integration: passed');
-  // Render confirmation and host failure states. The real native API stays
-  // headless and the deadline is far away; no power action can be sent here.
-  const dialogStates = ['ask', 'denied', 'inhibited', 'unavailable'];
-  const showDialog = () => {
-    const state = dialogStates.shift();
-    powerAsk.set(state ? { action: 'reboot', host: true, until: Date.now() + 3600000, state } : null);
-    if (state) setTimeout(showDialog, 80);
-    else console.log('host power dialog rendering: passed');
-  };
-  showDialog();
   const source = lord.fs.home() + '/wallpaper input.png';
   const image = lord.settings.importWallpaper(source);
   check(image && image.src !== source && image.thumb !== image.src, 'wallpaper has a managed copy and thumbnail');

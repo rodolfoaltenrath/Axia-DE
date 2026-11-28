@@ -194,6 +194,17 @@ jobs:
           AXIA_FILES_AXIA_OUTPUT: ${{ runner.temp }}/axia-files/axia
           AXIA_FILES_ADWAITA_OUTPUT: ${{ runner.temp }}/axia-files/adwaita
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test files_runtime -- --ignored --nocapture
+      - name: Restart and Shut Down sheet
+        if: matrix.gpu == 1
+        env:
+          AXIA_POWER_DIALOG_OUTPUT: ${{ runner.temp }}/axia-power-dialog
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test power_dialog_runtime -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-power-dialog
+          path: ${{ runner.temp }}/axia-power-dialog
+          if-no-files-found: warn
       - name: Emoji picker and clipboard history type into native apps
         if: matrix.gpu == 1
         env:

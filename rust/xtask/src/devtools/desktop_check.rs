@@ -503,7 +503,7 @@ fn wallpaper(repo: &Path, run_dir: &Scratch, home: &Home, stage: &mut Stage) -> 
     stage.replace(rel, &fixture)?;
     home.write_prefs(json!({"schema": 1, "shortcutProfile": "macos"}))?;
     let log = session(run_dir, home, stage, "1000x700", "5", 25)?;
-    passed(&log, &["session power integration: passed", "host power dialog rendering: passed", "wallpaper integration: passed"])?;
+    passed(&log, &["wallpaper integration: passed"])?;
     let prefs: Value = serde_json::from_str(&at(&home.prefs(), fs::read_to_string(home.prefs()))?).map_err(|e| e.to_string())?;
     let image = &prefs["wallpaperUser"][0];
     ensure!(prefs["wallpaper"] == image["id"], "the wallpaper selection was not stored");

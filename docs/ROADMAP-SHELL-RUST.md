@@ -688,6 +688,12 @@ Fatias de interface (cada uma completa, com seus chamadores):
 - [ ] Central de Controle e bandeja (`ControlCenter.jsx`, `tray.jsx`).
 - [ ] Diálogos de energia, confirmação e `powerbox` (`power.jsx`,
       `powerbox.jsx`).
+      **Energia feita (2026-11-28):** a folha de Reiniciar e Desligar é a view
+      nativa `shell:power` (contagem, estados, teclado e textos em Rust);
+      `power.jsx` só salva a sessão, envia o pedido ao logind e devolve a
+      recusa. Saíram as linhas sobre outros usuários e administrador, que nunca
+      apareciam no Fedora (a lista era sempre vazia). Faltam confirmação e
+      `powerbox`.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.jsx`, `brightness.jsx`).

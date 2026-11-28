@@ -53,7 +53,7 @@ export { emoji, Grid as EmojiGrid, ToneBar as EmojiToneBar } from './emoji.jsx';
 import { PrintDialog } from './printdialog.jsx';
 import { RestorePrompt, startSessionRestore, markThemeSwitch, logOut } from './sessionrestore.jsx';
 import { askPower, canPower } from './power.jsx';
-export { PowerDialog, powerAsk, POWER_SECONDS } from './power.jsx';
+export { PowerDialog, powerAsk } from './power.jsx';
 import { EmojiPanel } from './emoji.jsx';
 export { admin } from './admin.js';
 export { videoPrefs, setVideoPrefs, videoHardware, videoError, videoOptimizing, VIDEO_MODES, VIDEO_DEFAULTS } from './video.js';   // docs/VIDEO.md

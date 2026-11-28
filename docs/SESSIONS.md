@@ -310,11 +310,14 @@ card lent to a session has not been tested on real hardware yet.
 | ![crown menu](session-power-menu-light.png) | ![crown menu, dark](session-power-menu-dark.png) |
 | ![restart confirmation](session-power-restart-light.png) | ![restart confirmation, dark](session-power-restart-dark.png) |
 
-- **The confirmation** (`sdk/power.jsx`, `<PowerDialog>`, in the `modal` layer; a theme renders it
-  inside its `ThemeProvider`) says what will happen and counts down 60 seconds; at zero it does it,
-  as if confirmed. Cancel, Escape or a click outside stops it. It lists the apps that are open
-  (they are closed; there is no "unsaved changes" signal to read yet) and the other users with a
-  session open.
+- **The confirmation** is a native view (`rust/axia-shell/src/power_dialog.rs`), which a theme
+  shows with `<PowerDialog />` in the `modal` layer. It says what will happen and counts down 60
+  seconds; at zero it does it, as if confirmed. Cancel, Escape or a click outside stops it, Enter
+  confirms, and while it is up no key reaches what is under it. It lists the apps that are open
+  (they are closed; there is no "unsaved changes" signal to read yet). `sdk/power.jsx` only saves
+  the session, sends the request and passes the host's refusal back. On Fedora, logind checks other
+  sessions and inhibitors when the request is sent, and the sheet shows its refusal. The rest of
+  this section describes the original LordOS session daemon.
 - **The request:** `session.restart()` / `session.shutdown()` → `lord.session.power('reboot'|'poweroff')`
   (`js_sys.c`), which only knows those two words and sends a fixed `RP_SESSION`
   `{"a":"power","p":"reboot"|"poweroff"}`. axia-server runs nothing.

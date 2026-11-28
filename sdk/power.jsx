@@ -2,141 +2,74 @@
 // Down from a session").
 //
 // session.restart() / session.shutdown() open <PowerDialog>, which a theme renders in the «modal»
-// layer inside its ThemeProvider (so the sheet takes the theme's colors; Lord Flow does):
-// what will happen, a 60 s countdown that does it if nobody cancels, the apps still open and the
-// other users logged in. Fedora sessions ask logind asynchronously through the
-// Rust service and C D-Bus adapter. The host decides authorization, including other
-// sessions and apps preventing shutdown. The original LordOS session daemon is
-// still supported for sessions managed by it.
-import { createElement as h, useEffect, useState } from 'react';
-import { View, Text, addListener, mainDisplay } from '@lordos/runtime';
+// layer. The sheet is a native view (rust/axia-shell/src/power_dialog.rs): its countdown, keys,
+// states and captions are Rust's. This is what needs the shell: saving the session, asking logind
+// through the Rust service and C D-Bus adapter, and passing its answer back. The host decides
+// authorization, including other sessions and apps preventing shutdown.
+import { createElement as h, useRef, useState } from 'react';
+import { mainDisplay, screen } from '@lordos/runtime';
 import { createStore, useStore } from './store.js';
-import { t } from './i18n.js';
-import { useTheme } from './theme.js';
-import { spacing, typeScale, controlSize } from './controls.jsx';
 import { windows } from './windows.js';
 import { windowAppName } from './apps.js';
 import { flushSession, resumeSession } from './sessionrestore.jsx';
 import { onSessionPowerResult } from './hardware.jsx';
+import { NativeView } from './nativeview.js';
 
-export const POWER_SECONDS = 60;
-// null, or { action, until (ms), host, state: ask/sent/denied/inhibited/unavailable }
+const MANIFEST = { id: 'shell:power', shell: true, appearanceSource: 'native', keyboard: true, fullTheme: true };
+
+// null, or the sheet that is up: { action, id }
 export const powerAsk = createStore(null);
+let sequence = 0, sent = false;
+const sheet = { current: 0 };                    // the mounted view
 
 // A local Fedora seat, or the monitor connection of the original session daemon.
-const hostPower = () => typeof lord.session?.hostPower === 'function' && lord.session.hostPower();
-export const canPower = () => typeof lord.session?.power === 'function' && hostPower();
+export const canPower = () => typeof lord.session?.power === 'function'
+  && typeof lord.session.hostPower === 'function' && lord.session.hostPower();
 
 export function askPower(action) {
   if (action !== 'reboot' && action !== 'poweroff') return;
-  if (powerAsk.get()?.state === 'sent') return;
-  powerAsk.set({ action, until: Date.now() + POWER_SECONDS * 1000, state: 'ask', host: hostPower() });
+  if (!sent) powerAsk.set({ action, id: ++sequence });
 }
 
-onSessionPowerResult((data) => {
-  if (data?.ok !== false || powerAsk.get()?.state !== 'sent') return;
-  resumeSession();
-  const state = data.why === 'denied' ? 'denied' : data.why === 'inhibited' ? 'inhibited' : 'unavailable';
-  powerAsk.set((p) => p ? { ...p, state } : p);
-});
+const tell = (cmd, extra = {}) => {
+  if (!sheet.current) return;
+  lord.nativeViews.action(sheet.current, { action: [cmd], extra });
+  globalThis.__lordNativeView?.();
+};
 
-// Who else is logged in, and may this user do it with them there?
-function sessionInfo() {
-  let me = null;
-  try { me = (typeof lord.users !== 'undefined' ? lord.users.list().users : []).find((u) => u.self) || null; } catch (e) { me = null; }
-  const others = []; // logind checks other sessions and inhibitors when the request is sent.
-  return { others, admin: !!me?.admin };
-}
+onSessionPowerResult((data) => { if (data?.ok === false) tell('refused', { why: String(data.why || '') }); });
 
-function openApps(list) {
-  const names = [];
-  for (const w of list) {
-    const n = windowAppName(w);
-    if (n && !names.includes(n)) names.push(n);
+function onEffect(effect) {
+  switch (effect.kind) {
+    case 'powerSend': {
+      flushSession();                              // what is open, before anything starts closing
+      sent = !!(canPower() && lord.session.power(effect.action));
+      // answered from a later task: the view is still handing out its effects
+      const ok = sent;
+      if (!ok) resumeSession();
+      setTimeout(() => tell('sent', { ok }), 0);
+      return true;
+    }
+    case 'powerRefused': if (sent) { sent = false; resumeSession(); } return true;
+    case 'powerClose': setTimeout(() => powerAsk.set(null), 0); return true;
+    default: return false;
   }
-  return names;
 }
 
-function Button({ th, label, onClick, primary, disabled }) {
-  const [hover, setHover] = useState(false);
-  const bg = primary ? '#e5483f' : th.control;
-  return h(View, {
-    onClick: disabled ? undefined : onClick, onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
-    style: { height: controlSize.regular, paddingHorizontal: 14, borderRadius: th.controlRadius ?? controlSize.radius, justifyContent: 'center', alignItems: 'center',
-      backgroundColor: bg, opacity: disabled ? 0.45 : hover ? 0.85 : 1 },
-  }, h(Text, { style: { fontSize: typeScale.body, fontWeight: 500, color: primary ? '#fff' : th.text, whiteSpace: 'nowrap' } }, label));
+// What the sheet is told once: the apps still open and where the main display is.
+function Sheet({ action }) {
+  const [args] = useState(() => {
+    const names = [];
+    for (const w of windows.get()) { const name = windowAppName(w); if (name && !names.includes(name)) names.push(name); }
+    const display = mainDisplay();
+    return { action, apps: names, display: { x: display.x, y: display.y, w: display.w, h: display.h } };
+  });
+  const handle = useRef(sheet).current;
+  return h(NativeView, { manifest: MANIFEST, args, handleRef: handle, onEffect,
+    style: { position: 'absolute', left: 0, top: 0, width: screen.width, height: screen.height } });
 }
 
 export function PowerDialog() {
   const ask = useStore(powerAsk);
-  const list = useStore(windows);
-  const th = useTheme();
-  const [, tick] = useState(0);
-  const [info, setInfo] = useState(null);
-  const open = !!ask;
-  useEffect(() => { setInfo(open ? sessionInfo() : null); }, [open, ask?.action]);
-  const blocked = !!(!ask?.host && info && info.others.length && !info.admin);
-  const counting = open && ask.state === 'ask' && info && !blocked;
-
-  const cancel = () => powerAsk.set(null);
-  const confirm = () => {
-    const p = powerAsk.get();
-    if (!p || p.state !== 'ask' || blocked) return;
-    flushSession();                                // what is open, before anything starts closing
-    const sent = canPower() && lord.session.power(p.action);
-    if (!sent) resumeSession();
-    powerAsk.set({ ...p, state: sent ? 'sent' : 'unavailable' });
-  };
-
-  useEffect(() => {
-    if (!counting) return undefined;
-    const id = setInterval(() => {
-      if (Date.now() >= powerAsk.get()?.until) { clearInterval(id); confirm(); } else tick((n) => n + 1);
-    }, 250);
-    return () => clearInterval(id);
-  }, [counting, ask?.until]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    return addListener('keydown', (e) => {
-      if (powerAsk.get()?.state === 'sent') return;
-      if (e.key === 'Escape') cancel();
-      else if (e.key === 'Enter') confirm();
-    });
-  }, [open, blocked]);
-
-  if (!ask) return null;
-  const reboot = ask.action === 'reboot';
-  const left = Math.max(0, Math.ceil((ask.until - Date.now()) / 1000));
-  const apps = openApps(list);
-  const a = mainDisplay();
-  const lines = [];
-  const say = (text, color) => lines.push(h(Text, { key: lines.length, style: { fontSize: typeScale.body, color: color || th.textDim, lineHeight: 1.4, textAlign: 'start' } }, text));
-  if (ask.state === 'sent') say(t(reboot ? 'shell.power.restarting' : 'shell.power.shuttingDown'));
-  else if (ask.state === 'unavailable') say(t('shell.power.unavailable'), '#e5483f');
-  else if (ask.state === 'inhibited') say(t('shell.power.inhibited'), '#e5483f');
-  else if (ask.state === 'denied' && ask.host) say(t('shell.power.denied'), '#e5483f');
-  else if (ask.state === 'denied' || blocked) {
-    if (info?.others.length) say(t('shell.power.others', { count: info.others.length, list: info.others.join(', ') }));
-    say(t(reboot ? 'shell.power.needAdminRestart' : 'shell.power.needAdminShutdown'), '#e5483f');
-  } else {
-    say(t(reboot ? 'shell.power.restartCountdown' : 'shell.power.shutdownCountdown', { count: left }));
-    if (apps.length) say(t('shell.power.apps', { list: apps.join(', ') }));
-    if (info?.others.length) say(t('shell.power.others', { count: info.others.length, list: info.others.join(', ') }));
-  }
-  const asking = ask.state === 'ask' && !blocked;
-  return h(View, {
-    onClick: ask.state === 'sent' ? undefined : cancel,
-    style: { position: 'absolute', left: a.x, top: a.y, width: a.w, height: a.h, backgroundColor: 'rgba(0,0,0,0.3)', alignItems: 'center', justifyContent: 'center' },
-  }, h(View, {
-    onClick: (e) => e.stopPropagation(),
-    style: { width: 400, padding: spacing.xl, gap: spacing.s, borderRadius: (th.groupRadius ?? 10) + 2, backgroundColor: th.windowBg, border: `1px solid ${th.separator}`,
-      boxShadow: '0 14px 36px rgba(0,0,0,0.45)' },
-  },
-  h(Text, { style: { fontSize: typeScale.headline, fontWeight: 600, color: th.text, textAlign: 'start' } },
-    t(reboot ? 'shell.power.restartTitle' : 'shell.power.shutdownTitle')),
-  ...lines,
-  ask.state === 'sent' ? null : h(View, { style: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.s, marginTop: spacing.m } },
-    h(Button, { th, label: t('shell.power.cancel'), onClick: cancel }),
-    asking ? h(Button, { th, primary: true, label: t(reboot ? 'shell.power.restart' : 'shell.power.shutdown'), onClick: confirm }) : null)));
+  return ask ? h(Sheet, { key: ask.id, action: ask.action }) : null;
 }
