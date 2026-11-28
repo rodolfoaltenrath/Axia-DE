@@ -1,8 +1,7 @@
 // What the shell carries out for a Files window drawn as a native view (apps/files/native_app.rs,
 // sdk/nativeapps.js): opening files, mounting disks, archives,
 // previews, the window's title, menus and frame, and the drag out. The window itself, its listing and
-// its input are the app's, in Rust; this is the part that needs the shell, the same effects the
-// React host (rustfiles.js) carries out for its own session.
+// its input are the app's, in Rust; this is the part that needs the shell.
 import { t, locale } from './i18n.js';
 import { errorText } from './errors.js';
 import { wm, getApp } from './windows.js';

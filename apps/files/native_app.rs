@@ -12,6 +12,9 @@
 //! - With a `dialog` in its arguments the view is a file dialog (open, save or folder) drawn in a
 //!   frame of the shell, over some other window: its title, menus and frame are not that window's, so
 //!   they stay here. The choice goes out as the `choose` effect, and `cancel` or `close` give up.
+//! - With a `transferOwner` the view is the transfer window of that session: it attaches to it, so
+//!   there is no second browser or copy worker, shows its jobs and can only cancel or dismiss them.
+//!   Closing the window releases it; a session that is gone closes the window.
 use super::{
     ffi,
     native::{convert, Env},
@@ -42,6 +45,10 @@ pub struct FilesView {
     catalog: Value,
     /// A file dialog rather than the browser's window.
     dialog: bool,
+    /// The transfer window of the session `id`, which is another window's.
+    transfers: bool,
+    /// That session is gone: the window was told to close.
+    gone: bool,
     lang: String,
     resources: super::native_resources::Resources,
 }
@@ -115,6 +122,10 @@ impl FilesView {
     /// Takes what the session answered: a new tree (kept until the host is given it), and the effects
     /// to carry out, with the menus and the frame when they changed and the close when it asked.
     fn absorb(&mut self, files: &Value) -> Vec<Value> {
+        if self.transfers && files["error"].is_string() {
+            if std::mem::replace(&mut self.gone, true) { return Vec::new(); }
+            return vec![json!({"kind":"close"})];
+        }
         if !files["title"].is_null() { self.title=files["title"].clone(); }
         if let Some(capture)=files["capture"].as_bool() {self.capture=capture;}
         if let Some(on) = files["loading"].as_bool() {
@@ -165,6 +176,17 @@ impl FilesView {
     }
     fn session(&mut self, input: &Value, theme: &Value, preferences: &Value) -> Value {
         let (width, height) = Self::size(input);
+        let owner = if self.id == 0 { input["args"]["transferOwner"].as_u64() } else { None };
+        if let Some(owner) = owner {
+            self.transfers = true;
+            self.id = owner;
+        }
+        if self.transfers {
+            if self.gone { return Value::Null; }
+            let mut request = json!({"op":if owner.is_some() {"transferAttach"} else {"transferPoll"},"id":self.id});
+            if self.appearance.is_none() { request["theme"] = theme.clone(); }
+            return self.request_files(&request);
+        }
         let mut request = if self.id == 0 {
             let args = &input["args"];
             self.dialog = args["dialog"].is_object();
@@ -172,13 +194,13 @@ impl FilesView {
             let asked = &args["dialog"];
             let text = |key: &str| asked[key].as_str().unwrap_or("");
             let own = if self.dialog { &asked["args"] } else { args };
-            json!({"op":"create","native":true,"mode":args["mode"].as_str().unwrap_or("browser"),"args":own,
+            json!({"op":"create","mode":args["mode"].as_str().unwrap_or("browser"),"args":own,
                 "title":text("title"),"start":text("start"),"name":text("name"),"multiple":asked["multiple"] == true,
                 "filter":text("filter"),"ignoreCase":asked["ignoreCase"] == true,
                 "preferences":preferences["files"],"apps":apps(input),"width":width,"height":height,
                 "locale":input["lang"].as_str().unwrap_or("en")})
         } else {
-            json!({"op":"poll","native":true,"id":self.id,"width":width,"height":height,
+            json!({"op":"poll","id":self.id,"width":width,"height":height,
                 "locale":input["lang"].as_str().unwrap_or("en")})
         };
         if self.appearance.is_none() { request["theme"] = theme.clone(); }
@@ -190,7 +212,12 @@ impl FilesView {
     }
     /// An action of the interface, with what the host knows of the event.
     fn event(&mut self, action: Value, extra: &Map<String, Value>) -> Value {
-        let mut request = json!({"op":"event","native":true,"id":self.id,"action":action});
+        if self.transfers {
+            // the other window's session takes nothing else from here
+            if self.gone || !matches!(action[0].as_str(), Some("jobCancel" | "jobForget")) { return Value::Null; }
+            return self.request_files(&json!({"op":"transferEvent","id":self.id,"action":action}));
+        }
+        let mut request = json!({"op":"event","id":self.id,"action":action});
         for (k, v) in extra {
             request[k] = v.clone();
         }
@@ -244,6 +271,15 @@ impl FilesView {
         Some(json!({}))
     }
 
+    /// Lets go of the session: the browser's or dialog's closes, the transfer window only detaches.
+    fn release(&mut self) {
+        if self.id != 0 {
+            let op = if self.transfers { "transferClose" } else { "close" };
+            self.request_files(&json!({"op":op,"id":self.id}));
+            self.id = 0;
+        }
+    }
+
 }
 
 impl NativeApp for FilesView {
@@ -258,7 +294,7 @@ impl NativeApp for FilesView {
     }
     /// Listings and jobs come from workers: polled at 16 ms while one is being worked, 100 ms idle.
     fn refresh_ms(&self) -> Option<f64> {
-        Some(if self.loading { 16. } else { 100. })
+        Some(if self.transfers { 200. } else if self.loading { 16. } else { 100. })
     }
     fn uses_preferences(&self) -> bool { true }
     fn sync_with_preferences(&mut self, input: &Value, preferences: &Value) -> Value {
@@ -299,7 +335,7 @@ impl FilesView {
                 reply
             }
             "close" => {
-                if self.id!=0 {self.request_files(&json!({"op":"close","id":self.id}));self.id=0;}
+                self.release();
                 self.resources.clear(); json!({})
             }
             "icon" => crate::files::native_icon(input["size"].as_f64().unwrap_or(32.)),
@@ -353,7 +389,7 @@ impl FilesView {
     /// Keys the window has: the context menu's, and everything Files does with the keyboard. None when
     /// it did nothing with the key, so the shell keeps its shortcuts.
     fn key(&mut self, key: &str, chr: &str, flags: i32) -> Option<Value> {
-        if self.id == 0 {
+        if self.id == 0 || self.transfers {
             return None;
         }
         if let Some(out) = self.menu_key(key) {
@@ -374,9 +410,7 @@ impl FilesView {
 
 impl Drop for FilesView {
     fn drop(&mut self) {
-        if self.id != 0 {
-            self.request_files(&json!({"op":"close","id":self.id}));
-        }
+        self.release();
     }
 }
 
@@ -487,6 +521,63 @@ mod tests {
         let cancelled = view.request(&json!({"cmd":"cancel"}));
         let kinds: Vec<&str> = cancelled["effects"].as_array().unwrap().iter().filter_map(|e| e["kind"].as_str()).collect();
         assert!(kinds.contains(&"cancel"), "{kinds:?}");
+    }
+
+    #[test]
+    fn the_transfer_window_shows_another_windows_copies_and_closes_with_its_session() {
+        let home = Home::new();
+        home.file("report.txt", "preserved");
+        let mut browser = FilesView::default();
+        let mut input = facts(&home.path(""));
+        input["cmd"] = json!("sync");
+        for _ in 0..300 {
+            browser.request(&input);
+            if browser.raw.to_string().contains("report.txt") {break;}
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        browser.request(&json!({"cmd":"select","key":0}));
+        let started = browser.request(&json!({"cmd":"duplicate"}));
+        let open = started["effects"].as_array().unwrap().iter().find(|e| e["kind"] == "transferWindow").expect("a transfer window");
+        let owner = open["owner"].as_u64().unwrap();
+        assert_eq!(owner, browser.id);
+
+        let mut view = FilesView::default();
+        let mut window = facts(&home.path(""));
+        window["cmd"] = json!("sync");
+        window["args"] = json!({"transferOwner":owner,"dialog":true,"mode":"browser"});
+        let first = view.request(&window);
+        assert!(first["tree"].is_object(), "{first}");
+        assert!(!first["title"].is_null(), "{first}");
+        assert_eq!(view.refresh_ms(), Some(200.));
+        assert!(view.key("Delete", "", 0).is_none(), "the keyboard is the shell's");
+        // the browser closes; its copy stays on show
+        browser.request(&json!({"cmd":"close"}));
+        for _ in 0..300 {
+            view.request(&window);
+            if view.raw.to_string().contains("100%") {break;}
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(view.raw.to_string().contains("100%"), "{}", view.raw);
+        assert_eq!(std::fs::read_dir(home.path("")).unwrap().flatten()
+            .filter(|e| std::fs::read(e.path()).is_ok_and(|bytes| bytes == b"preserved")).count(), 2);
+        // nothing but the jobs' buttons reaches the session
+        view.request(&json!({"cmd":"newFolder"}));
+        view.request(&window);
+        assert!(view.raw.to_string().contains("100%"), "{}", view.raw);
+        fn dismiss(node: &Value) -> Option<Value> {
+            if node["action"][0] == "jobForget" { return Some(node["action"][1].clone()); }
+            node["children"].as_array()?.iter().find_map(dismiss)
+        }
+        let job = dismiss(&view.raw).expect("a dismiss button");
+        view.request(&json!({"cmd":"jobForget","key":job}));
+        view.request(&window);
+        assert!(view.raw.to_string().contains("files.transfer.empty"), "{}", view.raw);
+        drop(view);
+        // the session went with its last window: attaching to it now closes the window, once
+        let mut stale = FilesView::default();
+        let gone = stale.request(&window);
+        assert_eq!(gone["effects"], json!([{"kind":"close"}]), "{gone}");
+        assert!(stale.request(&window)["effects"].is_null());
     }
 
     #[test]

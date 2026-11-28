@@ -2,7 +2,7 @@
 // application rows, menu tree and every action.
 import { createElement as h, useEffect, useRef, useState } from 'react';
 import { View, addListener } from '@lordos/runtime';
-import { RustWidget } from './rustfiles.js';
+import { PanelWidget } from './panelwidgets.js';
 import { useTheme } from './theme.js';
 import { Overlay } from './layers.js';
 const request = (value) => lord.net?.tray ? lord.net.tray(JSON.stringify(value)) : null;
@@ -37,6 +37,6 @@ export function BackgroundApps({ color, onOpen }) {
     return () => { off(); keys(); };
   }, [state?.open]);
   if (!state?.button) return null;
-  return h(View, { ref: button }, h(RustWidget, { node: state.button, send }),
-    state.panel ? h(Overlay, { anchor: button }, h(View, { ref: panel }, h(RustWidget, { node: state.panel, send }))) : null);
+  return h(View, { ref: button }, h(PanelWidget, { node: state.button, send }),
+    state.panel ? h(Overlay, { anchor: button }, h(View, { ref: panel }, h(PanelWidget, { node: state.panel, send }))) : null);
 }

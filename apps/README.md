@@ -21,17 +21,16 @@ contains no React code. Emoji & Symbols owns its tabs, multilingual search,
 Unicode blocks, skin tones, recents and clipboard actions in Rust. The shared
 Unicode data in `assets/emoji.json` also supplies the shell picker. Clock mounts
 all four tabs in Rust and shares its Rust session engine with the menu bar and
-notifications, so alarms, the timer and stopwatch keep running with the window closed. Files shares its Rust
-service with the file dialogs; `sdk/rustfiles.js` transports those shared widgets
-and desktop effects. About App and Force Quit now mount directly into the Rust scene too. The
+notifications, so alarms, the timer and stopwatch keep running with the window closed. Files draws its
+browser, file dialogs and transfer window with the same Rust view;
+`sdk/nativefiles.js` carries out the desktop effects they ask for. About App and Force Quit now mount directly into the Rust scene too. The
 former keeps app metadata, provenance, versions and window titles; the latter
 keeps grouping, selection, disabled actions and errors. Native windows only send
 a group key for termination: the shared Rust controller rechecks current shell
 facts, then the compositor applies its Wayland credential checks. File and
 letter icon descriptors preserve package and Linux-window artwork. The generic
-React widget host for compiled apps has been removed. Files browser windows
-and icons use the native host; shared selectors and transfers still use the
-widget adapter pending shell roadmap phase 3.
+React widget host for compiled apps has been removed, and with it the last
+Files widgets drawn through React.
 
 Help mounts its sidebar, search field, reading column, Markdown and six-step
 welcome tour directly in Rust. `apps/help/content.rs` owns the translated

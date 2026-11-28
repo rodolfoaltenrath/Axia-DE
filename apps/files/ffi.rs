@@ -1,7 +1,7 @@
 use super::{
     io_error,
     model::{Session, Shared},
-    operations as ops, policy, ui,
+    operations as ops, policy,
 };
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -22,7 +22,7 @@ pub fn bind_native_appearance(colors: Rc<Value>) -> Appearance {
     Appearance(source)
 }
 
-// What a window's host already has, for delta() and for skipping empty replies.
+// What a window's view already has, to skip empty replies.
 struct Sent {
     tree: Value,
     state: Value,
@@ -58,12 +58,6 @@ impl App {
                 Err(error) => json!({"error":error}),
             };
         }
-        if op == "icon" {
-            return ui::icon(
-                args["name"].as_str().unwrap_or("files"),
-                args["size"].as_f64().unwrap_or(32.).clamp(8., 256.),
-            );
-        }
         if op == "fs" {
             return fs_json(args);
         }
@@ -76,7 +70,7 @@ impl App {
             return match Session::new_with_appearance(id, args, &mut self.shared, appearance.clone()) {
                 Ok(mut session) => {
                     session.poll(args, &self.shared);
-                    let reply = self.snapshot(&mut session, args["native"] == true);
+                    let reply = self.snapshot(&mut session);
                     self.sessions.insert(id, session);
                     reply
                 }
@@ -152,7 +146,7 @@ impl App {
                 );
             }
             session.poll_transfers(&self.shared);
-            let reply = json!({"tree":session.transfers_view(),"appearance":session.theme.as_ref(),
+            let reply = json!({"tree":session.transfers_view(),
                 "chrome":crate::native_style::frame(&session.theme),"title":{"key":"files.transfer.title"}});
             let changed = op == "transferAttach" || self.transfer_sent.get(&id) != Some(&reply);
             if changed {
@@ -193,15 +187,15 @@ impl App {
         }
         session.poll(args, &self.shared);
         let reply = if session.dirty || !session.effects.is_empty() {
-            self.snapshot(&mut session, args["native"] == true)
+            self.snapshot(&mut session)
         } else {
             Value::Null
         };
         self.sessions.insert(id, session);
         reply
     }
-    /// `whole`: the tree as it is (a native view draws it), not as changes for the JS host.
-    fn snapshot(&mut self, s: &mut Session, whole: bool) -> Value {
+    /// The window's tree and state; nothing when its view already has them.
+    fn snapshot(&mut self, s: &mut Session) -> Value {
         let tree = s.render(&self.shared);
         let state = json!({"menus":s.menus(&self.shared),"title":s.title_value(),"loading":s.visibly_loading(),"capture":s.drag.is_some(),"closed":s.closed});
         s.dirty = false;
@@ -215,10 +209,8 @@ impl App {
         reply["id"] = json!(s.id);
         reply["serial"] = json!(self.delivery);
         reply["effects"] = json!(std::mem::take(&mut s.effects));
-        reply["tree"] = if whole { tree.clone() } else { delta(sent.map(|p| &p.tree), &tree) };
+        reply["tree"] = tree.clone();
         if appearance_changed {
-            // The native browser already has this Rc; only legacy widget hosts need a JSON copy.
-            if !whole { reply["appearance"] = s.theme.as_ref().clone(); }
             reply["chrome"] = crate::native_style::frame(&s.theme);
         }
         // Absent means unchanged; the host keeps the array it already has.
@@ -230,47 +222,6 @@ impl App {
         self.sent.insert(s.id, Sent { tree, state, appearance: s.theme.clone() });
         reply
     }
-}
-
-// The widget tree with every unchanged subtree replaced by {"$":1}. A child is
-// compared with the previous child of the same key, or at the same position.
-// Parsing the full description in QuickJS costs more than building it.
-fn delta(prev: Option<&Value>, next: &Value) -> Value {
-    if prev == Some(next) {
-        return match next.get("key") {
-            Some(key) => json!({"$":1,"key":key}),
-            None => json!({"$":1}),
-        };
-    }
-    let Some(children) = next["children"].as_array().filter(|c| !c.is_empty()) else {
-        return next.clone();
-    };
-    let before: &[Value] = prev
-        .and_then(|p| p["children"].as_array())
-        .map_or(&[], Vec::as_slice);
-    let keyed: HashMap<&str, &Value> = before
-        .iter()
-        .filter_map(|c| Some((c.get("key")?.as_str()?, c)))
-        .collect();
-    let mut out = serde_json::Map::new();
-    for (name, value) in next.as_object().into_iter().flatten() {
-        if name != "children" {
-            out.insert(name.clone(), value.clone());
-        }
-    }
-    let children = children
-        .iter()
-        .enumerate()
-        .map(|(i, child)| {
-            let old = match child.get("key").and_then(Value::as_str) {
-                Some(key) if !keyed.is_empty() => keyed.get(key).copied(),
-                _ => before.get(i),
-            };
-            delta(old, child)
-        })
-        .collect();
-    out.insert("children".into(), Value::Array(children));
-    Value::Object(out)
 }
 
 fn fs_json(args: &Value) -> Value {
@@ -352,12 +303,10 @@ mod tests {
         let mut app = App { appearance: Rc::downgrade(&lease.0), ..App::default() };
         let mut ids = Vec::new();
         for mode in ["browser","open","save","folder"] {
-            let native = mode == "browser";
-            let first = app.request(&json!({"op":"create","native":native,"mode":mode,"theme":{"mode":"dark","text":"#ff0000"}}));
+            let first = app.request(&json!({"op":"create","mode":mode,"theme":{"mode":"dark","text":"#ff0000"}}));
             let id = first["id"].as_u64().unwrap(); ids.push(id);
             assert!(Rc::ptr_eq(&app.sessions[&id].theme, &colors));
-            if native { assert!(first.get("appearance").is_none()); }
-            else { assert_eq!(first["appearance"]["text"],"#123456"); }
+            assert!(first.get("appearance").is_none(), "views read the resident palette: {first}");
             app.request(&json!({"op":"poll","id":id,"theme":{"text":"#ff0000"}}));
             assert!(Rc::ptr_eq(&app.sessions[&id].theme, &colors));
         }
@@ -374,14 +323,15 @@ mod tests {
         assert!(app.orphaned.contains(&browser));
         lease.set(colors.clone());
         let transfers = app.request(&json!({"op":"transferPoll","id":browser,"theme":{"text":"#ff0000"}}));
-        assert_eq!(transfers["appearance"]["text"],"#123456");
+        assert!(transfers.get("appearance").is_none() && transfers["tree"].to_string().contains("#ffffff"), "{transfers}");
         assert!(Rc::ptr_eq(&app.sessions[&browser].theme, &colors));
         app.request(&json!({"op":"transferClose","id":browser}));
         assert!(!app.sessions.contains_key(&browser));
         drop(lease);
         assert!(app.appearance.upgrade().is_none());
         let local = app.request(&json!({"op":"poll","id":ids[1],"theme":{"mode":"dark","nativeAppearance":"axia","windowBg":"#123abc"}}));
-        assert_eq!(local["appearance"]["windowBg"],"#123abc","an unbound host retains its local theme contract");
+        assert!(!local.is_null());
+        assert_eq!(app.sessions[&ids[1]].theme["windowBg"],"#123abc","an unbound host retains its local theme contract");
         for id in ids.into_iter().skip(1) { app.request(&json!({"op":"close","id":id})); }
     }
 
@@ -397,108 +347,34 @@ mod tests {
         assert!(weak.upgrade().is_none());
     }
     use super::*;
-    // The host's half of the protocol: sdk/rustfiles.js expand().
-    fn expand(prev: Option<&Value>, node: &Value) -> Value {
-        if node.get("$").is_some() {
-            return prev.unwrap().clone();
-        }
-        let mut out = node.clone();
-        if let Some(children) = node["children"].as_array() {
-            let before = prev
-                .and_then(|p| p["children"].as_array())
-                .map_or(&[][..], Vec::as_slice);
-            let keyed: HashMap<_, _> = before
-                .iter()
-                .filter_map(|c| Some((c.get("key")?.as_str()?, c)))
-                .collect();
-            out["children"] = children
-                .iter()
-                .enumerate()
-                .map(|(i, child)| {
-                    let old = match child.get("key").and_then(Value::as_str) {
-                        Some(key) if !keyed.is_empty() => keyed.get(key).copied(),
-                        _ => before.get(i),
-                    };
-                    expand(old, child)
-                })
-                .collect();
-        }
-        out
-    }
     #[test]
-    fn delta_rebuilds_the_same_tree_across_moved_added_and_removed_children() {
-        let a = |key: &str, text: &str| json!({"key":key,"type":"text","text":text});
-        let first = json!({"type":"view","style":{"top":0},"children":[
-            a("x","1"),a("y","2"),a("z","3"),{"type":"text","text":"plain"},
-            {"type":"view","children":[{"type":"text","text":"deep"}]}]});
-        for second in [
-            first.clone(),
-            json!({"type":"view","style":{"top":-9},"children":[a("y","2"),a("z","3"),a("w","4")]}),
-            json!({"type":"view","children":[a("z","changed"),a("x","1"),{"type":"text","text":"new"}]}),
-            json!({"type":"view","children":[{"type":"text","text":"plain"},{"type":"view","children":[]}]}),
-            json!({"type":"view"}),
-        ] {
-            let wire = delta(Some(&first), &second);
-            assert_eq!(expand(Some(&first), &wire), second);
-        }
-        assert_eq!(delta(Some(&first), &first), json!({"$":1}));
-        assert_eq!(delta(None, &first), first);
-    }
-    #[test]
-    fn replies_carry_only_changes_and_nothing_when_nothing_changed() {
-        let home = std::env::temp_dir().join(format!("axia-delta-{}", std::process::id()));
-        let dir = home.join("many");
-        std::fs::create_dir_all(&dir).unwrap();
-        for n in 0..200 {
-            std::fs::write(dir.join(format!("item-{n:03}.txt")), "").unwrap();
-        }
+    fn nothing_is_sent_when_nothing_changed() {
+        let home = super::super::tests::Home::new();
+        home.file("report.txt", "x");
         let mut app = App::default();
-        let args = json!({"op":"create","mode":"browser","args":{"path":dir},"width":900,"height":540,"preferences":{},"apps":[]});
-        let first = app.request(&args);
-        assert_eq!(first["appearance"]["nativeStyle"], "adwaita");
+        let first = app.request(&json!({"op":"create","mode":"browser","args":{"path":home.path("")},"width":900,"height":540,"preferences":{},"apps":[]}));
         let id = first["id"].as_u64().unwrap();
-        let mut host = first["tree"].clone();
         for _ in 0..500 {
-            let r = app.request(&json!({"op":"poll","id":id,"width":900,"height":540}));
-            if !r.is_null() {
-                host = expand(Some(&host), &r["tree"]);
-            }
-            if r["loading"] == false && host.to_string().contains("item-000") {
+            app.request(&json!({"op":"poll","id":id,"width":900,"height":540}));
+            if !app.sessions[&id].visibly_loading() && app.sent[&id].tree.to_string().contains("report.txt") {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let full = host.to_string().len();
-        assert!(host.to_string().contains("item-000"));
         let wheel = json!({"op":"event","id":id,"action":["wheel"],"deltaY":10});
-        let reply = app.request(&wheel);
-        assert!(
-            reply.get("appearance").is_none() && reply.get("chrome").is_none(),
-            "scrolling does not resend unchanged styling or update the shell frame"
-        );
-        assert!(
-            reply["tree"].to_string().len() < full / 4,
-            "a small scroll does not resend the file cells"
-        );
-        assert_eq!(
-            expand(Some(&host), &reply["tree"]),
-            app.sent[&id].tree,
-            "the host ends up with the tree Rust described"
-        );
+        assert!(app.request(&wheel).get("chrome").is_none(), "scrolling does not update the shell frame");
         // Selecting the same file twice: the second reply has nothing to say.
         let select = json!({"op":"event","id":id,"action":["select",0]});
         assert!(!app.request(&select).is_null());
         assert!(app.request(&select).is_null());
         assert!(app.request(&json!({"op":"poll","id":id})).is_null());
-        let legacy=app.request(&json!({"op":"poll","id":id,"theme":{"filesAppearance":"axia","mode":"dark","windowBg":"#123456"}}));
+        let other = app.request(&json!({"op":"poll","id":id,"theme":{"filesAppearance":"axia","mode":"dark","windowBg":"#123456"}}));
         assert!(
-            legacy.get("chrome").is_some() && legacy["chrome"].is_null(),
+            other.get("chrome").is_some() && other["chrome"].is_null(),
             "restoring the old style explicitly clears the custom frame"
         );
-        assert_eq!(legacy["appearance"]["windowBg"], "#123456");
         app.request(&json!({"op":"close","id":id}));
         assert!(app.sent.is_empty());
-        std::fs::remove_dir_all(home).unwrap();
     }
     #[test]
     fn invalid_handles_and_inputs_do_not_create_sessions() {
@@ -555,7 +431,7 @@ mod tests {
     }
     #[test]
     fn icon_has_vector_geometry_without_emoji() {
-        let icon = ui::icon("files", 32.);
+        let icon = crate::files::ui::icon("files", 32.);
         assert_eq!(icon["type"], "view");
         assert!(!icon["children"].as_array().unwrap().is_empty());
     }

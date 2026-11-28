@@ -3,7 +3,8 @@ import { createElement as h, Component } from 'react';
 import { createStore, useStore } from './store.js';
 import { useLocale, appName } from './i18n.js';
 import { getApp } from './windows.js';
-import { RustFileDialog, filesRequest } from './rustfiles.js';
+import { RustFileDialog } from './rustfiles.js';
+import { filesRequest } from './fileshost.js';
 const queue = createStore([]);
 let sequence = 0;
 globalThis.__lordBrokerPick = (reqid, app, save, suggest) => {

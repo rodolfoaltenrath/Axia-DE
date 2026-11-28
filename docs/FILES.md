@@ -61,15 +61,19 @@ does not repeatedly update the frame or trigger directory scans.
 - `network.rs` uses Fedora's GIO/GVfs and a private worker context to connect
   to network folders. Authentication and trust questions use the same Rust
   dialog system. Passwords are not put in command arguments or preferences.
-- The browser and the open, save and folder dialogs are the native view in
-  `native_app.rs`; `sdk/nativefiles.js` carries out the desktop service effects
-  they ask for (opening apps, media/document/archive helpers). A dialog is that
-  view in a modal frame (`sdk/rustfiles.js`): it leaves the title, menus and frame
-  of the window underneath alone, and answers with the `choose`, `cancel` and
-  `close` effects.
+- The browser, the open, save and folder dialogs and the transfer window are
+  the native view in `native_app.rs`; `sdk/nativefiles.js` carries out the
+  desktop service effects they ask for (opening apps, media/document/archive
+  helpers). A dialog is that view in a modal frame (`sdk/rustfiles.js`): it
+  leaves the title, menus and frame of the window underneath alone, and answers
+  with the `choose`, `cancel` and `close` effects.
+- The transfer window attaches to the session that started the copy
+  (`transferOwner`): there is no second browser or copy worker. It can only
+  cancel or dismiss jobs, keeps the session alive after the browser closes, and
+  closes itself when the session is gone.
 - `server/src/ui/js_files.c` transports JSON between QuickJS and Rust for the
-  transfer window, whose widgets `sdk/rustfiles.js` still binds to React. These
-  adapters contain no file navigation or selection model.
+  shell's few service calls (the portal's request and answer, mounting disks).
+  These adapters contain no file navigation or selection model.
 
 `apps/files/manifest.rs` registers the compiled app through `rust/native_apps.rs`.
 All application sources are Rust; `apps/files` has no JSX or JSON manifest. `sdk/filepicker.jsx` preserves
@@ -267,15 +271,12 @@ maximizing/restoring and manual resizing between 640×400 and larger windows.
 
 ## Interface performance
 
-A large folder must cost about the same per frame as a small one. The tree that
-reaches QuickJS is the expensive part, not building it in Rust, so:
+A large folder must cost about the same per frame as a small one, so:
 
 - Only visible cells exist. They keep fixed positions inside one moving
   container, so a scroll changes one offset, and each has a stable `key`.
-- `ffi.rs` compares each new tree with the last one sent. An unchanged subtree
-  travels as `{"$":1}` and `expand()` in `sdk/rustfiles.js` restores the previous
-  object, which `memo` then skips. A reply with no change is `null`. Every reply
-  must pass through `expand()`, in order. File icons travel by name (`icon`).
+- `ffi.rs` compares each new tree with the last one its view was given: a reply
+  with no change is `null`, and nothing is translated or laid out again.
 - The filtered list is cached per tab until entries, search, or hidden files change.
 - Window polling is 10 Hz, and 60 Hz only while a listing is loading.
 - A watcher refresh is silent: an identical listing draws nothing, and rescans
@@ -298,11 +299,10 @@ with 213 patterns in the first, as PhotoCraft sends, once to open and once to sa
 
 ## Native view rollout
 
-Browser windows, their icons and the file dialogs always mount `FilesView` in
-Rust. The `filesNativeView` preference and the React browser and dialog paths
-have been removed. Old preferences cannot select the former renderer. The
-transfer window still uses the React widget adapter in `sdk/rustfiles.js`;
-its migration remains in shell roadmap phase 3. Asynchronous service effects
+Browser windows, their icons, the file dialogs and the transfer window always
+mount `FilesView` in Rust. The `filesNativeView` preference and the React
+widgets of Files have been removed. Old preferences cannot select the former
+renderer. Asynchronous service effects
 are shared through `sdk/fileshost.js`, independently of that widget adapter.
 
 The native host binds video/audio previews to existing compositor media nodes.

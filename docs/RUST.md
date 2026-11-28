@@ -616,10 +616,10 @@ usuário, cliente Wayland e PID antes de encerrar um processo; nenhum PID vindo
 do app é aceito.
 
 Files mantém seu serviço e sua interface Rust, agora fisicamente em `apps/files/`.
-Navegador e seletores compartilham o mesmo modelo e a mesma view nativa; em
-`sdk/rustfiles.js` os diálogos são só a moldura modal que a monta. A janela de
-transferências ainda usa os widgets React desse arquivo; o antigo `WidgetHost`
-dos outros apps compilados foi removido de `sdk/nativeapps.js`.
+Navegador, seletores e janela de transferências compartilham o mesmo modelo e a
+mesma view nativa; `sdk/rustfiles.js` é só a moldura modal dos diálogos. O
+antigo `WidgetHost` dos outros apps compilados foi removido de
+`sdk/nativeapps.js`.
 
 Os testes Rust verificam política de encerramento, falhas, seleção obsoleta,
 isolamento entre instâncias, metadados e ausência dos fontes legados. A integração

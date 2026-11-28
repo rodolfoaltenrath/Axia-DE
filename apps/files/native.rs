@@ -1,9 +1,9 @@
 //! Files' widget tree as the tree of a native view (rust/axia-shell/src/native_view).
 //!
 //! The Files interface is authored in `ui.rs` with its own vocabulary (`type`, `text`, `tool`,
-//! `fileTile`, `contextMenu`…) that `sdk/rustfiles.js` binds to React widgets one by one. A native
-//! view takes `kind` trees and draws them straight into the scene; this is the translation, so the
-//! React layer (QuickJS, one render per change of the window) is not needed to show Files:
+//! `fileTile`, `contextMenu`…). A native view takes `kind` trees and draws them straight into the
+//! scene; this is the translation, so no React layer (QuickJS, one render per change of the window)
+//! is needed to show Files:
 //!
 //! | Files                | native view                                                        |
 //! | -------------------- | ------------------------------------------------------------------ |

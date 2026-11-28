@@ -6,7 +6,7 @@ import { ScrollView } from './components.jsx';
 import { wm } from './windows.js';
 import { dockGlass } from './glass.js';
 import { Overlay } from './layers.js';
-import { RustWidget } from './rustfiles.js';
+import { PanelWidget } from './panelwidgets.js';
 import { useTheme } from './theme.js';
 const colors = (t) => Object.fromEntries(['text', 'textDim', 'accent', 'hover', 'selection', 'panelBg', 'windowBorder', 'blur'].map((k) => [k, t[k]]));
 const request = (value) => lord.net?.host ? lord.net.host(JSON.stringify(value)) : null;
@@ -26,7 +26,7 @@ export function RustNetworkPanel({ compact = false, onSettings }) {
     return () => { clearInterval(timer); request({ op: 'close', id: id.current }); id.current = null; };
   }, []);
   useEffect(() => update(), [theme]);
-  return tree ? h(RustWidget, { node: tree, send: (action, event, data) => { event?.stopPropagation?.(); if (action?.[0] === 'settings') { onSettings?.(); wm.open('settings', { args: { section: 'network' } }); return; } update('action', { action, ...data }); } }) : null;
+  return tree ? h(PanelWidget, { node: tree, send: (action, event, data) => { event?.stopPropagation?.(); if (action?.[0] === 'settings') { onSettings?.(); wm.open('settings', { args: { section: 'network' } }); return; } update('action', { action, ...data }); } }) : null;
 }
 export function NetworkConnectionIcon({ color }) {
   const [tree, setTree] = useState(null), previous = useRef('');
@@ -34,7 +34,7 @@ export function NetworkConnectionIcon({ color }) {
     const poll = () => { const result = request({ op: 'icon', color }); const encoded = JSON.stringify(result); if (encoded !== previous.current) { previous.current = encoded; setTree(result); } };
     poll(); const timer = setInterval(poll, 1000); return () => clearInterval(timer);
   }, [color]);
-  return tree && !tree.error ? h(RustWidget, { node: tree, send: () => {} }) : null;
+  return tree && !tree.error ? h(PanelWidget, { node: tree, send: () => {} }) : null;
 }
 
 // A separate, compact network popover; scanning starts only while it is mounted.

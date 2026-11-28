@@ -18,7 +18,7 @@ fn files_surfaces_follow_native_appearance_without_js_theme_requests() {
                 assert!(pixels.pixels().filter(|p|p.0==color||p.0==dim).count()>20,
                     "native text palette missing: {surface}/{mode}/{width}");
             });
-            for flag in ["capability","mounted","noThemeFacts","noThemeRequests","withoutFacts","staleMirror","nativePalette","afterPoison","orphaned","saved"] {
+            for flag in ["capability","mounted","noThemeFacts","noThemeRequests","withoutFacts","staleMirror","afterPoison","orphaned","released","saved"] {
                 assert_eq!(report[flag],true,"{surface}/{mode}/{width}/{flag}: {report}");
             }
         } }
@@ -26,7 +26,7 @@ fn files_surfaces_follow_native_appearance_without_js_theme_requests() {
 }
 
 const DRIVER:&str=r#"
-import {createElement as h} from 'react';
+import {createElement as h,useState} from 'react';
 import {render,View} from '@lordos/runtime';
 import {nativeApp} from '@ROOT@/sdk/nativeapps.js';
 import {configureWindows,wm} from '@ROOT@/sdk/windows.js';
@@ -37,53 +37,60 @@ import {ThemeProvider} from '@ROOT@/sdk/theme.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
 import {enableShellLayers} from '@ROOT@/sdk/layers.js';
 import {FilePicker} from '@ROOT@/sdk/filepicker.jsx';
-import {RustTransfers} from '@ROOT@/sdk/rustfiles.js';
 import {media} from '@ROOT@/sdk/media.js';
 const surface='@SURFACE@',kind='files_appearance_'+surface;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
-let handle=0,serviceId=0,attached=false,lastFacts,lastAppearance,noThemeFacts=true,noThemeRequests=true,factsCount=0;
+let handle=0,serviceId=0,lastFacts,noThemeFacts=true,noThemeRequests=true,factsCount=0;
 const mount=lord.nativeViews.mount,send=lord.nativeViews.facts,request=lord.files.request;
 const inspect=raw=>{lastFacts=JSON.parse(raw);noThemeFacts&&=!('theme'in(lastFacts.context||{}))&&!('scale'in(lastFacts.context||{}));};
 lord.nativeViews.mount=(node,id,raw,...sources)=>{if(id==='files'&&!JSON.parse(raw).icon){inspect(raw);handle=mount(node,id,raw,...sources);return handle;}return mount(node,id,raw,...sources);};
 lord.nativeViews.facts=(id,raw)=>{if(id===handle){factsCount++;inspect(raw);}return send(id,raw);};
-lord.files.request=raw=>{const input=JSON.parse(raw);noThemeRequests&&=!('theme'in input);const reply=request(raw);
- if(input.op==='create')serviceId=reply.id;if(input.op==='transferAttach')attached=true;
- if(reply?.appearance)lastAppearance=reply.appearance;return reply;};
+lord.files.request=raw=>{const input=JSON.parse(raw);noThemeRequests&&=!('theme'in input);return request(raw);};
 const manifest=lord.nativeApps.request(JSON.stringify({cmd:'catalog'})).find(a=>a.id==='files');
 const app=nativeApp(manifest),capability=manifest.appearanceSource==='native';
 configureWindows({apps:[app],workArea:{x:0,y:0,w:@WIDTH@,h:700}});
 const opposite='@MODE@'==='light'?'dark':'light';
 settings.set({language:'en',mode:opposite,accent:'azul',nativeAppearance:'axia',effects:false});
 lord.fs.mkdir('appearance-files');lord.fs.mkdir('appearance-files/kept-folder');lord.fs.write('appearance-files/keep.txt','unchanged bytes');
-// a folder dialog lists folders only
-const listed=surface==='folder'?'kept-folder':'keep.txt';
+// a folder dialog lists folders only; the transfer window shows a finished copy
+const listed=surface==='folder'?'kept-folder':surface==='transfer'?'100%':'keep.txt';
 const base=lord.fs.home()+'/appearance-files';
-if(surface==='transfer')lord.files.request(JSON.stringify({op:'create',mode:'browser',args:{path:base}}));
-const id=wm.open('files',{args:{path:base}}),theme={...makeTheme({mode:opposite,accent:'rosa',effects:false}),text:'#ff0000'};
-const child=surface==='browser'?h(app.Component):surface==='transfer'?h(RustTransfers,{owner:serviceId}):h(FilePicker,{mode:surface,start:base,name:'save.txt',onPick:()=>{},onClose:()=>{}});
+const service=value=>lord.files.request(JSON.stringify(value));
+// a browser session of its own that copies a file, for the transfer window to show
+async function copy(){serviceId=service({op:'create',mode:'browser',args:{path:base}}).id;
+ let seen='';for(let i=0;i<150&&!seen.includes('keep.txt');i++){await sleep(20);const reply=service({op:'poll',id:serviceId});if(reply?.tree)seen=JSON.stringify(reply.tree);}
+ service({op:'event',id:serviceId,action:['key'],key:'a',char:'a',ctrl:true});service({op:'event',id:serviceId,action:['duplicate']});}
+const theme={...makeTheme({mode:opposite,accent:'rosa',effects:false}),text:'#ff0000'};
 enableShellLayers();
-render(h(ThemeProvider,{tokens:theme},h(View,{style:{width:@WIDTH@,height:700,backgroundColor:theme.windowBg}},
- h(AppWindowContext.Provider,{value:{id,args:{path:base},focused:true}},h(View,{style:{width:@WIDTH@,height:700}},child)))));
+// render() makes a new root and keeps the old one: the view is unmounted through its own state
+let hide;
+function show(){const args=surface==='transfer'?{transferOwner:serviceId,dialog:true}:{path:base};const id=wm.open('files',{args});
+ const child=surface==='browser'||surface==='transfer'?h(app.Component):h(FilePicker,{mode:surface,start:base,name:'save.txt',onPick:()=>{},onClose:()=>{}});
+ function App(){const[on,setOn]=useState(true);hide=()=>setOn(false);
+  return h(ThemeProvider,{tokens:theme},h(View,{style:{width:@WIDTH@,height:700,backgroundColor:theme.windowBg}},
+   on?h(AppWindowContext.Provider,{value:{id,args,focused:true}},h(View,{style:{width:@WIDTH@,height:700}},child)):null));}
+ render(h(App));}
+const shown=()=>!!handle&&(lord.nativeViews.text(handle)||'').includes(listed);
 async function run(){
- const view=surface!=='transfer';
- const mounted=await until(()=>view?handle&&lord.nativeViews.text(handle).includes(listed):serviceId&&attached);
+ if(surface==='transfer')await copy();
+ show();
+ const mounted=await until(shown);
  await sleep(250);
- let orphaned=true;if(surface==='transfer'){lord.files.request(JSON.stringify({op:'close',id:serviceId}));orphaned=attached;}
+ let orphaned=true;if(surface==='transfer'){service({op:'close',id:serviceId});await sleep(450);orphaned=shown();}
  const perform=settingsBridge.perform;settingsBridge.perform=()=>{};const count=factsCount;
  lord.settings.state({cmd:'patch',patch:{mode:'@MODE@',accent:'verde',nativeAppearance:'adwaita'}});
- const current=()=>lastAppearance?.mode==='@MODE@'&&lastAppearance?.accent==='#30d158'&&lastAppearance?.nativeStyle==='adwaita';
- const nativePalette=view?true:await until(current);await sleep(250);
+ await sleep(250);
  const withoutFacts=count===factsCount,staleMirror=settings.get().mode===opposite&&settings.get().accent==='azul';
  const poison={mode:opposite,text:'#ff0000',accent:'#ff0000',nativeAppearance:'axia'};
- let servicePoisonRejected=true;
- if(view)send(handle,JSON.stringify({...lastFacts,context:{...lastFacts.context,theme:poison,scale:{body:200}}}));
- else {const reply=request(JSON.stringify({op:'transferPoll',id:serviceId,theme:poison}));servicePoisonRejected=!reply?.appearance||(reply.appearance.mode==='@MODE@'&&reply.appearance.accent==='#30d158');}
+ send(handle,JSON.stringify({...lastFacts,context:{...lastFacts.context,theme:poison,scale:{body:200}}}));
  await sleep(200);
- const afterPoison=servicePoisonRejected&&(view?lord.nativeViews.text(handle).includes(listed):current());
+ const afterPoison=shown();
  const source=lord.media.screenshot('screenshots'),saved=await media.saveImage(source,@IMAGE@);media.close(source);
- settingsBridge.perform=perform;render(h(View,{style:{width:1,height:1}}));
- console.log(kind+'-observation '+JSON.stringify({capability,mounted,noThemeFacts,noThemeRequests,withoutFacts,staleMirror,nativePalette,afterPoison,orphaned,saved:!!saved?.ok}));
+ settingsBridge.perform=perform;hide();
+ // the closed transfer window was the session's last: it is gone
+ let released=true;if(surface==='transfer'){await sleep(200);released=!!service({op:'poll',id:serviceId})?.error;}
+ console.log(kind+'-observation '+JSON.stringify({capability,mounted,noThemeFacts,noThemeRequests,withoutFacts,staleMirror,afterPoison,orphaned,released,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error(kind+' driver: '+(error.stack||error))),20);
 "#;

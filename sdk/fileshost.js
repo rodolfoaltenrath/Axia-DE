@@ -59,7 +59,6 @@ export async function hostEffect(effect) {
       return { path: `${destination}/${effect.entry}` };
     }
     case 'documentPreview': { const result = effect.format === 'pdf' ? await pdfThumb(effect.path, { width: 600, height: 500 }) : await fontSample(effect.path, { width: 600, lines: ['Axia', 'Aa Bb Cc 0123456789'] }); return { result: { id: result.image, w: result.w, h: result.h } }; }
-    case 'mediaPreview': return { result: media.play('files', effect.path, { audio: 1 }) };
     default: return null;
   }
 }

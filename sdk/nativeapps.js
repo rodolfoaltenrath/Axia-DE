@@ -1,8 +1,7 @@
 // Shared shell mounts for compiled Rust apps. Rust owns their widgets, input and
-// icons. Shared Files dialogs and transfers migrate separately from the browser.
+// icons.
 import { createElement as h } from 'react';
 import { useAppWindow } from './components.jsx';
-import { RustTransfers } from './rustfiles.js';
 import { registerPrivacySection } from './privacy.js';
 import { NativeView } from './nativeview.js';
 import { NATIVE_FILES } from './nativefiles.js';
@@ -23,11 +22,7 @@ export function nativeApp(manifest) {
   }
   if (manifest.nativeView === 'files') {
     return { ...manifest, system: true, native: true,
-      Component: function FilesHost() {
-        const { args } = useAppWindow();
-        if (args?.transferOwner) return h(RustTransfers, { owner: args.transferOwner });
-        return h(NativeView, { manifest: NATIVE_FILES, args });
-      },
+      Component: function FilesHost() { const { args } = useAppWindow(); return h(NativeView, { manifest: NATIVE_FILES, args }); },
       Icon: function FilesIcon({ size }) { return h(NativeView, { manifest: NATIVE_FILES, icon: size || 32 }); } };
   }
   if (manifest.nativeView !== 'rust') throw new Error('Unsupported compiled app view: ' + manifest.id);

@@ -78,6 +78,9 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "shellThemeCached",
                     "shellThemeBounded",
                     "pickerOpen","nativeDialogs",
+                    "transferOpened",
+                    "transferDone",
+                    "transferDismissed",
                     "pickerSave",
                     "pickerFolder",
                     "hotplug",
@@ -128,11 +131,11 @@ import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const home=lord.fs.home(),base=home+'/files-integration',devicePath=home+'/files-device';
-let handle=0,iconHandle=0,show,facts=[],legacyCreates=0,menuUpdates=0,setPicker,pickerId=0,reactDialogs=0;const results=[],volumeCalls=[],choices=[];
+let handle=0,iconHandle=0,transferId=0,transferWindow=null,setTransfer,show,facts=[],legacyCreates=0,menuUpdates=0,setPicker,pickerId=0,reactDialogs=0;const results=[],volumeCalls=[],choices=[];
 const mount=lord.nativeViews.mount,unmount=lord.nativeViews.unmount,result=lord.nativeViews.result,request=lord.files.request,setMenus=wm.setMenus;
-// the browser, its icon and the dialogs are all native Files views, told apart by their arguments
-lord.nativeViews.mount=(node,app,text,...source)=>{const id=mount(node,app,text,...source);if(app==='files'){const facts=JSON.parse(text);if(facts.icon)iconHandle=id;else if(facts.args?.dialog)pickerId=id;else handle=id;}return id;};
-lord.nativeViews.unmount=id=>{if(id===handle)handle=0;if(id===iconHandle)iconHandle=0;if(id===pickerId)pickerId=0;return unmount(id);};
+// the browser, its icon, the dialogs and the transfer window are all native Files views, told apart by their arguments
+lord.nativeViews.mount=(node,app,text,...source)=>{const id=mount(node,app,text,...source);if(app==='files'){const facts=JSON.parse(text);if(facts.icon)iconHandle=id;else if(facts.args?.transferOwner)transferId=id;else if(facts.args?.dialog)pickerId=id;else handle=id;}return id;};
+lord.nativeViews.unmount=id=>{if(id===handle)handle=0;if(id===iconHandle)iconHandle=0;if(id===pickerId)pickerId=0;if(id===transferId)transferId=0;return unmount(id);};
 lord.nativeViews.result=(id,value)=>{results.push(value);return result(id,value);};
 // Only disk facts and volume replies are simulated. No real host disk is changed.
 lord.files.request=raw=>{const input=JSON.parse(raw);if(input.op==='create'){if(input.mode==='browser')legacyCreates++;else reactDialogs++;}
@@ -141,6 +144,7 @@ lord.files.request=raw=>{const input=JSON.parse(raw);if(input.op==='create'){if(
  return request(raw);};
 lord.disks.list=()=>facts;
 wm.setMenus=(...args)=>{menuUpdates++;return setMenus(...args);};
+const open=wm.open;wm.open=(id,options)=>{const win=open.call(wm,id,options);if(options?.args?.transferOwner)transferWindow={id:win,args:options.args};return win;};
 const disk=mounted=>[{name:'sdb',removable:true,transport:'usb',system:false,partitions:[{name:'sdb1',fstype:'exfat',label:'USB integration',mountpoint:mounted?devicePath:''}]}];
 const app=nativeApp(lord.nativeApps.request(JSON.stringify({cmd:'catalog'})).find(app=>app.id==='files'));
 configureWindows({apps:[app],workArea:{x:0,y:0,w:@WIDTH@,h:700}});
@@ -153,11 +157,13 @@ const text=()=>handle?lord.nativeViews.text(handle)||'':'';
 const act=(action,extra={})=>{lord.nativeViews.action(handle,{action,extra});globalThis.__lordNativeView();};
 const key=(name,char='',mods=0)=>{__lordKey(0,1,name,char,name,mods);__lordKey(0,0,name,'',name,mods);globalThis.__lordNativeView();};
 const click=(label,button=0)=>{const node=find(label),[x,y,w,h]=lord.getLayout(node);for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x+w/2,y+h/2),x+w/2,y+h/2,button);__lordEvent(type,target,x+w/2,y+h/2,button);globalThis.__lordNativeView();}};
-function App(){const[shown,setShown]=useState(false),[picker,updatePicker]=useState(null);show=setShown;setPicker=updatePicker;return h(ThemeProvider,{tokens:theme},h(View,{style:{width:@WIDTH@,height:700,backgroundColor:theme.windowBg}},
+function App(){const[shown,setShown]=useState(false),[picker,updatePicker]=useState(null),[transfer,updateTransfer]=useState(null);show=setShown;setPicker=updatePicker;setTransfer=updateTransfer;return h(ThemeProvider,{tokens:theme},h(View,{style:{width:@WIDTH@,height:700,backgroundColor:theme.windowBg}},
  shown?h(AppWindowContext.Provider,{value:{id:winId,args:{path:base},focused:true}},
  h(View,{style:{position:'absolute',left:8,top:8,width:@WIDTH@-16,height:684}},h(app.Component))):null,
  shown?h(View,{style:{position:'absolute',left:0,top:0,width:1,height:1,pointerEvents:'none'}},h(app.Icon,{size:1})):null,
- picker?h(FilePicker,{...picker,onPick:path=>{choices.push(path);updatePicker(null);},onClose:()=>updatePicker(null)}):null));}
+ picker?h(FilePicker,{...picker,onPick:path=>{choices.push(path);updatePicker(null);},onClose:()=>updatePicker(null)}):null,
+ transfer?h(AppWindowContext.Provider,{value:{id:transfer.id,args:transfer.args,focused:true}},
+ h(View,{style:{position:'absolute',left:40,top:60,width:540,height:460}},h(app.Component))):null));}
 enableShellLayers();render(h(App));
 async function run(){
  const old={schema:1,externalWindowStyle:true,filesAppearance:'axia',mode:'light',files:{zoom:1.5}},migrated=migrateSettings(old);
@@ -225,11 +231,22 @@ async function run(){
  const pickerSave=await dialog({mode:'save',start:base,name:'saved.txt'},['choose'],base+'/saved.txt');
  const pickerFolder=await dialog({mode:'folder',start:base},['choose'],base);
  const nativeDialogs=reactDialogs===0;
+ // copy and paste: the shell opens the transfer window, which shows the job and dismisses it
+ click('renamed.txt');await sleep(100);act(['copy']);click('Folder');await sleep(40);click('Folder');await until(()=>visible('inner.txt'));act(['paste']);
+ const transferOpened=await until(()=>!!transferWindow);if(transferOpened)setTransfer(transferWindow);
+ const transferText=()=>transferId?lord.nativeViews.text(transferId)||'':'';
+ const transferDone=await until(()=>transferText().includes('100%'))&&wm.get(transferWindow?.id)?.title===t('files.transfer.title')
+  &&lord.fs.read('files-integration/Folder/renamed.txt')==='preserved report bytes';
+ let transferDismissed=false;
+ if(transferDone){await sleep(100);const node=lord.nativeViews.findText(transferId,t('files.rust.dismiss')),[x,y,w,height]=lord.getLayout(node);
+  for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x+w/2,y+height/2),x+w/2,y+height/2,0);__lordEvent(type,target,x+w/2,y+height/2,0);globalThis.__lordNativeView();}
+  transferDismissed=await until(()=>transferText().includes(t('files.transfer.empty')));}
+ setTransfer(null);await until(()=>!transferId);act(['back']);await until(()=>visible('renamed.txt'));
  facts=disk(false);globalThis.__lordDisks('change');const hotplug=await until(()=>text().includes('USB integration'));
  act(['volumeOpen','sdb1']);const mounted=await until(()=>visible('note.txt')&&wm.get(winId)?.title==='files-device');
  act(['volumeRelease','sdb1']);const ejected=await until(()=>!text().includes('USB integration')&&wm.get(winId)?.title!=='files-device');
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,listView,pdfThumbnail,pdfPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,hotplug,mounted,ejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,listView,pdfThumbnail,pdfPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,mounted,ejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;

@@ -194,6 +194,17 @@ jobs:
           AXIA_FILES_AXIA_OUTPUT: ${{ runner.temp }}/axia-files/axia
           AXIA_FILES_ADWAITA_OUTPUT: ${{ runner.temp }}/axia-files/adwaita
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test files_runtime -- --ignored --nocapture
+      - name: Network and tray panels draw their Rust trees
+        if: matrix.gpu == 1
+        env:
+          AXIA_PANELS_OUTPUT: ${{ runner.temp }}/axia-panels
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test panel_widgets_runtime -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-panels
+          path: ${{ runner.temp }}/axia-panels
+          if-no-files-found: warn
       - name: Rust native focus integration and captures
         if: matrix.gpu == 1
         env:
