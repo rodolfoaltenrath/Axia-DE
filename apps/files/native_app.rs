@@ -9,6 +9,9 @@
 //!   the React `Menu` kept them in its own state.
 //! - Effects (opening a file, mounting a disk…) go out to the shell as they are, with the menus and
 //!   the frame the window shows, for the shell's glue to carry out.
+//! - With a `dialog` in its arguments the view is a file dialog (open, save or folder) drawn in a
+//!   frame of the shell, over some other window: its title, menus and frame are not that window's, so
+//!   they stay here. The choice goes out as the `choose` effect, and `cancel` or `close` give up.
 use super::{
     ffi,
     native::{convert, Env},
@@ -37,6 +40,8 @@ pub struct FilesView {
     title: Value,
     capture: bool,
     catalog: Value,
+    /// A file dialog rather than the browser's window.
+    dialog: bool,
     lang: String,
     resources: super::native_resources::Resources,
 }
@@ -98,7 +103,7 @@ impl FilesView {
         } else {
             out.insert("same".into(), json!(true));
         }
-        if !self.title.is_null() {
+        if !self.title.is_null() && !self.dialog {
             out.insert("title".into(), self.title.clone());
         }
         out.insert("capture".into(),json!(self.capture));
@@ -125,7 +130,7 @@ impl FilesView {
             if effect["kind"]=="closePreview" {self.resources.close(effect);false} else {true}
         });
         for (key, slot) in [("menus", &mut self.menus), ("chrome", &mut self.chrome)] {
-            if files.get(key).is_some() && files[key] != *slot {
+            if !self.dialog && files.get(key).is_some() && files[key] != *slot {
                 *slot = files[key].clone();
                 effects.push(json!({"kind":key,"value":files[key]}));
             }
@@ -162,8 +167,14 @@ impl FilesView {
         let (width, height) = Self::size(input);
         let mut request = if self.id == 0 {
             let args = &input["args"];
-            json!({"op":"create","native":true,"mode":args["mode"].as_str().unwrap_or("browser"),"args":args,
-                "title":"","start":"","name":"","multiple":false,"filter":"","ignoreCase":false,
+            self.dialog = args["dialog"].is_object();
+            // what the dialog was asked for; the browser has none of it
+            let asked = &args["dialog"];
+            let text = |key: &str| asked[key].as_str().unwrap_or("");
+            let own = if self.dialog { &asked["args"] } else { args };
+            json!({"op":"create","native":true,"mode":args["mode"].as_str().unwrap_or("browser"),"args":own,
+                "title":text("title"),"start":text("start"),"name":text("name"),"multiple":asked["multiple"] == true,
+                "filter":text("filter"),"ignoreCase":asked["ignoreCase"] == true,
                 "preferences":preferences["files"],"apps":apps(input),"width":width,"height":height,
                 "locale":input["lang"].as_str().unwrap_or("en")})
         } else {
@@ -432,6 +443,51 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn a_dialog_keeps_the_window_underneath_alone_and_answers_with_its_choice() {
+        let home = Home::new();
+        home.file("photo.png", "x");
+        home.file("notes.txt", "x");
+        let mut view = FilesView::default();
+        let mut input = facts(&home.path(""));
+        input["cmd"] = json!("sync");
+        input["args"] = json!({"mode":"open","dialog":{"title":"Pick a picture","start":home.path(""),"multiple":true,
+            "filter":"^(?:.*(?:\\.png))$","args":{}}});
+        let mut effects = Vec::new();
+        let mut seen = String::new();
+        for _ in 0..300 {
+            let reply = view.request(&input);
+            assert!(reply["title"].is_null(), "the title is the window's underneath: {reply}");
+            effects.extend(reply["effects"].as_array().into_iter().flatten().cloned());
+            if reply["tree"].is_object() {
+                seen = reply["tree"].to_string();
+            }
+            if seen.contains("photo.png") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(seen.contains("photo.png") && !seen.contains("notes.txt"), "the filter applies: {seen}");
+        assert!(seen.contains("Pick a picture"), "{seen}");
+        assert!(effects.iter().all(|e| !matches!(e["kind"].as_str(), Some("menus" | "chrome" | "title"))), "{effects:?}");
+        let chosen = view.request(&json!({"cmd":"openRaw","key":home.path("photo.png").to_string_lossy()}));
+        let choose = chosen["effects"].as_array().unwrap().iter().find(|e| e["kind"] == "choose").expect("a choice");
+        assert_eq!(choose["paths"], json!([home.path("photo.png")]));
+
+        let mut view = FilesView::default();
+        input["args"] = json!({"mode":"save","dialog":{"start":home.path(""),"name":"new.txt"}});
+        view.request(&input);
+        let saved = view.request(&json!({"cmd":"choose"}));
+        let choose = saved["effects"].as_array().unwrap().iter().find(|e| e["kind"] == "choose").expect("a choice");
+        assert_eq!(choose["paths"], json!([home.path("new.txt")]));
+        // a dialog that has answered is closed: giving up is tried on another one
+        let mut view = FilesView::default();
+        view.request(&input);
+        let cancelled = view.request(&json!({"cmd":"cancel"}));
+        let kinds: Vec<&str> = cancelled["effects"].as_array().unwrap().iter().filter_map(|e| e["kind"].as_str()).collect();
+        assert!(kinds.contains(&"cancel"), "{kinds:?}");
+    }
 
     #[test]
     fn changing_language_invalidates_the_idle_native_tree_without_a_directory_rescan() {

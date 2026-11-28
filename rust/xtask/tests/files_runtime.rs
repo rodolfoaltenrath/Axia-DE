@@ -77,7 +77,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "shellThemeNative",
                     "shellThemeCached",
                     "shellThemeBounded",
-                    "pickerOpen",
+                    "pickerOpen","nativeDialogs",
                     "pickerSave",
                     "pickerFolder",
                     "hotplug",
@@ -128,17 +128,17 @@ import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const home=lord.fs.home(),base=home+'/files-integration',devicePath=home+'/files-device';
-let handle=0,iconHandle=0,show,facts=[],legacyCreates=0,menuUpdates=0,setPicker,pickerId=0,pickerAction=null;const results=[],volumeCalls=[],choices=[];
+let handle=0,iconHandle=0,show,facts=[],legacyCreates=0,menuUpdates=0,setPicker,pickerId=0,reactDialogs=0;const results=[],volumeCalls=[],choices=[];
 const mount=lord.nativeViews.mount,unmount=lord.nativeViews.unmount,result=lord.nativeViews.result,request=lord.files.request,setMenus=wm.setMenus;
-lord.nativeViews.mount=(node,app,text,...source)=>{const id=mount(node,app,text,...source);if(app==='files'){if(JSON.parse(text).icon)iconHandle=id;else handle=id;}return id;};
-lord.nativeViews.unmount=id=>{if(id===handle)handle=0;if(id===iconHandle)iconHandle=0;return unmount(id);};
+// the browser, its icon and the dialogs are all native Files views, told apart by their arguments
+lord.nativeViews.mount=(node,app,text,...source)=>{const id=mount(node,app,text,...source);if(app==='files'){const facts=JSON.parse(text);if(facts.icon)iconHandle=id;else if(facts.args?.dialog)pickerId=id;else handle=id;}return id;};
+lord.nativeViews.unmount=id=>{if(id===handle)handle=0;if(id===iconHandle)iconHandle=0;if(id===pickerId)pickerId=0;return unmount(id);};
 lord.nativeViews.result=(id,value)=>{results.push(value);return result(id,value);};
 // Only disk facts and volume replies are simulated. No real host disk is changed.
-lord.files.request=raw=>{let input=JSON.parse(raw);if(input.op==='create'&&input.mode==='browser')legacyCreates++;
+lord.files.request=raw=>{const input=JSON.parse(raw);if(input.op==='create'){if(input.mode==='browser')legacyCreates++;else reactDialogs++;}
  if(input.op==='volumeStart'){volumeCalls.push(input.action);facts=input.action==='mount'?disk(true):[];return{job:input.action==='mount'?1:2};}
  if(input.op==='volumePoll')return{done:true,result:input.job===1?devicePath:null};
- if(input.op==='poll'&&input.id===pickerId&&pickerAction){input={...input,op:'event',action:pickerAction};pickerAction=null;}
- const reply=request(JSON.stringify(input));if(input.op==='create'&&input.mode!=='browser')pickerId=reply.id;if(input.op==='close'&&input.id===pickerId)pickerId=0;return reply;};
+ return request(raw);};
 lord.disks.list=()=>facts;
 wm.setMenus=(...args)=>{menuUpdates++;return setMenus(...args);};
 const disk=mounted=>[{name:'sdb',removable:true,transport:'usb',system:false,partitions:[{name:'sdb1',fstype:'exfat',label:'USB integration',mountpoint:mounted?devicePath:''}]}];
@@ -215,14 +215,21 @@ async function run(){
  const image=lord.media.screenshot('screenshots');const saved=await media.saveImage(image,@IMAGE@);media.close(image);
  act(['cancelDialog']);await sleep(100);const previewClosed=visible('preview.pdf')&&!find('Cancel');
  const menuCount=menuUpdates;act(['scroll',20]);await sleep(120);act(['scroll',0]);await sleep(120);const menusPublished=menuCount>0,menusStable=menuCount===menuUpdates;
- setPicker({mode:'open',start:base});await until(()=>!!pickerId);await sleep(100);pickerAction=['openRaw',base+'/renamed.txt'];const pickerOpen=await until(()=>choices.at(-1)===base+'/renamed.txt');await until(()=>!pickerId);
- setPicker({mode:'save',start:base,name:'saved.txt'});await until(()=>!!pickerId);await sleep(100);pickerAction=['choose'];const pickerSave=await until(()=>choices.at(-1)===base+'/saved.txt');await until(()=>!pickerId);
- setPicker({mode:'folder',start:base});await until(()=>!!pickerId);await sleep(100);pickerAction=['choose'];const pickerFolder=await until(()=>choices.at(-1)===base);await until(()=>!pickerId);
+ // each dialog: wait for its listing, answer it as the user would, and see it go away with the choice
+ // (a folder dialog lists folders only)
+ const dialog=async(props,action,expected)=>{setPicker(props);const listed=props.mode==='folder'?'Created folder':'renamed.txt';
+  const shown=await until(()=>!!pickerId&&(lord.nativeViews.text(pickerId)||'').includes(listed));
+  if(!shown)return false;lord.nativeViews.action(pickerId,{action});globalThis.__lordNativeView();
+  const answered=await until(()=>choices.at(-1)===expected);return await until(()=>!pickerId)&&answered;};
+ const pickerOpen=await dialog({mode:'open',start:base},['openRaw',base+'/renamed.txt'],base+'/renamed.txt');
+ const pickerSave=await dialog({mode:'save',start:base,name:'saved.txt'},['choose'],base+'/saved.txt');
+ const pickerFolder=await dialog({mode:'folder',start:base},['choose'],base);
+ const nativeDialogs=reactDialogs===0;
  facts=disk(false);globalThis.__lordDisks('change');const hotplug=await until(()=>text().includes('USB integration'));
  act(['volumeOpen','sdb1']);const mounted=await until(()=>visible('note.txt')&&wm.get(winId)?.title==='files-device');
  act(['volumeRelease','sdb1']);const ejected=await until(()=>!text().includes('USB integration')&&wm.get(winId)?.title!=='files-device');
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,listView,pdfThumbnail,pdfPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,hotplug,mounted,ejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,listView,pdfThumbnail,pdfPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,hotplug,mounted,ejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;

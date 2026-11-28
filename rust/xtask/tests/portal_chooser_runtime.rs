@@ -137,11 +137,12 @@ fn a_gtk_application_with_a_huge_filter_list_opens_and_saves_files() {
 const DRIVER: &str = r#"
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,steps=300){for(let i=0;i<steps&&!fn();i++)await sleep(20);return!!fn();}
-// what the dialog's Rust side was asked and shows
-const created=[];let drawn='';
-const request=lord.files.request;
-lord.files.request=text=>{const result=request(text);const input=JSON.parse(text);if(input.op==='create')created.push(input);
- if(result?.tree)drawn=JSON.stringify(result.tree);return result;};
+// the dialogs the shell mounts: native Files views with the portal's request in their arguments
+const dialogs=[];
+const mount=lord.nativeViews.mount;
+lord.nativeViews.mount=(node,id,raw,...sources)=>{const handle=mount(node,id,raw,...sources);const args=JSON.parse(raw).args;
+ if(id==='files'&&args?.dialog)dialogs.push({handle,mode:args.mode});return handle;};
+const shows=(index,text)=>(lord.nativeViews.text(dialogs[index].handle)||'').includes(text);
 async function run(){
  const [{createElement:h},{render,View},{Powerbox},{configureWindows},{media}]=await Promise.all([
   import('react'),import('@lordos/runtime'),import('@ROOT@/sdk/powerbox.jsx'),import('@ROOT@/sdk/windows.js'),import('@ROOT@/sdk/media.js'),import('@ROOT@/sdk/wayland.js')]);
@@ -153,17 +154,17 @@ async function run(){
  // what went wrong is reported as soon as a step fails: the session has little time left then
  const capture=async()=>{const source=lord.media.screenshot('screenshots');await media.saveImage(source,@IMAGE@);media.close(source);};
  const give=async()=>{for(const [name,file] of [['openError','open'],['saveError','save']])report[name]=read(file+'.status')+read(file+'.err').slice(-1500);
-  report.asked=created.map(c=>c.mode);await capture();console.log('portal_chooser-observation '+JSON.stringify(report));};
- report.openShown=await until(()=>created.length===1,500);
+  report.asked=dialogs.map(d=>d.mode);await capture();console.log('portal_chooser-observation '+JSON.stringify(report));};
+ report.openShown=await until(()=>dialogs.length===1,500);
  if(!report.openShown){await give();return;}
- report.openMode=created[0]?.mode;
- report.openListed=await until(()=>drawn.includes('foto.png'));
+ report.openMode=dialogs[0].mode;
+ report.openListed=await until(()=>shows(0,'foto.png'));
  await sleep(300);
  key('ArrowDown');await sleep(150);key('Enter');
  report.openAnswered=await until(()=>read('open.status').trim()==='0');
  report.opened=read('open.out');report.openError=read('open.status')+read('open.err').slice(0,400);
- report.saveShown=await until(()=>created.length===2);
- report.saveMode=created[1]?.mode;
+ report.saveShown=await until(()=>dialogs.length===2);
+ report.saveMode=dialogs[1]?.mode;
  await sleep(500);
  await capture();
  key('Enter');

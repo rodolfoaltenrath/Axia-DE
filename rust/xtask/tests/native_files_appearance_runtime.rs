@@ -55,7 +55,9 @@ const app=nativeApp(manifest),capability=manifest.appearanceSource==='native';
 configureWindows({apps:[app],workArea:{x:0,y:0,w:@WIDTH@,h:700}});
 const opposite='@MODE@'==='light'?'dark':'light';
 settings.set({language:'en',mode:opposite,accent:'azul',nativeAppearance:'axia',effects:false});
-lord.fs.mkdir('appearance-files');lord.fs.write('appearance-files/keep.txt','unchanged bytes');
+lord.fs.mkdir('appearance-files');lord.fs.mkdir('appearance-files/kept-folder');lord.fs.write('appearance-files/keep.txt','unchanged bytes');
+// a folder dialog lists folders only
+const listed=surface==='folder'?'kept-folder':'keep.txt';
 const base=lord.fs.home()+'/appearance-files';
 if(surface==='transfer')lord.files.request(JSON.stringify({op:'create',mode:'browser',args:{path:base}}));
 const id=wm.open('files',{args:{path:base}}),theme={...makeTheme({mode:opposite,accent:'rosa',effects:false}),text:'#ff0000'};
@@ -64,20 +66,21 @@ enableShellLayers();
 render(h(ThemeProvider,{tokens:theme},h(View,{style:{width:@WIDTH@,height:700,backgroundColor:theme.windowBg}},
  h(AppWindowContext.Provider,{value:{id,args:{path:base},focused:true}},h(View,{style:{width:@WIDTH@,height:700}},child)))));
 async function run(){
- const mounted=await until(()=>surface==='browser'?handle&&lord.nativeViews.text(handle).includes('keep.txt'):serviceId&&(surface!=='transfer'||attached));
+ const view=surface!=='transfer';
+ const mounted=await until(()=>view?handle&&lord.nativeViews.text(handle).includes(listed):serviceId&&attached);
  await sleep(250);
  let orphaned=true;if(surface==='transfer'){lord.files.request(JSON.stringify({op:'close',id:serviceId}));orphaned=attached;}
  const perform=settingsBridge.perform;settingsBridge.perform=()=>{};const count=factsCount;
  lord.settings.state({cmd:'patch',patch:{mode:'@MODE@',accent:'verde',nativeAppearance:'adwaita'}});
  const current=()=>lastAppearance?.mode==='@MODE@'&&lastAppearance?.accent==='#30d158'&&lastAppearance?.nativeStyle==='adwaita';
- const nativePalette=surface==='browser'?true:await until(current);await sleep(250);
+ const nativePalette=view?true:await until(current);await sleep(250);
  const withoutFacts=count===factsCount,staleMirror=settings.get().mode===opposite&&settings.get().accent==='azul';
  const poison={mode:opposite,text:'#ff0000',accent:'#ff0000',nativeAppearance:'axia'};
  let servicePoisonRejected=true;
- if(surface==='browser')send(handle,JSON.stringify({...lastFacts,context:{...lastFacts.context,theme:poison,scale:{body:200}}}));
- else {const reply=request(JSON.stringify({op:surface==='transfer'?'transferPoll':'poll',id:serviceId,theme:poison}));servicePoisonRejected=!reply?.appearance||(reply.appearance.mode==='@MODE@'&&reply.appearance.accent==='#30d158');}
+ if(view)send(handle,JSON.stringify({...lastFacts,context:{...lastFacts.context,theme:poison,scale:{body:200}}}));
+ else {const reply=request(JSON.stringify({op:'transferPoll',id:serviceId,theme:poison}));servicePoisonRejected=!reply?.appearance||(reply.appearance.mode==='@MODE@'&&reply.appearance.accent==='#30d158');}
  await sleep(200);
- const afterPoison=servicePoisonRejected&&(surface==='browser'?lord.nativeViews.text(handle).includes('keep.txt'):current());
+ const afterPoison=servicePoisonRejected&&(view?lord.nativeViews.text(handle).includes(listed):current());
  const source=lord.media.screenshot('screenshots'),saved=await media.saveImage(source,@IMAGE@);media.close(source);
  settingsBridge.perform=perform;render(h(View,{style:{width:1,height:1}}));
  console.log(kind+'-observation '+JSON.stringify({capability,mounted,noThemeFacts,noThemeRequests,withoutFacts,staleMirror,nativePalette,afterPoison,orphaned,saved:!!saved?.ok}));

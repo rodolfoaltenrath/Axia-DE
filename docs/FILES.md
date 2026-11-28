@@ -61,17 +61,23 @@ does not repeatedly update the frame or trigger directory scans.
 - `network.rs` uses Fedora's GIO/GVfs and a private worker context to connect
   to network folders. Authentication and trust questions use the same Rust
   dialog system. Passwords are not put in command arguments or preferences.
-- `server/src/ui/js_files.c` transports JSON between QuickJS and Rust.
-  `sdk/rustfiles.js` binds widget descriptions to the existing renderer and
-  carries out desktop service effects (opening apps, media/document/archive
-  helpers). These adapters contain no file navigation or selection model.
+- The browser and the open, save and folder dialogs are the native view in
+  `native_app.rs`; `sdk/nativefiles.js` carries out the desktop service effects
+  they ask for (opening apps, media/document/archive helpers). A dialog is that
+  view in a modal frame (`sdk/rustfiles.js`): it leaves the title, menus and frame
+  of the window underneath alone, and answers with the `choose`, `cancel` and
+  `close` effects.
+- `server/src/ui/js_files.c` transports JSON between QuickJS and Rust for the
+  transfer window, whose widgets `sdk/rustfiles.js` still binds to React. These
+  adapters contain no file navigation or selection model.
 
 `apps/files/manifest.rs` registers the compiled app through `rust/native_apps.rs`.
 All application sources are Rust; `apps/files` has no JSX or JSON manifest. `sdk/filepicker.jsx` preserves
 callers' existing component API. Notes, Editor, Contacts, Settings, Mail and
 Passwords use this shared chooser. Isolated apps retain their descriptor
 broker: they receive the selected file descriptor, never the desktop's
-filesystem API. `sdk/powerbox.jsx` only queues requests and returns results.
+filesystem API, and `FilePicker` there answers as cancelled (use `openFile` or
+`saveFile`). `sdk/powerbox.jsx` only queues requests and returns results.
 
 External host applications using `org.freedesktop.portal.FileChooser` are routed
 through the same Rust open/save/folder chooser. The session's existing public
@@ -287,13 +293,16 @@ received the selected filename. Independent GIO clients also verified OpenFile,
 SaveFile, multiple selection, SaveFiles with distinct candidates and Request.Close.
 No test installed packages or replaced the running desktop session.
 
+CI checks the portal with a real `zenity` (`portal_chooser_runtime`): 35 filters
+with 213 patterns in the first, as PhotoCraft sends, once to open and once to save.
+
 ## Native view rollout
 
-Browser windows and their icons always mount `FilesView` in Rust. The
-`filesNativeView` preference and the React browser path have been removed.
-Old preferences cannot select the former renderer. File choosers and transfer
-windows still use the shared React widget adapter in `sdk/rustfiles.js`;
-their migration remains in shell roadmap phase 3. Asynchronous service effects
+Browser windows, their icons and the file dialogs always mount `FilesView` in
+Rust. The `filesNativeView` preference and the React browser and dialog paths
+have been removed. Old preferences cannot select the former renderer. The
+transfer window still uses the React widget adapter in `sdk/rustfiles.js`;
+its migration remains in shell roadmap phase 3. Asynchronous service effects
 are shared through `sdk/fileshost.js`, independently of that widget adapter.
 
 The native host binds video/audio previews to existing compositor media nodes.

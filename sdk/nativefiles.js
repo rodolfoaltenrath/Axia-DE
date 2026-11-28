@@ -12,6 +12,11 @@ import { clipboard } from './clipboard.js';
 import { startFileDrag } from './filedrag.js';
 import { hostEffect } from './fileshost.js';
 
+// The manifest of a native Files window: its facts (the installed apps, the settings of Files), all
+// the theme tokens, the keyboard, and the browser mode unless the mount says otherwise.
+export const NATIVE_FILES = { id: 'files', appearanceSource: 'native', nativeView: 'rust', facts: 'apps', settings: true,
+  keyboard: true, fullTheme: true, defaultArgs: { mode: 'browser' }, size: [960, 600] };
+
 const caption = (value) => {
   if (value == null) return '';
   if (typeof value !== 'object') return String(value);

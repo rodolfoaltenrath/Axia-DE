@@ -1,28 +1,24 @@
-import { filesRequest, hostEffect } from './fileshost.js';
+import { filesRequest } from './fileshost.js';
 export { filesRequest } from './fileshost.js';
-// Generic host adapter for Rust-owned widget trees and effects. There is no
-// filesystem/navigation state here: pickers and transfers use lord.files.
-// The browser mounts NativeView instead; shared dialogs migrate in roadmap phase 3.
+// The file dialogs' frame, and the React host of Rust widget trees that the transfer window (and a
+// few panels) still use. The browser and the dialogs are native views; see docs/ROADMAP-SHELL-RUST.md.
 import { createElement as h, createContext, useContext, Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Image, MediaView, mainBox, addListener, screen } from '@lordos/runtime';
-import { Button, TextInput, ScrollView, useAppWindow, hasTextFocus } from './components.jsx';
+import { Button, TextInput, ScrollView, useAppWindow } from './components.jsx';
 import { useTheme, ThemeScope } from './theme.js';
 import { Toolbar, ToolbarButton, ToolbarGroup } from './controls.jsx';
 import { t, locale, formatDate, formatTime, useLocale } from './i18n.js';
 import { settings } from './settings.js';
 import { errorText } from './errors.js';
-import { wm, getApp } from './windows.js';
+import { wm } from './windows.js';
 import { Layer } from './layers.js';
-import { useLauncherApps, launchApp } from './apps.js';
-import { defaultOpenerId, nativeOf } from './defaults.js';
-import { clipboard } from './clipboard.js';
-import { DocImage, releaseImage } from './doc.js';
+import { DocImage } from './doc.js';
 import { media } from './media.js';
-import { startFileDrag, useFileDrop } from './filedrag.js';
-import { useDisks } from './disks.js';
+import { useFileDrop } from './filedrag.js';
 import { Menu } from './menu.jsx';
+import { NativeView } from './nativeview.js';
+import { NATIVE_FILES } from './nativefiles.js';
 const appHost = typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__;
-const modalHandles = new Set();
 const FilesRootContext = createContext(null);
 
 // Catalogs belong to the shell, not app styling. Keep them out of the request,
@@ -179,146 +175,38 @@ export const RustWidget = memo(function WidgetNode({ node, send }) {
 
 const Widget = RustWidget;
 
-function eventData(e, root) {
-  if (!e) return {};
-  if (e.type !== 'mousedown') e.stopPropagation?.();
-  const box = root?.current ? lord.getLayout(root.current.id) : [0, 0];
-  return { x: (e.x || 0) - box[0], y: (e.y || 0) - box[1], deltaY: e.deltaY || 0,
-    button: e.button || 0, shift: !!(e.shift ?? e.shiftKey), ctrl: !!(e.ctrl ?? e.ctrlKey), meta: !!(e.meta ?? e.metaKey), alt: !!(e.alt ?? e.altKey), key: e.key || '' };
-}
-
-const appMetadata = (apps) => apps.map(({ id, name, desktopId, kind, mimeTypes }) => ({ id, name, kind,
-  desktopId: desktopId ? (desktopId.endsWith('.desktop') ? desktopId : `${desktopId}.desktop`) : `lordos-${id}.desktop`,
-  mimeTypes: Array.isArray(mimeTypes) ? mimeTypes : String(mimeTypes || '').split(';').filter(Boolean) }));
-
-function FileDialogBody(props) {
-  return appHost ? h(ThemedFileDialogBody, props) : h(FileDialogInputs, props);
-}
-function ThemedFileDialogBody(props) {
-  const theme = useTheme();
-  return h(FileDialogInputs, { ...props, theme });
-}
-function FileDialogInputs({ mode = 'open', args = {}, title = '', start = '', filter = null, multiple = false, name = '', onPick, onClose, theme }) {
-  useLocale(); // Captions must update even when the native poll has no changes.
+// A file dialog is the native Files window (apps/files/native_app.rs) in a modal frame: this places
+// it and hands its answer back. Listing, keyboard, disks and previews are the view's own.
+function FileDialogBody({ mode = 'open', args = {}, title = '', start = '', filter = null, multiple = false, name = '', onPick, onClose }) {
   const win = useAppWindow();
-  const apps = useLauncherApps();
-  const [volumes] = useDisks();
-  const root = useRef(null), live = useRef(true), pending = useRef(new Set()), resources = useRef({ media: new Set(), images: new Set() }), capture = useRef(false), latest = useRef(null);
-  const [snapshot, setSnapshot] = useState(() => filesRequest({ op: 'create', mode, args, title, start, name, multiple,
-    filter: filter?.source || '', ignoreCase: !!filter?.ignoreCase, preferences: settings.get().files,
-    ...(appHost ? { theme: appearanceContext(theme) } : {}),
-    apps: appMetadata(apps) }));
-  const handle = useRef(snapshot.id).current;
-  // React may batch several snapshots into one render. Preserve the effects of
-  // every accepted response, including intermediate snapshots that never paint.
-  const received = useRef(snapshot.serial), effectQueue = useRef(null);
-  if (effectQueue.current === null) effectQueue.current = [...(snapshot.effects || [])];
-  const shown = useRef({ tree: snapshot.tree, menus: snapshot.menus, appearance: snapshot.appearance, chrome: snapshot.chrome, format: captionFormat() }), pace = useRef({ timer: 0, loading: !!snapshot.loading, poll: null });
-  // Finished listings are collected promptly; an idle window stays at 10 Hz.
-  const armPoll = () => {
-    const state = pace.current;
-    clearTimeout(state.timer);
-    state.timer = setTimeout(state.poll, state.loading ? 16 : 100);
-  };
-  const accept = (result) => {
-    if (result && live.current) {
-      if (result.serial > received.current) { received.current = result.serial; effectQueue.current.push(...(result.effects || [])); }
-      capture.current = !!result.capture;
-      const format = captionFormat();
-      result.tree = expand(shown.current.tree, result.tree);
-      // New objects render every node again, with the new captions.
-      if (format !== shown.current.format) result.tree = JSON.parse(JSON.stringify(result.tree));
-      result.menus ??= shown.current.menus;
-      result.appearance ??= shown.current.appearance;
-      if (!Object.prototype.hasOwnProperty.call(result, 'chrome')) result.chrome = shown.current.chrome;
-      shown.current = { tree: result.tree, menus: result.menus, appearance: result.appearance, chrome: result.chrome, format };
-      const loading = !!result.loading;
-      if (loading && !pace.current.loading && pace.current.poll) { pace.current.loading = true; armPoll(); }
-      pace.current.loading = loading;
-      setSnapshot(result);
-    }
-  };
-  // Stable identity: memo() compares it, and everything it uses is a ref.
-  const send = useRef((action, e, extra = {}) => {
-    if (!live.current || !action) return;
-    accept(filesRequest({ op: 'event', id: handle, action, ...eventData(e, root), ...extra }));
+  const answer = useRef(null);
+  answer.current = { multiple, onPick, onClose };
+  // what a dialog was opened for does not change while it is open
+  const [opened] = useState(() => ({
+    // a dialog of no window (the portal's, an app's) is the shell's own: it has the keyboard
+    manifest: { ...NATIVE_FILES, defaultArgs: undefined, shell: !win?.id },
+    args: { mode, dialog: { args, title, start, name, multiple: !!multiple, filter: filter?.source || '', ignoreCase: !!filter?.ignoreCase } },
+  }));
+  const onEffect = useRef((effect) => {
+    const { multiple: several, onPick: pick, onClose: close } = answer.current;
+    if (effect.kind === 'choose') { pick?.(several ? effect.paths : effect.paths[0]); return true; }
+    if (effect.kind === 'cancel' || effect.kind === 'close') { close?.(); return true; }
+    return false;
   }).current;
-  latest.current = { theme, send, onPick, onClose, win };
-  useEffect(() => { send(['disks'], null, { disks: volumes }); }, [volumes]);
-  const metadata = useMemo(() => JSON.stringify(appMetadata(apps)), [apps]);
-  useEffect(() => { send(['apps'], null, { apps: JSON.parse(metadata) }); }, [metadata]);
+  return h(NativeView, { manifest: opened.manifest, args: opened.args, onEffect });
+}
 
-  useEffect(() => {
-    live.current = true;
-    modalHandles.add(handle);
-    const poll = () => {
-      if (!root.current) return;
-      const [, , width, height] = lord.getLayout(root.current.id);
-      accept(filesRequest({ op: 'poll', id: handle, width, height,
-        ...(appHost ? { theme: appearanceContext(latest.current.theme) } : {}), locale: locale.get() }));
-    };
-    const move = addListener('pointermove', (e) => { if (capture.current) latest.current.send(['pointerMove'], e); });
-    const up = addListener('pointerup', () => { if (capture.current) setTimeout(() => { if (live.current) latest.current.send(['dragEnd']); }, 0); });
-    pace.current.poll = () => { try { poll(); } finally { if (live.current) armPoll(); } };
-    pace.current.poll();
-    const keys = addListener('keydown', (e) => { if (!hasTextFocus() && [...modalHandles].at(-1) === handle) latest.current.send(['key'], e); });
-    return () => { live.current = false; clearTimeout(pace.current.timer); pace.current.poll = null; keys?.(); move(); up(); for (const id of resources.current.media) media.close(id); for (const id of resources.current.images) releaseImage(id); modalHandles.delete(handle); filesRequest({ op: 'close', id: handle }); };
-  }, [handle]);
-
-  const format = captionFormat();
-  useEffect(() => {
-    if (shown.current.format === format) return;
-    const tree = JSON.parse(JSON.stringify(shown.current.tree));
-    shown.current = { ...shown.current, tree, format };
-    setSnapshot((previous) => ({ ...previous, tree }));
-  }, [format]);
-  useEffect(() => {
-    for (const effect of effectQueue.current.splice(0)) {
-      if (effect.kind === 'choose') { latest.current.onPick?.(multiple ? effect.paths : effect.paths[0]); continue; }
-      if (effect.kind === 'cancel' || effect.kind === 'close') { latest.current.onClose?.(); continue; }
-      if (effect.kind === 'dragFiles') {
-        if (startFileDrag(effect.paths, root.current?.id, !effect.copy)) latest.current.send(['dragEnd']);
-        continue;
-      }
-      if (effect.kind === 'transferWindow') {
-        const parent = latest.current.win;
-        const frame = parent?.id ? wm.get(parent.id) : null;
-        const child = wm.open('files', { instance: `transfers-${effect.owner}`,
-          frame: { x: (frame?.x ?? 40) + 80, y: (frame?.y ?? 40) + 60, w: 540, h: 460 },
-          args: { transferOwner: effect.owner, parent: parent?.id || null, dialog: true } });
-        if (!child) filesRequest({ op: 'transferClose', id: effect.owner });
-        continue;
-      }
-      if (effect.kind === 'newWindow') { wm.open('files', { new: true, args: { path: effect.path } }); continue; }
-      if (effect.kind === 'launchApp') { launchApp(effect.id); continue; }
-      if (effect.kind === 'manageDisk') { wm.open('disks', { args: { disk: effect.disk } }); continue; }
-      if (effect.kind === 'terminal') { wm.open('terminal', { new: true, args: { cwd: effect.path } }); continue; }
-      if (effect.kind === 'clipboardText') { clipboard.set(effect.text); continue; }
-      if (effect.kind === 'closePreview') { if (effect.media) { media.close(effect.media); resources.current.media.delete(effect.media); } if (effect.image?.id) { releaseImage(effect.image.id); resources.current.images.delete(effect.image.id); } continue; }
-      if (effect.kind === 'openPath') {
-        const mime = lord.mime?.guess(effect.path) || 'application/octet-stream';
-        const desktop = effect.app || defaultOpenerId(mime) || effect.fallback;
-        const native = nativeOf(desktop);
-        if (native && getApp(native)) wm.open(native, { new: true, args: { path: effect.path } });
-        else if (!lord.apps.launchWith((desktop || '').replace(/\.desktop$/, ''), effect.path)) latest.current.send(['service'], null, { kind: 'openPath', error: 'files.openFailed' });
-        continue;
-      }
-      if (effect.kind === 'openUri') { lord.apps.launchUri(effect.app || '', effect.uri); continue; }
-      const task = hostEffect(effect).then((result) => {
-        if (live.current && result) { if (effect.kind === 'mediaPreview' && result.result) resources.current.media.add(result.result); if (['documentPreview', 'pdfThumbnail'].includes(effect.kind) && result.result?.id) resources.current.images.add(result.result.id); if (result.disks) latest.current.send(['disks'], null, { disks: result.disks }); accept(filesRequest({ op: 'event', id: handle, action: ['service'], kind: effect.kind, generation: effect.generation, ...result })); }
-        else if (effect.kind === 'mediaPreview' && result?.result) media.close(result.result);
-        else if (['documentPreview', 'pdfThumbnail'].includes(effect.kind) && result?.result?.id) releaseImage(result.result.id);
-      }).catch((error) => { if (live.current) accept(filesRequest({ op: 'event', id: handle, action: ['service'], kind: effect.kind, generation: effect.generation, error: error.message || String(error) })); });
-      pending.current.add(task); task.finally(() => pending.current.delete(task));
-    }
-  }, [snapshot, handle, mode, multiple]);
-
-  return h(ThemeScope, { value: snapshot.appearance || theme },
-    h(FilesRootContext.Provider, { value: root },
-      h(View, { ref: root, style: { flex: 1, overflow: 'hidden' } }, h(Widget, { node: snapshot.tree, send }))));
+// An isolated app has no view of the user's files (it may only mount its own view): it asks the
+// system's dialog with openFile or saveFile. A frame that could never answer must not come up.
+function Unavailable({ onClose }) {
+  useEffect(() => { console.log('File dialog: not available in an isolated app; use openFile or saveFile'); onClose?.(); }, []);
+  return null;
 }
 
 export function RustFileDialog(props) {
+  return appHost ? h(Unavailable, props) : h(FileDialogFrame, props);
+}
+function FileDialogFrame(props) {
   const box = mainBox();
   const win = useAppWindow();
   return h(Layer, { name: 'system' }, h(View, { protected: !!win?.protected, onMouseDown: (e) => e.stopPropagation?.(), style: { position: 'absolute', ...box, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.3)' } },

@@ -29,8 +29,9 @@ compositor. The clipboard keeps its existing implementation and offers.
   destination of `trash` requires an internal move. Directory tiles, mounted
   volumes and sidebar folder shortcuts advertise their destination as
   `dropPath`; this is model metadata, independent of the renderer.
-- The current React mount has a small adapter in `sdk/filedrag.js` and
-  `sdk/rustfiles.js`. A native Rust mount can call the controller directly and
+- Browser and dialogs are native mounts; the shell starts a drag out for them
+  (`sdk/nativefiles.js`). The transfer window's React widgets use the small
+  adapter in `sdk/filedrag.js`. A native Rust mount can call the controller directly and
   consume its completed events with a Rust callback. The protocol owns no
   React instances, window manager state or filesystem operations. Do not
   replicate the drag state machine in the new renderer.

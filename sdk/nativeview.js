@@ -87,7 +87,11 @@ function runner(handle, manifest, winId, node = () => 0, onEffect) {
   const act = (action, extra = {}) => lord.nativeViews.action(handle, { action, extra });
   return (effect) => {
     // a Files window: its own effects (apps/files/native_app.rs), host ones too
-    if (manifest.id === 'files' && !effect.host) { try { filesEffect(effect, { handle, winId, node, act }); } catch (e) { console.error('native files:', e); } return; }
+    if (manifest.id === 'files' && !effect.host) {
+      // a dialog's owner takes its answer; everything else is the shell's to carry out
+      try { if (onEffect?.(effect) !== true) filesEffect(effect, { handle, winId, node, act }); } catch (e) { console.error('native files:', e); }
+      return;
+    }
     // a tree the shell carries (the Spotlight panel): its events go back to whoever owns it
     if (manifest.id === 'shell:tree' && !effect.host) {
       try { treeOwners.get(effect.owner)?.(effect); } catch (e) { console.error('native tree:', e); }

@@ -81,9 +81,10 @@ viewport. O adaptador JS ainda executa abertura de apps e efeitos da Dock.
 **Barra de título definitiva no host Rust:** título e controles nos estilos
 Axia e Adwaita; a moldura e os efeitos do gerenciador ainda usam adaptadores JS.
 
-**Arquivos definitivo no host Rust:** navegador e ícone sem chave de transição.
-Seletores e transferências ainda usam o adaptador de widgets React e ficam na
-Fase 3. Efeitos e serviços seguem no adaptador JS até as fases seguintes.
+**Arquivos definitivo no host Rust:** navegador, ícone e diálogos de abrir,
+salvar e escolher pasta, sem chave de transição. Só a janela de transferências
+ainda usa o adaptador de widgets React (Fase 3). Efeitos e serviços seguem no
+adaptador JS até as fases seguintes.
 
 **Fase 1 concluída:** as chaves listadas foram retiradas dos caminhos ativos.
 O item `lordNativeView` foi auditado e documentado abaixo: não existe como
@@ -697,6 +698,14 @@ Fatias de interface (cada uma completa, com seus chamadores):
       Arquivos (`sdk/rustfiles.js`): preservar callbacks de abrir/salvar/pasta,
       múltipla seleção e a sessão dona dos trabalhos de transferência. O
       navegador já é nativo; isso não conclui os diálogos compartilhados.
+      **Diálogos feitos (2026-11-28):** abrir, salvar e pasta são a própria view
+      nativa do Arquivos numa moldura modal; título, menus e moldura da janela de
+      baixo ficam intactos, e a escolha volta pelos efeitos `choose`, `cancel` e
+      `close`. Valem para o portal dos apps Linux (testado com o `zenity` real),
+      os apps nativos e o `FilePicker` da sessão. Em app isolado o `FilePicker`
+      responde cancelado (o processo nunca teve acesso ao seletor; usa
+      `openFile`/`saveFile`). Falta a janela de transferências, que ainda usa
+      os widgets React, também usados pelos painéis de rede e bandeja.
 - [x] Aviso de restauração de sessão: interface e teclado nativos, com serviço
       persistente no contexto e bloqueio de entrada somente enquanto visível.
 - [ ] Emoji e pré-visualizações da Dock.

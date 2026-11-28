@@ -601,8 +601,9 @@ limites entre ancestrais no hover, liberação fora do controle e atalhos/foco.
 
 O navegador e o ícone de Arquivos montam sempre `FilesView`, independentemente
 do valor antigo de `filesNativeView`. O renderer React do navegador foi
-removido. Os seletores compartilhados e a janela de transferências ainda
-dependem de `sdk/rustfiles.js` e estão explicitamente pendentes na Fase 3.
+removido. Os seletores compartilhados passaram a montar a mesma `FilesView`
+em uma moldura modal (2026-11-28); só a janela de transferências ainda depende
+dos widgets React de `sdk/rustfiles.js`, pendente na Fase 3.
 Os efeitos assíncronos comuns ficam em `sdk/fileshost.js`, sem importar esse
 renderer; a sessão ainda usa JS para executar efeitos até as próximas fases.
 
