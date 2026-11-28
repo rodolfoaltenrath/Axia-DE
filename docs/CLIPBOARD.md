@@ -12,6 +12,13 @@ it does not replace the DE's shared React runtime or C renderer. C keeps Wayland
 resource registration, focus checks, X11 wire packets and event-loop integration.
 There is no second C text/image store, read/write engine or Latin-1 converter.
 
+Picking an entry over a native app pastes into the field or editor that had the
+keyboard when the panel opened. The panel's search takes the focus, so the view
+holds that text meanwhile (`rust/axia-shell/src/native_view/host.rs`:
+`hold_text`, `insert_held`, `release_text`), as it does for the emoji picker.
+Images, and text a field cannot take, are left on the clipboard with a notice.
+`overlay_text_runtime` covers both panels in the compositor.
+
 Native and history privacy markers remain separate from the actual copied
 content: a password can still be pasted into a focused Wayland client while
 being excluded from history and X11 exports. Image offers carry the secret hint

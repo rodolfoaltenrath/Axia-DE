@@ -382,6 +382,21 @@ pub unsafe extern "C" fn axia_view_paste(handle: u32, value: *const c_char) {
     let value = text(value).to_owned();
     with_host(handle, |h| h.paste(&value));
 }
+/// The view that has the text holds it for a shell overlay that will type there; 0 when none has.
+#[no_mangle]
+pub extern "C" fn axia_view_hold_text() -> u32 {
+    handles().into_iter().rev().find(|&handle| with_host(handle, |h| h.hold_text()) == Some(true)).unwrap_or(0)
+}
+/// Types into the text a view held: 1 when it did.
+#[no_mangle]
+pub unsafe extern "C" fn axia_view_insert_text(handle: u32, value: *const c_char) -> i32 {
+    let value = text(value).to_owned();
+    i32::from(with_host(handle, |h| h.insert_held(&value)) == Some(true))
+}
+#[no_mangle]
+pub extern "C" fn axia_view_release_text(handle: u32) {
+    with_host(handle, |h| h.release_text());
+}
 /// Text shown by the view (tests and accessibility).
 #[no_mangle]
 pub extern "C" fn axia_view_text(handle: u32) -> *mut c_char {

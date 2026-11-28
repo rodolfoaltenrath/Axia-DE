@@ -101,6 +101,28 @@ static JSValue f_paste(JSContext *c, JSValueConst t, int argc, JSValueConst *arg
     return JS_UNDEFINED;
 }
 
+/* holdText() → the view that keeps its text for a shell overlay, or 0; insertText(handle, text) → true
+ * when it typed there; releaseText(handle) when the overlay typed nothing. */
+static JSValue f_hold_text(JSContext *c, JSValueConst t, int argc, JSValueConst *argv) {
+    (void)t; (void)argc; (void)argv;
+    return JS_NewUint32(c, axia_view_hold_text());
+}
+
+static JSValue f_insert_text(JSContext *c, JSValueConst t, int argc, JSValueConst *argv) {
+    (void)t;
+    if (argc < 2) return JS_FALSE;
+    const char *s = JS_ToCString(c, argv[1]);
+    int typed = s ? axia_view_insert_text(arg_handle(c, argv[0]), s) : 0;
+    if (s) JS_FreeCString(c, s);
+    return JS_NewBool(c, typed);
+}
+
+static JSValue f_release_text(JSContext *c, JSValueConst t, int argc, JSValueConst *argv) {
+    (void)t;
+    if (argc) axia_view_release_text(arg_handle(c, argv[0]));
+    return JS_UNDEFINED;
+}
+
 /* key(key, char, flags[, code, base, repeat, shift]) → true if a focused native text field or a keyboard
  * controller took it. code, base, repeat and shift are optional (-1, "", 0, 0). */
 static JSValue f_key(JSContext *c, JSValueConst t, int argc, JSValueConst *argv) {
@@ -198,6 +220,9 @@ static const JSCFunctionListEntry funcs[] = {
     JS_CFUNC_DEF("focus", 2, f_focus),
     JS_CFUNC_DEF("take", 1, f_take),
     JS_CFUNC_DEF("paste", 2, f_paste),
+    JS_CFUNC_DEF("holdText", 0, f_hold_text),
+    JS_CFUNC_DEF("insertText", 2, f_insert_text),
+    JS_CFUNC_DEF("releaseText", 1, f_release_text),
     JS_CFUNC_DEF("key", 3, f_key),
     JS_CFUNC_DEF("text", 1, f_text),
     JS_CFUNC_DEF("findText", 2, f_find_text),

@@ -279,6 +279,9 @@ pub struct Host {
     hover: i32,
     pressed: i32,
     field: i32,
+    /// A shell overlay (emoji picker, clipboard history) will type here: its focus and clicks leave
+    /// the text alone.
+    held: bool,
     caret_on: bool,
     next_blink: Option<f64>,
     bars: HashMap<i32, f64>,
@@ -352,6 +355,7 @@ impl Host {
             hover: 0,
             pressed: 0,
             field: 0,
+            held: false,
             caret_on: true,
             next_blink: None,
             bars: HashMap::new(),
@@ -500,10 +504,10 @@ impl Host {
         self.render_epoch = self.render_epoch.wrapping_add(1);
         let mut changed = false;
         if !focused {
-            self.app.blur();
+            if !self.held { self.app.blur(); }
             self.double_press = 0;
             self.last_click = (0, 0.);
-            self.blur();
+            if !self.held { self.blur(); }
             let pressed = std::mem::take(&mut self.pressed);
             changed |= self.pointer_action(pressed, "onMouseUp");
             changed |= self.update_hover(0);
@@ -1544,6 +1548,11 @@ impl Host {
                 }
             }
             "down" => {
+                if self.held {
+                    // a click on the overlay that holds the text is not a click away from it
+                    if !inside { return None; }
+                    self.held = false;
+                }
                 if !inside && self.app.text_input() {
                     self.app.blur();
                     self.sync();
@@ -1783,6 +1792,32 @@ impl Host {
     pub fn owns_text_input(&self) -> bool {
         (self.field != 0 || self.app.text_input()) && self.effective_focus() && self.icon_mode().is_none()
     }
+    /// A shell overlay is about to take the keyboard and type here: until `insert_held` or
+    /// `release_text`, losing the focus and clicks outside leave the field or editor as it is.
+    pub fn hold_text(&mut self) -> bool {
+        // A view already held for another overlay has no focus now and stays held for that one.
+        let owns = self.owns_text_input();
+        self.held |= owns;
+        owns
+    }
+    /// Types `text` where the text was held, once the view has the focus again. False if it cannot.
+    pub fn insert_held(&mut self, text: &str) -> bool {
+        if self.update_model_focus() { self.sync(); }
+        if !self.held || !self.window_focused || (self.field == 0 && !self.app.text_input()) {
+            self.release_text();
+            return false;
+        }
+        self.held = false;
+        self.paste_text(text)
+    }
+    /// The overlay typed nothing. A view that did not get the focus back lets go of its text now.
+    pub fn release_text(&mut self) {
+        if std::mem::take(&mut self.held) && !self.window_focused {
+            self.app.blur();
+            self.blur();
+            self.sync();
+        }
+    }
     /// Keys for the focused field. Shortcuts with Ctrl, Alt or Super pass, except paste.
     pub fn key(&mut self, key: &str, chr: &str, flags: i32) -> bool {
         self.key_event(key, chr, flags, &axia_native::KeyFacts::default())
@@ -1876,19 +1911,23 @@ impl Host {
         true
     }
     pub fn paste(&mut self, text: &str) {
+        self.paste_text(text);
+    }
+    /// False when nothing took the text: no field or editor, or one it does not fit in.
+    fn paste_text(&mut self, text: &str) -> bool {
         if self.field == 0 {
-            if let Some(reply) = self.app.paste(text) {
-                self.queue(&reply);
-                self.sync();
-            }
-            return;
+            let Some(reply) = self.app.paste(text) else { return false };
+            self.queue(&reply);
+            self.sync();
+            return true;
         }
-        if let Some(value) = self.field_value() {
-            let mut field = crate::text_edit::Field::new(&value, self.caret, self.anchor);
-            if field.insert(text) && field.value().chars().count() <= 2048 {
-                self.edit_to(field.value(), field.caret, field.anchor);
-            }
+        let Some(value) = self.field_value() else { return false };
+        let mut field = crate::text_edit::Field::new(&value, self.caret, self.anchor);
+        if !field.insert(text) || field.value().chars().count() > 2048 {
+            return false;
         }
+        self.edit_to(field.value(), field.caret, field.anchor);
+        true
     }
     /// Use measured geometry after layout, as PopBox did: keep a dropdown in
     /// the window, align its trailing edge in RTL and flip it above its anchor.

@@ -19,6 +19,9 @@ char    *axia_view_take(unsigned handle);
 void     axia_view_free(char *p);
 void     axia_view_result(unsigned handle, const char *result);
 void     axia_view_paste(unsigned handle, const char *text);
+unsigned axia_view_hold_text(void);
+int      axia_view_insert_text(unsigned handle, const char *text);
+void     axia_view_release_text(unsigned handle);
 char    *axia_view_text(unsigned handle);
 int      axia_view_find_text(unsigned handle, const char *label);
 /* A pointer event or a touchpad gesture: the view under it handles it; JS's target is returned

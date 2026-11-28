@@ -210,6 +210,10 @@ axia-server until they're installed.
 - **How it types:** through the **same path as the input method**. The text arrives as a key that
   types that text, just like `ime_commit` in `js.c`, so it works in `TextInput`s, the Editor, Notes
   and the Terminal:
+  - in a **native app** (all of Axia's own), whose field or editor loses the keyboard to the
+    picker's search, it asks the view to hold that text before opening (`holdText`) and types
+    there on choosing (`insertText`). While held, losing the focus and clicks on the picker leave
+    the text alone; closing without a choice releases it (`releaseText`);
   - in a focused **Linux app**, it pastes it through the clipboard (`lord.wayland.paste`), like the
     clipboard panel;
   - with no focused field, it copies it and says so.

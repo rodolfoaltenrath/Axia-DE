@@ -1661,3 +1661,94 @@ fn notes_native_host_edits_long_unicode_text_and_flushes_on_focus_loss() {
 
 #[path = "locale_source_tests.rs"]
 mod locale_source_tests;
+
+#[test]
+fn text_held_for_a_shell_overlay_survives_it_and_takes_what_it_types() {
+    // a field, and an editor that draws its own text and stops editing on blur (Notes, Editor, Mail)
+    #[derive(Default)]
+    struct State { value: String, editing: bool, pasted: Vec<String> }
+    struct Text(Rc<RefCell<State>>);
+    impl NativeApp for Text {
+        fn request(&mut self, input: &Value) -> Value {
+            let mut state = self.0.borrow_mut();
+            match input["cmd"].as_str() {
+                Some("sync") => return json!({"tree":{"kind":"view","children":[
+                    {"kind":"input","value":state.value,"change":["edit"]}]}}),
+                Some("edit") => state.value = input["value"].as_str().unwrap_or("").into(),
+                _ => {}
+            }
+            json!({})
+        }
+        fn text_input(&self) -> bool { self.0.borrow().editing }
+        fn blur(&mut self) { self.0.borrow_mut().editing = false; }
+        fn paste(&mut self, text: &str) -> Option<Value> {
+            let mut state = self.0.borrow_mut();
+            if !state.editing { return None; }
+            state.pasted.push(text.into());
+            Some(json!({}))
+        }
+        fn pixels(&self, _: &str) -> Option<(usize, usize, &[u8])> { None }
+    }
+    let state = Rc::new(RefCell::new(State { value: "ab".into(), ..State::default() }));
+    let mount = scene::create(scene::VIEW);
+    let outside = scene::create(scene::VIEW);
+    let mut host = Host::new(mount, Box::new(Text(state.clone())), "", None);
+    host.facts(json!({}));
+    assert!(!host.hold_text(), "nothing has the text yet");
+    let click = |host: &mut Host, node: i32| {
+        host.pointer("down", node, 1., 1., 0);
+        host.pointer("up", node, 1., 1., 0);
+    };
+    let field = node_with_text(mount, "ab");
+    assert_ne!(field, 0);
+    click(&mut host, scene::parent(field));
+
+    // the overlay takes the keyboard and is clicked; what it picks lands in the field
+    assert!(host.hold_text());
+    host.window_focus(false);
+    click(&mut host, outside);
+    assert!(!host.key("x", "x", 0), "the keys are the overlay's meanwhile");
+    host.window_focus(true);
+    assert!(host.insert_held("🔥"));
+    assert_eq!(state.borrow().value, "ab🔥");
+    assert!(!host.insert_held("again"), "one hold, one insertion");
+
+    // text the field cannot take is reported, so the overlay can fall back to the clipboard
+    assert!(host.hold_text());
+    host.window_focus(false);
+    host.window_focus(true);
+    assert!(!host.insert_held(&"x".repeat(4096)));
+    assert_eq!(state.borrow().value, "ab🔥");
+
+    // the overlay gives up and the field has the focus again: typing goes on
+    assert!(host.hold_text());
+    host.window_focus(false);
+    assert!(!host.hold_text(), "a second overlay finds no focused text and takes nothing away");
+    host.window_focus(false);
+    host.window_focus(true);
+    host.release_text();
+    assert!(host.key("c", "c", 0));
+    assert_eq!(state.borrow().value, "ab🔥c");
+
+    // the focus went elsewhere instead: the field lets go as it would have
+    assert!(host.hold_text());
+    host.window_focus(false);
+    host.release_text();
+    host.window_focus(true);
+    assert!(!host.key("d", "d", 0));
+    assert!(!host.insert_held("late"));
+    assert_eq!(state.borrow().value, "ab🔥c");
+
+    // an editor of the app's own keeps editing while held
+    state.borrow_mut().editing = true;
+    assert!(host.hold_text());
+    host.window_focus(false);
+    click(&mut host, outside);
+    assert!(state.borrow().editing);
+    host.window_focus(true);
+    assert!(host.insert_held("🍕"));
+    assert_eq!(state.borrow().pasted, ["🍕"]);
+    // and without a hold it stops, as before
+    host.window_focus(false);
+    assert!(!state.borrow().editing);
+}

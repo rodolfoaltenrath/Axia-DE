@@ -81,7 +81,14 @@ export const clipboard = {
   // worker writes; normal copies and panel operations never wait for disk.
   beforeLogout: () => request('flush', { logout: true }),
   paste(item, target) {
-    if (!clipboard.use(item)) return 'copied';
+    // a native view's field or editor, held since the panel opened: this call is its only use
+    const view = target?.view;
+    if (view) target.view = 0;
+    if (!clipboard.use(item)) { if (view) lord.nativeViews.releaseText(view); return 'copied'; }
+    if (view) {
+      if (!item.image && lord.nativeViews.insertText(view, item.text)) { globalThis.__lordNativeView?.(); return 'pasted'; }
+      lord.nativeViews.releaseText(view);       // a view takes no pictures
+    }
     if (target?.text && (restoreFocus(target.text), pasteIntoFocused())) return 'pasted';
     if (target?.linux && typeof lord.wayland !== 'undefined' && lord.wayland.hasKeyboard() && lord.wayland.paste()) return 'pasted';
     return 'copied';
@@ -131,10 +138,21 @@ function panelSend(cmd, args = {}, render = true) {
   return !!reply.handled;
 }
 function openPanel(mode) {
-  if (!clipboardPanel.get()) { const top = wm.focused(); target = { text: focusToken(), linux: !!(top && String(top).startsWith('linux#')) }; }
+  if (!clipboardPanel.get()) {
+    const top = wm.focused();
+    // asked before the panel's search field takes the focus
+    const view = lord.nativeViews?.holdText?.() || 0;
+    target = { text: focusToken(), linux: !!(top && String(top).startsWith('linux#')), view };
+  }
   panelSend('open', { mode });
 }
-export const closeClipboardPanel = () => { panelSend('close'); setTimeout(() => restoreFocus(target?.text), 0); };
+// Closing without a choice: once the focus is back where it was, a native view stops holding its text.
+export const closeClipboardPanel = () => {
+  panelSend('close');
+  const view = target?.view;
+  if (view) target.view = 0;
+  setTimeout(() => { restoreFocus(target?.text); if (view) lord.nativeViews.releaseText(view); }, 0);
+};
 export function toggleClipboardPanel(mode) { if (clipboardPanel.get() === mode) closeClipboardPanel(); else openPanel(mode); }
 addListener('keydown', (event) => { if (event.key === 'Escape' && clipboardPanel.get()) closeClipboardPanel(); });
 clipboardHistory.subscribe(() => { if (clipboardPanel.get()) panelSend('refresh'); });

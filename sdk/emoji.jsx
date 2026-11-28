@@ -96,7 +96,11 @@ export const emoji = {
   insert(text, to = target) {
     const tok = to?.text;
     if (tok) restoreFocus(tok);
+    // a native view's field or editor, held since the picker opened: this call is its only use
+    const view = to?.view;
+    if (view) to.view = 0;
     setTimeout(() => {
+      if (view && lord.nativeViews.insertText(view, text)) { globalThis.__lordNativeView?.(); return; }
       if (to?.text || to?.ime) {
         // same as what an input method commits (js.c ime_commit): a key with that text
         globalThis.__lordKey(0, 1, text, text, '', 0);
@@ -112,7 +116,7 @@ export const emoji = {
     }, 0);
   },
   open: () => openPanel(),
-  close: () => panel.set(false),
+  close: () => closePanel(),
 };
 
 // ---- the picker ----
@@ -121,12 +125,21 @@ export const panel = createStore(false);
 let target = null;
 function openPanel() {
   const top = wm.focused();
-  target = { text: focusToken(), ime: ime.owner(), linux: !!(top && String(top).startsWith('linux#')), caret: ime.caret() };
+  // asked before the picker's own search field takes the focus
+  const view = lord.nativeViews?.holdText?.() || 0;
+  target = { text: focusToken(), ime: ime.owner(), linux: !!(top && String(top).startsWith('linux#')), caret: ime.caret(), view };
   panel.set(true);
 }
+// Closing without a choice: once the focus is back where it was, a native view stops holding its text.
+function closePanel() {
+  const view = target?.view;
+  if (view) target.view = 0;
+  panel.set(false);
+  if (view) setTimeout(() => lord.nativeViews.releaseText(view), 0);
+}
 // ❖. and ❖⌃Space: the keys are in sdk/shortcuts.js.
-export function toggleEmojiPanel() { if (panel.get()) panel.set(false); else openPanel(); }
-addListener('keydown', (e) => { if (e.key === 'Escape' && panel.get()) panel.set(false); });
+export function toggleEmojiPanel() { if (panel.get()) closePanel(); else openPanel(); }
+addListener('keydown', (e) => { if (e.key === 'Escape' && panel.get()) closePanel(); });
 
 const GROUP_ICON = { recent: '🕘', smileys: '😀', people: '👋', animals: '🐻', food: '🍔', travel: '🚗', activities: '⚽', objects: '💡', symbols: '❤️', flags: '🏁' };
 const COLS = 9, CELL = 36;
@@ -198,7 +211,7 @@ function Panel() {
     style: { position: 'absolute', left, top, width: W, height: H, borderRadius: 12, backgroundColor: th.windowBg, border: `1px solid ${th.separator}`,
       boxShadow: '0 14px 40px rgba(0,0,0,0.45)', padding: 12, gap: 8 },
   },
-  h(SearchField, { value: q, onChange: setQ, autoFocus: true, placeholder: t('emoji.search'), onCancel: () => panel.set(false),
+  h(SearchField, { value: q, onChange: setQ, autoFocus: true, placeholder: t('emoji.search'), onCancel: closePanel,
     onSubmit: () => { if (list[sel]) pick(emoji.withTone(list[sel], tone)); }, onKeyDown: onKey }),
   !q.trim() && h(View, { style: { flexDirection: 'row', justifyContent: 'space-between', direction: 'ltr' } }, ids.map((id) => h(View, {
     key: id, onClick: () => setGroup(id),
@@ -215,7 +228,7 @@ function Panel() {
     h(View, { style: { flex: 1, minWidth: 0, overflow: 'hidden' } },
       h(Text, { style: { fontSize: 12, color: th.textDim, whiteSpace: 'nowrap' } }, label ? emoji.name(label) : '')),
     h(ToneBar, { tone, onTone: (n) => { setToneState(n); emoji.setTone(n); }, th, size: 20 }),
-    h(View, { onClick: () => { panel.set(false); wm.open('characters'); }, style: { paddingHorizontal: 4 } }, h(Text, { style: { fontSize: 12, color: th.accent, whiteSpace: 'nowrap' } }, t('emoji.more')))));
+    h(View, { onClick: () => { closePanel(); wm.open('characters'); }, style: { paddingHorizontal: 4 } }, h(Text, { style: { fontSize: 12, color: th.accent, whiteSpace: 'nowrap' } }, t('emoji.more')))));
 }
 
 export function EmojiPanel() {
@@ -226,7 +239,7 @@ export function EmojiPanel() {
       // a click outside closes it (the panel is the last thing drawn)
       let n = e.target;
       while (n && !n.props?.emojiPanel) n = n.parent;
-      if (!n) panel.set(false);
+      if (!n) closePanel();
     });
     return off;
   }, [on]);
