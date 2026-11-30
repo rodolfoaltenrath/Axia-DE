@@ -14,6 +14,7 @@
 //!   cargo xtask copr-publish [--packages DIR] [--report FILE] [--build-id N]
 //!   cargo xtask desktop-check [--require-gpu] | clipboard-x11-check | dock-bench
 //!   cargo xtask gen-wallpapers SOURCE-DIR
+//!   cargo xtask media-cpu SECONDS [UID] (Linux; default UID 1000)
 //!   cargo xtask network-tray-check
 //!   cargo xtask keylag-client
 //!   cargo xtask keylag [SECONDS] | keylag-inject [COUNT [INTERVAL_MS]]
@@ -38,6 +39,7 @@ mod keylag_client;
 mod lbfonts;
 mod lpk;
 mod manifest;
+mod media_cpu;
 mod monitor_data;
 mod net_tray;
 mod ojson;
@@ -72,6 +74,7 @@ pub fn dispatch(repo: &Path, command: &str, args: &[String]) -> Option<crate::Re
         "gen-wallpapers" => wallpapers::execute(repo, args),
         "keylag-client" => keylag_client::execute(repo, args),
         "network-tray-check" => net_tray::execute(repo, args),
+        "media-cpu" => media_cpu::execute(args),
         "keylag" => keylag::keylag(args),
         "keylag-inject" => keylag::keylag_inject(args),
         "qmp-input" => vm::qmp_input(args),

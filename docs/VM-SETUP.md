@@ -699,7 +699,7 @@ has no driver, and `vainfo` fails).
 - `~/Imágenes/Muestras`: PNG, JPEG, WebP, BMP, HEIC, AVIF and an animated GIF;
 - `~/media-src/sync.mp4`: the sync clip.
 
-Measuring: `python3 server/tests/media_cpu.py 30` and `server/build/media-test play <file> …`.
+Measuring: `cargo xtask media-cpu 30` and `server/build/media-test play <file> …`.
 
 The test services are transient and were left stopped. They are recreated with
 `sudo systemd-run --unit=lordos-test-camfeed --uid=lord -p Restart=always /usr/local/bin/lordos-test-camfeed`
