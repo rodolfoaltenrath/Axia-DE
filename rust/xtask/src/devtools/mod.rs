@@ -15,6 +15,7 @@
 //!   cargo xtask desktop-check [--require-gpu] | clipboard-x11-check | dock-bench
 //!   cargo xtask gen-wallpapers SOURCE-DIR
 //!   cargo xtask media-cpu SECONDS [UID] (Linux; default UID 1000)
+//!   cargo xtask doc-evil-fixtures DIRECTORY
 //!   cargo xtask network-tray-check
 //!   cargo xtask keylag-client
 //!   cargo xtask keylag [SECONDS] | keylag-inject [COUNT [INTERVAL_MS]]
@@ -31,6 +32,7 @@ mod brand_gen;
 mod controls_font;
 mod copr;
 mod desktop_check;
+mod doc_evil;
 mod emoji;
 mod errcheck;
 mod i18n;
@@ -68,6 +70,7 @@ pub fn dispatch(repo: &Path, command: &str, args: &[String]) -> Option<crate::Re
         "gen-emoji" => emoji::execute(repo, args),
         "gen-brand" => brand_gen::execute(repo, args),
         "copr-publish" => copr::execute(repo, args),
+        "doc-evil-fixtures" => doc_evil::execute(args),
         "desktop-check" => desktop_check::execute(repo, args),
         "dock-bench" => desktop_check::dock_bench(repo, args),
         "clipboard-x11-check" => desktop_check::x11_check(repo, args),

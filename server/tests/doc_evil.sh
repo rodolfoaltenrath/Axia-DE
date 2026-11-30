@@ -4,7 +4,7 @@
 # Needs build/axia-doc and build/doc-test (make build/axia-doc build/doc-test).
 set -u
 T=$(mktemp -d /tmp/axia-doc-evil.XXXXXX)
-python3 -I tests/make_evil_archives.py "$T/arch" >/dev/null
+cargo run --quiet --offline --manifest-path ../rust/Cargo.toml -p xtask -- doc-evil-fixtures "$T/arch" || exit 2
 fails=0; total=0
 check() { total=$((total+1)); if eval "$2"; then :; else fails=$((fails+1)); echo "FAIL: $1"; fi; }
 

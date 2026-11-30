@@ -7,7 +7,7 @@
  *   doc-test <axia-doc> pdf <file.pdf> [width]      opens, renders page 1 and measures
  *   doc-test <axia-doc> font <file.ttf>
  *
- * tests/doc_evil.sh uses it with malicious archives built by tests/make_evil_archives.py. */
+ * tests/doc_evil.sh uses it with malicious archives built by cargo xtask doc-evil-fixtures. */
 #include "doc/proto.h"
 #include "doc/wire.h"
 
