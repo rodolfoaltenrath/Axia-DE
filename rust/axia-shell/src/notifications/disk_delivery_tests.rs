@@ -75,3 +75,22 @@ fn disk_alerts_obey_live_notification_preferences() {
     assert_eq!(reader.read().history.len(), 1);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn health_alert_opens_disks_and_keeps_failing_notice_sticky() {
+    let now = Instant::now();
+    let mut service = Service::default();
+    service.disk_health_alert(
+        &json!({"disk":{"name":"nvme0n1","model":"Flash"},"health":"failing"}),
+        now,
+    );
+    let reader = service.reader();
+    let notice = reader.read().shown[0].data.clone();
+    assert_eq!(notice["sticky"], true);
+    let reply = service.command(&json!({"action":"act","id":notice["id"],"index":0}), now);
+    assert!(reply["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["kind"] == "openApp" && e["app"] == "disks" && e["args"]["disk"] == "nvme0n1"));
+}

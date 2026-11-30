@@ -1034,6 +1034,19 @@ impl Session {
             *disk_watch = Some(crate::native_view::services::disk_watch::Service::new(home));
         }
     }
+    pub(crate) fn disk_health_command(&self, input: &Value) -> Value {
+        if !self.resident() { return json!({"error":"app.invalidRequest"}); }
+        let result = self.core.disk_watch.borrow_mut().as_mut()
+            .map(|service| service.health(input));
+        match result {
+            Some(Ok(Some(alert))) => {
+                let effects = self.core.notifications.borrow_mut().disk_health_alert(&alert, std::time::Instant::now());
+                json!({"ok":true,"effects":effects})
+            }
+            Some(Ok(None)) => json!({"ok":true,"effects":[]}),
+            _ => json!({"error":"app.invalidRequest"}),
+        }
+    }
     #[cfg(feature = "disk-watch-test")]
     pub(crate) fn inject_disk_watch(&self, input: &Value) -> Value {
         if !self.resident() { return json!({"error":"app.invalidRequest"}); }
@@ -1050,6 +1063,9 @@ impl Session {
                 if !alerts.is_empty() {
                     let effects = self.core.notifications.borrow_mut().disk_alerts(&alerts, now);
                     self.queue_service_effects(effects);
+                }
+                if service.health_due(now) {
+                    self.queue_service_effects(vec![json!({"kind":"diskHealthScan"})]);
                 }
             }
         }

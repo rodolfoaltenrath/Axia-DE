@@ -108,7 +108,7 @@ jobs:
         if: matrix.gpu == 1
         env:
           AXIA_DISK_WATCH_OUTPUT: ${{ runner.temp }}/axia-disk-watch
-        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_watch_runtime production_compositor -- --ignored --nocapture
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_watch_runtime production_ -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1
         with:

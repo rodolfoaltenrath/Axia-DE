@@ -495,9 +495,11 @@ impl Service {
                     {
                         native.run(axia_clock::now());
                     } else if index == 0 && self.disk_actions.contains_key(&id) {
-                        let disk = self.disk_actions[&id].clone();
-                        self.effects.push(json!({"kind":"openApp","app":"monitor",
-                            "args":{"tab":"disks","disk":disk,"nonce":axia_clock::now()}}));
+                        let target = &self.disk_actions[&id];
+                        let app = target["app"].as_str().unwrap_or("");
+                        let mut args = json!({"disk":target["disk"],"nonce":axia_clock::now()});
+                        if app == "monitor" { args["tab"] = json!("disks"); }
+                        self.effects.push(json!({"kind":"openApp","app":app,"args":args}));
                     } else {
                         self.effects
                             .push(json!({"kind":"notificationAction","id":id,"index":index}));

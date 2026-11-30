@@ -10,6 +10,7 @@ import {startDiskWatch} from '@ROOT@/sdk/diskwatch.js';
 import {notifyHistory} from '@ROOT@/sdk/notify.js';
 import {notificationBridge} from '@ROOT@/sdk/nativenotifications.js';
 import {settings} from '@ROOT@/sdk/settings.js';
+import {smart} from '@ROOT@/sdk/smart.js';
 import {wm} from '@ROOT@/sdk/windows.js';
 import '@ROOT@/sdk/nativeview.js';
 import {media} from '@ROOT@/sdk/media.js';
@@ -19,8 +20,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f){for(let i=0;i<150;i++){if(f())return true;await sleep(20)}return false}
 async function run(){
  let timers=0,watches=0,reads=0;
- const oldInterval=globalThis.setInterval,oldWatch=lord.monitor.watchDisks,oldTemps=lord.monitor.diskTemps;
- globalThis.setInterval=(fn,ms,...args)=>{if(ms===30000)timers++;return oldInterval(fn,ms,...args)};
+ const oldInterval=globalThis.setInterval,oldTimeout=globalThis.setTimeout,oldWatch=lord.monitor.watchDisks,oldTemps=lord.monitor.diskTemps;
+ globalThis.setInterval=(fn,ms,...args)=>{if(ms===30000||ms===21600000)timers++;return oldInterval(fn,ms,...args)};
+ globalThis.setTimeout=(fn,ms,...args)=>{if(ms===180000)timers++;return oldTimeout(fn,ms,...args)};
  lord.monitor.watchDisks=(...a)=>{watches++;return oldWatch(...a)};
  lord.monitor.diskTemps=(...a)=>{reads++;return oldTemps(...a)};
  settings.set({monitor:{diskAlerts:true}});startDiskWatch();
@@ -29,7 +31,7 @@ async function run(){
   {name:'nvme0n1',model:'Test disk',sensor:'nvme',temp:75,tempCrit:80},
   {name:'sda',model:'Hot disk',sensor:'ata',temp:85,tempCrit:80}]});
  @CHECK@
- globalThis.setInterval=oldInterval;lord.monitor.watchDisks=oldWatch;lord.monitor.diskTemps=oldTemps;
+ globalThis.setInterval=oldInterval;globalThis.setTimeout=oldTimeout;lord.monitor.watchDisks=oldWatch;lord.monitor.diskTemps=oldTemps;
  const source=lord.media.screenshot('screenshots'),saved=await media.saveImage(source,@IMAGE@);media.close(source);
  console.log('disk_watch-observation '+JSON.stringify({noTimer,noLegacyReads,saved:!!saved?.ok,...checks}));
 }
@@ -86,6 +88,43 @@ fn simulated_disk_alerts_are_delivered_and_open_the_monitor() {
 fn production_compositor_does_not_expose_the_test_sampler() {
     let report = run("const checks={normalOnly:result.error==='app.invalidRequest'};");
     for flag in ["noTimer", "noLegacyReads", "saved", "normalOnly"] {
+        assert_eq!(report[flag], true, "{flag}: {report}");
+    }
+}
+
+#[test]
+#[ignore = "requires a normal built compositor"]
+fn production_health_scan_persists_and_delivers_native_alerts() {
+    let report = run(r#"
+ const normalOnly=result.error==='app.invalidRequest';
+ const oldList=lord.disks.list,oldRefresh=smart.refresh,oldTake=lord.nativeApps.takeServices;
+ lord.disks.list=()=>[{name:'sda',model:'Health drive',serial:'S'}];
+ let health='ok';smart.refresh=async()=>({health,standby:false});
+ const scan=()=>{let once=true;lord.nativeApps.takeServices=()=>once?(once=false,[{kind:'diskHealthScan'}]):null;globalThis.__lordNativeView();lord.nativeApps.takeServices=oldTake;};
+ const savedHealth=()=>settings.get().monitor?.diskHealth?.['Health drive|S'];
+ scan();const baseline=await until(()=>savedHealth()==='ok');
+ health='warning';scan();const warning=await until(()=>savedHealth()==='warning'&&notifyHistory.get().some(n=>n.title.includes('Health drive')));
+ const count=notifyHistory.get().length;scan();await sleep(50);const repeated=notifyHistory.get().length===count;
+ health='failing';scan();const failing=await until(()=>savedHealth()==='failing'&&notifyHistory.get().some(n=>n.title.includes('Health drive')&&n.sticky));
+ const notice=notifyHistory.get().find(n=>n.title.includes('Health drive')&&n.sticky);let opened=null;
+ const oldOpen=wm.open;wm.open=(app,options)=>{opened={app,options};return 'test';};
+ const reply=request({cmd:'notifications',action:'act',id:notice?.id,index:0,history:true});
+ for(const e of reply.effects||[])notificationBridge.perform(e);wm.open=oldOpen;
+ const action=opened?.app==='disks'&&opened?.options?.args?.disk==='sda';
+ lord.disks.list=oldList;smart.refresh=oldRefresh;
+ const checks={normalOnly,baseline,warning,repeated,failing,action};
+ "#);
+    for flag in [
+        "noTimer",
+        "noLegacyReads",
+        "saved",
+        "normalOnly",
+        "baseline",
+        "warning",
+        "repeated",
+        "failing",
+        "action",
+    ] {
         assert_eq!(report[flag], true, "{flag}: {report}");
     }
 }

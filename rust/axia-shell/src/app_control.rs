@@ -73,6 +73,10 @@ impl Controller {
             let Some(windows) = &self.windows else { return json!({"available":false}); };
             return windows.night_command(input);
         }
+        if input["cmd"] == "diskHealthResult" {
+            let Some(windows) = &self.windows else { return json!({"error":"app.invalidRequest"}); };
+            return windows.disk_health_command(input);
+        }
         if input["cmd"] == "powerCommand" {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             let scene = windows.shell_scene();
