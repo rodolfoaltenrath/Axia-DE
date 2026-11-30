@@ -18,7 +18,7 @@
 #include <limits.h>
 #include <stdlib.h>
 
-/* restrict.c's other users (the broker, the permission store) aren't part of this tool */
+/* The broker and the permission store aren't part of this tool. */
 void brokersrv_revoke(const char *app, const char *perm) { (void)app; (void)perm; }
 PermState perm_get(const char *app_id, Perm p) { (void)app_id; (void)p; return PERM_ASK; }
 

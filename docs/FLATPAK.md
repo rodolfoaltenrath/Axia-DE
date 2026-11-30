@@ -135,7 +135,7 @@ pids, and the app runs under `user@` until it is moved back.
 
 **Recommendation: B.** The firewall id is `flatpak:<id>`; `fw_app_canon`, `axia-netperm`'s scope
 scan (`netperm.c`), `rust/axia-codecs/src/appid.rs`, the PipeWire guard (`sec/pwguard.c`), the Monitor
-(`ui/js_monitor.c`) and `sec/restrict.c` learn the `app-lordos-fp-` prefix the way they learned
+(`ui/js_monitor.c`) and `rust/axia-codecs/src/restrictions.rs` learn the `app-lordos-fp-` prefix the way they learned
 `app-lordos-lpk-`. The launcher's `valid_id` already refuses desktop ids starting with `lpk-`; it
 would refuse `fp-` too, so no `.desktop` can take a Flatpak app's identity.
 

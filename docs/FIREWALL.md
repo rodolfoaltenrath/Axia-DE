@@ -116,7 +116,7 @@ restricted app with no camera doesn't get it even if it was given once.
 ### Non-network restrictions
 
 `lord.fw` (`ui/js_fw.c`) owns the rule store; `restrict_set_store()` hands the same store to
-`sec/restrict.c`, so a change made in Settings applies to the next request at once, without
+`rust/axia-codecs/src/restrictions.rs`, so a change made in Settings applies to the next request at once, without
 reloading anything. What each kind of app goes through:
 
 - **Isolated apps (`.lpk` and Passwords, firewall id `lpk:<id>`).** Everything they get from the

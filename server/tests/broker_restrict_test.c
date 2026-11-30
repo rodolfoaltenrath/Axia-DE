@@ -1,4 +1,4 @@
-/* broker_restrict_test.c — the firewall's non-network restrictions in the broker (src/sec/restrict.c,
+/* broker_restrict_test.c — the firewall's non-network restrictions in the broker (rust/axia-codecs/src/restrictions.rs,
  * brokersrv.c, brokercam.c; docs/FIREWALL.md, "Non-network restrictions").
  *
  * The real broker server code runs against a fake isolated app on a socketpair: it sends requests

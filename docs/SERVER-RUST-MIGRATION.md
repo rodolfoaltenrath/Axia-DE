@@ -1,5 +1,23 @@
 # Server migration to Rust
 
+## Non-network restriction enforcement (2026-11-30)
+
+`rust/axia-codecs/src/restrictions.rs` replaces `server/src/sec/restrict.c`.
+The broker, notification service, PipeWire guard and shell still use the C ABI
+in `restrict.h`; decisions read the same live firewall store, restrictions beat
+saved permissions, and added camera/microphone restrictions revoke active access.
+The local callback is copied before invocation so it can unregister itself.
+The registered store's existing ownership and thread-affinity rules still apply.
+
+The Rust unit tests cover every mapping and code, store and package boundaries,
+permission precedence, revocation and a reentrant local callback. A temporary
+Rust harness compared 50,000 generated restriction scenarios with the original
+C. The existing broker integration passed 58/58, notifications 12/12, PipeWire
+17/17, desktop actions 27/27 and defaults 38/38. The `axia-doc` regression
+passed 39/39 and the compositor built and linked with `GPU=1` in Fedora/WSL.
+These C integration tests and the rest of those subsystems remain to be migrated;
+no graphical or physical-device session was exercised.
+
 ## App identity from cgroups (2026-11-30)
 
 The notification service and PipeWire guard now obtain application identity
