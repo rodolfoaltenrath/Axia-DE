@@ -131,7 +131,7 @@ fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     u16le(&mut out, 0);
     out
 }
-fn generate(dir: &Path) -> crate::Result<()> {
+pub(super) fn generate(dir: &Path) -> crate::Result<()> {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let x = b"x";
     let items: Vec<(&str, Vec<u8>)> = vec![

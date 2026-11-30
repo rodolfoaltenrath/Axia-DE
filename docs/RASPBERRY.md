@@ -166,7 +166,7 @@ Pi, and everything else from Debian. The kernel is LordOS's own build of it (nex
 Raspberry Pi's kernel leaves Landlock out (`# CONFIG_SECURITY_LANDLOCK is not set`, `CONFIG_LSM=""`,
 so `/sys/kernel/security/lsm` is just `capability`). LordOS confines apps (`.lpk`) and its helpers
 (`axia-doc`, `axia-media`, `axia-maild`) with Landlock (`server/src/sec/sandbox.c`, see
-`PRIVACY.md`); without it `doc_evil.sh` fails 5 of 25 and `sandbox-test` is skipped. It also has no
+`PRIVACY.md`); without it `cargo xtask doc-evil-check` fails 5 of 25 and `sandbox-test` is skipped. It also has no
 BPF LSM and no BTF (`/sys/kernel/btf/vmlinux`), which `axia-netperm` needs for "No Bluetooth" of
 Linux apps (its per-cgroup LSM program on `socket_create`, `FIREWALL.md`); without them
 `npverify-test` fails 35/36. The tests stay as they are: the fix is the kernel.
@@ -597,7 +597,7 @@ configs; it changes nothing.
 
 ```sh
 sudo /usr/lib/lordos/rpi/verify-board                  # system checks
-sudo /usr/lib/lordos/rpi/verify-board --repo ~/LordOS  # plus make -C server test-full and doc_evil.sh
+sudo /usr/lib/lordos/rpi/verify-board --repo ~/LordOS  # plus make -C server test-full and cargo xtask doc-evil-check
 ```
 
 | Check | PASS when |
@@ -613,7 +613,7 @@ sudo /usr/lib/lordos/rpi/verify-board --repo ~/LordOS  # plus make -C server tes
 | Bluetooth | an `hciN` on the UART (with the patch file from the kernel log); `bluetoothd` active; `lordos-rpi-bt@hciN` active (WARN otherwise); the board's own address, not the chip's placeholder `43:45:c0:…` |
 | remote desktop | port 5673 (or the configured one) listens **only** when `/etc/lordos/remote/config` has `enabled=1` |
 | services | `lordos.service` active; SSH shown as on or off |
-| `--repo` | `make -C server test-full` passes; `doc_evil.sh` N/N (25/25 with the archive tools installed); the three `sandbox-test` runs ok |
+| `--repo` | `make -C server test-full` passes; `cargo xtask doc-evil-check` passes (historically `doc_evil.sh` 25/25); the three `sandbox-test` runs ok |
 
 `--repo` needs the tree and the build packages ("Developing on the board"); it builds as the tree's
 owner.
@@ -810,7 +810,7 @@ Each item, with a screenshot or the pasted output, in this document.
 | 11 | Temperature | `vcgencmd measure_temp`, `vcgencmd get_throttled`, LordOS Monitor (`cpu_thermal` and the fan) | <75 °C with the Active Cooler under load; `throttled=0x0` |
 | 12 | NEON | `server/build/canvas-test` | "NEON matches C"; NEON faster than C |
 | 13 | Headless tests | `make -C server test` and each `build/*-test` | all pass, as on x86 (WASM: the full wg-2.0 suite) |
-| 14 | App isolation | open a `.lpk`; `sandbox[...]:` in the log; `cat /sys/kernel/security/lsm`; `make -C server test-full` | `capability,landlock`; Landlock and seccomp=1; `doc_evil.sh` 25/25 and `sandbox-test` ok. Needs the LordOS kernel: Raspberry Pi's has no Landlock (`6.18.50+rpt`: seccomp only) |
+| 14 | App isolation | open a `.lpk`; `sandbox[...]:` in the log; `cat /sys/kernel/security/lsm`; `make -C server test-full` | `capability,landlock`; Landlock and seccomp=1; `cargo xtask doc-evil-check` and `sandbox-test` pass. Needs the LordOS kernel: Raspberry Pi's has no Landlock (`6.18.50+rpt`: seccomp only) |
 | 15 | Remote desktop | Settings → Sharing, `https://<ip>:5673` from the development machine | visible and controllable; screenshots for this document |
 | 16 | Network and sound | Wi-Fi (brcmfmac), Ethernet, HDMI audio via PipeWire | IP from our own DHCP; `wpctl status` shows HDMI |
 | 17 | Pi 4 | the same image | boots with `kernel8.img`; note what fails |
