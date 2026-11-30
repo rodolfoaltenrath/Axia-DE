@@ -103,7 +103,7 @@ portal being installed.
   same way, whatever LordOS does with the parent.
 - **Checked (flatpak-run.c).** bubblewrap is started with `--unshare-user --disable-userns` (when
   unprivileged) and `--unshare-pid`. A process's cgroup doesn't change across namespaces, so
-  `axia-netperm`'s programs (`bpf_get_current_ancestor_cgroup_id`) and `sec/appid.c` find a
+  `axia-netperm`'s programs (`bpf_get_current_ancestor_cgroup_id`) and `rust/axia-codecs/src/appid.rs` find a
   Flatpak app by its scope exactly as they find a Linux app, as long as it stays in it.
 
 ### Options
@@ -134,7 +134,7 @@ started. *Rejected:* `AGENTS.md` says not to add requests to that service or pla
 pids, and the app runs under `user@` until it is moved back.
 
 **Recommendation: B.** The firewall id is `flatpak:<id>`; `fw_app_canon`, `axia-netperm`'s scope
-scan (`netperm.c`), `sec/appid.c`, the PipeWire guard (`sec/pwguard.c`), the Monitor
+scan (`netperm.c`), `rust/axia-codecs/src/appid.rs`, the PipeWire guard (`sec/pwguard.c`), the Monitor
 (`ui/js_monitor.c`) and `sec/restrict.c` learn the `app-lordos-fp-` prefix the way they learned
 `app-lordos-lpk-`. The launcher's `valid_id` already refuses desktop ids starting with `lpk-`; it
 would refuse `fp-` too, so no `.desktop` can take a Flatpak app's identity.

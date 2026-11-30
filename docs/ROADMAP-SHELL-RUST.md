@@ -26,6 +26,12 @@ reconstruído passou 39 verificações reais de extração/confinamento; uma com
 temporária em Rust cobriu 100 mil entradas contra o C anterior. Detalhes em
 `SERVER-RUST-MIGRATION.md`; a migração do helper inteiro continua pendente.
 
+Identificação de apps por cgroup, usada nas notificações e na proteção do
+PipeWire, também passou a Rust em `axia-codecs::appid`. A comparação com o C
+anterior cobriu 100 mil caminhos gerados e três PIDs; testes Rust e os testes
+existentes dos consumidores passaram. Notificações e PipeWire ainda têm outras
+partes em C/JS no escopo da migração.
+
 Este roadmap acompanha **uma migração específica**: tirar React e JavaScript da
 sessão da Axia (`sdk/`, `runtime/` e `themes/`, 16.368 linhas em 2026-11-18)
 e substituí-los por Rust. Ele complementa:

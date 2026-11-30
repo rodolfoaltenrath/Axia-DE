@@ -370,7 +370,7 @@ would let more apps keep their D-Bus integrations and is the next step.
 **Notifications (`hw/notifyd.c`).** Before a `Notify` is shown, the server asks the bus for the
 caller's PID (`GetConnectionUnixProcessID`); only an answer whose sender is `org.freedesktop.DBus`
 counts (the bus daemon sets the sender: another client can't forge it). The PID's cgroup gives
-its app scope (`sec/appid.c`); if that app is restricted the notification is dropped and the call
+its app scope (`rust/axia-codecs/src/appid.rs`); if that app is restricted the notification is dropped and the call
 still gets a valid id (and a `NotificationClosed`), so the app doesn't treat it as an error. An
 error answer, a PID whose process can't be read, or no answer within 3 s also drop it (fail
 closed). *Not covered:* a process that escaped to `user@<uid>` isn't in an app scope; a PID reused

@@ -1,5 +1,21 @@
 # Server migration to Rust
 
+## App identity from cgroups (2026-11-30)
+
+The notification service and PipeWire guard now obtain application identity
+from `rust/axia-codecs/src/appid.rs`; `server/src/sec/appid.c` was removed and
+its ABI remains in `appid.h` for the C callers. The Rust code keeps the exact
+root-owned session prefix, current-UID check, canonical firewall IDs and PID
+status codes, including nested scopes and the first unified cgroup line.
+
+Four Rust tests exercise forged paths, UID and scope limits, proc parsing, buffer
+sizes and the live process. A temporary Rust harness compared 100,000 generated
+cgroup paths and three live or missing PIDs with the original C. The notification
+and PipeWire guard tests passed 12/12 and 17/17 respectively; both test clients
+were linked with the Rust implementation. Their remaining C code and tests are
+still in scope for migration. The full `axia-server` build and link also passed
+with `GPU=1` in Fedora/WSL; no graphical session or physical hardware was tested.
+
 ## Document archive path policy (2026-11-30)
 
 `server/src/doc/arcpath.c` and its C regression test were replaced by

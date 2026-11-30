@@ -141,6 +141,7 @@ EOF
     run "sign-test" build/sign-test
     run "canvas-test" build/canvas-test
     run "arcpath-test (Rust)" cargo test --offline --locked --manifest-path ../rust/Cargo.toml -p axia-codecs --lib arcpath::tests
+    run "appid-test (Rust)" cargo test --offline --locked --manifest-path ../rust/Cargo.toml -p axia-codecs --lib appid::tests
     run "tp-test" build/tp-test
     # the Dock's pinned-list model (sdk/dockmodel.js)
     # Files model tests are part of test-rust; the former JS suite was removed.
