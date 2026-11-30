@@ -350,7 +350,7 @@ all: $(ALL)
 # every prerequisite of `test` is done, tests/run_suites.sh runs them (a few seconds) and fails if any
 # fails; a suite whose tool or data isn't installed says "skipped: needs X". `make test-full` adds the
 # helpers (axia-media, axia-doc), the sandbox (Landlock kernel) and the HarfBuzz comparison.
-test: build/vt-dump build/shape-test build/bidi-test build/ime-test build/thbrk-test build/wasm-test build/wasm-js-test build/fsops-test build/sign-test build/canvas-test build/arcpath-test build/tp-test build/media-test
+test: build/vt-dump build/shape-test build/bidi-test build/ime-test build/thbrk-test build/wasm-test build/wasm-js-test build/fsops-test build/sign-test build/canvas-test build/tp-test build/media-test
 	@sh tests/run_suites.sh
 test-full: test build/sandbox-test $(filter build/axia-media build/axia-doc,$(ALL))
 	@sh tests/run_suites.sh full
@@ -709,15 +709,11 @@ clean:
 	rm -rf build
 
 # ---- documents (M9) ----
-LD_SRC := src/doc/helper.c src/doc/h_pdf.c src/doc/h_arc.c src/doc/h_font.c src/doc/h_make.c src/doc/wire.c src/doc/arcpath.c \
+LD_SRC := src/doc/helper.c src/doc/h_pdf.c src/doc/h_arc.c src/doc/h_font.c src/doc/h_make.c src/doc/wire.c \
           src/sec/sandbox.c src/sec/cgroup.c
 LD_PKGS := poppler-glib libarchive cairo-pdf cairo-ft freetype2 fontconfig
 build/axia-doc: $(LD_SRC) $(CODEC_LIB) $(wildcard src/doc/*.h) src/sec/sandbox.h src/sec/cgroup.h src/sec/json.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 $(shell pkg-config --cflags $(LD_PKGS)) -o $@ $(LD_SRC) $(CODEC_LIB) $(shell pkg-config --libs $(LD_PKGS)) -lm $(CODEC_NATIVE_LIBS)
-# rules for extracting without leaving the folder (tests/arcpath_test.c)
-build/arcpath-test: tests/arcpath_test.c src/doc/arcpath.c src/doc/arcpath.h
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/arcpath_test.c src/doc/arcpath.c
 # (0.8.5) the components' network connectors (src/sec/netconn.c) and what they need, for the tests
 NETCONN_SRC := src/sec/netconn.c src/sec/cgroup.c src/fw/fwmap.c
 # the connectors: requests, sockets, the real connector process and its fail-closed start

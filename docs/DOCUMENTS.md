@@ -107,7 +107,7 @@ How it draws:
 
 A malicious archive can't write outside the destination folder. There are three layers:
 
-1. **The names** (`server/src/doc/arcpath.c`, tested separately):
+1. **The names** (`rust/axia-codecs/src/arcpath.rs`, tested separately):
    - absolute paths, any `..` component, control characters, components longer than 255 bytes and
      more than 64 levels are rejected;
    - a **symbolic link** is only created if its target is relative, has `..` only at the start and
@@ -332,8 +332,8 @@ The measurements show up in the session log:
 ## Tests
 
 ```sh
-make -C server test        # includes build/arcpath-test (`cargo test -p axia-print` covers printing)
-server/build/arcpath-test  # 37/37: names and link targets
+make -C server test        # includes Rust arcpath tests (`cargo test -p axia-print` covers printing)
+cargo test --manifest-path rust/Cargo.toml -p axia-codecs --lib arcpath::tests  # names and link targets
 cargo xtask doc-evil-check  # malicious archives, formats, confinement and annotated copy
 cargo xtask doc-test server/build/axia-doc pdf file.pdf 900   # open, draw and measure
 ```

@@ -1,7 +1,7 @@
 /* h_arc.c — archives in the helper (libarchive): list, extract and create .zip.
  *
  * Extracting never leaves the destination folder (fd "dir"), with three layers:
- *   1. arcpath.c cleans each name (no "..", no absolute paths) and only accepts relative symbolic
+ *   1. The Rust arcpath policy cleans each name (no "..", no absolute paths) and only accepts relative symbolic
  *      links that stay inside; no devices, FIFOs or setuid are created;
  *   2. each folder is opened from the destination fd component by component with O_NOFOLLOW (a link
  *      of the archive itself can't be used to escape) and files with O_EXCL (no overwriting);

@@ -23,6 +23,8 @@ pub mod mdns;
 #[cfg(not(feature = "secure-memory"))]
 mod lanaddr;
 #[cfg(not(feature = "secure-memory"))]
+pub mod arcpath;
+#[cfg(not(feature = "secure-memory"))]
 mod rconnect;
 // Disks' SMART, System Information's SMBIOS and hwdata ids, and the Night Light math.
 #[cfg(not(feature = "secure-memory"))]

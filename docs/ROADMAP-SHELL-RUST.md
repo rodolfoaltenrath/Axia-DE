@@ -20,6 +20,12 @@ fonte e ZIP foram exercitados separadamente; o ZIP também passou em `unzip -t`.
 Os cinco formatos opcionais e a amostra fixa de PDF da suíte foram pulados por
 ausência de `bsdtar` e da amostra esperada. Nenhuma fase inteira foi concluída.
 
+As regras de segurança de caminhos da extração também passaram a Rust em
+`axia-codecs::arcpath`, incluindo testes e ABI para o helper ainda em C. O helper
+reconstruído passou 39 verificações reais de extração/confinamento; uma comparação
+temporária em Rust cobriu 100 mil entradas contra o C anterior. Detalhes em
+`SERVER-RUST-MIGRATION.md`; a migração do helper inteiro continua pendente.
+
 Este roadmap acompanha **uma migração específica**: tirar React e JavaScript da
 sessão da Axia (`sdk/`, `runtime/` e `themes/`, 16.368 linhas em 2026-11-18)
 e substituí-los por Rust. Ele complementa:

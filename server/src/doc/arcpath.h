@@ -1,6 +1,6 @@
 /* arcpath.h — rules for extracting an archive without leaving the destination folder.
  *
- * These are pure functions (they don't touch the disk) so they can be tested on their own (tests/arcpath_test.c). The
+ * These pure functions are implemented and tested in rust/axia-codecs/src/arcpath.rs. The
  * helper (h_arc.c) also opens each folder with O_NOFOLLOW from the destination fd, creates the
  * files with O_EXCL and runs under Landlock with write access only below that folder: three layers. */
 #ifndef LORD_DOC_ARCPATH_H

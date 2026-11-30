@@ -1,5 +1,22 @@
 # Server migration to Rust
 
+## Document archive path policy (2026-11-30)
+
+`server/src/doc/arcpath.c` and its C regression test were replaced by
+`rust/axia-codecs/src/arcpath.rs`. The document helper links the Rust policy
+through the existing `arcpath.h` ABI; no C implementation remains. The Rust
+tests cover the original path, link, prefix and mode cases, byte-oriented names,
+capacity and depth boundaries, and the ABI. A temporary Rust differential
+harness compared 100,000 generated path/target/mode cases against the original C.
+The rebuilt helper passed all 39 `doc-evil-check` extraction, ZIP and sandbox
+checks as an unprivileged user in Fedora/WSL. Five optional formats and the
+suite's fixed PDF sample were unavailable in that environment.
+
+On invalid paths the Rust function leaves the output buffer untouched; its C
+predecessor could leave an unterminated partial path. Null `arc_under` arguments
+are now refused instead of causing undefined behavior. Existing callers only
+inspect the output on success. The remaining document helper is still C.
+
 Started on 2026-11-11, from commit
 `07b8f0bb489a96cd23bb9f7831bf1c4e74eb0edf`.
 
