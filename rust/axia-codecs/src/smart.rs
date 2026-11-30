@@ -1,5 +1,5 @@
 //! SMART parsers of the Disks app (pure functions, no I/O). C ABI of the SMART part
-//! of server/src/disk/disk.h (tests/smart_test.c).
+//! of server/src/disk/disk.h (Rust tests below).
 //!
 //! ATA (ACS-3, "SMART READ DATA" and "READ THRESHOLDS", 512 bytes each): bytes 0-1
 //! version, 2-361: 30 attributes of 12 bytes ([0] id, [1-2] flags (bit 0 = pre-fail),
@@ -291,3 +291,7 @@ mod tests {
         assert_eq!((r.temp_c, r.data_read, r.data_written, r.health), (43, 1_024_000, u64::MAX, SMART_OK));
     }
 }
+
+#[cfg(test)]
+#[path = "smart_migration_tests.rs"]
+mod migration_tests;

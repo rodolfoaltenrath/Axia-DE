@@ -157,7 +157,7 @@ We chose to read it with our own code:
 | SATA / ATA (`sd*`, `hd*`) | `SG_IO` with **ATA PASS-THROUGH (16)** (`0x85`). Three commands: **SMART READ DATA** (`B0h/D0h`, PIO data-in, 1 sector); **READ THRESHOLDS** (`D1h`); **RETURN STATUS** (`DAh`, non-data, with `ck_cond`). The last one is read from the "ATA Status Return" descriptor (`09h`) of the sense data: LBA mid/high `4Fh/C2h` = good, `F4h/2Ch` = threshold exceeded |
 | NVMe (`nvme*`) | `NVME_IOCTL_ADMIN_CMD`: Get Log Page `02h` (SMART / Health Information), 512 bytes |
 
-The parsing (`rust/axia-codecs/src/smart.rs`, tested in `tests/smart_test.c`):
+The parsing (`rust/axia-codecs/src/smart.rs`, tested in `rust/axia-codecs/src/smart_migration_tests.rs`):
 
 - **ATA:**
   - the 30 attributes of 12 bytes, with their 48-bit raw value and their threshold;
@@ -248,7 +248,7 @@ so 0.8.2 uses it instead of growing our own:
   self-tests, the health command, a virtio-scsi disk, a USB gadget with an unknown bridge and the
   `-d sat` retry, a started test) and, in the same schema with edited values, a worn SSD, a failing
   disk, a running self-test, a disk in standby and NVMe drives (healthy, and failing with a test
-  running). `build/smartctl-test` checks the names (48 cases) and the compaction.
+  running). `make -C server test-smartctl` checks device names, compaction and the C ABI in Rust.
 
 **smartd:** the package also brings Debian's `smartd` monitoring daemon. Its maintainer script
 enables `smartmontools.service`, which starts at the next boot (on VM 119 it was enabled but not
@@ -273,7 +273,7 @@ and runs `systemctl start smartmontools`.
 ### How to test it
 
 ```sh
-make -C server build/smart-test && ./server/build/smart-test   # `make -C server test` runs it too
+make -C server test-smart   # `make -C server test` runs it too
 make -C server build/disk-cli
 ./server/build/disk-cli list                         # the same as lord.disks.list()
 sudo ./server/build/disk-cli -u lord -n disk-format 'sdc\nexfat\nPendrive'   # -n: as a non-administrator

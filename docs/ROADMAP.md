@@ -383,7 +383,7 @@ with screenshots (`backup-*`, `disks-*`, `logs-*`, `clock-*`, `help-*` `.png` fi
   Descargas, Música, Imágenes and Videos in the user's language plus `user-dirs.dirs`
   (`users/homedirs.c`, with `build/homedirs-test`).
 - [x] **Disks** (`apps/disks`): disks and partitions with usage, our own SMART reader (ATA over
-  `SG_IO`, NVMe health log; `build/smart-test`), mount/unmount/eject, format FAT32/exFAT/ext4/NTFS,
+  `SG_IO`, NVMe health log; `make -C server test-smart`), mount/unmount/eject, format FAT32/exFAT/ext4/NTFS,
   rename, erase, bootable USB from an ISO/IMG verified with SHA-256; closed `disk-*` actions that
   never touch the system disk.
 - [x] **Backups** (`apps/backup`): scheduled hard-link snapshots of the home, hourly/daily/weekly

@@ -51,7 +51,7 @@ int  disk_watch_fd(void);
 /* Reads what arrived; 1 if disks or mounts changed (JS must be told). */
 int  disk_watch_dispatch(void);
 
-/* ---- SMART (axia-codecs smart.rs, pure functions: tests/smart_test.c) ---- */
+/* ---- SMART (axia-codecs smart.rs, pure functions: Rust tests in smart.rs) ---- */
 
 enum { SMART_UNKNOWN = 0, SMART_OK = 1, SMART_WARN = 2, SMART_FAIL = 3 };
 enum { SMART_ATA = 1, SMART_NVME = 2 };
@@ -87,7 +87,7 @@ int  smart_summary_json(const SmartReport *r, char *out, size_t n);
 /* One ATA attribute as JSON: {id, value, worst, thresh, raw, prefail, failing}. */
 int  smart_attr_json(const SmartAttr *a, char *out, size_t n);
 
-/* ---- smartctl (smartctl.c, pure: tests/smartctl_test.c) ---- */
+/* ---- smartctl (smartctl.rs, pure: Rust tests in smartctl.rs) ---- */
 
 /* sd<letters>, hd<letters> or nvme<N>n<M>: the whole disks the smart-* actions accept. */
 int    smartctl_valid_disk(const char *name);

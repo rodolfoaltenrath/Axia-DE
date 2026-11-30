@@ -1,5 +1,5 @@
 //! Pure helpers of the smart-* actions (C ABI of server/src/disk/disk.h, the former
-//! smartctl.c; tests/smartctl_test.c): which device names smartctl may be pointed at,
+//! smartctl.c; Rust tests below): which device names smartctl may be pointed at,
 //! and the compaction of its JSON so it travels in few LOG lines. No I/O.
 use libc::{c_char, c_int};
 
@@ -159,5 +159,30 @@ mod tests {
         assert_eq!(chunk(u, 3), 2);
         assert_eq!(chunk(u, 4), 4);
         assert_eq!(chunk(u, 900), 6);
+    }
+}
+
+#[cfg(test)]
+mod abi_tests {
+    use super::*;
+    use std::ffi::{CStr, CString};
+
+    #[test]
+    fn ffi_handles_names_compaction_and_chunks() {
+        unsafe {
+            assert_eq!(smartctl_valid_disk(std::ptr::null()), 0);
+            for (name, expected) in [("sda", 1), ("nvme12n3", 1), ("nvme00n1", 0), ("../sda", 0)] {
+                assert_eq!(smartctl_valid_disk(CString::new(name).unwrap().as_ptr()), expected);
+            }
+            let mut value = b"{ \"a\": \"x\ty\" }\0".to_vec();
+            let len = smartctl_compact(value.as_mut_ptr().cast(), value.len() - 1);
+            assert_eq!(len, b"{\"a\":\"x y\"}".len());
+            assert_eq!(CStr::from_ptr(value.as_ptr().cast()).to_bytes(), b"{\"a\":\"x y\"}");
+            assert_eq!(smartctl_compact(std::ptr::null_mut(), 4), 0);
+            let text = "abécd".as_bytes();
+            assert_eq!(smartctl_chunk(text.as_ptr().cast(), text.len(), 3), 2);
+            assert_eq!(smartctl_chunk(text.as_ptr().cast(), text.len(), 4), 4);
+            assert_eq!(smartctl_chunk(text.as_ptr().cast(), text.len(), 900), 6);
+        }
     }
 }
