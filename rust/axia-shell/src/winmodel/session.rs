@@ -905,6 +905,7 @@ struct SessionCore {
     capture: std::rc::Rc<std::cell::RefCell<crate::capture::Service>>,
     display_confirm: std::cell::RefCell<crate::display_confirm::Service>,
     preference_publications: std::cell::RefCell<Option<crate::native_view::services::preferences::Service>>,
+    disk_watch: std::cell::RefCell<Option<crate::native_view::services::disk_watch::Service>>,
     night_profile: std::cell::RefCell<Option<String>>,
     memory: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<crate::window_memory::Memory>>>>,
     clock: std::cell::RefCell<Option<crate::native_view::services::clock::Scheduler>>,
@@ -1027,9 +1028,20 @@ impl Session {
             *service = Some(crate::native_view::services::preferences::Service::new(home, assets));
         }
     }
+    pub(crate) fn bind_disk_watch(&self, home: &str) {
+        let mut disk_watch = self.core.disk_watch.borrow_mut();
+        if disk_watch.as_ref().is_none_or(|service| !service.matches(home)) {
+            *disk_watch = Some(crate::native_view::services::disk_watch::Service::new(home));
+        }
+    }
     pub(crate) fn downgrade(&self) -> WeakSession { WeakSession(std::rc::Rc::downgrade(&self.core)) }
     pub(crate) fn resident(&self) -> bool { self.core.resident.get() }
     pub(crate) fn service_tick(&mut self, now: std::time::Instant) {
+        if let Some(service) = self.core.disk_watch.borrow_mut().as_mut() {
+            if service.wait(now).is_some_and(|wait| wait <= 0.) {
+                self.queue_service_effects(service.tick(now, axia_clock::now()));
+            }
+        }
         let held_display = self.core.display_confirm.borrow().needs_owner();
         if let Some(state) = self.core.display_confirm.borrow_mut().tick_platform(now) {
             if state.is_null() { self.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]); }
@@ -1082,6 +1094,7 @@ impl Session {
             eprintln!("displays: could not request every shutdown rollback");
         }
         self.core.resident.set(false);
+        self.core.disk_watch.borrow_mut().take();
         needed
     }
     pub(crate) fn night_command(&self, input: &Value) -> Value {
@@ -1129,6 +1142,7 @@ impl Session {
          self.core.display_confirm.borrow().wait_ms(now),
          self.core.restore.borrow().as_ref().and_then(|service| service.borrow().background_wait(now)),
          self.core.clock.borrow().as_ref().and_then(|clock| clock.wait_ms(now)),
+         self.core.disk_watch.borrow().as_ref().and_then(|service| service.wait(now)),
          self.core.notifications.borrow().background_wait(now),
          self.core.memory.borrow().as_ref().and_then(|memory| memory.borrow().wait_ms(now))]
             .into_iter().flatten().reduce(f64::min)

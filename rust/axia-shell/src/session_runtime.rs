@@ -14,6 +14,12 @@ pub(crate) mod preferences;
 #[path = "night_light.rs"]
 pub(crate) mod night;
 
+#[path = "session_disk_policy.rs"]
+pub(crate) mod disk_policy;
+
+#[path = "session_disk_watch.rs"]
+pub(crate) mod disk_watch;
+
 thread_local! {
     static CONTEXTS: RefCell<Vec<WeakSession>> = const { RefCell::new(Vec::new()) };
     // A display transaction must survive the JS controller and native views.

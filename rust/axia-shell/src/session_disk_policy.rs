@@ -12,12 +12,12 @@ struct Hot {
 }
 
 #[derive(Default)]
-pub(super) struct DiskWatch {
+pub(crate) struct DiskWatch {
     hot: HashMap<String, Hot>,
 }
 
 impl DiskWatch {
-    pub(super) fn request(&mut self, input: &Value) -> Result<Value, &'static str> {
+    pub(crate) fn request(&mut self, input: &Value) -> Result<Value, &'static str> {
         let now = input["now"]
             .as_i64()
             .filter(|n| *n >= 0)

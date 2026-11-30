@@ -19,6 +19,11 @@ mod tests;
 mod theme;
 mod ui;
 mod worker;
+pub use worker::DiskWatchLease;
+/// Subscribe to low-frequency disk readings without opening the Monitor window.
+pub fn watch_disks() -> DiskWatchLease {
+    worker::Service::shared().disk_watch()
+}
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,

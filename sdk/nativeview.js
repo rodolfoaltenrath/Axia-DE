@@ -7,6 +7,7 @@
 import { version as reactVersion, createElement as h, useEffect, useLayoutEffect, useRef, useState, useMemo, memo } from 'react';
 import { powerBridge } from './nativepower.js';
 import { displayConfirmBridge } from './nativedisplay.js';
+import { diskWatchBridge } from './nativediskwatch.js';
 import { View, screen, onScreenChange, shellHasKeyboard, onShellKeyboard, refreshShellKeyboard, layerContainer } from '@lordos/runtime';
 import { LAYERS, shellLayers } from './layers.js';
 import { filesEffect } from './nativefiles.js';
@@ -71,6 +72,7 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'clockReply') clockBridge.perform?.(effect);
           else if (effect.kind === 'powerSend') powerBridge.perform?.(effect);
           else if (effect.kind === 'displayConfirmState') displayConfirmBridge.perform?.(effect);
+          else if (effect.kind === 'diskTemperatureAlerts') diskWatchBridge.perform?.(effect);
           else if (effect.kind === 'capturePipeline') captureBridge.perform?.(effect);
           else if (effect.kind === 'shellKeyboard') refreshShellKeyboard();
           else if (effect.kind === 'switcher') { if (effect.reply) applyNativeWindowState(effect.reply); }

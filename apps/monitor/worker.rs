@@ -23,6 +23,30 @@ pub struct Want {
     pub cooling: bool,
     pub detail: Option<(i32, u64)>,
 }
+
+#[cfg(test)]
+mod disk_watch_tests {
+    use super::*;
+    #[test]
+    fn leases_do_not_disable_legacy_or_other_watchers() {
+        let service = Service::new(
+            PathBuf::from("/nonexistent-axia-monitor-test"),
+            PathBuf::new(),
+        );
+        let one = service.disk_watch();
+        let two = service.disk_watch();
+        assert_eq!(service.state.lock().unwrap().disk_watchers, 2);
+        service.watch(true);
+        drop(one);
+        assert_eq!(service.state.lock().unwrap().disk_watchers, 1);
+        service.watch(false);
+        assert_eq!(service.state.lock().unwrap().disk_watchers, 1);
+        drop(two);
+        let state = service.state.lock().unwrap();
+        assert_eq!(state.disk_watchers, 0);
+        assert!(!state.watch);
+    }
+}
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub seq: u64,
@@ -56,6 +80,7 @@ struct State {
     clients: BTreeMap<u64, Want>,
     next: u64,
     watch: bool,
+    disk_watchers: usize,
     history: bool,
     allowed: bool,
     jobs: VecDeque<Job>,
@@ -67,6 +92,28 @@ pub struct Service {
 pub struct Lease {
     pub service: Arc<Service>,
     pub id: u64,
+}
+/// Keeps the low-frequency disk sampler alive independently of legacy clients.
+pub struct DiskWatchLease {
+    service: Arc<Service>,
+}
+impl DiskWatchLease {
+    pub fn disks(&self) -> Option<Value> {
+        let snapshot = self.service.snapshot();
+        snapshot.samples.back().and_then(|sample| {
+            sample["disk"]["disks"]
+                .as_array()
+                .map(|_| sample["disk"]["disks"].clone())
+        })
+    }
+}
+impl Drop for DiskWatchLease {
+    fn drop(&mut self) {
+        let mut state = self.service.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.disk_watchers = state.disk_watchers.saturating_sub(1);
+        drop(state);
+        self.service.wake.notify_one();
+    }
 }
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -108,6 +155,7 @@ impl Service {
                 clients: BTreeMap::new(),
                 next: 1,
                 watch: false,
+                disk_watchers: 0,
                 history: false,
                 allowed: false,
                 jobs: VecDeque::new(),
@@ -172,6 +220,11 @@ impl Service {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).watch = on;
         self.wake.notify_one();
     }
+    pub fn disk_watch(self: &Arc<Self>) -> DiskWatchLease {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).disk_watchers += 1;
+        self.wake.notify_one();
+        DiskWatchLease { service: self.clone() }
+    }
     pub fn history(&self, on: bool) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let changed = state.history != on;
@@ -225,6 +278,7 @@ impl Service {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 while state.clients.is_empty()
                     && !state.watch
+                    && state.disk_watchers == 0
                     && !(state.allowed && state.history)
                     && state.jobs.is_empty()
                 {
@@ -237,7 +291,7 @@ impl Service {
                 snapshot.maps.retain(|id, _| state.clients.contains_key(id));
                 (
                     state.clients.values().cloned().collect::<Vec<_>>(),
-                    state.watch,
+                    state.watch || state.disk_watchers > 0,
                     state.allowed && state.history,
                     jobs,
                 )
