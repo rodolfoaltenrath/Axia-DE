@@ -5,7 +5,7 @@
  *   - every file goes through the same roots as lord.fs (home folder and user
  *     mounts); outputs never overwrite anything (temporary + rename without replacing) and cannot go
  *     to the protected folders;
- *   - camera, microphone and screen are checked against the system permissions (sec/perms.c,
+ *   - camera, microphone and screen are checked against the system permissions (axia-codecs/src/permissions.rs,
  *     per-app permission prompts) in C, not only in the SDK: the prompt is shown by the system (sdk/privacy.js) and here
  *     the saved decision is required to be "allow";
  *   - a firewall restriction of the built-in apps (firewall id "lordos", sec/restrict.h) beats the

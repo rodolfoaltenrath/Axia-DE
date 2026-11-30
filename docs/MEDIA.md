@@ -204,7 +204,7 @@ How it works:
 
 ### Permissions
 
-Screen, microphone and camera go through the system permissions (`sec/perms.c`, `PRIVACY.md`):
+Screen, microphone and camera go through the system permissions (`rust/axia-codecs/src/permissions.rs`, `PRIVACY.md`):
 
 - the SDK asks for the permission with `requestPermission` (the system draws the prompt);
 - `js_media.c` checks again in C that the saved decision is "allow": `permitted()`; isolated `.lpk` apps go through the broker,

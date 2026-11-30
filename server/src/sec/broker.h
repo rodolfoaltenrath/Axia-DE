@@ -1,6 +1,6 @@
 /* broker.h — the "broker": the only channel between an isolated .lpk app (axia-server --app) and
  * axia-server. The SDK inside the app process proxies the lord.* calls over this socket;
- * axia-server checks the permission for each one (server/src/sec/perms.c) and, if needed, draws
+ * axia-server checks the permission for each one (rust/axia-codecs/src/permissions.rs) and, if needed, draws
  * the system prompt. See appclient.c (app side), brokersrv.c (server side) and
  * docs/PRIVACY.md.
  *

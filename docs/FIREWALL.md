@@ -1443,7 +1443,7 @@ What remains of steps 3 and 4 (the original design; what's done is above, in "`l
 - **The mode selector:** silent / ask / off (built as silent / off, plus deny in 0.8.5; ask is
   still to come).
 - **Outside the network:** the non-network restrictions are queried with `fw_blocks` (through
-  `sec/restrict.h`) before `perms.c`, by the broker for isolated apps and by `js_media.c` and
+  `sec/restrict.h`) before the permission store, by the broker for isolated apps and by `js_media.c` and
   `sdk/notify.js` for the built-in apps. Exactly what is enforced where is in
   [Non-network restrictions](#non-network-restrictions).
 - **The JS API:** goes in its own `js_fw.c`, with input validation like the rest of `lord.*`. It

@@ -323,7 +323,7 @@ other bundle; settings persist on disk.
   `axia-server`. Extracting never writes outside the destination folder (`DOCUMENTS.md`, «Extracting
   without leaving the folder»).
 - Media (videos, music, photos, the camera) are decoded only in `axia-media`, sandboxed and
-  without the PipeWire socket. Screen, microphone and camera ask for permission (`sec/perms.c`, checked
+  without the PipeWire socket. Screen, microphone and camera ask for permission (`rust/axia-codecs/src/permissions.rs`, checked
   in C), and protected windows (`wm.setProtected`) come out black in screenshots and recordings
   (`MEDIA.md`).
 - Printers: managing queues (add, remove, default) is authorized by CUPS. Only

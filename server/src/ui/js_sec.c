@@ -1,5 +1,5 @@
 /* js_sec.c — lord.perms and lord.sign (see js_sec.h). Strict input validation; the permission
- * state lives in perms.c (a file the apps cannot write). */
+ * state lives in Rust's permissions store (a file the apps cannot write). */
 #include "js_sec.h"
 #include "js_sys.h"
 #include "js_err.h"

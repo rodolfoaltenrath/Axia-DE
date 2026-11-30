@@ -1,5 +1,22 @@
 # Server migration to Rust
 
+## Per-app permission store (2026-11-30)
+
+`rust/axia-codecs/src/permissions.rs` replaces `server/src/sec/perms.c`, retaining
+the C ABI in `perms.h` for the broker, shell and notification consumers. It keeps
+the bounded table, saved state and timestamps, strict JSON parsing, no-follow
+load, temporary-file rename, and existing behavior if saving fails. The table
+is protected by a Rust mutex; its lookup remains linear and bounded, as in C.
+
+Five Rust tests cover mappings, the ABI, persistence/reload/forget, malformed
+JSON, symlinked input, capacity and save failure. A temporary Rust harness
+compared 250 sequences of state changes, listing, file serialization and removal
+with the previous C implementation, ignoring timestamp differences of at most
+one second. The broker passed 58/58 checks, notifications 12/12 and PipeWire
+17/17; desktop actions passed 27/27 and defaults 38/38. The compositor built
+and linked with `GPU=1` in Fedora/WSL. Those consumers and their remaining C
+integration tests are still being migrated; no graphical session was exercised.
+
 ## Non-network restriction enforcement (2026-11-30)
 
 `rust/axia-codecs/src/restrictions.rs` replaces `server/src/sec/restrict.c`.

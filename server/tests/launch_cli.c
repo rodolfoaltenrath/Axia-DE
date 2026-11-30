@@ -20,7 +20,6 @@
 
 /* The broker and the permission store aren't part of this tool. */
 void brokersrv_revoke(const char *app, const char *perm) { (void)app; (void)perm; }
-PermState perm_get(const char *app_id, Perm p) { (void)app_id; (void)p; return PERM_ASK; }
 
 int main(int argc, char **argv) {
     if (argc < 2 || argc > 3) { fprintf(stderr, "usage: launch-cli <desktop id> [file]\n"); return 2; }

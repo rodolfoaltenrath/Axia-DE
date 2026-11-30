@@ -1,6 +1,6 @@
 /* brokersrv.c — lado servidor del broker (ver broker.h). Corre dentro de axia-server (el
  * compositor). Atiende los pedidos de cada app .lpk aislada, verifica los permisos
- * (perms.c) y, cuando hace falta consentimiento, le pide a la interfaz que dibuje el aviso del
+ * (permissions.rs) y, cuando hace falta consentimiento, le pide a la interfaz que dibuje el aviso del
  * sistema (nunca lo dibuja la app). */
 #include "broker_int.h"
 #include "perms.h"

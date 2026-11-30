@@ -39,6 +39,12 @@ e revogação imediata de câmera/microfone. O broker real passou 58 verificaç�
 `GPU=1` no Fedora/WSL, sem teste gráfico ou medição em hardware. Broker, stores
 e interfaces ainda têm código e testes em C/JS a migrar.
 
+O armazenamento de permissões por aplicativo também passou a Rust em
+`axia-codecs::permissions`, mantendo a leitura e a gravação de `permisos.json`
+e a ABI dos consumidores. Cinco testes Rust e as regressões do broker,
+notificações e PipeWire passaram; 250 sequências foram comparadas com o C
+anterior. Os consumidores e outros testes em C/JS permanecem no escopo.
+
 Este roadmap acompanha **uma migração específica**: tirar React e JavaScript da
 sessão da Axia (`sdk/`, `runtime/` e `themes/`, 16.368 linhas em 2026-11-18)
 e substituí-los por Rust. Ele complementa:

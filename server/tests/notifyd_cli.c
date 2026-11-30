@@ -18,7 +18,6 @@
 #include <time.h>
 
 void brokersrv_revoke(const char *app, const char *perm) { (void)app; (void)perm; }
-PermState perm_get(const char *app_id, Perm p) { (void)app_id; (void)p; return PERM_ASK; }
 
 static void on_event(const char *kind, const char *json) { printf("%s %s\n", kind, json); fflush(stdout); }
 

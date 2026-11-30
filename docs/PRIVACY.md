@@ -14,7 +14,7 @@ first time and the user decides. See also [SIGNING.md](SIGNING.md) (signed packa
 | Our own sandbox (`server/src/sec/sandbox.c`): Landlock + seccomp (TSYNC) + cgroup + no capabilities | **done** (`build/sandbox-test`: 13/13 app, 13/13 with network) |
 | Hardened variant for decoding helpers (`sandbox_apply_helper`, axia-media and axia-doc) | **done** (`build/sandbox-test helper`: 17/17) |
 | Sandbox (`build/sandbox-test`) | **13/13→14/14 app**, 14/14 with network, 17/17 helper |
-| Per-app permissions with system-drawn prompts, stored where the app can't write (`server/src/sec/perms.c`) | **done** |
+| Per-app permissions with system-drawn prompts, stored where the app can't write (`rust/axia-codecs/src/permissions.rs`) | **done** |
 | Prompts drawn by the system (including those an isolated app requests through the broker), Settings → Privacy, green/orange dots | **done** |
 | Per-app cgroup (`app-lordos-lpk-<id>.scope`, `app-lordos-<id>.scope`) with limits, in the session's delegated subtree | **done**, tested with `lord-sessiond` and `Delegate=yes` |
 | **Root-owned app scopes**: an app can't move itself to another cgroup (`lord-sessiond` places each process, see [Root-owned app scopes](#root-owned-app-scopes)) | **done**, tested on VM 122 (the `systemd-run --user` escape is now closed by the `user@` union, see there and `docs/FIREWALL.md`) |
@@ -353,7 +353,7 @@ development) the apps run without a scope, with a warning.
 - **Where they are stored:** per user, in `~/.config/axia/permisos.json`, a file the app **can't
   write**: it is on the `lord.fs` deny list (`js_sys.c` `resolve_target` and `Rust files core`
   `fsops_protected`), like `settings.json`, and outside what Landlock lets the app process see.
-  The state is handled by `server/src/sec/perms.c`; the lookup is O(1).
+  The state is handled by `rust/axia-codecs/src/permissions.rs`; the table is bounded to 512 apps.
 - **Manifest:** an app declares `permissions`. The installer and the Store show them, and an app
   can't obtain a permission it didn't declare (for example, `network` is only granted if it is
   declared **and** allowed).
@@ -432,7 +432,7 @@ through `globalThis.__lordos.monitorDevices`.
 | `sdk/powerbox.jsx` | the open/save dialog (powerbox) and `fs.openFile`/`fs.saveFile` |
 | `server/src/sec/sandbox.c` | Landlock + seccomp + network + no_new_privs + capabilities; `sandbox_apply_helper` |
 | `server/src/sec/cgroup.c` | per-app scopes and delegation of the session subtree |
-| `server/src/sec/perms.c` | per-app permissions, `permisos.json` |
+| `rust/axia-codecs/src/permissions.rs` | per-app permissions, `permisos.json` |
 | `server/src/ui/js_sec.c` | `lord.perms`, `lord.sign` and `lord.broker.resolve` |
 | `sdk/privacy.js` | prompts, indicators, `registerPrivacySection`, `requestPermission` |
 | `server/src/remote/cgsup.c` | the root placement service on `/run/lordos/cgroup.sock` (child of `lord-sessiond`) |
