@@ -104,6 +104,11 @@ jobs:
         env:
           AXIA_NIGHT_LIGHT_OUTPUT: ${{ runner.temp }}/axia-night-light-real
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test night_light_runtime actual_headless_backend -- --ignored --nocapture
+      - name: Rust disk temperature alert policy in the session
+        if: matrix.gpu == 1
+        env:
+          AXIA_DISK_WATCH_OUTPUT: ${{ runner.temp }}/axia-disk-watch
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_watch_runtime -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1
         with:

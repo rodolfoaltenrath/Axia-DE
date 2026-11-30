@@ -1,6 +1,7 @@
 //! Application catalog and complete menu state/widget descriptions. The host
 //! retains only rendering, callback objects and access to shared shell services.
 mod session;
+mod disk_watch;
 pub(crate) mod dock_model;
 mod osk_model;
 pub(crate) mod session_model;
@@ -75,6 +76,7 @@ pub struct AxiaLauncher {
     menus: HashMap<u64, session::Menu>,
     sequence: u64,
     search: crate::search::Search,
+    disk_watch: disk_watch::DiskWatch,
 }
 
 impl AxiaLauncher {
@@ -302,6 +304,7 @@ impl AxiaLauncher {
             "dock" => dock_model::request(args),
             "osk" => osk_model::request(args),
             "smart" => smart_model::request(args),
+            "diskWatch" => self.disk_watch.request(args),
             "session" => session_model::request(args),
             "search" => self.search.request(args),
             "sync" => self.sync(args),

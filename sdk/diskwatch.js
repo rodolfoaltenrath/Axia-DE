@@ -13,13 +13,11 @@ import { settings } from './settings.js';
 import { notify } from './notify.js';
 import { t } from './i18n.js';
 import { wm } from './windows.js';
-import { smart, diskTempLimit, diskAlertPrefs } from './smart.js';
+import { smart, diskAlertPrefs } from './smart.js';
 import { disks, needsDiskFormats, openDiskFormats } from './disks.js';
 import { HEALTH_RANK } from './smartparse.js';
 
 const TEMP_EVERY = 30 * 1000, HEALTH_EVERY = 6 * 3600 * 1000, HEALTH_FIRST = 3 * 60 * 1000;
-const RENOTIFY = 30 * 60 * 1000, HYSTERESIS = 3;
-const hot = new Map();               // disk → { at (ms of the last notice), armed }
 let started = false;
 
 const label = (d) => d.model || `/dev/${d.name}`;
@@ -32,25 +30,17 @@ function checkTemps() {
   let r = null;
   try { r = lord.monitor.diskTemps(); } catch (e) { return; }
   if (!r || !Array.isArray(r.disks)) return;
-  const now = Date.now();
-  for (const d of r.disks) {
-    if (d.temp == null || !d.sensor) continue;
-    const lim = diskTempLimit(d);
-    const st = hot.get(d.name) || { at: 0, armed: true };
-    if (d.temp < lim.max - HYSTERESIS) st.armed = true;
-    if (d.temp >= lim.max && st.armed && now - st.at > RENOTIFY) {
-      st.at = now;
-      st.armed = false;
-      const critical = lim.crit != null && d.temp >= lim.crit;
-      notify({
-        app: 'monitor',
-        title: t(critical ? 'monitor.diskAlert.critTitle' : 'monitor.diskAlert.hotTitle', { name: label(d) }),
-        body: t('monitor.diskAlert.hotBody', { dev: `/dev/${d.name}`, temp: Math.round(d.temp), max: lim.max }),
-        sticky: critical,
-        actions: [{ id: 'open', label: t('monitor.diskAlert.open'), run: () => wm.open('monitor', { args: { tab: 'disks', disk: d.name, nonce: Date.now() } }) }],
-      });
-    }
-    hot.set(d.name, st);
+  let alerts;
+  try { alerts = lord.launcher.request(JSON.stringify({ op: 'diskWatch', now: Date.now(), disks: r.disks })).alerts || []; }
+  catch (e) { return; }
+  for (const {disk: d, max, critical} of alerts) {
+    notify({
+      app: 'monitor',
+      title: t(critical ? 'monitor.diskAlert.critTitle' : 'monitor.diskAlert.hotTitle', { name: label(d) }),
+      body: t('monitor.diskAlert.hotBody', { dev: `/dev/${d.name}`, temp: Math.round(d.temp), max }),
+      sticky: critical,
+      actions: [{ id: 'open', label: t('monitor.diskAlert.open'), run: () => wm.open('monitor', { args: { tab: 'disks', disk: d.name, nonce: Date.now() } }) }],
+    });
   }
 }
 
