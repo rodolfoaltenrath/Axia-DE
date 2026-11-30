@@ -1,6 +1,5 @@
 // Intent/transport adapter. Rust owns the confirmation, identity, keyboard,
 // countdown, animation and native scene host.
-import { flushSession, resumeSession } from './sessionrestore.jsx';
 import { onSessionPowerResult } from './hardware.jsx';
 import { nativeAppRequest } from './nativeappmodel.js';
 import { syncNativeCatalog } from './nativecatalog.js';
@@ -19,8 +18,7 @@ export function askPower(action) {
 // Correlation for the asynchronous transport, never confirmation policy.
 let pendingRequest = null;
 const result = (nonce, ok, why = 'unavailable') => {
-  const reply = command('result', { nonce, ok, why });
-  if (reply.resume) resumeSession();
+  command('result', { nonce, ok, why });
 };
 onSessionPowerResult(data => {
   if (data?.ok !== false || pendingRequest === null) return;
@@ -30,7 +28,6 @@ onSessionPowerResult(data => {
 powerBridge.perform = effect => {
   const claim = command('claim', { nonce: effect.nonce });
   if (!claim.allowed) return;
-  flushSession();
   pendingRequest = effect.nonce;
   let ok = false;
   try { ok = !!(canPower() && lord.session.power(claim.action)); } catch (_) {}

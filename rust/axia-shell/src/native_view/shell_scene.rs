@@ -101,11 +101,15 @@ impl Service {
             Some("claim") => {
                 let Some(nonce) = input["nonce"].as_u64() else { return json!({"error":"app.invalidRequest"}); };
                 if !self.root_live() { return json!({"allowed":false}); }
-                self.power.claim(nonce)
+                let reply = self.power.claim(nonce);
+                if reply["allowed"] == true { self.power.checkpoint(nonce,owner.power_checkpoint()); }
+                reply
             },
             Some("result") => {
                 let (Some(nonce),Some(ok)) = (input["nonce"].as_u64(),input["ok"].as_bool()) else { return json!({"error":"app.invalidRequest"}); };
-                self.power.result(nonce,ok,input["why"].as_str().unwrap_or("unavailable"))
+                let reply = self.power.result(nonce,ok,input["why"].as_str().unwrap_or("unavailable"));
+                if reply["resume"] == true && self.power.take_checkpoint(nonce) { owner.power_resume(); }
+                reply
             },
             _ => json!({"error":"app.invalidRequest"}),
         }

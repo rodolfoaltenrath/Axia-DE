@@ -12,9 +12,13 @@ decides authorization and inhibitor handling; its normal polkit authentication i
 allowed. There is no root helper, forced shutdown or shell command.
 
 Refused/cancelled authorization, blocked operations and unavailable services are
-reported in plain language, and a refusal resumes normal session snapshots. The
-dialog cannot be dismissed while an accepted request is pending. Headless and
-remote-only sessions without a local seat cannot use the host backend. Sessions
+reported in plain language. Before returning a confirmed request to the host
+transport, the Rust controller durably saves native window state and freezes
+autosave. A matching refusal resumes snapshots once, only if this confirmation
+acquired the freeze; existing logout/theme freezes remain owned by their caller.
+Disabled or unstarted restoration stays inactive. The SDK transports the request
+and its response without calling session flush/resume. The dialog cannot be
+dismissed while an accepted request is pending. Headless and remote-only sessions without a local seat cannot use the host backend. Sessions
 managed by the original LordOS daemon retain their existing transport and policy.
 
 `host_power_test.c` captures and answers the actual D-Bus adapter without contacting

@@ -17,8 +17,8 @@ struct Resident { model: Rc<Model>, seen: Cell<u64>, nonce: u64, generation: u64
 impl Resident {
     fn effects(&self, mut reply: Value) -> Value {
         if let Some(effects) = reply["effects"].as_array_mut() {
-            // Closing is observed by the scene; refusal is returned synchronously
-            // to the transport, which resumes the saved session exactly once.
+            // Closing is observed by the scene; the native controller resumes
+            // its checkpoint on a matching refusal, exactly once.
             effects.retain(|effect| effect["kind"] == "powerSend");
             for effect in effects { effect["nonce"] = json!(self.nonce); effect["scene"] = json!(self.generation); }
         }
@@ -43,7 +43,7 @@ impl NativeApp for Resident {
     }
     fn pixels(&self, _: &str) -> Option<(usize, usize, &[u8])> { None }
 }
-struct Opening { nonce: u64, action: String, model: Rc<Model>, mounted: Option<Mount>, claimed: bool }
+struct Opening { nonce: u64, action: String, model: Rc<Model>, mounted: Option<Mount>, claimed: bool, checkpoint: bool }
 #[derive(Default)]
 pub(super) struct Service { next: u64, opening: Option<Opening>, held: BTreeSet<i32> }
 impl Service {
@@ -65,7 +65,7 @@ impl Service {
         if !matches!(action,"reboot"|"poweroff") || self.opening.as_ref().is_some_and(|opening|opening.model.view.borrow().sent()) { return false; }
         let Some(next) = self.next.checked_add(1).filter(|next|*next<=9_007_199_254_740_991) else { return false; };
         self.next = next;
-        self.opening = Some(Opening { nonce:next, action:action.into(), claimed:false, mounted:None,
+        self.opening = Some(Opening { nonce:next, action:action.into(), claimed:false, checkpoint:false, mounted:None,
             model:Rc::new(Model { view:RefCell::new(View::open(owner,action)), revision:Cell::new(0) }) });
         owner.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]);
         true
@@ -78,6 +78,12 @@ impl Service {
         let opening = self.opening.as_mut().unwrap();
         opening.claimed = true;
         json!({"allowed":true,"action":opening.action})
+    }
+    pub(super) fn checkpoint(&mut self, nonce: u64, acquired: bool) {
+        if let Some(opening) = self.opening.as_mut().filter(|opening|opening.nonce==nonce && opening.claimed) { opening.checkpoint=acquired; }
+    }
+    pub(super) fn take_checkpoint(&mut self, nonce: u64) -> bool {
+        self.opening.as_mut().filter(|opening|opening.nonce==nonce).is_some_and(|opening|std::mem::take(&mut opening.checkpoint))
     }
     pub(super) fn result(&mut self, nonce: u64, ok: bool, why: &str) -> Value {
         let Some(opening) = self.opening.as_mut().filter(|opening|opening.nonce==nonce && opening.claimed && opening.model.view.borrow().sent()) else {

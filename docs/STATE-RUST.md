@@ -2772,8 +2772,9 @@ Substituir/destruir a raiz cancela confirmação ainda não consumida. Uma
 solicitação já entregue ao transporte permanece bloqueada e pode remontar no
 novo root, preservando o estado enviado e sem reiniciar prazo/animação.
 
-O SDK só importa catálogo, salva/retoma a sessão e transporta o pedido/resposta
-do sistema. O único identificador JS pendente correlaciona a resposta assíncrona;
+O SDK só importa catálogo e transporta o pedido/resposta do sistema.
+O salvamento e a retomada passaram ao controlador Rust na etapa seguinte,
+descrita abaixo. O único identificador JS pendente correlaciona a resposta assíncrona;
 não decide abertura, fechamento ou bloqueio. PowerDialog fica vazio por
 compatibilidade; powerAsk.get consulta o estado nativo, sem espelho observável.
 O tema não monta mais a tela. Quatro testes Rust novos cobrem abertura rápida,
@@ -2795,3 +2796,36 @@ Evidências em `build/validation/native-power-mount/`; sessão física preservad
 Três amostras de ociosidade passaram com limites impostos: 12,550 poll/s e
 107,348 MiB de RSS, abaixo de 15 poll/s e 120 MiB. Sem prova de ganho causal;
 medições físicas permanecem para o encerramento do roadmap.
+
+## Salvamento da sessão na confirmação de energia
+
+O consumo de uma confirmação válida chama diretamente o serviço Rust de
+restauração antes de devolver a ação ao transporte. O serviço lê as preferências
+atuais do perfil, captura janelas/geometria/catálogo nativos, grava o marcador
+limpo de forma durável e congela o autosave antes do pedido ao sistema.
+Não há chamada JS de flush/resume nem transporte de windowModelFacts nesse fluxo.
+
+A confirmação guarda se adquiriu o congelamento. Uma recusa correlacionada retoma
+somente esse congelamento, uma vez; respostas antigas, confirmação duplicada e
+sucesso não regravam o snapshot. Logout ou troca de tema já congelados conservam
+seu estado. Restauração desativada permanece desativada, e uma sessão que não
+iniciou o serviço não passa a persistir ao abrir a confirmação.
+
+Três testes Rust novos cobrem gravação durável, argumentos permitidos, geometria,
+fechamento de janelas após envio, sucesso seguido de recusa, correlação,
+congelamento anterior e preferências nativas alteradas após o início.
+O teste gráfico exige um snapshot limpo no momento da chamada ao host e a
+retomada nas recusas síncrona/assíncrona; proíbe flush/resume pelo adaptador JS.
+Transporte do host, importação inicial do catálogo, ativação da restauração e
+drivers JS de transição continuam pendentes no roadmap.
+
+Validação em Fedora privado: 757 testes da shell passaram (sete ignorados),
+oito contratos LPK, 16 cenários gráficos de energia, quatro de restauração e
+encerramento instalado por timeout/SIGTERM. Build GPU=1, bundles, instalação
+privada e switcher-check offline passaram. As 16 capturas de energia são
+idênticas byte a byte às de native-power-mount; mínimo escuro em português
+inspecionado. Evidências em `build/validation/native-power-checkpoint/`.
+
+Três amostras ociosas com limites impostos passaram: 12,500 poll/s e
+107,781 MiB de RSS, abaixo de 15 poll/s e 120 MiB. Sem prova de ganho causal.
+Sessão física preservada; medições físicas seguem para o encerramento.

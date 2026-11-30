@@ -668,6 +668,39 @@ impl Service {
         self.pending.insert(ticket, claim.step);
         json!({"ticket":ticket,"frame":frame,"desktop":desktop})
     }
+    fn freeze(&mut self, exiting: bool) -> bool {
+        if !self.started || self.frozen || self.mode == "off" { return false; }
+        self.frozen = true;
+        self.autosave_due = None;
+        let saved = self.saved_list();
+        let list = if self.hold { saved.clone() } else { self.snapshot() };
+        self.write(if exiting && list.len() < saved.len() { saved } else { list }, json!(true));
+        true
+    }
+    fn resume(&mut self, now: Instant) {
+        if !self.started || !self.frozen { return; }
+        self.frozen = false;
+        if self.mode != "off" {
+            self.write(self.saved_list(), json!(false));
+            if !self.hold { self.autosave_due = Some(now + AUTOSAVE); }
+        }
+    }
+    /// Only a running restore service participates. Live/isolated sessions that
+    /// never started it must not gain persistence by opening a power dialog.
+    pub(crate) fn power_checkpoint(&mut self, now: Instant) -> (bool, Vec<Value>) {
+        if !self.started { return (false,Vec::new()); }
+        self.configure(&Value::Null,&Value::Null,now);
+        let acquired = self.freeze(false);
+        self.persist();
+        (acquired,std::mem::take(&mut self.effects))
+    }
+    pub(crate) fn power_resume(&mut self, now: Instant) -> Vec<Value> {
+        if !self.started { return Vec::new(); }
+        self.configure(&Value::Null,&Value::Null,now);
+        self.resume(now);
+        self.persist();
+        std::mem::take(&mut self.effects)
+    }
     fn tick(&mut self, session: &mut Session, now: Instant) {
         if self.settings_pending() { self.configure(&Value::Null, &Value::Null, now); }
         self.tick_at(session, now);
@@ -774,33 +807,8 @@ impl Service {
                     self.restored.contains(id) || self.steps.iter().any(|s| s.entry["id"] == id)
                 );
             }
-            "flush" | "exit" if self.started && !self.frozen && self.mode != "off" => {
-                self.frozen = true;
-                self.autosave_due = None;
-                let saved = self.saved_list();
-                let list = if self.hold {
-                    saved.clone()
-                } else {
-                    self.snapshot()
-                };
-                self.write(
-                    if input["action"] == "exit" && list.len() < saved.len() {
-                        saved
-                    } else {
-                        list
-                    },
-                    json!(true),
-                );
-            }
-            "resume" if self.started && self.frozen => {
-                self.frozen = false;
-                if self.mode != "off" {
-                    self.write(self.saved_list(), json!(false));
-                    if !self.hold {
-                        self.autosave_due = Some(now + AUTOSAVE);
-                    }
-                }
-            }
+            "flush" | "exit" => { self.freeze(input["action"] == "exit"); }
+            "resume" => self.resume(now),
             "theme" if self.started && !self.frozen => {
                 self.frozen = true;
                 self.autosave_due = None;

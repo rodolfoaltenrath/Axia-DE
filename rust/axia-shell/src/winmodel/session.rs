@@ -1117,6 +1117,15 @@ impl Session {
     pub(crate) fn desktop_service(&self) -> std::rc::Rc<std::cell::RefCell<crate::desktop_session::Service>> {
         self.core.desktops.borrow_mut().get_or_insert_with(|| std::rc::Rc::new(std::cell::RefCell::new(crate::desktop_session::Service::new(self.reader())))).clone()
     }
+    pub(crate) fn power_checkpoint(&self) -> bool {
+        let (acquired,effects) = self.restore_service().borrow_mut().power_checkpoint(std::time::Instant::now());
+        self.queue_service_effects(effects);
+        acquired
+    }
+    pub(crate) fn power_resume(&self) {
+        let effects = self.restore_service().borrow_mut().power_resume(std::time::Instant::now());
+        self.queue_service_effects(effects);
+    }
     pub(crate) fn restore_service(&self) -> std::rc::Rc<std::cell::RefCell<crate::session_restore::Service>> {
         self.core.restore.borrow_mut().get_or_insert_with(|| std::rc::Rc::new(std::cell::RefCell::new(crate::session_restore::Service::new(self.reader())))).clone()
     }
