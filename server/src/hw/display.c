@@ -378,24 +378,6 @@ void display_tint(Canvas *c, Rect r) {
     }
 }
 
-int display_sun(const char *zone, int y, int m, int d, double *rise, double *set) {
-    static char *tab;
-    if (!tab) {
-        const char *paths[] = { "/usr/share/zoneinfo/zone1970.tab", "/usr/share/zoneinfo/zone.tab" };
-        for (int i = 0; i < 2 && !tab; i++) {
-            FILE *f = fopen(paths[i], "re");
-            if (!f) continue;
-            tab = calloc(1, 65536);
-            if (tab && fread(tab, 1, 65535, f) == 0) { free(tab); tab = NULL; }
-            fclose(f);
-        }
-        if (!tab) return -1;
-    }
-    double lat, lon;
-    if (!zone || night_zone_coords(tab, zone, &lat, &lon)) return -1;
-    return night_sun_times(y, m, d, lat, lon, rise, set);
-}
-
 /* ---- outputs, modes ---- */
 
 static const DisplayOut *plan_out(uint32_t conn, int *index) {

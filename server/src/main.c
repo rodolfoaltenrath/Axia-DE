@@ -2122,6 +2122,16 @@ static void usage(const char *argv0) {
 static pthread_t loop_thread;
 static void forward_stop(int sig) { pthread_kill(loop_thread, sig); }
 
+static int shutdown_flip_pending(void *ctx) { return any_flip_pending(ctx); }
+static void shutdown_flip_dispatch(void *ctx) {
+    Server *s = ctx; Kms *heads[OUT_MAX]; int n = 0;
+    for (int i = 0; i < OUT_MAX; i++) if (s->out[i].on && s->out[i].kms.fd >= 0) heads[n++] = &s->out[i].kms;
+    if (n) kms_dispatch_heads(heads, n);
+}
+static void shutdown_display_resync(void *ctx) {
+    if (display_take_resync()) outputs_apply(ctx);
+}
+
 int main(int argc, char **argv) {
     struct sigaction pipe_sa = { .sa_handler = on_sigpipe };
     sigemptyset(&pipe_sa.sa_mask);
@@ -2489,6 +2499,8 @@ int main(int argc, char **argv) {
         n += nhw;
         int clipboard_fd = axia_clipboard_fd();
         if (clipboard_fd >= 0) pfd[n++] = (struct pollfd){ clipboard_fd, POLLIN, 0 };
+        int notes_fd = js_notes_fd(), notesbase = notes_fd >= 0 ? n : -1;
+        if (notesbase >= 0) pfd[n++] = (struct pollfd){ notes_fd, POLLIN, 0 };
         int search_fd = js_search_fd(), searchbase = search_fd >= 0 ? n : -1;
         if (searchbase >= 0) pfd[n++] = (struct pollfd){ search_fd, POLLIN, 0 };
         if (poll(pfd, n, wait) < 0 && errno != EINTR) { perror("poll"); break; }
@@ -2518,6 +2530,7 @@ int main(int argc, char **argv) {
             }
         }
         if (pfd[1].revents & POLLIN) break;
+        if (notesbase >= 0 && (pfd[notesbase].revents & POLLIN)) js_notes_dispatch();
         if (searchbase >= 0 && (pfd[searchbase].revents & POLLIN)) js_search_dispatch();
         int lost[INPUT_MAX_DEVICES], nlost = 0;
         for (int i = 0; i < s.input.count; i++) {
@@ -2572,6 +2585,9 @@ int main(int argc, char **argv) {
     }
 
     js_before_exit();                     /* what is open goes to settings.json, marked clean */
+    /* The Rust service rolls back before DRM is released; callbacks lend the live server. */
+    axia_session_prepare_display_shutdown(&s, s.headless ? -1 : K0(&s)->fd,
+        shutdown_flip_pending, shutdown_flip_dispatch, shutdown_display_resync);
     wl_close_all(LOGOUT_CLOSE_MS);        /* the apps close as if the user did it, before wl_stop() */
     if (s.renders)
         fprintf(stderr, "axia-server: %ld frames, %ld UI renders, layout %.2f ms, paint %.2f ms (average)\n",

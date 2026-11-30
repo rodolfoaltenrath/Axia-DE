@@ -385,3 +385,106 @@ fn preference_publication_queues_keep_profiles_isolated() {
     tick(now); assert!(!pending());
     assert!(timeout(now).is_none());
 }
+
+#[test]
+fn display_transaction_keeps_session_until_rollback_is_serviced() {
+    crate::display_confirm::test_platform(true);
+    let session = Session::default();
+    session.activate_services();
+    let weak = session.downgrade();
+    let now = Instant::now();
+    let input = json!({"action":"apply","current":{"id":1,"active":true,"mode":{"w":1920,"h":1080,"refresh":60000},"rotation":0,"scale":100},"mode":{"w":1280,"h":720}});
+    assert_eq!(session.display_confirm_command(&input)["ok"], true);
+    assert_eq!(session.display_confirm_command(&input)["ok"], true);
+    drop(session);
+    assert!(weak.upgrade().is_some(), "the pending rollback owns its session");
+    tick(now + Duration::from_secs(16));
+    assert_eq!(crate::display_confirm::test_calls().0, 3);
+    assert!(weak.upgrade().is_some(), "the compositor must consume the rollback wake");
+    assert_eq!(timeout(now + Duration::from_secs(16)), Some(0.));
+    tick(now + Duration::from_secs(16));
+    assert!(weak.upgrade().is_none(), "the transaction releases its session after the wake");
+    assert!(timeout(now + Duration::from_secs(16)).is_none());
+    crate::display_confirm::test_platform(false);
+}
+
+#[test]
+fn display_confirmation_releases_session_after_keep_or_revert() {
+    for keep in [true,false] {
+        crate::display_confirm::test_platform(true);
+        let session = Session::default(); session.activate_services();
+        let weak = session.downgrade();
+        let now = Instant::now();
+        let input = json!({"action":"apply","current":{"id":1,"active":true,"mode":{"w":1920,"h":1080},"rotation":0,"scale":100},"mode":{"w":1280,"h":720}});
+        assert_eq!(session.display_confirm_command(&input)["ok"], true);
+        tick(now);
+        assert_eq!(session.display_confirm_command(&json!({"action":if keep {"keep"} else {"revert"}}))["ok"], true);
+        drop(session);
+        if !keep {
+            assert!(weak.upgrade().is_some());
+            tick(now + Duration::from_millis(1));
+        }
+        assert!(weak.upgrade().is_none());
+        crate::display_confirm::test_platform(false);
+    }
+}
+
+#[test]
+fn display_transactions_are_serialized_across_session_replacement() {
+    crate::display_confirm::test_platform(true);
+    let old = Session::default(); old.activate_services();
+    let next = Session::default(); next.activate_services();
+    let now = Instant::now();
+    let input = json!({"action":"apply","current":{"id":1,"active":true,"mode":{"w":1920,"h":1080},"rotation":0,"scale":100},"mode":{"w":1280,"h":720}});
+    assert_eq!(old.display_confirm_command(&input)["ok"], true);
+    let weak = old.downgrade(); drop(old);
+    assert_eq!(next.display_confirm_command(&input)["ok"], false);
+    assert_eq!(crate::display_confirm::test_calls().0, 1);
+    tick(now + Duration::from_secs(16));
+    assert_eq!(next.display_confirm_command(&input)["ok"], false, "the rollback has not reached the compositor yet");
+    tick(now + Duration::from_secs(16));
+    assert!(weak.upgrade().is_none());
+    assert_eq!(next.display_confirm_command(&input)["ok"], true);
+    assert_eq!(crate::display_confirm::test_calls().0, 3);
+    assert_eq!(next.display_confirm_command(&json!({"action":"keep"}))["ok"], true);
+    tick(now + Duration::from_secs(16));
+    crate::display_confirm::test_platform(false);
+}
+
+#[test]
+fn shutdown_rolls_back_once_and_rejects_new_modes() {
+    crate::display_confirm::test_platform(true);
+    let session = Session::default(); session.activate_services();
+    let now = Instant::now();
+    let input = json!({"action":"apply","current":{"id":1,"active":true,"mode":{"w":1920,"h":1080},"rotation":0,"scale":100},"mode":{"w":1280,"h":720}});
+    assert_eq!(session.display_confirm_command(&input)["ok"], true);
+    assert_eq!(prepare_display_shutdown(), 1);
+    assert_eq!(crate::display_confirm::test_calls(), (2, vec![]));
+    assert!(!session.display_confirm_open());
+    assert_eq!(prepare_display_shutdown(), 1, "a requested rollback still needs a compositor pass");
+    assert_eq!(session.display_confirm_command(&input)["error"], "app.invalidRequest");
+    assert_eq!(crate::display_confirm::test_calls(), (2, vec![]));
+    tick(now + Duration::from_secs(1));
+    assert_eq!(prepare_display_shutdown(), 0);
+    drop(session);
+    crate::display_confirm::test_platform(false);
+}
+
+#[test]
+fn shutdown_preserves_last_unflushed_keep_or_revert() {
+    for action in ["keep", "revert"] {
+        crate::display_confirm::test_platform(true);
+        let session = Session::default(); session.activate_services();
+        let now = Instant::now();
+        let input = json!({"action":"apply","current":{"id":1,"active":true,"mode":{"w":1920,"h":1080},"rotation":0,"scale":100},"mode":{"w":1280,"h":720}});
+        assert_eq!(session.display_confirm_command(&input)["ok"], true);
+        assert_eq!(session.display_confirm_command(&json!({"action":action}))["ok"], true);
+        let before = crate::display_confirm::test_calls();
+        assert_eq!(prepare_display_shutdown(), 1);
+        assert_eq!(crate::display_confirm::test_calls(), before, "do not issue a duplicate hardware request");
+        tick(now + Duration::from_millis(1));
+        assert_eq!(prepare_display_shutdown(), 0);
+        drop(session);
+        crate::display_confirm::test_platform(false);
+    }
+}

@@ -46,6 +46,7 @@ members = [
     "axia-mail",
     "axia-native",
     "axia-netperm",
+    "axia-platform",
     "axia-print",
     "axia-session",
     "axia-shell",

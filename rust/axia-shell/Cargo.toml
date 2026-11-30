@@ -5,11 +5,19 @@ edition = "2021"
 license = "MIT"
 description = "Axia desktop policies, embedded in the C compositor"
 
+[features]
+# Use a separate target directory and restore the normal compositor after these tests.
+# Isolated compositor integration tests only: replaces display hardware with a fake.
+display-confirm-test = []
+# Isolated compositor integration tests only: replaces Night Light hardware with a fake.
+night-test = []
+
 [dependencies]
 axia-app-screenshots = { path = "../axia-app-screenshots" }
 axia-state = { path = "../axia-state" }
 axia-backup = { path = "../axia-backup" }
 axia-print = { path = "../axia-print" }
+axia-platform = { path = "../axia-platform" }
 axia-fan = { path = "../axia-fan" }
 axia-hw = { path = "../axia-hw" }
 axia-sound = { path = "../axia-sound" }

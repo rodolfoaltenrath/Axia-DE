@@ -903,7 +903,9 @@ struct SessionCore {
     desktops: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<crate::desktop_session::Service>>>>,
     notifications: std::rc::Rc<std::cell::RefCell<crate::notifications::Service>>,
     capture: std::rc::Rc<std::cell::RefCell<crate::capture::Service>>,
+    display_confirm: std::cell::RefCell<crate::display_confirm::Service>,
     preference_publications: std::cell::RefCell<Option<crate::native_view::services::preferences::Service>>,
+    night_profile: std::cell::RefCell<Option<String>>,
     memory: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<crate::window_memory::Memory>>>>,
     clock: std::cell::RefCell<Option<crate::native_view::services::clock::Scheduler>>,
     resident: std::cell::Cell<bool>,
@@ -1019,6 +1021,7 @@ impl Session {
             crate::native_view::services::clock::Scheduler::new(self.notification_service()));
     }
     pub(crate) fn bind_preference_publications(&self, home: &str, assets: &str) {
+        *self.core.night_profile.borrow_mut() = Some(crate::settings::profile(home));
         let mut service = self.core.preference_publications.borrow_mut();
         if service.as_ref().is_none_or(|service| !service.matches(home, assets)) {
             *service = Some(crate::native_view::services::preferences::Service::new(home, assets));
@@ -1027,6 +1030,12 @@ impl Session {
     pub(crate) fn downgrade(&self) -> WeakSession { WeakSession(std::rc::Rc::downgrade(&self.core)) }
     pub(crate) fn resident(&self) -> bool { self.core.resident.get() }
     pub(crate) fn service_tick(&mut self, now: std::time::Instant) {
+        let held_display = self.core.display_confirm.borrow().needs_owner();
+        if let Some(state) = self.core.display_confirm.borrow_mut().tick_platform(now) {
+            if state.is_null() { self.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]); }
+            self.queue_service_effects(vec![json!({"kind":"displayConfirmState","state":state})]);
+        }
+        if held_display && !self.core.display_confirm.borrow().needs_owner() { crate::native_view::services::release_display(self); }
         let capture = self.core.capture.borrow_mut().tick(self, axia_clock::now(), now);
         self.queue_service_effects(capture);
         let scene = self.core.shell_scene.borrow().clone();
@@ -1067,11 +1076,43 @@ impl Session {
             if service.invalidated() { self.queue_service_effects(service.tick()); }
         }
     }
+    pub(crate) fn shutdown_display(&self) -> bool {
+        let needed = self.core.display_confirm.borrow().needs_owner();
+        if self.display_confirm_open() && self.display_confirm_command(&json!({"action":"revert"}))["ok"] != true {
+            eprintln!("displays: could not request every shutdown rollback");
+        }
+        self.core.resident.set(false);
+        needed
+    }
+    pub(crate) fn night_command(&self, input: &Value) -> Value {
+        if !self.resident() { return json!({"available":false}); }
+        let profile = self.core.night_profile.borrow();
+        profile.as_ref().map_or_else(||json!({"available":false}), |profile|crate::native_view::services::night::command(profile,input))
+    }
+    pub(crate) fn display_confirm_state(&self) -> Value { self.core.display_confirm.borrow().state() }
+    pub(crate) fn display_confirm_open(&self) -> bool { self.core.display_confirm.borrow().active() }
+    pub(crate) fn display_confirm_command(&self, input: &Value) -> Value {
+        if !self.resident() { return json!({"error":"app.invalidRequest"}); }
+        if input["action"] == "apply" && !crate::native_view::services::display_available(self) {
+            return json!({"ok":false,"state":self.display_confirm_state()});
+        }
+        let was_open = self.display_confirm_open();
+        let reply = self.core.display_confirm.borrow_mut().command(input, std::time::Instant::now());
+        if self.core.display_confirm.borrow().needs_owner() { crate::native_view::services::retain_display(self); }
+        else { crate::native_view::services::release_display(self); }
+        if was_open != self.display_confirm_open() {
+            self.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]);
+        }
+        if input["action"] != "status" && reply.get("state").is_some() {
+            self.queue_service_effects(vec![json!({"kind":"displayConfirmState","state":reply["state"]})]);
+        }
+        reply
+    }
     pub(crate) fn queue_service_effects(&self, effects: Vec<Value>) {
         let mut queued = self.core.effects.borrow_mut();
         for effect in effects {
             // Compatibility preferences are complete revisioned snapshots: keep the latest.
-            if matches!(effect["kind"].as_str(), Some("settingsState" | "localeState" | "notificationState" | "shellKeyboard")) { queued.retain(|old| old["kind"] != effect["kind"]); }
+            if matches!(effect["kind"].as_str(), Some("settingsState" | "localeState" | "notificationState" | "shellKeyboard" | "displayConfirmState")) { queued.retain(|old| old["kind"] != effect["kind"]); }
             // Apply the native transaction before keyboard observers inspect
             // their compatibility windows (notably a fullscreen origin).
             if effect["reply"]["state"].is_object() && matches!(effect["kind"].as_str(),Some("switcher" | "windowModel")) {
@@ -1085,6 +1126,7 @@ impl Session {
         if self.core.preference_publications.borrow().as_ref().is_some_and(|service| service.invalidated()) { return Some(0.); }
         if self.core.desktops.borrow().as_ref().is_some_and(|service| service.borrow().invalidated()) { return Some(0.); }
         [self.core.capture.borrow().wait_ms(now),
+         self.core.display_confirm.borrow().wait_ms(now),
          self.core.restore.borrow().as_ref().and_then(|service| service.borrow().background_wait(now)),
          self.core.clock.borrow().as_ref().and_then(|clock| clock.wait_ms(now)),
          self.core.notifications.borrow().background_wait(now),

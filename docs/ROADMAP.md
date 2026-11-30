@@ -392,7 +392,7 @@ with screenshots (`backup-*`, `disks-*`, `logs-*`, `clock-*`, `help-*` `.png` fi
 - [x] **Logs** (`apps/logs`): our own systemd journal reader, the user's own journal and LordOS
   logs, system logs for admins through a closed action, filters, search, live follow and export
   (`build/journal-test`).
-- [x] **Clock** (`apps/clock`): world clock with our own TZif reader (`build/tzif-test`), alarms that
+- [x] **Clock** (`apps/clock`): world clock with our own TZif reader (`make -C server test-tzif`), alarms that
   fire with the app closed, timer and stopwatch, a menu-bar status item.
 - [x] **Help** (`apps/help`): searchable markdown articles in es/en/pt, a skippable welcome tour on
   first login, links to Settings pages, indexed by Search.

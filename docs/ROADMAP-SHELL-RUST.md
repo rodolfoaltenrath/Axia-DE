@@ -45,6 +45,22 @@ e a ABI dos consumidores. Cinco testes Rust e as regressões do broker,
 notificações e PipeWire passaram; 250 sequências foram comparadas com o C
 anterior. Os consumidores e outros testes em C/JS permanecem no escopo.
 
+O teste C do leitor de fusos TZif foi substituído por testes Rust acionados
+por `make -C server test-tzif`. Permanecem a cobertura dos limites de horário
+de verão, todos os prefixos truncados de um arquivo sintético, índices inválidos
+e a comparação com libc em 24 zonas; cada zona roda em processo isolado para
+evitar disputa pela variável global `TZ`. Passaram sete testes neste ambiente;
+nenhuma fase inteira foi concluída.
+
+O adaptador de administração da sessão standalone agora tem suas funções não
+variádicas em `axia-platform`, com teste Rust para a indisponibilidade das
+ações, `ENOTSUP`, callbacks e buffer de captura. O teste de contrato anterior
+foi ligado à biblioteca real e passou, assim como 192 verificações de hardware
+de Configurações. Duas funções variádicas legadas continuam em C; o helper
+privilegiado histórico também permanece fora dessa migração parcial. A compilação
+gráfica completa não foi executada por falta dos pacotes de desenvolvimento
+neste ambiente. Nenhuma fase inteira foi concluída.
+
 Este roadmap acompanha **uma migração específica**: tirar React e JavaScript da
 sessão da Axia (`sdk/`, `runtime/` e `themes/`, 16.368 linhas em 2026-11-18)
 e substituí-los por Rust. Ele complementa:
@@ -700,9 +716,40 @@ views nativas lerem direto, sem JSON.
       no physical-performance or causal-gain claim is made.
       Compatibility stores, fact transport, provider scheduling/callbacks, custom
       icons and panel mounting still remain; this does not complete the search migration item.
+- Notas: o armazenamento compartilhado publica revisões por `axia-state`;
+  cada janela nativa observa e consome sua própria invalidação, acordando o
+  host sem esperar o próximo refresh após alterações em outra janela. Leitura
+  não publica revisão e alterações consecutivas são agrupadas. Passaram 22 testes
+  de Notas e 758 da shell (sete ignorados), incluindo a cena nativa e seu prazo.
+  O worker de persistência e as cópias sinalizam conclusão por `eventfd`;
+  revisões também acordam o adaptador dos widgets, e o loop Rust agenda somente
+  gravações pendentes. Na sessão principal o intervalo JS de 200 ms foi retirado;
+  fallback periódico permanece no host isolado ou se `eventfd` falhar. Mudanças
+  de tela ainda atualizam a geometria; a montagem e o snapshot dos widgets seguem
+  em React/JS. A revisão da lista agora é separada da revisão do conteúdo:
+  edições de texto e cor, e alterações de notas ocultas, não enviam nova lista
+  nem acordam diretamente o adaptador (a conclusão da gravação ainda o acorda); criação, remoção, fixação e geometria de cartões
+  visíveis continuam invalidando-a. Passaram 24 testes de Notas, 758 da shell
+  (sete ignorados) e a geração dos bundles. O teste Rust cobre carga, sinalização, prazo e gravação
+  real sem sondagem ociosa. O compositor CPU foi reconstruído em Fedora 44 e
+  um teste headless real, integrado ao CI, verificou carga, criação e remoção do
+  widget, entrega do sinal, edição sem republicar a lista, ausência do intervalo
+  de 200 ms e estabilidade por 500 ms após concluir as gravações. A captura é de um cenário claro em 1000 px;
+  hardware gráfico e medição de despertares permanecem pendentes.
 - [ ] Correio, calendário e contatos (`mail.js`, `calendar.js`, `contacts.js`).
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
       `diskwatch.js`, `hardware.jsx`).
+  - Os casos de temperatura, gama, horários solares, transição noturna e
+    coordenadas passaram do teste C de hardware para testes Rust da ABI em
+    `axia-codecs`; `make test` e `test-platform` executam `test-night` mesmo
+    quando a suíte Rust geral é desativada. A transação de modo de tela,
+    incluindo prazo monotônico e reversão, roda no serviço residente Rust; a
+    confirmação é montada na cena nativa; a transação sobrevive à troca do
+    controlador e solicita reversão no encerramento antes de liberar o DRM. O
+    agendamento de Luz Noturna também é residente em Rust. A consulta solar e
+    a leitura limitada das tabelas de fusos agora são compartilhadas em Rust
+    pelo agendador e pela ABI do compositor; os espelhos do SDK e a aplicação
+    de temperatura por ABI C ainda permanecem.
 - [ ] Sugestões, atualizações e `smart.js`, conforme o inventário da Fase 0
       (parte está indisponível no Fedora).
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,
@@ -740,7 +787,21 @@ Fatias de interface (cada uma completa, com seus chamadores):
       `powerbox`.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
-      `hardware.jsx`, `cooling.jsx`, `displaysui.jsx`, `brightness.jsx`).
+      `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).
+      Identificação de monitores agora monta números e escurecimento na camada
+      nativa da sessão, com prazo de dois segundos em Rust. O comando aceita IDs,
+      enumera o principal primeiro, recusa espelhamento e acompanha mudanças da
+      fonte física sem recomeçar o prazo. A cena é descartada com a raiz e não
+      recebe cliques. Configurações agora chama diretamente o serviço da própria
+      sessão por referência fraca, sem `desktop.call` ou fila JS; respostas falsas
+      preservam o tratamento de erro. O componente JSX e seu temporizador foram
+      removidos: o adaptador público retorna `false` no host isolado, que não tem
+      serviço de telas, e encaminha a intenção na sessão. Passaram nove contratos
+      LPK, 21 testes de Configurações, 761 da shell (sete ignorados), build CPU no
+      Fedora 44 e quatro cenários headless claro/escuro em 640/1000 px, incluindo
+      chamada direta, ausência do transporte, repetição e expiração. Capturas
+      mínimas inspecionadas e teste adicionado ao CI. Demais painéis e medição
+      em hardware continuam pendentes.
 - [ ] Diálogo de impressão e seletor de arquivos (`printdialog.jsx`,
       `filepicker.jsx`).
 - [x] Widgets compartilhados dos seletores e da janela de transferências de
@@ -1036,3 +1097,9 @@ mostraram.
 | 2026-11-30 | Teste de extração: preparação de arquivos em Rust | Commit desta linha | O gerador Python foi substituído por `cargo xtask doc-evil-fixtures` e o teste usa a preparação Rust. Caminhos inseguros, links, duplicatas, formatos comprimidos e arquivos especiais permanecem cobertos; ZIP deflate e TAR/XZ são fixtures fixos. Passaram dois testes unitários Rust e 25 verificações do extrator e confinamento reais no Fedora/WSL. O teste de integração ainda usa o driver shell existente; nenhuma fase inteira foi concluída. |
 
 | 2026-11-30 | Teste de extração: driver em Rust | Commit desta linha | `cargo xtask doc-evil-check` substitui o driver shell, executa o helper real, valida respostas JSON e estado do sistema e limpa a pasta temporária. Integração na suíte existente; três testes unitários e 36 verificações de extração/confinamento passaram no Fedora/WSL. Os cinco formatos opcionais e o PDF foram pulados por falta de ferramentas/amostra. O cliente de protocolo `doc-test` ainda é C e permanece pendente de migração. |
+| 2026-11-30 | Fase 2: testes de Luz Noturna em Rust | Árvore de trabalho | Os casos de temperatura, curva de gama, nascer/pôr do sol, janela noturna e coordenadas foram transferidos do teste C de Settings para testes Rust, incluindo chamadas à ABI usada pelo compositor. `test-night` integra `make test` e `test-platform`, inclusive com `SKIP_RUST_TESTS=1`. Passaram quatro testes Rust e 156 verificações restantes do teste integrado de hardware, compilado em ambiente Fedora isolado. A lógica de agendamento e o diálogo de confirmação de telas ainda usam JavaScript; esta entrega não conclui a migração de hardware. |
+| 2026-11-30 | Fase 2: transação de modo de tela residente | Árvore de trabalho | Serviço Rust valida os parâmetros, captura modos anteriores no compositor, aplica pedidos e mantém prazo monotônico de 15 s. Alterações repetidas preservam o primeiro modo de cada saída; confirmar salva o conjunto e cancelar/expirar solicita a reversão de todas. Pedidos para saída inativa são recusados, pois não há operação capaz de restaurar seu estado inativo; sessões sem agendador residente não podem iniciar transações. Um despertar imediato após a reversão garante outra passagem pelo processamento de modos do compositor. Settings usa capacidade Rust direta; o diálogo JSX só observa snapshots e envia ações, sem `setTimeout` de confirmação. Sete testes Rust cobrem prazo sem host, fontes desatualizadas, múltiplas saídas, falhas e ciclo de serviço. Passaram 22 testes de Settings, nove contratos LPK, build do compositor CPU e quatro cenários headless que verificam o caminho direto e a recusa sem hardware; não provam troca real de modo DRM. A view, a captura de estado via ABI C, o ciclo de vida da transação no encerramento da sessão, o restante de hardware e validação física permanecem pendentes. |
+| 2026-11-30 | Fase 3: diálogo de confirmação de tela na cena Rust | Árvore de trabalho | A sessão monta a confirmação na tela principal, lê aparência e idioma nativos, captura teclado e gestos e remonta a view após troca da raiz sem alterar o prazo; Enter mantém e Escape reverte, com liberações tardias consumidas. O JSX da confirmação saiu de `LocaleRoot`; o store do SDK permanece como adaptador de compatibilidade. Teste Rust cobre montagem, troca de raiz, entrada e ações. Um compositor separado, compilado com `display-confirm-test` para substituir hardware por um fake, testa quatro cenários headless: pixels claros/escuros, contagem sem timer JS, clique real em Reverter e liberação de teclado; o CI compila explicitamente essa variante apenas na etapa de teste e publica capturas. Passaram 769 testes da shell (sete ignorados), nove contratos LPK e quatro cenários de identificação como regressão; capturas claro/escuro inspecionadas. A ABI C, a reversão no encerramento da sessão e os testes em DRM físico permanecem pendentes. |
+| 2026-11-30 | Fase 2: vida útil e encerramento da transação de tela | Árvore de trabalho | O agendador mantém a sessão viva até a transação terminar e a passagem após reversão ser processada; uma sessão substituta não pode iniciar outra alteração enquanto a anterior ainda é dona do hardware. No encerramento, o serviço bloqueia novos pedidos e solicita reversão antes de liberar DRM. A política de espera de até 500 ms por flips pendentes é Rust; C empresta callbacks para consultar, despachar e aplicar o plano. Se o pedido falhar ou os flips não terminarem, há diagnóstico e não se força um modeset inseguro. Testes Rust cobrem destruição do controlador, serialização, confirmação/reversão ainda não processadas, encerramento idempotente, interrupção, erro, prazo e `poll` real em pipe. O compositor headless com hardware simulado passou por timeout e SIGTERM com o modo anterior solicitado exatamente uma vez; a variante normal também passou pela regressão de encerramento. A troca de modo e os flips de DRM físico ainda exigem validação em hardware. |
+| 2026-11-30 | Fase 2: agendamento de Luz Noturna residente | Árvore de trabalho | Um serviço global Rust observa o perfil, calcula transições locais e solares com `axia-codecs`, aplica a temperatura pelo backend do compositor e agenda as próximas mudanças sem timer JS. Override manual persiste no modelo nativo; Settings usa capacidade Rust para ações, e o SDK mantém adaptadores para compatibilidade. Revisões de outras preferências não reiniciam a fase. Prévia é coalescida, aplicada após o retorno do host e revertida ao agendamento após dois segundos; chamadas de hardware não retêm empréstimo do serviço ao publicar eventos síncronos. Sete testes Rust cobrem meia-noite, fade, solar, override, expiração, troca de perfil, prévia e reentrada. Passaram 784 testes da shell (sete ignorados), 23 de Settings, nove contratos LPK, integração headless com dispositivo simulado e outra com backend real e observadores reentrantes, além de quatro cenários de identificação de tela. O CI separa a build simulada em outro target e restaura o executável normal. A ABI C de temperatura, demais modelos de hardware, medição física de gama e o restante da migração continuam pendentes. |
+| 2026-11-30 | Fase 2: consulta solar em Rust | Árvore de trabalho | A leitura de `zone1970.tab`/`zone.tab` e a consulta solar saíram de `display.c` e são compartilhadas pelo agendador e pela ABI existente em `axia-codecs`. Testes Rust cobrem fallback, limite de leitura, terminador NUL, zonas ausentes e condições polares. Passaram seis testes solares, 784 da shell (sete ignorados), 23 de Settings, nove contratos LPK e build Fedora CPU. O teste headless com backend real verificou horário de Londres, zona e data inválidas pela interface da sessão. A ponte JS e a aplicação de temperatura permanecem pendentes de migração. |

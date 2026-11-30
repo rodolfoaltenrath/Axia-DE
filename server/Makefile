@@ -24,7 +24,7 @@ RUST_NATIVE_LIBS := -Wl,--gc-sections $(shell pkg-config --libs gio-2.0) -lxkbco
 rust_sources = $(wildcard $(1)/*.rs) $(foreach d,$(wildcard $(1)/*/),$(call rust_sources,$(patsubst %/,%,$(d))))
 RUST_INPUTS := $(RUST_MANIFEST) ../rust/Cargo.lock ../rust/axia-shell/Cargo.toml $(call rust_sources,../rust/axia-shell/src) $(call rust_sources,../apps) $(call rust_sources,src/app) ../rust/native_apps.rs ../.cargo/config.toml
 RUST_INPUTS += $(wildcard ../rust/axia-shell/src/*.css ../assets/vscode/axia-window-controls/*)
-RUST_INPUTS += $(foreach crate,$(wildcard ../rust/axia-native ../rust/axia-state ../rust/axia-fs ../rust/axia-clock ../rust/axia-app-*),$(crate)/Cargo.toml $(call rust_sources,$(crate)/src))
+RUST_INPUTS += $(foreach crate,$(wildcard ../rust/axia-platform ../rust/axia-native ../rust/axia-state ../rust/axia-fs ../rust/axia-clock ../rust/axia-app-*),$(crate)/Cargo.toml $(call rust_sources,$(crate)/src))
 RUST_INPUTS += $(CODEC_INPUTS)
 RUST_INPUTS += ../assets/emoji.json
 RUST_INPUTS += ../tools/hwreport/hwreport.schema.json
@@ -157,7 +157,7 @@ build/wl-fullscreen-test: tests/wl_fullscreen_test.c src/wl/wl.c $(HDR) $(RUST_L
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections $(TEST_DOUBLES) -o $@ $< $(RUST_LIB) $(RUST_NATIVE_LIBS) -lwayland-server -ldl -lpthread -lm
 	./$@ || { rm -f $@; exit 1; }
 
-test-platform: build/ui-damage-test build/glass-damage-test build/wl-preview-test build/media-preview-test build/portal-files-test build/fsops-test build/battery-refresh-test build/host-power-test build/glass-renderer-test build/seat-test build/platform-admin-test build/keygrab-test build/switcher-ffi-test build/snap-ffi-test build/shadow-ffi-test build/winmodel-ffi-test build/wl-input-region-test build/cpu-cursor-test build/kms-cursor-test $(if $(filter 1,$(SKIP_RUST_TESTS)),,test-rust)
+test-platform: build/ui-damage-test build/glass-damage-test build/wl-preview-test build/media-preview-test build/portal-files-test build/fsops-test build/battery-refresh-test build/host-power-test build/glass-renderer-test build/seat-test test-platform-admin build/keygrab-test build/switcher-ffi-test build/snap-ffi-test build/shadow-ffi-test build/winmodel-ffi-test build/wl-input-region-test build/cpu-cursor-test build/kms-cursor-test $(if $(filter 1,$(SKIP_RUST_TESTS)),,test-rust)
 	./build/wl-fullscreen-test
 	./build/wl-activation-test
 	./build/ui-damage-test
@@ -175,7 +175,6 @@ else
 	$(CARGO) test --manifest-path $(RUST_MANIFEST) --target-dir $(abspath $(RUST_TARGET_DIR)) --locked --offline --test image_runtime -- --ignored --nocapture
 endif
 	./build/seat-test
-	./build/platform-admin-test
 	./build/switcher-ffi-test
 	./build/snap-ffi-test
 	./build/shadow-ffi-test
@@ -272,9 +271,9 @@ build/windows-bridge-host: tests/windows_bridge/host.c src/ui/js_winmodel.c src/
 build/seat-test: tests/seat_test.c src/platform/seat.c src/platform/seat.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(WARN) -D_GNU_SOURCE -DLORD_LIBSEAT $(shell pkg-config --cflags libseat) -Isrc -o $@ tests/seat_test.c src/platform/seat.c
-build/platform-admin-test: tests/platform_admin_test.c src/platform/admin.c src/admin.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(WARN) -D_GNU_SOURCE -Isrc -o $@ tests/platform_admin_test.c src/platform/admin.c
+.PHONY: test-platform-admin
+test-platform-admin:
+	$(CARGO) test --manifest-path $(RUST_MANIFEST) --target-dir $(abspath $(RUST_TARGET_DIR)) --locked --offline -p axia-platform
 ALL += build/axia-server
 # Session startup is a small independent Rust crate; it does not pull the shell.
 SESSION_INPUTS := ../rust/axia-session/Cargo.toml $(wildcard ../rust/axia-session/src/*.rs) $(RUST_MANIFEST) ../rust/Cargo.lock ../.cargo/config.toml
@@ -400,11 +399,14 @@ test-timers: build/timer-order-test
 build/timer-order-test: tests/timer_order_test.c tests/timer_js_baseline.h src/ui/js_prelude.h src/ui/js_timers.c src/ui/js_timers.h src/scheduler_ffi.h $(QJS_OBJ) $(RUST_LIB)
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/timer_order_test.c src/ui/js_timers.c $(QJS_OBJ) $(RUST_LIB) $(RUST_NATIVE_LIBS) -lm -lpthread
-test: build/tzif-test
-build/tzif-test: tests/tzif_test.c src/ui/tzif.h $(CODEC_LIB)
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/tzif_test.c $(CODEC_LIB) $(CODEC_NATIVE_LIBS)
-	./$@ || { rm -f $@; exit 1; }
+.PHONY: test-night
+test test-platform: test-night
+test-night:
+	$(CARGO) test --offline --locked --manifest-path $(RUST_MANIFEST) -p axia-codecs --lib night::
+.PHONY: test-tzif
+test: test-tzif
+test-tzif:
+	cargo test --offline --locked --manifest-path ../rust/Cargo.toml -p axia-codecs --lib tzif::
 # journal reader (Logs): normal and compact synthetic files, LZ4 and XZ, broken and
 # truncated files; `build/journal-test dump <file>` dumps JSON to compare with journalctl
 test: build/journal-test

@@ -6,12 +6,41 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc, Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
 };
+/// Shared with workers so the descriptor cannot be recycled before they finish.
+#[derive(Clone)]
+pub(super) struct Wake(Option<Arc<OwnedFd>>);
+impl Wake {
+    pub fn new() -> Self {
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        Self((fd >= 0).then(|| Arc::new(unsafe { OwnedFd::from_raw_fd(fd) })))
+    }
+    pub fn fd(&self) -> RawFd { self.0.as_ref().map_or(-1, |fd| fd.as_raw_fd()) }
+    pub fn signal(&self) {
+        if let Some(fd) = &self.0 {
+            let value: u64 = 1;
+            loop {
+                let result = unsafe { libc::write(fd.as_raw_fd(), (&value as *const u64).cast(), 8) };
+                if result >= 0 || std::io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { break; }
+            }
+        }
+    }
+    pub fn drain(&self) {
+        if let Some(fd) = &self.0 {
+            let mut value: u64 = 0;
+            loop {
+                let result = unsafe { libc::read(fd.as_raw_fd(), (&mut value as *mut u64).cast(), 8) };
+                if result >= 0 || std::io::Error::last_os_error().kind() != io::ErrorKind::Interrupted { break; }
+            }
+        }
+    }
+}
 const QUEUE: usize = 32;
 #[derive(Clone)]
 pub(super) struct Save {
@@ -52,7 +81,7 @@ pub(super) struct Persistence {
     thread: Option<JoinHandle<()>>,
 }
 impl Persistence {
-    pub fn new(home: PathBuf) -> Self {
+    pub fn new(home: PathBuf, wake: Wake) -> Self {
         let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
         let (tx, events) = mpsc::channel();
         let worker = shared.clone();
@@ -73,6 +102,7 @@ impl Persistence {
                 if tx.send(Event::Loaded(loaded)).is_err() {
                     return;
                 }
+                wake.signal();
                 loop {
                     let save = {
                         let (lock, wake) = &*worker;
@@ -94,11 +124,11 @@ impl Persistence {
                     if let Err(error) = &result {
                         eprintln!("notes: cannot save {}: {error}", save.note.slug);
                     }
-                    let _ = tx.send(Event::Saved {
+                    if tx.send(Event::Saved {
                         slug: save.note.slug,
                         revision: save.revision,
                         result,
-                    });
+                    }).is_ok() { wake.signal(); }
                 }
             })
             .ok();

@@ -477,6 +477,35 @@ impl Host {
         }
     }
     /// The source belongs to this JS context; retain its reader, never its FFI pointer.
+    pub(crate) fn bind_display_identify(&mut self, owner: &crate::winmodel::Session) {
+        let weak = owner.downgrade();
+        self.app.set_display_identify(std::rc::Rc::new(move |ids| {
+            let Some(session) = weak.upgrade() else { return false; };
+            let scene = session.shell_scene();
+            let shown = scene.borrow_mut().identify_displays(&session, ids);
+            shown
+        }));
+    }
+    pub(crate) fn bind_display_apply(&mut self, owner: &crate::winmodel::Session) {
+        let weak = owner.downgrade();
+        self.app.set_display_apply(std::rc::Rc::new(move |current, mode| {
+            let Some(session) = weak.upgrade() else { return false; };
+            session.display_confirm_command(&json!({"action":"apply","current":current,"mode":mode}))["ok"] == true
+        }));
+    }
+    pub(crate) fn bind_night_action(&mut self, owner: &crate::winmodel::Session) {
+        let weak = owner.downgrade();
+        self.app.set_night_action(std::rc::Rc::new(move |name, args| {
+            let Some(session) = weak.upgrade() else { return false; };
+            let command = match name {
+                "night.manual" => json!({"action":"manual","on":args[0]}),
+                "night.preview" => json!({"action":"preview","kelvin":args[0]}),
+                "night.tick" => json!({"action":"tick"}),
+                _ => return false,
+            };
+            session.night_command(&command)["ok"] == true
+        }));
+    }
     pub fn bind_window(&mut self, reader: axia_state::Reader<crate::winmodel::WindowState>) {
         let changes = reader.subscribe();
         self.window_source = Some((reader, changes));

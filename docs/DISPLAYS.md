@@ -53,16 +53,12 @@ Like macOS's "Arrange Displays", with more than one display (extend mode):
   next to the name, and the selected display's header shows "Display 2" next to its name. Making
   another display the main one renumbers them (the main one is always 1). No numbers in mirror mode
   or with a single display.
-- **Identify.** Clicking a tile (without dragging it) or the **Identify** button under the
-  arrangement calls `identifyDisplays(ids?)` (`sdk/displaysui.jsx`, exported by `@lordos/sdk`): the
-  number is drawn big (a 120–240 px rounded badge, 30 % of the display's short side) centered on
-  the real display for 1.5 s, fading in (120 ms) and out (the last 450 ms) with `lord.setStyle`
-  on the overlay's opacity (no React render per frame; no fade with "Reduce motion"). The clicked
-  tile flashes (lighter fill, accent ring) for the same time. The badges are `<DisplayIdentify />`,
-  mounted by `startShell` in the `notification` layer (`sdk/index.js`, see `LAYERS.md`), so both
-  themes get it without code of their own. Each badge sits at its display's global logical
-  rectangle (`lord.screen.displays`, matched by connector), since the desktop is one space across
-  displays; it takes no clicks (`pointerEvents: 'none'`).
+- **Identify.** Clicking a tile or the **Identify** button asks the session's native display
+  service to show numbers. Rust mounts a click-through badge on each selected physical display for
+  two seconds in the notification layer, with the main display numbered 1. The badges follow native
+  display changes and are dismissed when the scene closes or displays are mirrored. Native Settings
+  calls the service directly; `identifyDisplays(ids?)` in `sdk/displaysui.js` is the transitional
+  SDK adapter. Isolated apps have no display service and the adapter returns false there.
 - **Magnetic arrangement.** While a tile is dragged, `snapDisplay(rects, i, x, y, threshold)`
   moves each axis independently to the nearest of these targets within 12 preview px (converted
   to logical px with the preview's scale): edge to edge (its left on the other's right, its right
@@ -146,7 +142,15 @@ Like macOS's "Arrange Displays", with more than one display (extend mode):
 - **No free CRTC** (the card drives fewer displays than are connected): the display is listed as
   connected but not active, and Settings says so.
 - **Settings** changes are live with the 15 s "Keep these display settings?" countdown (mode,
-  rotation, scale); arrangement, mirror, main display and capture apply and are saved at once.
+  rotation, scale). The session's Rust service owns the monotonic deadline, reads the previous
+  modes from the compositor, and reverts every changed output on timeout or cancellation. It
+  drives another compositor iteration after a rollback. The confirmation is mounted and
+  receives input in the native session scene; the legacy SDK store observes snapshots. The
+  transaction survives controller replacement and prevents another session from changing modes
+  until the rollback has been processed. On shutdown, it requests rollback before releasing DRM;
+  Rust waits at most 500 ms for pending flips before a modeset. If they do not complete, the
+  compositor logs that rollback could not be applied. Arrangement, mirror, main display and
+  capture apply and are saved at once.
 
 ## The theme and the SDK
 

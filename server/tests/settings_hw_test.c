@@ -1,13 +1,10 @@
 /* settings_hw_test.c — tests for the pure parts of Settings' hardware pages (src/hw):
- * EDID parsing, KMS mode selection, the Night Light math (temperature, gamma ramp, sunrise and
- * sunset, schedule), mimeapps.list editing and globs2. Run by `make test` (mk/settings.mk). */
+ * EDID parsing, KMS mode selection, mimeapps.list editing and globs2. Run by `make test` (mk/settings.mk). */
 #include "hw/edid.h"
 #include "hw/hw_admin.h"
 #include "hw/mimeapps.h"
 #include "hw/modes.h"
-#include "hw/night.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -139,71 +136,6 @@ static void test_modes(void) {
     CHECK(mode_preferred(modes, 0) == -1);
     modes[0].type = 0;
     CHECK(mode_preferred(modes, n) == 4);                /* largest without a preferred one */
-}
-
-static void test_night(void) {
-    double r, g, b;
-    night_temp_rgb(6500, &r, &g, &b);
-    CHECK(r == 1 && g == 1 && b == 1);
-    night_temp_rgb(3400, &r, &g, &b);
-    CHECK(r == 1 && g < 1 && b < g && b > 0.4);         /* warm: blue cut the most */
-    double g1 = g, b1 = b;
-    night_temp_rgb(2700, &r, &g, &b);
-    CHECK(g < g1 && b < b1);                            /* monotonic */
-    night_temp_rgb(100, &r, &g, &b);                    /* clamped to 1000 K */
-    double r2, g2, b2;
-    night_temp_rgb(1000, &r2, &g2, &b2);
-    CHECK(r == r2 && g == g2 && b == b2 && b == 0);
-
-    uint16_t R[256], G[256], B[256];
-    night_ramp(256, 1, 0.5, 0.25, 1, R, G, B);
-    CHECK(R[0] == 0 && G[0] == 0 && B[0] == 0);
-    CHECK(R[255] == 65535 && G[255] == 32768 && B[255] == 16384);
-    CHECK(R[128] == (uint16_t)(128.0 / 255 * 65535 + 0.5));
-    night_ramp(256, 1, 1, 1, 0.5, R, G, B);
-    CHECK(R[255] == 32768);
-    night_ramp(1, 1, 1, 1, 1, R, G, B);
-    CHECK(R[0] == 65535);
-
-    /* sunrise/sunset (minutes UTC) against NOAA's calculator, ±4 minutes */
-    double rise, set;
-    CHECK(night_sun_times(2026, 6, 21, 51.5074, -0.1278, &rise, &set) == 0);       /* London */
-    CHECK(fabs(rise - (3 * 60 + 43)) < 4 && fabs(set - (20 * 60 + 21)) < 4);
-    CHECK(night_sun_times(2026, 6, 21, -34.6037, -58.3816, &rise, &set) == 0);     /* Buenos Aires */
-    CHECK(fabs(rise - (11 * 60 + 0)) < 4 && fabs(set - (20 * 60 + 50)) < 4);
-    CHECK(night_sun_times(2026, 12, 21, 35.6762, 139.6503, &rise, &set) == 0);     /* Tokyo, UTC */
-    CHECK(fabs(rise - (21 * 60 + 47)) < 4 && fabs(set - (7 * 60 + 32)) < 4);
-    CHECK(night_sun_times(2026, 6, 21, 78.22, 15.65, &rise, &set) == -1);          /* Svalbard: midnight sun */
-
-    /* schedule 22:00 → 07:00 with a 30-minute fade */
-    int from = 22 * 60, to = 7 * 60;
-    CHECK(night_amount(12 * 60, from, to, 30) == 0);
-    CHECK(night_amount(22 * 60, from, to, 30) == 0);
-    CHECK(fabs(night_amount(22 * 60 + 15, from, to, 30) - 0.5) < 1e-9);
-    CHECK(night_amount(23 * 60, from, to, 30) == 1);
-    CHECK(night_amount(3 * 60, from, to, 30) == 1);
-    CHECK(fabs(night_amount(6 * 60 + 45, from, to, 30) - 0.5) < 1e-9);
-    CHECK(night_amount(7 * 60, from, to, 30) == 0);
-    CHECK(night_amount(3 * 60, from, to, 0) == 1);
-    CHECK(night_amount(3 * 60, 600, 600, 30) == 0);
-    CHECK(night_amount(-60, from, to, 0) == 1);          /* 23:00 written as -60 */
-
-    double lat, lon;
-    CHECK(night_parse_coords("-3436-05827", &lat, &lon) == 0 && fabs(lat + 34.6) < 1e-9 && fabs(lon + 58.45) < 1e-9);
-    CHECK(night_parse_coords("+404251-0740023", &lat, &lon) == 0 && fabs(lat - 40.714167) < 1e-5 && fabs(lon + 74.006389) < 1e-5);
-    CHECK(night_parse_coords("+4230+00131", &lat, &lon) == 0 && fabs(lon - (1 + 31 / 60.0)) < 1e-9);
-    CHECK(night_parse_coords("+4290+00131", &lat, &lon) != 0);
-    CHECK(night_parse_coords("4230+00131", &lat, &lon) != 0);
-    CHECK(night_parse_coords("+4230", &lat, &lon) != 0);
-    const char *tab =
-        "# comment\n"
-        "AD\t+4230+00131\tEurope/Andorra\n"
-        "AR\t-3436-05827\tAmerica/Argentina/Buenos_Aires\tBuenos Aires (BA, CF)\n"
-        "US\t+404251-0740023\tAmerica/New_York\tEastern (most areas)\n";
-    CHECK(night_zone_coords(tab, "America/New_York", &lat, &lon) == 0 && lat > 40.7 && lon < -74);
-    CHECK(night_zone_coords(tab, "America/Argentina/Buenos_Aires", &lat, &lon) == 0 && lat < -34);
-    CHECK(night_zone_coords(tab, "America/New", &lat, &lon) != 0);
-    CHECK(night_zone_coords(tab, "Mars/Olympus", &lat, &lon) != 0);
 }
 
 static void test_mimeapps(void) {
@@ -409,7 +341,6 @@ int main(void) {
     test_eeprom();
     test_edid();
     test_modes();
-    test_night();
     test_mimeapps();
     test_serial_clean();
     printf("settings-hw: %d/%d passed\n", checks - fails, checks);

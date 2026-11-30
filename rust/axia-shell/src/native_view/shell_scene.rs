@@ -33,6 +33,9 @@ pub(crate) struct Service {
     changes: Subscription,
     mounted: Option<Mount>,
     hud: Option<Mount>,
+    identify: Option<(Mount, std::rc::Rc<std::cell::Cell<bool>>)>,
+    display_confirm: Option<Mount>,
+    display_keys: std::collections::BTreeSet<i32>,
     power: super::shell_power::Service,
     swipe: swipe::Swipe,
     pending: VecDeque<(u64, Value)>,
@@ -45,7 +48,7 @@ impl Service {
         let changes = opening.subscribe();
         let home = super::resource_roots().1.unwrap_or_default();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
-            opening, changes, mounted: None, hud: None, power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
+            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
             commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
     fn root_live(&self) -> bool {
@@ -57,6 +60,9 @@ impl Service {
         if self.root == Some(next) { return true; }
         if self.root.is_some() { self.cancel(owner); self.power.reset_root(owner); }
         self.hud = None;
+        self.identify = None;
+        self.display_confirm = None;
+        self.display_keys.clear();
         self.swipe.reset();
         self.layers.clear();
         self.root = Some(next);
@@ -118,6 +124,54 @@ impl Service {
         let mount = self.hud.as_ref().filter(|mount|self.root_live() && mount.node.live());
         json!({"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0)})
     }
+    pub(crate) fn identify_displays(&mut self, owner: &Session, ids: &Value) -> bool {
+        if !self.root_live() || ids.as_array().is_some_and(|ids| ids.len() > 16) { return false; }
+        let alive = std::rc::Rc::new(std::cell::Cell::new(true));
+        let Some(view) = super::display_identify::Identify::new(super::services::displays::reader(), super::services::displays::mirror_reader(), ids, alive.clone()) else { return false; };
+        let Some(layer) = self.layer(70) else { return false; };
+        let id = scene::create(scene::VIEW);
+        let Some(node) = Node::bind(id) else { scene::destroy(id); return false; };
+        use scene::Prop::{Num,Str};
+        let props = [("position",Str("absolute".into())),("left",Num(0.)),("top",Num(0.)),
+            ("width",Num(0.)),("height",Num(0.)),("pointerEvents",Str("none".into()))];
+        scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+        if !scene::insert(layer,id,0) { scene::destroy(id); return false; }
+        let (assets,home) = super::resource_roots();
+        let mut host = Host::new(id,Box::new(view),&assets,home.as_deref());
+        host.facts(json!({"focused":true}));
+        let handle = super::register_host(host,Some(owner.downgrade()));
+        self.identify = Some((Mount { nonce:0, handle, node }, alive));
+        true
+    }
+    pub(crate) fn identify_status(&self) -> Value {
+        let mount = self.identify.as_ref().filter(|(mount,alive)|self.root_live() && alive.get() && mount.node.live());
+        json!({"handle":mount.map_or(0,|(mount,_)|mount.handle),"node":mount.map_or(0,|(mount,_)|mount.node.0)})
+    }
+    pub(crate) fn display_confirm_status(&self) -> Value {
+        let mount = self.display_confirm.as_ref().filter(|mount|self.root_live() && mount.node.live());
+        json!({"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0)})
+    }
+    fn sync_display_confirm(&mut self, owner: &Session) {
+        if !owner.display_confirm_open() { self.display_confirm = None; return; }
+        if self.display_confirm.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle))) { self.display_confirm = None; }
+        if self.display_confirm.is_none() {
+            let Some(layer) = self.layer(100) else { return; };
+            let id = scene::create(scene::VIEW);
+            let Some(node) = Node::bind(id) else { scene::destroy(id); return; };
+            use scene::Prop::{Num,Str};
+            let props = [("position",Str("absolute".into())),("left",Num(0.)),("top",Num(0.)),("width",Num(0.)),("height",Num(0.)),("pointerEvents",Str("box-none".into()))];
+            scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+            if !scene::insert(layer,id,0) { scene::destroy(id); return; }
+            let (assets,home) = super::resource_roots();
+            let view = super::display_confirm_view::View::new(owner.downgrade(),super::services::displays::reader());
+            let mut host = Host::new(id,Box::new(view),&assets,home.as_deref());
+            host.bind_locale(home.as_deref().unwrap_or(""),&assets);
+            host.facts(json!({"focused":true}));
+            let handle = super::register_host(host,Some(owner.downgrade()));
+            self.display_confirm = Some(Mount {nonce:0,handle,node});
+        }
+        if let Some(mount) = &self.display_confirm { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
+    }
     pub(crate) fn show_desktop_hud(&mut self, owner: &Session) {
         self.ensure_hud(owner);
         if let Some(mount) = &self.hud { super::with_host(mount.handle,|host|host.action(&json!({"action":["show"]}))); }
@@ -136,7 +190,7 @@ impl Service {
     pub(crate) fn generation(&self) -> Option<u64> { self.root.filter(|_|self.root_live()).map(|root|root.1) }
     pub(crate) fn swipe(&mut self, owner: &mut Session, phase: i32, fingers: i32, dx: f64, dy: f64) -> bool {
         let Some(generation) = self.generation() else { self.swipe.reset(); return false; };
-        if self.opening.read().is_some() || self.power.opened() { self.swipe.reset(); return true; }
+        if owner.display_confirm_open() || self.opening.read().is_some() || self.power.opened() { self.swipe.reset(); return true; }
         if let Some(gesture) = self.swipe.event(phase,fingers,dx,dy) {
             if matches!(gesture.direction,"left"|"right") {
                 let reply = owner.desktop_service().borrow().swipe(owner,gesture.direction=="left");
@@ -181,6 +235,19 @@ impl Service {
     }
     pub(crate) fn key(&mut self, owner: &mut Session, code: i32, value: i32, key: &str, flags: i32, enabled: bool) -> i32 {
         if !self.root_live() { return 0; }
+        let display_open = owner.display_confirm_open();
+        if (0..=767).contains(&code) && (0..=2).contains(&value) {
+            let claimed = if value == 0 { self.display_keys.remove(&code) || display_open }
+                else if display_open { self.display_keys.insert(code); true } else { self.display_keys.contains(&code) };
+            if claimed {
+                if display_open && value == 0 { self.power.claim_key(code, value); }
+                if display_open && value == 1 {
+                    let action = match key { "Enter" => Some("keep"), "Escape" => Some("revert"), _ => None };
+                    if let Some(action) = action { owner.display_confirm_command(&json!({"action":action})); }
+                }
+                return 1 | if super::shell_input::Input::modifier(code) {2} else {0};
+            }
+        }
         if self.power.claim_key(code,value) {
             if value != 0 && self.power.opened() { self.power.key(owner,key,self.root.unwrap().1); }
             return 1 | if super::shell_input::Input::modifier(code) {2} else {0};
@@ -234,15 +301,21 @@ impl Service {
             self.cancel(owner);
             self.power.reset_root(owner);
             self.hud = None;
+            self.identify = None;
+            self.display_confirm = None;
+            self.display_keys.clear();
             self.swipe.reset();
             self.root = None;
             self.layers.clear();
             return;
         }
+        self.sync_display_confirm(owner);
         let power_layer = if self.power.opened() { self.layer(60) } else { None };
         self.power.tick(owner,power_layer,self.root.unwrap().1);
         self.ensure_hud(owner);
         if let Some(mount) = &self.hud { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
+        if let Some((mount, _)) = &self.identify { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
+        if self.identify.as_ref().is_some_and(|(mount,alive)|!alive.get() || !mount.node.live() || !super::with(|r|r.hosts.contains_key(&mount.handle))) { self.identify = None; }
         self.changes.take();
         let nonce = self.opening.read().as_ref().map(|opening| opening.nonce);
         if self.mounted.as_ref().is_some_and(|mount| Some(mount.nonce)!=nonce || !mount.node.live()
@@ -277,6 +350,9 @@ impl Service {
         } else { self.pending.clear(); }
     }
     pub(crate) fn pending(&self) -> bool {
-        self.root.is_some() && (self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
+        let active = self.owner.upgrade().is_some_and(|owner|owner.display_confirm_open());
+        let display_pending = active != self.display_confirm.is_some()
+            || self.display_confirm.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
+        self.root.is_some() && (display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
     }
 }

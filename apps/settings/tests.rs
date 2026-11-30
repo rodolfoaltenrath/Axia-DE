@@ -446,3 +446,65 @@ fn native_catalogs_are_borrowed_and_sync_preserves_the_shared_palette() {
     assert!(colors.get("wallpapers").is_none());
     assert!(colors.get("accents").is_none());
 }
+
+#[test]
+fn display_identification_uses_bound_session_and_keeps_isolated_fallback() {
+    let mut app = fixture();
+    let seen = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let calls = seen.clone();
+    app.set_display_identify(std::rc::Rc::new(move |ids| { calls.borrow_mut().push(ids.clone()); ids.is_null() }));
+    app.call("display.identify", json!([]), json!({"op":"reportCall"}));
+    app.call("display.identify", json!([[42]]), Value::Null);
+    assert_eq!(*seen.borrow(), vec![Value::Null,json!([42])]);
+    assert!(!app.jobs.busy(), "session requests do not enter the JS service queue");
+    assert_eq!(app.read_at, 0, "the standard completion still refreshes the display page");
+    let mut isolated = fixture();
+    isolated.call("display.identify", json!([[42]]), Value::Null);
+    isolated.jobs.bind(9);
+    let effect=isolated.jobs.pump(0).unwrap();
+    assert_eq!(effect["args"][1],"desktop.call");
+    assert_eq!(effect["args"][2],json!(["display.identify",[[42]]]));
+}
+
+#[test]
+fn display_mode_uses_bound_session_and_keeps_isolated_transport() {
+    let mut app = fixture();
+    let seen = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let calls = seen.clone();
+    app.set_display_apply(std::rc::Rc::new(move |current, mode| {
+        calls.borrow_mut().push((current.clone(), mode.clone())); true
+    }));
+    let current = json!({"id":42,"mode":{"w":1920,"h":1080}});
+    let mode = json!({"w":1280,"h":720});
+    app.call("display.apply", json!([current, mode]), json!({"op":"reportCall"}));
+    assert_eq!(*seen.borrow(), vec![(current.clone(), mode.clone())]);
+    assert!(!app.jobs.busy());
+    assert_eq!(app.read_at, 0);
+    let mut isolated = fixture();
+    isolated.call("display.apply", json!([current, mode]), Value::Null);
+    isolated.jobs.bind(9);
+    let effect = isolated.jobs.pump(0).unwrap();
+    assert_eq!(effect["args"][1], "desktop.call");
+    assert_eq!(effect["args"][2], json!(["display.apply", [current, mode]]));
+}
+
+#[test]
+fn night_actions_use_bound_session_without_js_service_queue() {
+    let mut app = fixture();
+    let seen = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let calls = seen.clone();
+    app.set_night_action(std::rc::Rc::new(move |name,args| {
+        calls.borrow_mut().push((name.to_owned(),args.clone())); true
+    }));
+    app.call("night.manual", json!([true]), json!({"op":"reportCall"}));
+    app.call("night.preview", json!([2700]), Value::Null);
+    app.call("night.tick", json!([]), Value::Null);
+    assert_eq!(*seen.borrow(),vec![("night.manual".into(),json!([true])),("night.preview".into(),json!([2700])),("night.tick".into(),json!([]))]);
+    assert!(!app.jobs.busy());
+    let mut isolated = fixture();
+    isolated.call("night.preview", json!([2700]), Value::Null);
+    isolated.jobs.bind(9);
+    let effect = isolated.jobs.pump(0).unwrap();
+    assert_eq!(effect["args"][1], "desktop.call");
+    assert_eq!(effect["args"][2], json!(["night.preview", [2700]]));
+}

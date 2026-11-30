@@ -1752,3 +1752,28 @@ fn text_held_for_a_shell_overlay_survives_it_and_takes_what_it_types() {
     host.window_focus(false);
     assert!(!state.borrow().editing);
 }
+
+#[test]
+fn notes_host_wakes_for_another_native_view_without_waiting_for_refresh() {
+    let home = locales();
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let mount = scene::create(scene::VIEW);
+    let mut host = Host::new(mount, super::app("notes").unwrap(), assets.to_str().unwrap(), Some(home.0.to_str().unwrap()));
+    host.facts(json!({"lang":"en","args":{"__nativeOwner":7,"__nativeWindow":"notes"},"context":{"theme":{"text":"#222","textDim":"#666","accent":"#06c","windowBg":"#fff","separator":"#ddd"}}}));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while host.find_text("Search notes") == 0 {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        host.tick(super::host::now_ms() + 1000.);
+    }
+    assert_ne!(host.deadline(), Some(0.));
+    crate::notes_app::store::with(home.0.to_str().unwrap(), |s| {
+        s.create("# Revision from another window".into(), "yellow", false, crate::clock::now()).unwrap();
+    });
+    assert_eq!(host.deadline(), Some(0.));
+    host.tick(super::host::now_ms());
+    assert_ne!(host.find_text("Revision from another window"), 0);
+    assert_ne!(host.deadline(), Some(0.));
+    drop(host);
+    scene::destroy(mount);
+}

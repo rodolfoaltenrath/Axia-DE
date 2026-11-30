@@ -195,3 +195,91 @@ fn superseded_completions_are_filtered_before_the_compatibility_drain() {
 
 #[path = "shell_power_tests.rs"]
 mod power_tests;
+
+#[test]
+fn display_identification_is_resident_and_releases_only_its_own_nodes() {
+    let (mut session,mut control,root)=fixture();
+    let layer=control.request(&json!({"cmd":"shellLayer","z":70}))["node"].as_i64().unwrap() as i32;
+    let sibling=scene::create(scene::VIEW);scene::insert(layer,sibling,0);
+    assert_eq!(control.request(&json!({"cmd":"displayIdentify","ids":[99]}))["shown"],false);
+    assert_eq!(control.request(&json!({"cmd":"displayIdentify","ids":null}))["shown"],true);
+    let status=control.request(&json!({"cmd":"displayIdentifyStatus"}));
+    let handle=status["handle"].as_u64().unwrap() as u32;
+    assert_ne!(super::super::with_host(handle,|host|host.find_text("1")),Some(0));
+    assert!(scene::exists(sibling));
+    assert_eq!(control.request(&json!({"cmd":"displayIdentify","ids":[1]}))["shown"],true);
+    let next=control.request(&json!({"cmd":"displayIdentifyStatus"}))["handle"].as_u64().unwrap() as u32;
+    assert_ne!(handle,next);
+    assert!(super::super::with_host(handle,|_|()).is_none());
+    super::super::services::displays::update(&json!({"mirror":true,"displays":[{"id":1,"x":0,"y":0,"w":640,"h":700,"main":true}]})).unwrap();
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"displayIdentifyStatus"}))["handle"],0);
+    assert!(scene::exists(sibling));
+    assert_eq!(control.request(&json!({"cmd":"displayIdentify"}))["shown"],false);
+    scene::destroy(root);tick(&mut session);
+}
+
+#[test]
+fn settings_calls_identify_in_its_bound_session_without_js_effects() {
+    let (session,mut control,root)=fixture();
+    let mount=scene::create(scene::VIEW);scene::insert(root,mount,0);
+    let assets=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let mut host=Host::new(mount,Box::new(crate::settings_app::App::default()),assets.to_str().unwrap(),None);
+    host.bind_display_identify(&session);
+    host.facts(json!({"args":{},"context":{"focused":true}}));
+    host.action(&json!({"action":["do",json!({"op":"call","name":"display.identify","args":[]}).to_string()]}));
+    let status=control.request(&json!({"cmd":"displayIdentifyStatus"}));
+    assert!(status["handle"].as_u64().unwrap()>0);
+    let effects=host.take().unwrap_or(json!([]));
+    assert!(!effects.as_array().unwrap().iter().any(|e|e.to_string().contains("display.identify")));
+    let old=status["handle"].as_u64().unwrap();
+    host.action(&json!({"action":["do",json!({"op":"call","name":"display.identify","args":[[99]]}).to_string()]}));
+    assert_eq!(control.request(&json!({"cmd":"displayIdentifyStatus"}))["handle"],old,"invalid IDs do not replace the active scene");
+    drop(control);drop(session);
+    host.action(&json!({"action":["do",json!({"op":"call","name":"display.identify","args":[]}).to_string()]}));
+    drop(host);scene::destroy(root);
+}
+
+#[test]
+fn display_confirmation_mounts_natively_survives_root_change_and_claims_keys() {
+    crate::display_confirm::test_platform(true);
+    let (mut session, mut control, root) = fixture();
+    let current = json!({"id":1,"active":true,"mode":{"w":1920,"h":1080,"refresh":60000},"rotation":0,"scale":100});
+    let mode = json!({"w":1280,"h":720,"refresh":60000,"rotation":0,"scale":100});
+    let apply = json!({"cmd":"displayConfirmCommand","action":"apply","current":current,"mode":mode});
+    assert_eq!(control.request(&apply)["ok"], true);
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"], true);
+    tick(&mut session);
+    let first = control.request(&json!({"cmd":"displayConfirmStatus"}))["handle"].as_u64().unwrap() as u32;
+    assert!(first > 0);
+    let text = super::super::with_host(first, |host|host.text()).unwrap();
+    assert!(text.contains("15") && text.lines().count() >= 4, "native confirmation text: {text}");
+    assert!(session.physical_swipe(1,3,0.,0.));
+    assert!(session.physical_swipe(2,3,200.,0.));
+    assert!(session.physical_swipe(3,3,0.,0.));
+    assert_eq!(session.physical_key(30,1,"a",0,true), 1);
+    assert_eq!(session.physical_key(30,0,"a",0,true), 1);
+    let next = scene::create(scene::VIEW);
+    scene::set_test_root(next);
+    assert_eq!(control.request(&json!({"cmd":"shellRoot","node":next}))["bound"], true);
+    tick(&mut session);
+    let second = control.request(&json!({"cmd":"displayConfirmStatus"}))["handle"].as_u64().unwrap() as u32;
+    assert!(second > 0 && second != first);
+    assert!(super::super::with_host(first, |_|()).is_none());
+    assert!(control.request(&json!({"cmd":"displayConfirmCommand","action":"status"}))["state"].is_object());
+    assert_eq!(session.physical_key(28,1,"Enter",0,true),1);
+    assert_eq!(session.physical_key(28,0,"Enter",0,true),1);
+    assert_eq!(crate::display_confirm::test_calls(),(1,vec![1]));
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"displayConfirmStatus"}))["handle"],0);
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],false);
+    assert_eq!(control.request(&apply)["ok"], true);
+    tick(&mut session);
+    let handle = control.request(&json!({"cmd":"displayConfirmStatus"}))["handle"].as_u64().unwrap() as u32;
+    super::super::with_host(handle, |host|host.action(&json!({"action":["revert"]})));
+    tick(&mut session);
+    assert_eq!(crate::display_confirm::test_calls(),(3,vec![1]));
+    assert!(control.request(&json!({"cmd":"displayConfirmCommand","action":"status"}))["state"].is_null());
+    scene::destroy(root); scene::destroy(next);
+    crate::display_confirm::test_platform(false);
+}

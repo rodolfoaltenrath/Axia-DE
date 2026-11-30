@@ -501,3 +501,46 @@ console.log(JSON.stringify({initial,local,invalid,explicit,denied,privileged}));
     }
     assert_eq!(report["privileged"], 0);
 }
+
+#[test]
+#[ignore = "requires Node and npm ci; explicitly required by desktop CI"]
+fn display_identification_adapter_keeps_isolated_apps_without_session_authority() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let fixture = r#"
+import path from 'node:path';import {build} from 'esbuild';
+const root=process.argv[1],reports=[];
+for(const appHost of [false,true]) {
+ let calls=[],timers=0;
+ globalThis.lord={nativeApps:{}};
+ globalThis.__displayProbe={
+  createStore: initial=>({get:()=>initial,subscribe:()=>()=>{}}),
+  nativeAppRequest: (_owner,input)=>{calls.push(input);return {shown:true};}
+ };
+ const timeout=globalThis.setTimeout;globalThis.setTimeout=(...args)=>{timers++;return timeout(...args)};
+ const result=await build({entryPoints:[path.join(root,'sdk/displaysui.js')],bundle:true,write:false,format:'esm',
+  define:{__AXIA_APP_HOST__:String(appHost)},plugins:[{name:'display-contract',setup(build){
+   build.onResolve({filter:/\/(store|nativeappmodel)\.js$/},args=>({path:path.basename(args.path),namespace:'probe'}));
+   build.onLoad({filter:/.*/,namespace:'probe'},args=>({contents:args.path==='store.js'?'export const createStore=globalThis.__displayProbe.createStore;':'export const nativeAppRequest=globalThis.__displayProbe.nativeAppRequest;'}));
+  }}]});
+ const sdk=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
+ const all=sdk.identifyDisplays(),selected=sdk.identifyDisplays([7]),empty=sdk.identifying.get()===null;
+ globalThis.setTimeout=timeout;
+ reports.push({all,selected,empty,calls,timers,ms:sdk.IDENTIFY_MS});
+}
+console.log(JSON.stringify(reports));
+"#;
+    let output = Command::new("node").current_dir(repo).args(["--input-type=module", "-e", fixture]).arg(repo).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reports: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reports[0]["calls"], json!([{"cmd":"displayIdentify","ids":null},{"cmd":"displayIdentify","ids":[7]}]));
+    assert_eq!(reports[0]["all"], true);
+    assert_eq!(reports[0]["selected"], true);
+    assert_eq!(reports[1]["all"], false);
+    assert_eq!(reports[1]["selected"], false);
+    assert_eq!(reports[1]["calls"], json!([]));
+    for report in reports {
+        assert_eq!(report["empty"], true);
+        assert_eq!(report["timers"], 0);
+        assert_eq!(report["ms"], 2000);
+    }
+}

@@ -80,6 +80,7 @@ pub(crate) struct Model {
     save_error: Option<&'static str>,
 }
 impl Model {
+    pub(crate) fn initialized(&self) -> bool { self.initialized }
     /// Native services update one field without constructing a compatibility snapshot.
     pub(crate) fn set(&mut self, key: &str, value: &Value) -> bool {
         if !self.initialized {

@@ -49,7 +49,7 @@ mod smbios;
 #[cfg(not(feature = "secure-memory"))]
 pub mod ids;
 #[cfg(not(feature = "secure-memory"))]
-mod night;
+pub mod night;
 #[cfg(not(feature = "secure-memory"))]
 pub mod edid;
 // The strict JSON reader (server/src/sec/json.h).

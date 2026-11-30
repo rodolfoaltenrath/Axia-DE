@@ -1,5 +1,5 @@
 //! Shared Rust session and the original Markdown/YAML storage format.
-use super::persistence::{Event, Persistence, Save};
+use super::persistence::{Event, Persistence, Save, Wake};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -151,9 +151,12 @@ pub struct Session {
     known: BTreeSet<String>,
     pub list: Vec<Note>,
     pub revision: u64,
+    widget_revision: u64,
     pub error: String,
     dirty: BTreeMap<String, (i64, u64)>,
     persistence: Persistence,
+    wake: Wake,
+    background: bool,
     loaded: bool,
     pending: BTreeMap<String, u64>,
     versions: BTreeMap<String, u64>,
@@ -164,7 +167,8 @@ pub struct Session {
 impl Session {
     pub fn new(home: &str) -> Self {
         let home = PathBuf::from(home);
-        let persistence = Persistence::new(home.clone());
+        let wake = Wake::new();
+        let persistence = Persistence::new(home.clone(), wake.clone());
         let error = if persistence.available() {
             String::new()
         } else {
@@ -176,10 +180,13 @@ impl Session {
             known: BTreeSet::new(),
             list: vec![],
             revision: 1,
+            widget_revision: 1,
             error,
             dirty: BTreeMap::new(),
             copies: vec![],
             persistence,
+            wake,
+            background: false,
             loaded: false,
             pending: BTreeMap::new(),
             versions: BTreeMap::new(),
@@ -210,6 +217,7 @@ impl Session {
                     }
                     self.loaded = true;
                     self.revision += 1;
+                    self.widget_revision += 1;
                 }
                 Event::Saved {
                     slug,
@@ -291,6 +299,8 @@ impl Session {
     }
     pub fn update(&mut self, slug: &str, patch: &Value, touch: bool, now: i64) {
         if let Some(n) = self.list.iter_mut().find(|n| n.slug == slug) {
+            let layout = |n: &Note| n.desktop.then_some((n.x, n.y, n.w, n.h, n.pinned));
+            let before = layout(n);
             if let Some(body) = patch["body"].as_str() {
                 n.body = body.into();
                 n.body_revision = n.body_revision.wrapping_add(1);
@@ -322,6 +332,7 @@ impl Session {
             if touch {
                 n.updated = iso(now);
             }
+            if layout(n) != before { self.widget_revision += 1; }
             self.revision += 1;
             self.versions.insert(slug.into(), self.revision);
             self.dirty.insert(slug.into(), (now + 600, self.revision));
@@ -388,6 +399,7 @@ impl Session {
         };
         self.known.insert(slug.clone());
         self.list.insert(0, n);
+        if desktop { self.widget_revision += 1; }
         self.revision += 1;
         self.versions.insert(slug.clone(), self.revision);
         self.dirty.insert(slug.clone(), (0, self.revision));
@@ -435,7 +447,9 @@ impl Session {
         self.dirty.remove(slug);
         self.pending.remove(slug);
         self.versions.remove(slug);
+        let was_widget = self.list.iter().any(|n| n.slug == slug && n.desktop);
         self.list.retain(|n| n.slug != slug);
+        if was_widget { self.widget_revision += 1; }
         self.revision += 1;
         Ok(())
     }
@@ -480,11 +494,12 @@ impl Session {
             .open(&dest)
             .map_err(|e| e.to_string())?;
         let (tx, rx) = mpsc::channel();
+        let wake = self.wake.clone();
         std::thread::spawn(move || {
             let result = fs::copy(source, dest)
                 .map(|_| ())
                 .map_err(|e| e.to_string());
-            let _ = tx.send(result);
+            if tx.send(result).is_ok() { wake.signal(); }
         });
         let base = self.get(slug).map(|n| n.body.clone()).unwrap_or_default();
         self.copies.push(Copy {
@@ -529,6 +544,7 @@ impl Session {
         let to = self.path(&copy).map_err(|e| e.to_string())?;
         let home = self.home.clone();
         let (tx, rx) = mpsc::channel();
+        let wake = self.wake.clone();
         std::thread::spawn(move || {
             fn copy_dir(from: &Path, to: &Path, home: &Path, depth: usize) -> io::Result<()> {
                 if depth > 64 {
@@ -555,7 +571,7 @@ impl Session {
                 }
                 Ok(())
             }
-            let _ = tx.send(copy_dir(&from, &to, &home, 0).map_err(|e| e.to_string()));
+            if tx.send(copy_dir(&from, &to, &home, 0).map_err(|e| e.to_string())).is_ok() { wake.signal(); }
         });
         self.copies.push(Copy {
             rx,
@@ -593,15 +609,29 @@ impl Session {
         json!(self.list.iter().filter(|n|n.desktop).map(|n|json!({"id":n.slug,"type":"note","pinned":n.pinned,"rect":{"position":"absolute","left":n.x.clamp(0.,(w-80.).max(0.)),"top":n.y.clamp(0.,(h-60.).max(0.)),"width":n.w,"height":n.h}})).collect::<Vec<_>>())
     }
 }
-thread_local! {static SESSION:RefCell<Option<Session>>=const{RefCell::new(None)};}
-pub fn with<R>(home: &str, f: impl FnOnce(&mut Session) -> R) -> R {
+thread_local! {static SESSION:RefCell<Option<axia_state::Store<Session>>>=const{RefCell::new(None)};}
+fn session(home: &str) -> axia_state::Store<Session> {
     SESSION.with(|slot| {
         let mut slot = slot.borrow_mut();
         let root = PathBuf::from(home);
-        if slot.as_ref().is_none_or(|s| s.source_home != root) {
-            *slot = Some(Session::new(home));
+        if slot.as_ref().is_none_or(|s| s.read().source_home != root) {
+            *slot = Some(axia_state::Store::new(Session::new(home)));
         }
-        f(slot.as_mut().unwrap())
+        slot.as_ref().unwrap().clone()
+    })
+}
+/// Independent, coalescing invalidations for native windows sharing this session.
+pub fn subscribe(home: &str) -> axia_state::Subscription {
+    session(home).subscribe()
+}
+pub fn with<R>(home: &str, f: impl FnOnce(&mut Session) -> R) -> R {
+    session(home).update(|s| {
+        let before = s.revision;
+        let widgets_before = s.widget_revision;
+        let result = f(s);
+        let changed = s.revision != before;
+        if s.widget_revision != widgets_before && s.background { s.wake.signal(); }
+        (result, changed)
     })
 }
 /// Like `with`, but None once the thread's session is gone (at process exit the window hosts are
@@ -626,13 +656,53 @@ pub fn background(input: &Value) -> Value {
         return json!({});
     }
     with(home, |s| {
+        s.background = true;
         s.tick(crate::clock::now());
-        if input["revision"].as_u64() == Some(s.revision) {
-            json!({"same":true,"revision":s.revision})
+        if input["revision"].as_u64() == Some(s.widget_revision) {
+            json!({"same":true,"revision":s.widget_revision,"events":s.wake.fd() >= 0})
         } else {
-            json!({"revision":s.revision,"widgets":s.widgets(input["screen"]["width"].as_f64().unwrap_or(1920.),input["screen"]["height"].as_f64().unwrap_or(1080.))})
+            json!({"revision":s.widget_revision,"events":s.wake.fd() >= 0,"widgets":s.widgets(input["screen"]["width"].as_f64().unwrap_or(1920.),input["screen"]["height"].as_f64().unwrap_or(1080.))})
         }
     })
+}
+
+/// The active background model's wake descriptor. Borrowed until session replacement.
+pub fn background_fd() -> i32 {
+    SESSION.with(|slot| slot.borrow().as_ref().map_or(-1, |s| {
+        let s = s.read();
+        if s.background { s.wake.fd() } else { -1 }
+    }))
+}
+/// Called after poll; the JS compatibility adapter then reads the current snapshot.
+pub fn background_ack() {
+    SESSION.with(|slot| if let Some(s) = slot.borrow().as_ref() { s.read().wake.drain(); });
+}
+/// Deadline for dirty notes that can be submitted; full queues wake on completion.
+pub fn background_wait(now: i64) -> Option<f64> {
+    SESSION.with(|slot| {
+        let slot = slot.borrow();
+        let s = slot.as_ref()?.read();
+        if !s.background || s.wake.fd() < 0 { return None; }
+        s.dirty.iter().filter(|(slug, _)| s.persistence.can_submit(slug))
+            .map(|(_, (due, _))| due.saturating_sub(now).max(0) as f64).reduce(f64::min)
+    })
+}
+pub fn background_tick(now: i64) {
+    SESSION.with(|slot| {
+        let store = slot.borrow().as_ref().cloned();
+        if let Some(store) = store {
+            store.update(|s| {
+                let before = s.revision;
+                let widgets_before = s.widget_revision;
+                if s.background && s.wake.fd() >= 0 && s.dirty.iter().any(|(slug,(due,_))| *due <= now && s.persistence.can_submit(slug)) {
+                    s.tick(now);
+                }
+                let changed = before != s.revision;
+                if s.widget_revision != widgets_before { s.wake.signal(); }
+                ((), changed)
+            });
+        }
+    });
 }
 
 pub(super) fn note_path(home: &Path, slug: &str) -> io::Result<PathBuf> {

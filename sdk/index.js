@@ -145,10 +145,9 @@ export {
   powerProfiles, usePowerProfiles, onPowerProfileResult, bluetooth, useBluetooth, onBluetoothResult, timedate, useTimedate, menuClock, clockPrefs,
   CLOCK_DEFAULTS, applyIdle,
 } from './hardware.jsx';
-import { DisplayConfirm, BluetoothPrompt, startHardware } from './hardware.jsx';
+import { BluetoothPrompt, startHardware } from './hardware.jsx';
 // Settings → Displays: numbering, Identify (a big number on each real display) and magnetic arrangement
-export { identifyDisplays, identifying as identifyingDisplays, IDENTIFY_MS } from './displaysui.jsx';
-import { DisplayIdentify } from './displaysui.jsx';
+export { identifyDisplays, identifying as identifyingDisplays, IDENTIFY_MS } from './displaysui.js';
 export { displayNumbers, snapDisplay, resolveDrop, placementOk as displayPlacementOk, SNAP_PREVIEW_PX } from './winmodel.js';
 // Fans and cooling (axia-fand, docs/FANS.md): Settings → Cooling and Monitor → Cooling
 export { useFan, fanStatus, fanHistory, fanCase, fanControl, refreshFan, coolingVariant, heatColor, CoolingArt, FanCurveChart, formatTemp, FAN_HISTORY } from './cooling.jsx';
@@ -222,7 +221,7 @@ export function startShell(element) {
   startMail();                          // new-mail notifications and passwords on demand (docs/MAIL.md)
   startReminders();                     // calendar and reminder alarms, with the apps closed
   maybeStartTour();                     // "Welcome to LordOS", the first time
-  startHardware();                      // Night Light, idle timers, battery in the menu bar (hardware.jsx)
+  startHardware();                      // idle timers and battery in the menu bar (hardware.jsx)
   startDiskWatch();                     // notices when a disk gets too hot or its health gets worse
   startVideo();                         // browser video without hardware decoding (video.js, docs/VIDEO.md)
   startBrowserFrame();                  // "Browsers: tabs in the title bar" left for Chromium to quit (browserframe.js)
@@ -267,8 +266,8 @@ function LocaleRoot({ children }) {
     at('popover', ClipboardPanel, EmojiPanel),
     at('modal', PrintDialog),
     createElement(RestorePrompt, { key: 'restore' }),
-    at('notification', NotificationBanner, ClipboardToast, DisplayIdentify),
-    at('system', PermissionPrompt, Powerbox, KeyringPrompt, BluetoothPrompt, DisplayConfirm),
+    at('notification', NotificationBanner, ClipboardToast),
+    at('system', PermissionPrompt, Powerbox, KeyringPrompt, BluetoothPrompt),
     at('input', OskPanel, ImeOverlay));
 }
 export { lordosWallpapers, wallpaperSrc, wallpaperThumb, findWallpaper, DEFAULT_WALLPAPER, GREETER_WALLPAPER, WALLPAPER_CATEGORIES } from './wallpapers.js';

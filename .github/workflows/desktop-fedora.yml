@@ -99,6 +99,27 @@ jobs:
         env:
           AXIA_NATIVE_CLOCK_OUTPUT: ${{ runner.temp }}/axia-native-clock
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test native_clock_runtime -- --ignored --nocapture
+      - name: Native Night Light on the headless backend
+        if: matrix.gpu == 1
+        env:
+          AXIA_NIGHT_LIGHT_OUTPUT: ${{ runner.temp }}/axia-night-light-real
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test night_light_runtime actual_headless_backend -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-night-light-real
+          path: ${{ runner.temp }}/axia-night-light-real/
+          if-no-files-found: warn
+      - name: Native display identification
+        if: matrix.gpu == 1
+        env:
+          AXIA_DISPLAY_IDENTIFY_OUTPUT: ${{ runner.temp }}/axia-display-identify
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test display_identify_runtime -- --ignored --nocapture
+      - name: Notes desktop widgets follow native events
+        if: matrix.gpu == 1
+        env:
+          AXIA_NOTES_WIDGETS_OUTPUT: ${{ runner.temp }}/axia-notes-widgets
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test notes_widgets_runtime -- --ignored --nocapture
       - name: Rust Dock integration and captures
         if: matrix.gpu == 1
         env:
@@ -554,6 +575,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1
         with:
+          name: axia-display-identify
+          path: ${{ runner.temp }}/axia-display-identify
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-notes-widgets
+          path: ${{ runner.temp }}/axia-notes-widgets
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
           name: axia-native-clock
           path: ${{ runner.temp }}/axia-native-clock
           if-no-files-found: warn
@@ -668,6 +701,27 @@ jobs:
         with:
           name: axia-idle
           path: ${{ runner.temp }}/axia-idle/
+          if-no-files-found: warn
+      - name: Native display confirmation with simulated hardware
+        if: matrix.gpu == 1
+        env:
+          AXIA_DISPLAY_CONFIRM_OUTPUT: ${{ runner.temp }}/axia-display-confirm
+          AXIA_NIGHT_LIGHT_OUTPUT: ${{ runner.temp }}/axia-display-confirm/night-light
+          AXIA_SHUTDOWN_OUTPUT: ${{ runner.temp }}/axia-display-confirm/shutdown
+        run: |
+          cp -p server/build/axia-server "$RUNNER_TEMP/axia-server-normal"
+          trap 'cp -p "$RUNNER_TEMP/axia-server-normal" server/build/axia-server' EXIT
+          cargo build --manifest-path rust/Cargo.toml --target-dir server/build/rust-display-test --release --locked --offline --features axia-shell/display-confirm-test,axia-shell/night-test
+          touch server/build/rust-display-test/release/libaxia_shell.a
+          make -C server GPU=1 RUST_TARGET_DIR=build/rust-display-test build/axia-server
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test display_confirm_runtime -- --ignored --nocapture
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test night_light_runtime schedule_runs_without_js_timers -- --ignored --nocapture
+          AXIA_TEST_PENDING_DISPLAY=1 cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test session_shutdown_runtime -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-display-confirm
+          path: ${{ runner.temp }}/axia-display-confirm/
           if-no-files-found: warn
   rpm:
     needs: [desktop, runtime-memory]

@@ -97,6 +97,7 @@ int  display_temperature(void);
 const uint8_t *display_soft_lut(void);  /* 3×256 (r, g, b) when the software tint is on, else NULL */
 void display_tint(Canvas *c, Rect r);   /* apply the software LUT in place */
 /* Sunrise/sunset for a date at the time zone's coordinates (zone1970.tab), minutes UTC. */
+/* Rust: axia-codecs/src/night.rs; zone coordinates and solar times. */
 int  display_sun(const char *zone, int y, int m, int d, double *rise, double *set);
 
 /* Idle (seconds; 0 = never): screen off, lock notice, sleep notice. */

@@ -17,6 +17,8 @@ mod menu;
 pub(crate) use menu::measure as measure_text;
 mod menubar;
 mod desktop_hud;
+mod display_identify;
+mod display_confirm_view;
 mod notifications;
 mod clock;
 mod window_menu;
@@ -313,7 +315,7 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
             crate::power::dialog::View::with_displays(session, services::displays::reader())
         } else { crate::power::dialog::View::default() }) as Box<dyn NativeApp>)
     } else if id == "shell:restore" {
-        owner.map(|session| Box::new(crate::session_restore::View::new(session)) as Box<dyn NativeApp>)
+        owner.as_ref().cloned().map(|session| Box::new(crate::session_restore::View::new(session)) as Box<dyn NativeApp>)
     } else { app(id) };
     let Some(app) = app else {
         return 0;
@@ -323,6 +325,9 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
     }
     let facts = json(facts);
     let mut host = Host::new(node, app, &assets, home.as_deref());
+    if native_locale && id == "settings" && facts["icon"].is_null() {
+        if let Some(owner) = owner.as_ref() { host.bind_display_identify(owner); host.bind_display_apply(owner); host.bind_night_action(owner); }
+    }
     if native_locale && facts["icon"].is_null() { host.bind_locale(home.as_deref().unwrap_or(""), &assets); }
     if facts["windowId"].as_str().is_some_and(|id| !id.is_empty()) && facts["icon"].is_null() {
         if let Some(reader) = windows { host.bind_window(reader); }
@@ -494,16 +499,29 @@ fn route_key(key: String, chr: String, flags: i32, code: i32, base: String, repe
 pub extern "C" fn axia_view_tick(now: f64) {
     crate::settings::tick();
     crate::locale::tick();
+    crate::notes_app::store::background_tick(axia_native::clock::now());
     services::tick(std::time::Instant::now());
     for handle in handles() {
         if !with(|r| r.owned.contains_key(&handle)) { with_host(handle, |h| h.tick(now)); }
     }
 }
+/// Request rollback before the compositor releases its display devices.
+/// # Safety
+/// The callback context is borrowed from the live compositor for this call.
+#[no_mangle]
+pub unsafe extern "C" fn axia_session_prepare_display_shutdown(
+    context: *mut libc::c_void, fd: libc::c_int,
+    pending: Option<unsafe extern "C" fn(*mut libc::c_void) -> libc::c_int>,
+    dispatch: Option<unsafe extern "C" fn(*mut libc::c_void)>,
+    resync: Option<unsafe extern "C" fn(*mut libc::c_void)>,
+) -> i32 {
+    crate::display_shutdown::prepare(context, fd, pending, dispatch, resync)
+}
 /// Milliseconds until a view or resident settings need a tick, or -1.
 #[no_mangle]
 pub extern "C" fn axia_view_timeout(now: f64) -> f64 {
     if crate::locale::pending() {return 0.;}
-    let preferences = [crate::settings::timeout(), services::timeout(std::time::Instant::now())]
+    let preferences = [crate::settings::timeout(), services::timeout(std::time::Instant::now()), crate::notes_app::store::background_wait(axia_native::clock::now())]
         .into_iter().flatten().reduce(f64::min).unwrap_or(-1.);
     let views = with(|r| {
         r.hosts
@@ -521,6 +539,11 @@ pub extern "C" fn axia_view_timeout(now: f64) -> f64 {
         preferences.min(views)
     }
 }
+/// Wake the compatibility widget mount only when Notes changes or its worker completes.
+#[no_mangle]
+pub extern "C" fn axia_notes_background_fd() -> i32 { crate::notes_app::store::background_fd() }
+#[no_mangle]
+pub extern "C" fn axia_notes_background_ack() { crate::notes_app::store::background_ack(); }
 /// Effects are waiting for the shell (it calls `__lordNativeView`).
 #[no_mangle]
 pub extern "C" fn axia_view_pending() -> i32 {

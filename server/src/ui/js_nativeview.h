@@ -40,6 +40,7 @@ int      axia_session_key(int code, int value, const char *key, int flags);
 int      axia_session_swipe(int phase, int fingers, double dx, double dy);
 /* An action for the view's app, from the shell's glue: {"action": [cmd, key], "extra": {…}}. */
 void     axia_view_action(unsigned handle, const char *json);
+int      axia_session_prepare_display_shutdown(void *context, int fd, int (*pending)(void *), void (*dispatch)(void *), void (*resync)(void *));
 void     axia_view_tick(double now);
 double   axia_view_timeout(double now);
 int      axia_view_pending(void);

@@ -78,10 +78,11 @@ the time fields keep `direction: 'ltr'`.
  Cooling: lord.fan (ui/js_fan.c) ── /run/lordos/fand.sock ── axia-fand (root service, src/fan)
 ```
 
-Nothing polls. Hotplugged displays, batteries and chargers arrive as kernel uevents (one
+Hotplugged displays, batteries and chargers arrive as kernel uevents (one
 `NETLINK_KOBJECT_UEVENT` socket in the main loop), Bluetooth and power profiles as D-Bus signals,
-idle deadlines go into the main loop's poll timeout, and the Night Light schedule is a JavaScript
-timer that sleeps until the next change (30 s steps only during the 30-minute fade).
+idle deadlines go into the main loop's poll timeout. The resident Rust Night Light scheduler
+reads observable preferences and uses the same loop (30 s steps during the fade and checks at
+most five minutes apart otherwise); no JavaScript timer drives it.
 
 ## Displays
 
@@ -154,7 +155,9 @@ timer that sleeps until the next change (30 s steps only during the 30-minute fa
   now" (until the end of tonight's schedule, or 07:00). Sunrise and sunset come from the Almanac
   for Computers algorithm (`night_sun_times`, within ±4 min of NOAA in the tests) at the
   coordinates of the **chosen time zone** in `/usr/share/zoneinfo/zone1970.tab`. The location is
-  never looked up on the network.
+  never looked up on the network. A slider preview is coalesced by the native service and returns
+  to the scheduled temperature two seconds after the last preview. Temperature application still
+  crosses the compositor's C hardware interface.
 - **Video in the browser.** "Optimize video for this computer" (Automatic, Always, Never) and
   "Lower quality automatically when video stutters": when the hardware can't decode VP9 or AV1,
   the browsers are asked for H.264 (`Video.jsx`, `sdk/video.js`, the closed admin action

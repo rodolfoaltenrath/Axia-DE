@@ -743,6 +743,16 @@ void js_native_view_notify(void) {
     }
 }
 
+extern int axia_notes_background_fd(void);
+extern void axia_notes_background_ack(void);
+int js_notes_fd(void) { return ctx ? axia_notes_background_fd() : -1; }
+void js_notes_dispatch(void) {
+    if (!ctx) return;
+    axia_notes_background_ack();
+    JS_FreeValue(ctx, call_global("__lordNotesUpdate", 0, NULL));
+    drain_jobs();
+}
+
 extern int axia_launcher_search_fd(void);
 extern char *axia_launcher_search_drain(void);
 extern void axia_launcher_reply_free(char *);

@@ -41,6 +41,7 @@ struct Drag {
 }
 pub struct App {
     home: String,
+    store_changes: Option<axia_state::Subscription>,
     i18n: I18n,
     theme: std::rc::Rc<Value>,
     width: f64,
@@ -88,6 +89,7 @@ impl Default for App {
     fn default() -> Self {
         Self {
             home: String::new(),
+            store_changes: None,
             i18n: I18n::default(),
             theme: std::rc::Rc::new(Value::Null),
             width: 860.,
@@ -146,10 +148,17 @@ impl NativeApp for App {
     }
     fn resources(&mut self, assets: &str, home: Option<&str>) {
         self.i18n = I18n::new(assets, home);
-        self.home = home
+        let next = home
             .and_then(|h| std::fs::canonicalize(h).ok())
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| home.unwrap_or("").into());
+        if self.home != next || self.store_changes.is_none() && !next.is_empty() {
+            self.home = next;
+            self.store_changes = (!self.home.is_empty()).then(|| store::subscribe(&self.home));
+        }
+    }
+    fn invalidated(&self) -> bool {
+        self.store_changes.as_ref().is_some_and(|changes| changes.pending())
     }
     fn refresh_ms(&self) -> Option<f64> {
         self.booted
@@ -853,6 +862,8 @@ impl App {
                 }
                 if !self.home.is_empty() {
                     store::with(&self.home, |s| s.tick(now));
+                    // Consume only after servicing storage; other windows retain their own notice.
+                    if let Some(changes) = &self.store_changes { changes.take(); }
                     if let Some(n) = self.note() {
                         self.sel = Some(n.slug.clone());
                         if self.editor.body != n.body {

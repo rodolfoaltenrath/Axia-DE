@@ -55,6 +55,13 @@ pub trait NativeApp {
     fn retained_tree(&self, _key: &str) -> Option<&Value> {
         None
     }
+    /// Bind a session-owned display-identification action; isolated apps retain
+    /// their existing service transport. The callback does not retain a session.
+    fn set_display_identify(&mut self, _action: std::rc::Rc<dyn Fn(&Value) -> bool>) {}
+    /// Begin a session-owned display mode transaction.
+    fn set_display_apply(&mut self, _action: std::rc::Rc<dyn Fn(&Value, &Value) -> bool>) {}
+    /// Bind session-owned Night Light actions without retaining the session.
+    fn set_night_action(&mut self, _action: std::rc::Rc<dyn Fn(&str, &Value) -> bool>) {}
     /// Custom native editors share the host's text-focus and paste routing.
     fn text_input(&self) -> bool {
         false

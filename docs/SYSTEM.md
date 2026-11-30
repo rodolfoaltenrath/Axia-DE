@@ -661,7 +661,7 @@ its widget tree and input bypass React, while the shell supplies the window fram
 The process time zone is never touched to compute another city's time: `setenv("TZ")` would change
 the `Date` of the whole theme (the bar, the other apps). Instead:
 
-- `server/src/ui/tzif.c` reads the TZif files in `/usr/share/zoneinfo` (RFC 8536, versions 1 to 4:
+- `rust/axia-codecs/src/tzif.rs` reads the TZif files in `/usr/share/zoneinfo` (RFC 8536, versions 1 to 4:
   the 64-bit block, binary search for the transition, and the footer with the POSIX TZ rule for
   dates after the last transition) and evaluates POSIX rules (`CET-1CEST,M3.5.0,M10.5.0/3`, `Jn`,
   `n`, `Mm.w.d`, negative or >24 h times, `<+0545>` names).
@@ -670,12 +670,13 @@ the `Date` of the whole theme (the bar, the other apps). Instead:
   and index in the file is checked before reading.
 - **JS:** `lord.time.zoneOffset(zone, unixSeconds)` → `{ offset, abbr, dst }` or `null`
   (`server/src/ui/js_help.c`, which adds it to the `lord.time` object created by `js_sys.c`).
-- **Test** (`make -C server test` → `build/tzif-test`, `tests/tzif_test.c`): POSIX rules at known
+- **Test** (`make -C server test-tzif`, `rust/axia-codecs/src/tzif_migration_tests.rs`): POSIX rules at known
   instants (Europe, Australia, the US, Nepal, zones without DST), a TZif v2 built inside the test
   with **every truncated prefix** (each must fail without over-reading) and an invalid type index,
   and a comparison against glibc (`localtime_r` with `TZ`) in 24 tricky zones (Lord Howe, Chatham,
   Casablanca, Gaza, Santiago, Kathmandu, St Johns…) every ~3 days from 1970 to 2045:
-  **216,168 instants, 0 differences** on VM 119.
+  **216,168 instants, 0 differences** on VM 119. Each zone runs in its own process to isolate
+  libc’s process-wide `TZ` state; the comparison skips when tzdata is unavailable.
 
 ### Alarms with the app closed (`rust/axia-clock/src/`)
 
