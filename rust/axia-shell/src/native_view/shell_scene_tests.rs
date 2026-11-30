@@ -192,3 +192,6 @@ fn superseded_completions_are_filtered_before_the_compatibility_drain() {
     control.request(&json!({"cmd":"switcherCancel"})); tick(&mut session);
     scene::destroy(root);
 }
+
+#[path = "shell_power_tests.rs"]
+mod power_tests;

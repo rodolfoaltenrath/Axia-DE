@@ -22,6 +22,9 @@ fn the_power_sheet_is_native_keeps_the_keyboard_and_reports_what_the_host_says()
         }
         for action in ["reboot", "poweroff"] {
             let kind = format!("power_dialog_{language}_{action}");
+            if let Some(base) = std::env::var_os("AXIA_POWER_DIALOG_OUTPUT") {
+                std::env::set_var(format!("AXIA_{}_OUTPUT",kind.to_ascii_uppercase()),std::path::PathBuf::from(base).join(language).join(action));
+            }
             let driver = if action == "poweroff" {
                 driver.replace("askPower('reboot');const shown=", "askPower('poweroff');const shown=")
                     .replace("const shown=await shows('Restart your computer?')&&await shows('Restarting automatically in ')","const shown=await shows('Shut down your computer?')&&await shows('Shutting down automatically in ')")
@@ -30,7 +33,7 @@ fn the_power_sheet_is_native_keeps_the_keyboard_and_reports_what_the_host_says()
             for mode in ["light", "dark"] {
                 for width in [640, 1000] {
                     let report = ui::run_ui(repo, &kind, &driver, mode, width, "power.png");
-                    for flag in ["noSourceTransport", "nativeSources", "nativeRevision", "staleFacts", "headless", "offered", "shown", "apps", "escaped", "outside", "sheetClick", "sent", "kept",
+                    for flag in ["staleSendIgnored", "duplicateSendIgnored", "noSourceTransport", "nativeMount", "nativeSources", "nativeRevision", "staleFacts", "headless", "offered", "shown", "apps", "escaped", "outside", "sheetClick", "sent", "kept",
                         "refused", "closed", "clicked", "refusedAtOnce", "withdrawn", "saved"] {
                         assert_eq!(report[flag], true, "{language}/{mode}/{width}/{flag}: {report}");
                     }
@@ -52,14 +55,15 @@ import {enableShellLayers,Layer} from '@ROOT@/sdk/layers.js';
 import {settings} from '@ROOT@/sdk/settings.js';
 import {media} from '@ROOT@/sdk/media.js';
 import {nativeCatalogFacts} from '@ROOT@/sdk/nativecatalog.js';
+import {powerBridge} from '@ROOT@/sdk/nativepower.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const headless=typeof lord.session.hostPower==='function'&&!lord.session.hostPower();
 screen.displays=screen.displays.map(display=>({...display,x:9000,y:9000,w:10,h:10}));
 const real=lord.session,requests=[];let answer=true;
 lord.session={...real,hostPower:()=>true,power:action=>{requests.push(action);return answer;}};
-let noSourceTransport=true,lastFacts,factCount=0;let handle=0;const mount=lord.nativeViews.mount,unmount=lord.nativeViews.unmount;
-lord.nativeViews.mount=(node,id,raw,...source)=>{const view=mount(node,id,raw,...source);if(id==='shell:power'){handle=view;lastFacts=JSON.parse(raw);const input=lastFacts;noSourceTransport&&=!('apps'in(input.args||{}))&&!('display'in(input.args||{}))&&!('registry'in input)&&!('catalog'in input);}return view;};
+let nativeMount=true,noSourceTransport=true,lastFacts={focused:true},factCount=0;let handle=0;const mount=lord.nativeViews.mount,unmount=lord.nativeViews.unmount;
+lord.nativeViews.mount=(node,id,raw,...source)=>{const view=mount(node,id,raw,...source);if(id==='shell:power'){nativeMount=false;handle=view;lastFacts=JSON.parse(raw);const input=lastFacts;noSourceTransport&&=!('apps'in(input.args||{}))&&!('display'in(input.args||{}))&&!('registry'in input)&&!('catalog'in input);}return view;};
 const facts=lord.nativeViews.facts;
 lord.nativeViews.facts=(view,raw)=>{if(view===handle){lastFacts=JSON.parse(raw);factCount++;}return facts(view,raw);};
 lord.nativeViews.unmount=view=>{if(view===handle)handle=0;return unmount(view);};
@@ -69,16 +73,18 @@ settings.set({language:'@LANG@',mode:'@MODE@',effects:false});
 const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});
 wm.open('sample');
 enableShellLayers();
-render(h(ThemeProvider,{tokens:theme},h(View,{style:{width:@WIDTH@,height:700,backgroundColor:theme.windowBg}},h(Layer,{name:'modal'},h(PowerDialog)))));
-const text=()=>handle?lord.nativeViews.text(handle)||'':'';
+render(h(ThemeProvider,{tokens:theme},h(View,{style:{width:@WIDTH@,height:700,backgroundColor:theme.windowBg}},null)));
+const status=()=>{const state=lord.nativeApps.request(JSON.stringify({cmd:'powerCommand',action:'status'}));handle=state.handle;return state;};
+const text=()=>{status();return handle?lord.nativeViews.text(handle)||'':'';};
 const shows=part=>until(()=>text().includes(part));
 const key=name=>{__lordKey(0,1,name,'',name,0);__lordKey(0,0,name,'',name,0);globalThis.__lordNativeView();};
 const press=(x,y)=>{for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x,y),x,y,0);__lordEvent(type,target,x,y,0);globalThis.__lordNativeView();}};
 const click=label=>{const [x,y,w,height]=lord.getLayout(lord.nativeViews.findText(handle,label));press(x+w/2,y+height/2);};
-const gone=()=>until(()=>!handle&&!powerAsk.get());
+const gone=()=>until(()=>!status().opened&&!status().handle&&!powerAsk.get());
 async function run(){
  const offered=canPower();
  askPower('reboot');const shown=await shows('Restart your computer?')&&await shows('Restarting automatically in ');
+ powerBridge.perform({kind:'powerSend',nonce:-1,action:'poweroff'});const staleSendIgnored=requests.length===0;
  const apps=await shows('Sample App');const nativeSources=apps&&screen.displays[0].x===9000;
  const metadata=nativeCatalogFacts(true).get(),beforeFacts=factCount;
  const publish=name=>lord.nativeApps.request(JSON.stringify({cmd:'metadata',...metadata,registry:metadata.registry.map(app=>app.id==='sample'?{...app,name}:app)}));
@@ -95,6 +101,7 @@ async function run(){
  // Enter sends it; the sheet then waits, and no key or new question takes it away
  askPower('poweroff');await shows('Shut down your computer?');await sleep(100);key('Enter');
  const sent=await shows('Shutting down')&&requests.join()==='poweroff';
+ powerBridge.perform({kind:'powerSend',nonce:status().nonce,action:'reboot'});const duplicateSendIgnored=requests.join()==='poweroff';
  key('Escape');askPower('reboot');await sleep(150);const kept=!!handle&&text().includes('Shutting down');
  globalThis.__lordHw('session-power',{ok:false,why:'denied'});const refused=await shows('was not authorized');
  key('Escape');const closed=await gone();
@@ -105,7 +112,7 @@ async function run(){
  lord.session={...real,hostPower:()=>false,power:()=>{throw new Error('asked without host power');}};
  const withdrawn=!canPower();
  lord.session=real;
- console.log('@KIND@-observation '+JSON.stringify({noSourceTransport,nativeSources,nativeRevision,staleFacts,headless,offered,shown,apps,escaped,outside,sheetClick,sent,kept,refused,closed,clicked,refusedAtOnce,withdrawn,requests,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({staleSendIgnored,duplicateSendIgnored,nativeMount,noSourceTransport,nativeSources,nativeRevision,staleFacts,headless,offered,shown,apps,escaped,outside,sheetClick,sent,kept,refused,closed,clicked,refusedAtOnce,withdrawn,requests,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('power_dialog driver: '+(error.stack||error))),200);
 "#;

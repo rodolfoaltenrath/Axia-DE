@@ -9,16 +9,16 @@ use std::collections::{BTreeMap, VecDeque};
 mod swipe;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Node(i32, u64);
+pub(super) struct Node(pub(super) i32, u64);
 impl Node {
-    fn bind(id: i32) -> Option<Self> { scene::generation(id).map(|generation| Self(id,generation)) }
-    fn live(self) -> bool { scene::generation(self.0) == Some(self.1) }
+    pub(super) fn bind(id: i32) -> Option<Self> { scene::generation(id).map(|generation| Self(id,generation)) }
+    pub(super) fn live(self) -> bool { scene::generation(self.0) == Some(self.1) }
 }
 
 #[cfg(test)]
 #[path = "shell_scene_tests.rs"]
 mod tests;
-struct Mount { nonce: u64, handle: u32, node: Node }
+pub(super) struct Mount { pub(super) nonce: u64, pub(super) handle: u32, pub(super) node: Node }
 impl Drop for Mount {
     fn drop(&mut self) {
         if super::VIEWS.try_with(|_|()).is_ok() { super::axia_view_unmount(self.handle); }
@@ -33,6 +33,7 @@ pub(crate) struct Service {
     changes: Subscription,
     mounted: Option<Mount>,
     hud: Option<Mount>,
+    power: super::shell_power::Service,
     swipe: swipe::Swipe,
     pending: VecDeque<(u64, Value)>,
     input: super::shell_input::Input,
@@ -44,7 +45,7 @@ impl Service {
         let changes = opening.subscribe();
         let home = super::resource_roots().1.unwrap_or_default();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
-            opening, changes, mounted: None, hud: None, swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
+            opening, changes, mounted: None, hud: None, power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
             commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
     fn root_live(&self) -> bool {
@@ -54,11 +55,12 @@ impl Service {
         let Some((root,generation)) = scene::root().filter(|(root,_)| *root == id) else { return false; };
         let next = Node(root,generation);
         if self.root == Some(next) { return true; }
-        if self.root.is_some() { self.cancel(owner); }
+        if self.root.is_some() { self.cancel(owner); self.power.reset_root(owner); }
         self.hud = None;
         self.swipe.reset();
         self.layers.clear();
         self.root = Some(next);
+        if self.power.opened() { owner.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]); }
         self.ensure_hud(owner);
         true
     }
@@ -80,6 +82,33 @@ impl Service {
         host.facts(json!({}));
         let handle = super::register_host(host,Some(self.owner.clone()));
         self.hud = Some(Mount { nonce:0,handle,node });
+    }
+    pub(crate) fn power_opened(&self) -> bool { self.root_live() && self.power.opened() }
+    pub(crate) fn power_allows(&self, effect: &Value) -> bool {
+        self.generation().is_some_and(|generation| effect["scene"].as_u64()==Some(generation))
+            && effect["nonce"].as_u64().is_some_and(|nonce|self.power.allows(nonce))
+    }
+    pub(crate) fn power_command(&mut self, owner: &mut Session, input: &Value) -> Value {
+        match input["action"].as_str() {
+            Some("status") => self.power.status(),
+            Some("ask") => {
+                let Some(action) = input["power"].as_str().filter(|action|matches!(*action,"reboot"|"poweroff")) else { return json!({"error":"app.invalidRequest"}); };
+                if !self.root_live() { return json!({"opened":false}); }
+                let opened = self.power.ask(owner,action);
+                if opened { self.cancel(owner); }
+                json!({"opened":opened})
+            },
+            Some("claim") => {
+                let Some(nonce) = input["nonce"].as_u64() else { return json!({"error":"app.invalidRequest"}); };
+                if !self.root_live() { return json!({"allowed":false}); }
+                self.power.claim(nonce)
+            },
+            Some("result") => {
+                let (Some(nonce),Some(ok)) = (input["nonce"].as_u64(),input["ok"].as_bool()) else { return json!({"error":"app.invalidRequest"}); };
+                self.power.result(nonce,ok,input["why"].as_str().unwrap_or("unavailable"))
+            },
+            _ => json!({"error":"app.invalidRequest"}),
+        }
     }
     pub(crate) fn hud_status(&self) -> Value {
         let mount = self.hud.as_ref().filter(|mount|self.root_live() && mount.node.live());
@@ -103,7 +132,7 @@ impl Service {
     pub(crate) fn generation(&self) -> Option<u64> { self.root.filter(|_|self.root_live()).map(|root|root.1) }
     pub(crate) fn swipe(&mut self, owner: &mut Session, phase: i32, fingers: i32, dx: f64, dy: f64) -> bool {
         let Some(generation) = self.generation() else { self.swipe.reset(); return false; };
-        if self.opening.read().is_some() { self.swipe.reset(); return true; }
+        if self.opening.read().is_some() || self.power.opened() { self.swipe.reset(); return true; }
         if let Some(gesture) = self.swipe.event(phase,fingers,dx,dy) {
             if matches!(gesture.direction,"left"|"right") {
                 let reply = owner.desktop_service().borrow().swipe(owner,gesture.direction=="left");
@@ -148,6 +177,10 @@ impl Service {
     }
     pub(crate) fn key(&mut self, owner: &mut Session, code: i32, value: i32, key: &str, flags: i32, enabled: bool) -> i32 {
         if !self.root_live() { return 0; }
+        if self.power.claim_key(code,value) {
+            if value != 0 && self.power.opened() { self.power.key(owner,key,self.root.unwrap().1); }
+            return 1 | if super::shell_input::Input::modifier(code) {2} else {0};
+        }
         self.sync_input(owner);
         let nonce = self.opening.read().as_ref().map(|opening|opening.nonce);
         use super::shell_input::{Claim,Input};
@@ -195,12 +228,15 @@ impl Service {
         self.sync_input(owner);
         if !self.root_live() {
             self.cancel(owner);
+            self.power.reset_root(owner);
             self.hud = None;
             self.swipe.reset();
             self.root = None;
             self.layers.clear();
             return;
         }
+        let power_layer = if self.power.opened() { self.layer(60) } else { None };
+        self.power.tick(owner,power_layer,self.root.unwrap().1);
         self.ensure_hud(owner);
         if let Some(mount) = &self.hud { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
         self.changes.take();
@@ -237,6 +273,6 @@ impl Service {
         } else { self.pending.clear(); }
     }
     pub(crate) fn pending(&self) -> bool {
-        self.root.is_some() && (self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
+        self.root.is_some() && (self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
     }
 }

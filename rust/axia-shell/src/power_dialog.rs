@@ -96,6 +96,14 @@ struct Ask {
 }
 
 impl View {
+    pub(crate) fn open(session: &Session, action: &str) -> Self {
+        let mut view = Self::with_displays(session, crate::native_view::services::displays::reader());
+        view.start(&json!({"action":action}), Instant::now());
+        view
+    }
+    pub(crate) fn sent(&self) -> bool { self.ask.as_ref().is_some_and(|ask| ask.state == State::Sent) }
+    pub(crate) fn closed(&self) -> bool { self.ask.is_none() }
+    pub(crate) fn reset_tree(&mut self) { self.last = Value::Null; }
     pub(crate) fn with_displays(session: &Session, displays: Reader<Vec<Value>>) -> Self {
         let windows = session.reader();
         let catalog = session.catalog_reader();

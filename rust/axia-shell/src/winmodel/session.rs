@@ -1094,6 +1094,7 @@ impl Session {
     pub(crate) fn service_pending(&self) -> bool { !self.core.effects.borrow().is_empty() }
     pub(crate) fn take_service_effects(&self) -> Option<Value> {
         let mut effects = self.core.effects.borrow_mut();
+        effects.retain(|effect|effect["kind"]!="powerSend" || self.core.shell_scene.borrow().as_ref().is_some_and(|scene|scene.borrow().power_allows(effect)));
         effects.retain(|effect|effect["kind"]!="capturePipeline" || self.core.capture.borrow().allows(effect));
         // A completion can wait in the bridge while another opening starts.
         // Identity validation belongs here, before JS can apply its snapshot.

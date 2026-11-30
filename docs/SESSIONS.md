@@ -310,12 +310,15 @@ card lent to a session has not been tested on real hardware yet.
 | ![crown menu](session-power-menu-light.png) | ![crown menu, dark](session-power-menu-dark.png) |
 | ![restart confirmation](session-power-restart-light.png) | ![restart confirmation, dark](session-power-restart-dark.png) |
 
-- **The confirmation** is a native view (`rust/axia-shell/src/power_dialog.rs`), which a theme
-  shows with `<PowerDialog />` in the `modal` layer. It says what will happen and counts down 60
+- **The confirmation** is a native view (`rust/axia-shell/src/power_dialog.rs`), mounted by the
+  resident Rust scene (`native_view/shell_power.rs`) in the shared modal layer. It owns its identity,
+  lifetime, keyboard and fade; the theme does not mount a React component. It counts down 60
   seconds; at zero it does it, as if confirmed. Cancel, Escape or a click outside stops it, Enter
   confirms, and while it is up no key reaches what is under it. It lists the apps that are open
   (they are closed; there is no "unsaved changes" signal to read yet). `sdk/power.jsx` only saves
-  the session, sends the request and passes the host's refusal back. On Fedora, logind checks other
+  the session, sends the request and passes the host's refusal back. Rust admits each request once
+  before the adapter saves or sends anything, rejects stale identities and resumes the session once
+  after a matching refusal. A request already sent stays pending across scene remounts. On Fedora, logind checks other
   sessions and inhibitors when the request is sent, and the sheet shows its refusal. The rest of
   this section describes the original LordOS session daemon.
 - **The request:** `session.restart()` / `session.shutdown()` → `lord.session.power('reboot'|'poweroff')`

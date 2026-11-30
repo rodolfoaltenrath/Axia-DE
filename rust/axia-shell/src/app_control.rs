@@ -54,12 +54,17 @@ impl Controller {
                 else if input["cmd"]=="captureSession" { service.session(input,axia_clock::now()) }
                 else { service.command(windows,input,axia_clock::now(),std::time::Instant::now()) };
         }
+        if input["cmd"] == "powerCommand" {
+            let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
+            let scene = windows.shell_scene();
+            return scene.borrow_mut().power_command(windows,input);
+        }
         if matches!(input["cmd"].as_str(),Some("shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus")) {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             match input["cmd"].as_str().unwrap() {
                 "switcherStatus" => return windows.switcher_status(),
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),
-                "shellKeyboard" => return json!({"busy":windows.switcher_reader().read().is_some()}),
+                "shellKeyboard" => return json!({"busy":windows.switcher_reader().read().is_some() || windows.shell_scene().borrow().power_opened()}),
                 "shellRoot" => {
                     let Some(node) = input["node"].as_i64().and_then(|id|i32::try_from(id).ok()).filter(|_|windows.resident()) else {
                         return json!({"error":"app.invalidRequest"});

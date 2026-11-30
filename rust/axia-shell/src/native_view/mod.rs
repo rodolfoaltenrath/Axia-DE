@@ -27,6 +27,7 @@ mod shell_icons;
 mod titlebar;
 mod switcher;
 pub(crate) mod shell_scene;
+mod shell_power;
 mod shell_input;
 #[cfg(test)]
 mod switcher_tests;

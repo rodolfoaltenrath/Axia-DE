@@ -1,66 +1,43 @@
-// power.jsx — Restart… and Shut Down… from the session (0.8.1; docs/SESSIONS.md, "Restart and Shut
-// Down from a session").
-//
-// session.restart() / session.shutdown() open <PowerDialog>, which a theme renders in the «modal»
-// layer. The sheet is a native view (rust/axia-shell/src/power_dialog.rs): its countdown, keys,
-// states and captions are Rust's. This is what needs the shell: saving the session, asking logind
-// through the Rust service and C D-Bus adapter, and passing its answer back. The host decides
-// authorization, including other sessions and apps preventing shutdown.
-import { createElement as h, useRef } from 'react';
-import { createStore, useStore } from './store.js';
+// Intent/transport adapter. Rust owns the confirmation, identity, keyboard,
+// countdown, animation and native scene host.
 import { flushSession, resumeSession } from './sessionrestore.jsx';
 import { onSessionPowerResult } from './hardware.jsx';
-import { NativeView } from './nativeview.js';
+import { nativeAppRequest } from './nativeappmodel.js';
+import { syncNativeCatalog } from './nativecatalog.js';
+import { powerBridge } from './nativepower.js';
+import './nativeview.js';
 
-const MANIFEST = { id: 'shell:power', shell: true, appearanceSource: 'native', catalogSource: 'native', keyboard: true, fullTheme: true };
-
-// null, or the sheet that is up: { action, id }
-export const powerAsk = createStore(null);
-let sequence = 0, sent = false;
-const sheet = { current: 0 };                    // the mounted view
-
-// A local Fedora seat, or the monitor connection of the original session daemon.
+const command = (action, extra = {}) => nativeAppRequest(lord.nativeApps, { cmd: 'powerCommand', action, ...extra });
 export const canPower = () => typeof lord.session?.power === 'function'
   && typeof lord.session.hostPower === 'function' && lord.session.hostPower();
-
 export function askPower(action) {
-  if (action !== 'reboot' && action !== 'poweroff') return;
-  if (!sent) powerAsk.set({ action, id: ++sequence });
+  syncNativeCatalog();
+  command('ask', { power: action });
+  globalThis.__lordNativeView?.();
 }
 
-const tell = (cmd, extra = {}) => {
-  if (!sheet.current) return;
-  lord.nativeViews.action(sheet.current, { action: [cmd], extra });
-  globalThis.__lordNativeView?.();
+// Correlation for the asynchronous transport, never confirmation policy.
+let pendingRequest = null;
+const result = (nonce, ok, why = 'unavailable') => {
+  const reply = command('result', { nonce, ok, why });
+  if (reply.resume) resumeSession();
+};
+onSessionPowerResult(data => {
+  if (data?.ok !== false || pendingRequest === null) return;
+  const nonce = pendingRequest;pendingRequest = null;
+  result(nonce, false, String(data.why || ''));
+});
+powerBridge.perform = effect => {
+  const claim = command('claim', { nonce: effect.nonce });
+  if (!claim.allowed) return;
+  flushSession();
+  pendingRequest = effect.nonce;
+  let ok = false;
+  try { ok = !!(canPower() && lord.session.power(claim.action)); } catch (_) {}
+  if (!ok) pendingRequest = null;
+  result(effect.nonce, ok);
 };
 
-onSessionPowerResult((data) => { if (data?.ok === false) tell('refused', { why: String(data.why || '') }); });
-
-function onEffect(effect) {
-  switch (effect.kind) {
-    case 'powerSend': {
-      flushSession();                              // what is open, before anything starts closing
-      sent = !!(canPower() && lord.session.power(effect.action));
-      // answered from a later task: the view is still handing out its effects
-      const ok = sent;
-      if (!ok) resumeSession();
-      setTimeout(() => tell('sent', { ok }), 0);
-      return true;
-    }
-    case 'powerRefused': if (sent) { sent = false; resumeSession(); } return true;
-    case 'powerClose': setTimeout(() => powerAsk.set(null), 0); return true;
-    default: return false;
-  }
-}
-
-// Rust borrows windows, app names and physical displays from the session.
-function Sheet({ action }) {
-  const handle = useRef(sheet).current;
-  return h(NativeView, { manifest: MANIFEST, args: { action }, handleRef: handle, onEffect,
-    style: { position: 'absolute', left: 0, top: 0, width: 0, height: 0 } });
-}
-
-export function PowerDialog() {
-  const ask = useStore(powerAsk);
-  return ask ? h(Sheet, { key: ask.id, action: ask.action }) : null;
-}
+// Read-only compatibility for older callers. No React mount or mirrored store.
+export const powerAsk = { get: () => { const state = command('status');return state.opened ? { id: state.nonce, action: state.action } : null; } };
+export const PowerDialog = () => null;
