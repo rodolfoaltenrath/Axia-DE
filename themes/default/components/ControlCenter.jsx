@@ -6,7 +6,7 @@ import {
 import { useEffect, useRef } from 'react';
 
 function Tile({ t, children, style }) {
-  return <View style={[{ padding: 12, borderRadius: 12, backgroundColor: t.hover, border: `1px solid ${t.separator}` }, style]}>{children}</View>;
+  return <View style={[{ padding: 12, borderRadius: 12, ...dockGlass(t) }, style]}>{children}</View>;
 }
 
 // Volume of the default output (PipeWire). Click on the speaker: mute.
@@ -49,7 +49,7 @@ export function ControlCenter({ t, top, onClose, area = null }) {
     <View ref={ref} style={{
       position: 'absolute', ...(ax == null ? { right: 10 } : { left: ax - 330 }), top: ay + top + 6, width: 320, padding: 12, maxHeight: Math.min(690, (area?.h || screen.height) - top - 24), borderRadius: 16,
       ...dockGlass(t),
-      boxShadow: '0 16px 40px rgba(0,0,0,0.4)',
+      boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
     }}>
       <ScrollView style={{ flexGrow: 0, flexShrink: 1, flexBasis: 'auto' }} contentStyle={{ gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -67,7 +67,7 @@ export function ControlCenter({ t, top, onClose, area = null }) {
           <BrightnessControl />
         </Tile>
         <SoundTile t={t} />
-        <NowPlayingTile />
+        <NowPlayingTile style={dockGlass(t)} />
         <Tile t={t} style={{ gap: 10 }}>
           <Text style={{ fontSize: 12, fontWeight: 600, color: t.text }}>{tr('shell.cc.accent')}</Text>
           <View style={{ flexDirection: 'row', gap: 10 }}>
