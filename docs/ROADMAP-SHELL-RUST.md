@@ -751,8 +751,9 @@ views nativas lerem direto, sem JSON.
     pelo agendador e pela ABI do compositor; os espelhos do SDK e a aplicação
     de temperatura por ABI C ainda permanecem. A decisão dos alertas de
     temperatura dos discos, incluindo histerese, intervalo entre avisos e
-    agendamento da coleta no worker do Monitor, está em Rust; a entrega das
-    notificações e a vigilância SMART ainda usam JS.
+    agendamento da coleta no worker do Monitor e criação das notificações,
+    está em Rust. A abertura da janela usa o executor de efeitos existente;
+    a vigilância SMART ainda usa JS.
 - [ ] Sugestões, atualizações e `smart.js`, conforme o inventário da Fase 0
       (parte está indisponível no Fedora).
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,
@@ -1108,3 +1109,4 @@ mostraram.
 | 2026-11-30 | Fase 2: consulta solar em Rust | Árvore de trabalho | A leitura de `zone1970.tab`/`zone.tab` e a consulta solar saíram de `display.c` e são compartilhadas pelo agendador e pela ABI existente em `axia-codecs`. Testes Rust cobrem fallback, limite de leitura, terminador NUL, zonas ausentes e condições polares. Passaram seis testes solares, 784 da shell (sete ignorados), 23 de Settings, nove contratos LPK e build Fedora CPU. O teste headless com backend real verificou horário de Londres, zona e data inválidas pela interface da sessão. A ponte JS e a aplicação de temperatura permanecem pendentes de migração. |
 | 2026-11-30 | Fase 2: política de alertas térmicos de discos | Árvore de trabalho | Limites por sensor, histerese, intervalo de repetição e estado por disco saíram de `diskwatch.js` para o modelo Rust da sessão. O adaptador continua responsável pela coleta periódica e entrega das notificações; SMART e o agendamento completo ainda precisam migrar. Passaram 786 testes da shell (sete ignorados), build Fedora CPU e integração headless que cobre aviso, repetição, resfriamento, alerta crítico e desativação. O teste da sessão foi adicionado ao CI. |
 | 2026-11-30 | Fase 2: coleta térmica residente | Árvore de trabalho | A sessão Rust assina o worker do Monitor e agenda as amostras de temperatura a cada 30 segundos; ao desativar alertas, libera sua assinatura sem interferir nas demais. O intervalo JS e as chamadas periódicas de leitura foram removidos. A política e o scheduler têm testes Rust com amostras simuladas; um teste headless verifica o adaptador de notificações com efeitos simulados e a ausência do intervalo JS. Passaram 787 testes da shell, 36 do Monitor, nove contratos LPK e build Fedora CPU. A apresentação dos avisos e a vigilância SMART ainda usam JS; sensores físicos e economia de despertares não foram medidos. |
+| 2026-11-30 | Fase 2: avisos térmicos nativos | Árvore de trabalho | O serviço Rust de notificações localiza e entrega os avisos térmicos diretamente, preservando preferências, histórico, gravidade e a identidade do disco na ação. Foi removido o adaptador JS específico; a abertura da janela ainda passa pelo executor de efeitos da shell. Testes Rust cobrem preferências e ações no histórico. A integração headless injeta sensores apenas numa build de teste separada, verifica avisos e abertura do Monitor, e confirma que a build normal não expõe a injeção. SMART, sensores físicos e medição de despertares permanecem pendentes. |

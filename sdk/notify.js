@@ -18,7 +18,7 @@ import { getApp } from './windows.js';
 import { sound } from './sound.js';
 import { settings } from './settings.js';
 import { perms, permsRev } from './privacy.js';
-import { nativeAppRequest } from './nativeappmodel.js';
+import { nativeAppRequest, executeNativeEffect } from './nativeappmodel.js';
 import { notificationBridge } from './nativenotifications.js';
 import { settingsBridge } from './nativesettings.js';
 import { syncNativeCatalog } from './nativecatalog.js';
@@ -73,6 +73,8 @@ function perform(effect) {
       const action = callbacks.get(effect.id)?.actions[effect.index];
       if (action?.run) action.run(); else captureBridge.perform?.(effect);
     } catch (e) { console.error('notify:', e); }
+  } else if (effect.kind === 'openApp') {
+    executeNativeEffect(effect);
   }
 }
 notificationBridge.perform = perform;

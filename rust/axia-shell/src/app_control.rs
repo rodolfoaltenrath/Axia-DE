@@ -46,6 +46,10 @@ impl Controller {
         self.windows.as_ref().and_then(Session::take_service_effects)
     }
     pub fn request(&mut self, input: &Value) -> Value {
+        #[cfg(feature = "disk-watch-test")]
+        if input["cmd"] == "diskWatchTest" {
+            return self.windows.as_ref().map_or_else(|| json!({"error":"app.invalidRequest"}), |session| session.inject_disk_watch(input));
+        }
         if matches!(input["cmd"].as_str(),Some("captureCommand" | "captureSession" | "captureOutput")) {
             let Some(windows)=&self.windows else { return json!({"error":"app.invalidRequest"}); };
             let service=windows.capture_service();

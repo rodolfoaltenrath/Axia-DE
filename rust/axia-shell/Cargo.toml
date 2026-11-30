@@ -11,6 +11,8 @@ description = "Axia desktop policies, embedded in the C compositor"
 display-confirm-test = []
 # Isolated compositor integration tests only: replaces Night Light hardware with a fake.
 night-test = []
+# Isolated compositor tests only: injects disk-temperature samples.
+disk-watch-test = []
 
 [dependencies]
 axia-app-screenshots = { path = "../axia-app-screenshots" }

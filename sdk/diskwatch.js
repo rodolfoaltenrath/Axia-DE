@@ -1,8 +1,7 @@
 // diskwatch.js — session notices when a disk gets too hot or its SMART health gets worse
 // (docs/MONITOR.md, "Disk temperature and health"). startShell calls startDiskWatch().
 //
-// Temperatures: the resident Rust service reads Monitor samples and decides when to alert; this
-// compatibility adapter renders the notification and its action.
+// Temperature sampling and notifications are owned by the resident Rust session service.
 // Health: every 6 hours (the first 3 minutes after login) the cached summary of each disk is
 // refreshed (smart.refresh: smart-health, which never wakes a resting disk). A notice only when a
 // disk is worse than the last time it was noticed (settings.monitor.diskHealth, by model and serial).
@@ -14,24 +13,11 @@ import { wm } from './windows.js';
 import { smart, diskAlertPrefs } from './smart.js';
 import { disks, needsDiskFormats, openDiskFormats } from './disks.js';
 import { HEALTH_RANK } from './smartparse.js';
-import { diskWatchBridge } from './nativediskwatch.js';
 
 const HEALTH_EVERY = 6 * 3600 * 1000, HEALTH_FIRST = 3 * 60 * 1000;
 let started = false;
 
 const label = (d) => d.model || `/dev/${d.name}`;
-
-diskWatchBridge.perform = ({alerts}) => {
-  for (const {disk: d, max, critical} of alerts || []) {
-    notify({
-      app: 'monitor',
-      title: t(critical ? 'monitor.diskAlert.critTitle' : 'monitor.diskAlert.hotTitle', { name: label(d) }),
-      body: t('monitor.diskAlert.hotBody', { dev: `/dev/${d.name}`, temp: Math.round(d.temp), max }),
-      sticky: critical,
-      actions: [{ id: 'open', label: t('monitor.diskAlert.open'), run: () => wm.open('monitor', { args: { tab: 'disks', disk: d.name, nonce: Date.now() } }) }],
-    });
-  }
-};
 
 async function checkHealth() {
   if (!diskAlertPrefs()) return;

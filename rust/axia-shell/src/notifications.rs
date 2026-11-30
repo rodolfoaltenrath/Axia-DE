@@ -4,9 +4,13 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 mod access;
 mod clock_delivery;
+mod disk_delivery;
 mod preferences;
 mod presentation;
 mod sound;
+#[cfg(test)]
+#[path = "notifications/disk_delivery_tests.rs"]
+mod disk_delivery_tests;
 #[cfg(test)]
 #[path = "notifications/settings_tests.rs"]
 mod settings_tests;
@@ -86,6 +90,7 @@ pub struct Service {
     clock_source: access::Source,
     presentation: presentation::Presentation,
     clock_actions: std::collections::BTreeMap<u64, Vec<clock_delivery::Action>>,
+    disk_actions: std::collections::BTreeMap<u64, Value>,
     sounds: Vec<(u64, bool)>,
     settings: Option<(String, Reader<Value>, Subscription)>,
     catalog: Option<(Reader<Value>, Subscription)>,
@@ -273,6 +278,10 @@ impl Service {
     pub fn effects(&mut self) -> Vec<Value> {
         let state = self.state.read();
         self.clock_actions.retain(|id, _| {
+            state.shown.iter().any(|n| n.id() == *id)
+                || state.history.iter().any(|n| n["id"] == *id)
+        });
+        self.disk_actions.retain(|id, _| {
             state.shown.iter().any(|n| n.id() == *id)
                 || state.history.iter().any(|n| n["id"] == *id)
         });
@@ -485,6 +494,10 @@ impl Service {
                         .cloned()
                     {
                         native.run(axia_clock::now());
+                    } else if index == 0 && self.disk_actions.contains_key(&id) {
+                        let disk = self.disk_actions[&id].clone();
+                        self.effects.push(json!({"kind":"openApp","app":"monitor",
+                            "args":{"tab":"disks","disk":disk,"nonce":axia_clock::now()}}));
                     } else {
                         self.effects
                             .push(json!({"kind":"notificationAction","id":id,"index":index}));

@@ -104,11 +104,11 @@ jobs:
         env:
           AXIA_NIGHT_LIGHT_OUTPUT: ${{ runner.temp }}/axia-night-light-real
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test night_light_runtime actual_headless_backend -- --ignored --nocapture
-      - name: Rust disk temperature alert policy in the session
+      - name: Rust disk monitoring on the normal compositor
         if: matrix.gpu == 1
         env:
           AXIA_DISK_WATCH_OUTPUT: ${{ runner.temp }}/axia-disk-watch
-        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_watch_runtime -- --ignored --nocapture
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_watch_runtime production_compositor -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1
         with:
@@ -716,11 +716,12 @@ jobs:
         run: |
           cp -p server/build/axia-server "$RUNNER_TEMP/axia-server-normal"
           trap 'cp -p "$RUNNER_TEMP/axia-server-normal" server/build/axia-server' EXIT
-          cargo build --manifest-path rust/Cargo.toml --target-dir server/build/rust-display-test --release --locked --offline --features axia-shell/display-confirm-test,axia-shell/night-test
+          cargo build --manifest-path rust/Cargo.toml --target-dir server/build/rust-display-test --release --locked --offline --features axia-shell/display-confirm-test,axia-shell/night-test,axia-shell/disk-watch-test
           touch server/build/rust-display-test/release/libaxia_shell.a
           make -C server GPU=1 RUST_TARGET_DIR=build/rust-display-test build/axia-server
           cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test display_confirm_runtime -- --ignored --nocapture
           cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test night_light_runtime schedule_runs_without_js_timers -- --ignored --nocapture
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_watch_runtime simulated_disk_alerts -- --ignored --nocapture
           AXIA_TEST_PENDING_DISPLAY=1 cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test session_shutdown_runtime -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1

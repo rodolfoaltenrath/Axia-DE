@@ -1,4 +1,4 @@
-//! Resident disk-temperature sampling; JS only renders the compatibility notice.
+//! Resident disk-temperature sampling and alert scheduling.
 use super::disk_policy::DiskWatch;
 use axia_state::{Reader, Subscription};
 use serde_json::{json, Value};
@@ -24,6 +24,15 @@ impl Sampler for Monitor {
         self.0.as_ref().and_then(|lease| lease.disks())
     }
 }
+#[cfg(feature = "disk-watch-test")]
+struct TestSampler(Value);
+#[cfg(feature = "disk-watch-test")]
+impl Sampler for TestSampler {
+    fn enable(&mut self, _: bool) {}
+    fn disks(&self) -> Option<Value> {
+        Some(self.0.clone())
+    }
+}
 
 pub(crate) struct Service {
     home: String,
@@ -35,6 +44,15 @@ pub(crate) struct Service {
     until: Option<Instant>,
 }
 impl Service {
+    #[cfg(feature = "disk-watch-test")]
+    pub(crate) fn inject(&mut self, disks: Value, now: Instant) -> bool {
+        if disks.as_array().is_none_or(|disks| disks.len() > 4096) {
+            return false;
+        }
+        self.sampler = Box::new(TestSampler(disks));
+        self.until = Some(now);
+        true
+    }
     pub(crate) fn new(home: &str) -> Self {
         let home = crate::settings::profile(home);
         let prefs = crate::settings::with(&home, |settings| settings.reader());
@@ -78,11 +96,7 @@ impl Service {
         let Ok(result) = self.policy.request(&json!({"now":wall,"disks":disks})) else {
             return Vec::new();
         };
-        if result["alerts"].as_array().is_none_or(Vec::is_empty) {
-            Vec::new()
-        } else {
-            vec![json!({"kind":"diskTemperatureAlerts","alerts":result["alerts"]})]
-        }
+        result["alerts"].as_array().cloned().unwrap_or_default()
     }
 }
 
@@ -126,8 +140,7 @@ mod tests {
         let now = Instant::now();
         assert_eq!(service.wait(now), Some(0.));
         let effects = service.tick(now, 1_800_001);
-        assert_eq!(effects[0]["kind"], "diskTemperatureAlerts");
-        assert_eq!(effects[0]["alerts"][0]["disk"]["name"], "sda");
+        assert_eq!(effects[0]["disk"]["name"], "sda");
         assert_eq!(state.borrow().enabled, [true]);
         assert_eq!(service.wait(now), Some(30_000.));
         assert!(service

@@ -1034,12 +1034,23 @@ impl Session {
             *disk_watch = Some(crate::native_view::services::disk_watch::Service::new(home));
         }
     }
+    #[cfg(feature = "disk-watch-test")]
+    pub(crate) fn inject_disk_watch(&self, input: &Value) -> Value {
+        if !self.resident() { return json!({"error":"app.invalidRequest"}); }
+        let ok = self.core.disk_watch.borrow_mut().as_mut()
+            .is_some_and(|service| service.inject(input["disks"].clone(), std::time::Instant::now()));
+        json!({"ok":ok})
+    }
     pub(crate) fn downgrade(&self) -> WeakSession { WeakSession(std::rc::Rc::downgrade(&self.core)) }
     pub(crate) fn resident(&self) -> bool { self.core.resident.get() }
     pub(crate) fn service_tick(&mut self, now: std::time::Instant) {
         if let Some(service) = self.core.disk_watch.borrow_mut().as_mut() {
             if service.wait(now).is_some_and(|wait| wait <= 0.) {
-                self.queue_service_effects(service.tick(now, axia_clock::now()));
+                let alerts = service.tick(now, axia_clock::now());
+                if !alerts.is_empty() {
+                    let effects = self.core.notifications.borrow_mut().disk_alerts(&alerts, now);
+                    self.queue_service_effects(effects);
+                }
             }
         }
         let held_display = self.core.display_confirm.borrow().needs_owner();
