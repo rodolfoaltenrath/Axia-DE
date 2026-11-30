@@ -124,7 +124,8 @@
   "picker.cancel": "Cancelar",
   "picker.choose": "Escolher ({n})",
   "picker.empty": "Não há arquivos aqui.",
-  "power.apps": "Apps abertos: {list}. Eles serão fechados: salve seu trabalho antes.",
+  "power.saveWork": "Salve seu trabalho antes de continuar. Os apps abertos serão fechados.",
+  "power.apps": "Apps abertos: {list}",
   "power.cancel": "Cancelar",
   "power.denied": "A ação não foi autorizada. Você pode tentar novamente e confirmar sua senha, se ela for solicitada.",
   "power.inhibited": "O computador está ocupado ou algum aplicativo está impedindo esta ação. Salve seu trabalho, feche os aplicativos e tente novamente.",
@@ -136,17 +137,17 @@
   },
   "power.restart": "Reiniciar",
   "power.restartCountdown": {
-    "one": "Se você não fizer nada, o computador será reiniciado em {count} segundo.",
-    "other": "Se você não fizer nada, o computador será reiniciado em {count} segundos."
+    "one": "Reinício automático em {count} segundo.",
+    "other": "Reinício automático em {count} segundos."
   },
-  "power.restartTitle": "Reiniciar o computador agora?",
+  "power.restartTitle": "Reiniciar o computador?",
   "power.restarting": "Reiniciando…",
   "power.shutdown": "Desligar",
   "power.shutdownCountdown": {
-    "one": "Se você não fizer nada, o computador será desligado em {count} segundo.",
-    "other": "Se você não fizer nada, o computador será desligado em {count} segundos."
+    "one": "Desligamento automático em {count} segundo.",
+    "other": "Desligamento automático em {count} segundos."
   },
-  "power.shutdownTitle": "Desligar o computador agora?",
+  "power.shutdownTitle": "Desligar o computador?",
   "power.shuttingDown": "Desligando…",
   "power.unavailable": "Esta sessão não pode reiniciar nem desligar o computador.",
   "recent.none": "Nenhum item recente",

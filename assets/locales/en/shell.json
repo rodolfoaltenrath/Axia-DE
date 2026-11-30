@@ -124,7 +124,8 @@
   "picker.cancel": "Cancel",
   "picker.choose": "Choose ({n})",
   "picker.empty": "No files here.",
-  "power.apps": "Open apps: {list}. They will be closed: save your work first.",
+  "power.saveWork": "Save your work before continuing. Open apps will close.",
+  "power.apps": "Open apps: {list}",
   "power.cancel": "Cancel",
   "power.denied": "The action was not authorized. You can try again and confirm your password if asked.",
   "power.inhibited": "The computer is busy or an app is preventing this action. Save your work, close your apps and try again.",
@@ -136,17 +137,17 @@
   },
   "power.restart": "Restart",
   "power.restartCountdown": {
-    "one": "If you do nothing, the computer will restart in {count} second.",
-    "other": "If you do nothing, the computer will restart in {count} seconds."
+    "one": "Restarting automatically in {count} second.",
+    "other": "Restarting automatically in {count} seconds."
   },
-  "power.restartTitle": "Restart the computer now?",
+  "power.restartTitle": "Restart your computer?",
   "power.restarting": "Restarting…",
   "power.shutdown": "Shut Down",
   "power.shutdownCountdown": {
-    "one": "If you do nothing, the computer will shut down in {count} second.",
-    "other": "If you do nothing, the computer will shut down in {count} seconds."
+    "one": "Shutting down automatically in {count} second.",
+    "other": "Shutting down automatically in {count} seconds."
   },
-  "power.shutdownTitle": "Shut down the computer now?",
+  "power.shutdownTitle": "Shut down your computer?",
   "power.shuttingDown": "Shutting down…",
   "power.unavailable": "This session can’t restart or shut down the computer.",
   "recent.none": "No recent items",

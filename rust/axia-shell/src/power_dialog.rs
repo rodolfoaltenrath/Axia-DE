@@ -8,7 +8,8 @@
 //! - `powerClose`: the sheet is done.
 //!
 //! The host's later refusal arrives as the `refused` command (`why`).
-use crate::native_view::NativeApp;
+use crate::{native_view::NativeApp, winmodel::{Session, WindowState}};
+use axia_state::{Reader, Subscription};
 use serde_json::{json, Value};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ const SECONDS: u64 = 60;
 const DANGER: &str = "#e5483f";
 /// How often the countdown is looked at.
 const TICK_MS: f64 = 250.;
+const FADE: Duration = Duration::from_millis(280);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum State {
@@ -36,6 +38,55 @@ pub struct View {
     appearance: Option<Rc<Value>>,
     effects: Vec<Value>,
     last: Value,
+    sources: Option<Sources>,
+    fade_started: Option<Instant>,
+}
+
+struct Sources {
+    windows: Reader<WindowState>,
+    window_changes: Subscription,
+    catalog: Reader<Value>,
+    catalog_changes: Subscription,
+    displays: Reader<Vec<Value>>,
+    display_changes: Subscription,
+}
+impl Sources {
+    fn pending(&self) -> bool {
+        self.window_changes.pending() || self.catalog_changes.pending() || self.display_changes.pending()
+    }
+    fn take(&self) {
+        self.window_changes.take();
+        self.catalog_changes.take();
+        self.display_changes.take();
+    }
+}
+
+// Include builtins and minimized/off-desktop windows: this is everything that
+// will be closed, rather than the switcher's selectable groups. Never use titles.
+fn app_names(windows: &WindowState, metadata: &Value) -> Vec<String> {
+    let registry = metadata["registry"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let catalog = metadata["catalog"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let mut names = Vec::new();
+    for window in windows.windows() {
+        let app = registry.iter().find(|app| app["id"] == window.app());
+        let name = if window.id().starts_with("linux#") {
+            let id = window.args()["appId"].as_str().unwrap_or("");
+            let package = registry.iter().find(|app| app["id"] == id && (app["package"] == true || app["isolated"] == true));
+            let desktop = catalog.iter().find(|app| app["kind"] == "linux" && axia_native::windows::matches_desktop(id,
+                app["desktopId"].as_str().unwrap_or(""),app["wmClass"].as_str().unwrap_or("")));
+            package.and_then(|app| app["name"].as_str()).filter(|name| !name.is_empty()).map(str::to_owned)
+                .or_else(|| desktop.and_then(|app| app["shortName"].as_str().filter(|name| !name.is_empty()).or_else(|| app["name"].as_str())).map(str::to_owned))
+                .unwrap_or_else(|| {
+                    let tail = id.rsplit('.').find(|part| !part.is_empty()).unwrap_or("").replace(['-','_'], " ");
+                    let mut chars = tail.trim().chars();
+                    chars.next().map_or_else(|| app.and_then(|app| app["name"].as_str()).unwrap_or("").to_owned(),
+                        |first| first.to_uppercase().chain(chars).collect())
+                })
+        } else { app.and_then(|app| app["name"].as_str()).unwrap_or("").to_owned() };
+        if !name.is_empty() && !names.contains(&name) { names.push(name); }
+        if names.len() == 64 { break; }
+    }
+    names
 }
 
 struct Ask {
@@ -45,8 +96,17 @@ struct Ask {
 }
 
 impl View {
+    pub(crate) fn with_displays(session: &Session, displays: Reader<Vec<Value>>) -> Self {
+        let windows = session.reader();
+        let catalog = session.catalog_reader();
+        let sources = Sources { window_changes: windows.subscribe(), catalog_changes: catalog.subscribe(),
+            display_changes: displays.subscribe(), windows, catalog, displays };
+        Self { sources: Some(sources), ..Self::default() }
+    }
+
     fn start(&mut self, args: &Value, now: Instant) {
         self.started = true;
+        self.fade_started = Some(now);
         let reboot = match args["action"].as_str() {
             Some("reboot") => true,
             Some("poweroff") => false,
@@ -82,53 +142,81 @@ impl View {
         };
         self.effects.push(json!({"kind":"powerRefused"}));
     }
+    fn backdrop(&self, dark: bool, now: Instant) -> String {
+        let progress = self.fade_started.map_or(1.,|start| now.saturating_duration_since(start).as_secs_f64() / FADE.as_secs_f64()).clamp(0.,1.);
+        let eased = progress * progress * (3. - 2. * progress);
+        let opacity = if dark { 0.38 } else { 0.24 } * eased;
+        if dark { format!("rgba(0,0,0,{opacity:.4})") } else { format!("rgba(15,20,30,{opacity:.4})") }
+    }
     fn tree(&self, args: &Value, theme: &Value, now: Instant) -> Value {
         let Some(ask) = &self.ask else {
             return json!({"kind":"view","key":"power","style":{"pointerEvents":"none"}});
         };
+        let physical = self.sources.as_ref().map(|sources| sources.displays.read());
+        let display = if let Some(displays) = &physical {
+            let Some(display) = displays.iter().find(|display| display["main"] == true).or_else(|| displays.first()) else {
+                return json!({"kind":"view","key":"power","style":{"pointerEvents":"none"}});
+            };
+            display
+        } else { &args["display"] };
         let word = |restart: &str, shutdown: &str| format!("shell.power.{}", if ask.reboot { restart } else { shutdown });
-        let line = |label: Value, color: Value| json!({"kind":"text","label":label,
-            "style":{"fontSize":13,"color":color,"lineHeight":1.4,"textAlign":"start"}});
-        let dim = || theme["textDim"].clone();
-        let mut children = vec![json!({"kind":"text","label":{"key":word("restartTitle", "shutdownTitle")},
-            "style":{"fontSize":17,"fontWeight":600,"color":theme["text"],"textAlign":"start"}})];
+        let dark = theme["mode"] == "dark";
+        let panel = if dark { "#24262b" } else { "#f8f9fb" };
+        let muted = if dark { "#bdc1ca" } else { "#5c606b" };
+        let inset = if dark { "#2e3138" } else { "#eceef2" };
+        let accent = if ask.reboot { theme["accent"].as_str().unwrap_or("#1671e8") } else { DANGER };
+        let line = |label: Value, color: &str, size: u32| json!({"kind":"text","label":label,
+            "style":{"fontSize":size,"color":color,"lineHeight":1.5,"textAlign":"center"}});
+        // A power symbol built from scene primitives, independent of icon fonts.
+        let symbol = json!({"kind":"view","style":{"width":56,"height":56,"borderRadius":16,"backgroundColor":inset,
+            "alignSelf":"center","marginBottom":4},"children":[
+            {"kind":"view","style":{"position":"absolute","left":15,"top":16,"width":26,"height":26,"borderRadius":13,"border":format!("2.5px solid {accent}")}},
+            {"kind":"view","style":{"position":"absolute","left":22,"top":12,"width":12,"height":12,"backgroundColor":inset}},
+            {"kind":"view","style":{"position":"absolute","left":26.5,"top":11,"width":3,"height":18,"borderRadius":1.5,"backgroundColor":accent}}
+        ]});
+        let mut children = vec![symbol,json!({"kind":"text","label":{"key":word("restartTitle", "shutdownTitle")},
+            "style":{"fontSize":21,"fontWeight":600,"color":theme["text"],"textAlign":"center","lineHeight":1.25}})];
         match ask.state {
-            State::Sent => children.push(line(json!({"key":word("restarting", "shuttingDown")}), dim())),
-            State::Denied => children.push(line(json!({"key":"shell.power.denied"}), json!(DANGER))),
-            State::Inhibited => children.push(line(json!({"key":"shell.power.inhibited"}), json!(DANGER))),
-            State::Unavailable => children.push(line(json!({"key":"shell.power.unavailable"}), json!(DANGER))),
+            State::Sent => children.push(line(json!({"key":word("restarting", "shuttingDown")}), muted,14)),
+            State::Denied => children.push(line(json!({"key":"shell.power.denied"}), muted,14)),
+            State::Inhibited => children.push(line(json!({"key":"shell.power.inhibited"}), muted,14)),
+            State::Unavailable => children.push(line(json!({"key":"shell.power.unavailable"}), muted,14)),
             State::Ask => {
-                let left = ask.deadline.saturating_duration_since(now).as_millis().div_ceil(1000);
-                children.push(line(json!({"key":word("restartCountdown", "shutdownCountdown"),"params":{"count":left as u64}}), dim()));
-                let apps: Vec<&str> = args["apps"].as_array().into_iter().flatten().filter_map(Value::as_str).take(64).collect();
+                children.push(line(json!({"key":"shell.power.saveWork"}),muted,14));
+                let native_names = self.sources.as_ref().map(|sources| app_names(&sources.windows.read(), &sources.catalog.read()));
+                let apps: Vec<&str> = native_names.as_ref().map(|names| names.iter().map(String::as_str).collect())
+                    .unwrap_or_else(|| args["apps"].as_array().into_iter().flatten().filter_map(Value::as_str).take(64).collect());
                 if !apps.is_empty() {
-                    children.push(line(json!({"key":"shell.power.apps","params":{"list":apps.join(", ")}}), dim()));
+                    children.push(json!({"kind":"view","style":{"backgroundColor":inset,"borderRadius":10,"padding":12},
+                        "children":[line(json!({"key":"shell.power.apps","params":{"list":apps.join(", ")}}),muted,13)]}));
                 }
+                let left = ask.deadline.saturating_duration_since(now).as_millis().div_ceil(1000);
+                children.push(line(json!({"key":word("restartCountdown", "shutdownCountdown"),"params":{"count":left as u64}}),muted,13));
             }
         }
         if ask.state != State::Sent {
             let button = |name: &str, label: String, primary: bool| json!({"kind":"view","key":name,"events":{"onClick":[name]},
-                "hoverStyle":{"opacity":0.85},
-                "style":{"height":30,"paddingHorizontal":14,"borderRadius":theme["controlRadius"].as_f64().unwrap_or(6.),
-                    "justifyContent":"center","alignItems":"center","backgroundColor":if primary {json!(DANGER)} else {theme["control"].clone()}},
+                "hoverStyle":{"opacity":0.88},
+                "style":{"height":42,"flexGrow":1,"flexBasis":0,"paddingHorizontal":18,"borderRadius":10,
+                    "justifyContent":"center","alignItems":"center","backgroundColor":if primary {accent} else {inset},
+                    "border":if primary {"1px solid transparent".to_owned()} else {format!("1px solid {}",theme["separator"].as_str().unwrap_or("#777"))}},
                 "children":[{"kind":"text","label":{"key":label},
-                    "style":{"fontSize":13,"fontWeight":500,"color":if primary {json!("#fff")} else {theme["text"].clone()},"whiteSpace":"nowrap"}}]});
+                    "style":{"fontSize":14,"fontWeight":600,"color":if primary {json!("#fff")} else {theme["text"].clone()},"whiteSpace":"nowrap"}}]});
             let mut buttons = vec![button("cancel", "shell.power.cancel".into(), false)];
             if ask.state == State::Ask {
                 buttons.push(button("confirm", word("restart", "shutdown"), true));
             }
-            children.push(json!({"kind":"view","style":{"flexDirection":"row","justifyContent":"flex-end","gap":8,"marginTop":12},"children":buttons}));
+            children.push(json!({"kind":"view","style":{"flexDirection":"row","gap":12,"marginTop":6},"children":buttons}));
         }
-        let display = &args["display"];
-        // a click on the sheet stays there; outside it cancels
+        // A click on the sheet stays there; outside it cancels.
         let sheet = json!({"kind":"view","key":"sheet","events":{"onClick":["keep"]},
-            "style":{"width":400_f64.min(display["w"].as_f64().unwrap_or(640.) - 24.),"padding":24,"gap":8,
-                "borderRadius":theme["groupRadius"].as_f64().unwrap_or(10.) + 2.,"backgroundColor":theme["windowBg"],
-                "border":format!("1px solid {}",theme["separator"].as_str().unwrap_or("#777")),"boxShadow":"0 14px 36px rgba(0,0,0,0.45)"},
-            "children":children});
+            "style":{"width":440_f64.min((display["w"].as_f64().unwrap_or(640.) - 32.).max(0.)),"padding":28,"gap":14,
+                "borderRadius":20,"backgroundColor":panel,
+                "border":format!("1px solid {}",if dark {"rgba(255,255,255,0.10)"} else {"rgba(255,255,255,0.8)"}),
+                "boxShadow":"0 20px 64px rgba(0,0,0,0.28)"},"children":children});
         let mut root = json!({"kind":"view","key":"power","style":{"position":"absolute","left":display["x"],"top":display["y"],
-            "width":display["w"],"height":display["h"],"backgroundColor":"rgba(0,0,0,0.3)","alignItems":"center","justifyContent":"center"},
-            "children":[sheet]});
+            "width":display["w"],"height":display["h"],"backgroundColor":self.backdrop(dark,now),
+            "alignItems":"center","justifyContent":"center"},"children":[sheet]});
         root["events"] = json!({"onClick":["cancel"]});
         root
     }
@@ -141,8 +229,13 @@ impl NativeApp for View {
     fn uses_native_appearance(&self) -> bool { true }
     fn uses_shell_appearance(&self) -> bool { true }
     fn set_native_appearance(&mut self, theme: Rc<Value>) { self.appearance = Some(theme); }
+    fn invalidated(&self) -> bool {
+        self.ask.is_some() && self.sources.as_ref().is_some_and(Sources::pending)
+    }
     fn refresh_ms(&self) -> Option<f64> {
-        self.ask.as_ref().filter(|ask| ask.state == State::Ask).map(|_| TICK_MS)
+        let ask = self.ask.as_ref()?;
+        if self.fade_started.is_some_and(|start| start.elapsed() < FADE) { Some(16.) }
+        else { (ask.state == State::Ask).then_some(TICK_MS) }
     }
     fn background_refresh_ms(&self) -> Option<f64> {
         self.refresh_ms()
@@ -161,6 +254,7 @@ impl NativeApp for View {
         let now = Instant::now();
         match input["cmd"].as_str() {
             Some("sync") => {
+                if let Some(sources) = &self.sources { sources.take(); }
                 if !self.started {
                     self.start(&input["args"], now);
                 }
@@ -203,6 +297,7 @@ mod tests {
     fn opened(action: &str, now: Instant) -> View {
         let mut view = View::default();
         view.start(&json!({"action":action}), now);
+        view.fade_started = now.checked_sub(FADE);
         view
     }
     fn text(view: &View, now: Instant) -> String {
@@ -281,4 +376,129 @@ mod tests {
             assert!(view.ask.is_none() && text(&view, Instant::now()).contains("pointerEvents"));
         }
     }
+
+    #[test]
+    fn native_sources_ignore_facts_follow_revisions_and_stop_after_close() {
+        let mut session = Session::default();
+        let call = |session: &mut Session, op, args: Value| session.call(op,&[json!({}),args]).unwrap();
+        call(&mut session,"open",json!({"app":"notes"}));
+        call(&mut session,"open",json!({"app":"notes","instance":"second"}));
+        call(&mut session,"open",json!({"app":"settings"}));
+        call(&mut session,"minimize",json!("notes"));
+        let mut control = crate::app_control::Controller::new(session.clone());
+        let metadata = |name| json!({"cmd":"metadata","registry":[{"id":"notes","name":name},{"id":"settings","name":"Settings","builtin":true}],"catalog":[]});
+        control.request(&metadata("Notes"));
+        let displays = axia_state::Store::new(vec![json!({"x":-640,"y":20,"w":640,"h":700,"main":true})]);
+        let mut view = View::with_displays(&session,displays.reader());
+        let facts = json!({"cmd":"sync","args":{"action":"reboot","apps":["Forged"],"display":{"x":9000,"y":9000,"w":9999,"h":1}}});
+        let tree = view.request(&facts)["tree"].clone();
+        assert_eq!(tree["style"]["left"],-640);
+        assert_eq!(tree["style"]["width"],640);
+        assert!(tree.to_string().contains("Notes, Settings"));
+        assert!(!tree.to_string().contains("Forged"));
+        let deadline = view.ask.as_ref().unwrap().deadline;
+        control.request(&metadata("Native Notes"));
+        assert!(view.invalidated());
+        let tree = view.request(&facts)["tree"].clone();
+        assert!(tree.to_string().contains("Native Notes, Settings"));
+        assert_eq!(view.ask.as_ref().unwrap().deadline,deadline);
+        call(&mut session,"close",json!("settings"));
+        assert!(view.invalidated());
+        assert!(!view.request(&facts)["tree"].to_string().contains("Settings"));
+        displays.set(Vec::new());
+        assert!(view.invalidated());
+        let tree = view.request(&facts)["tree"].clone();
+        assert_eq!(tree["style"]["pointerEvents"],"none");
+        assert!(tree.get("children").is_none());
+        displays.set(vec![json!({"x":-300,"y":0,"w":300,"h":700}),json!({"x":0,"y":10,"w":1000,"h":700,"main":true})]);
+        let tree = view.request(&facts)["tree"].clone();
+        assert_eq!(tree["style"]["width"],1000);
+        assert_eq!(tree["style"]["top"],10);
+        displays.set(vec![json!({"x":-300,"y":0,"w":300,"h":700})]);
+        let tree = view.request(&facts)["tree"].clone();
+        assert_eq!(tree["style"]["left"],-300);
+        assert_eq!(tree["children"][0]["style"]["width"],268.0);
+        assert_eq!(view.ask.as_ref().unwrap().deadline,deadline);
+        control.request(&json!({"cmd":"metadata","registry":[],"catalog":[]}));
+        assert!(!view.request(&facts)["tree"].to_string().contains("Native Notes"));
+        view.cancel();
+        displays.set(Vec::new());
+        assert!(!view.invalidated());
+        assert!(view.refresh_ms().is_none());
+    }
+
+    #[test]
+    fn native_names_include_linux_packages_desktop_matches_and_fallbacks_without_titles() {
+        let mut session = Session::default();
+        for (surface,app_id) in [(1,"org.pkg"),(2,"org.editor"),(3,"org.some_app"),(4,"")] {
+            session.call("open",&[json!({}),json!({"app":"linux","instance":surface,"title":"Secret document","args":{"surface":surface,"appId":app_id}})]).unwrap();
+        }
+        let metadata = json!({"registry":[{"id":"org.pkg","name":"Package","isolated":true},{"id":"linux","name":"Linux"}],
+            "catalog":[{"kind":"linux","desktopId":"org.editor","shortName":"Editor","name":"Editor application"}]});
+        assert_eq!(app_names(&session.reader().read(),&metadata),["Package","Editor","Some app","Linux"]);
+        let mut other = Session::default();
+        other.call("open",&[json!({}),json!({"app":"notes"})]).unwrap();
+        assert!(app_names(&other.reader().read(),&metadata).is_empty());
+        assert!(app_names(&session.reader().read(),&json!({})).iter().all(|name| !name.contains("Secret")));
+    }
+
+
+    #[test]
+    fn mounted_sheet_tracks_sources_without_new_facts_or_restarting_the_request() {
+        use crate::{native_view::Host, runtime::native as scene};
+        let mut session = Session::default();
+        session.call("open",&[json!({}),json!({"app":"notes"})]).unwrap();
+        let mut control = crate::app_control::Controller::new(session.clone());
+        let metadata = |name| json!({"cmd":"metadata","registry":[{"id":"notes","name":name}],"catalog":[]});
+        control.request(&metadata("Notes"));
+        let displays = axia_state::Store::new(vec![json!({"x":0,"y":0,"w":640,"h":700,"main":true})]);
+        let node = scene::create(scene::VIEW);
+        let mut view = View::with_displays(&session,displays.reader());
+        view.start(&json!({"action":"poweroff"}),Instant::now());
+        view.fade_started = Instant::now().checked_sub(FADE);
+        let mut host = Host::new(node,Box::new(view),"",None);
+        host.facts(json!({"args":{"action":"poweroff","apps":["Forged"]}}));
+        host.action(&json!({"action":["confirm"]}));
+        assert_eq!(host.take(),Some(json!([{"kind":"powerSend","action":"poweroff"}])));
+        host.action(&json!({"action":["refused"],"extra":{"why":"denied"}}));
+        host.take();
+        assert!(host.deadline().is_none(),"a refused sheet has no countdown");
+        control.request(&metadata("Native Notes"));
+        assert_eq!(host.deadline(),Some(0.));
+        host.tick(0.);
+        assert!(host.deadline().is_none());
+        assert!(host.take().is_none(),"a revision must not repeat powerSend");
+        displays.set(Vec::new());
+        assert_eq!(host.deadline(),Some(0.));
+        host.tick(0.);
+        assert!(host.deadline().is_none());
+        host.action(&json!({"action":["cancel"]}));
+        assert_eq!(host.take(),Some(json!([{"kind":"powerClose"}])));
+        displays.set(vec![json!({"x":0,"y":0,"w":1000,"h":700})]);
+        assert!(host.deadline().is_none(),"a closed sheet stays idle");
+        drop(host);
+        scene::destroy(node);
+    }
+
+
+    #[test]
+    fn backdrop_fades_gradually_and_stops_scheduling_after_the_transition() {
+        let now = Instant::now();
+        let mut view = View::default();
+        view.start(&json!({"action":"reboot"}),now);
+        assert_eq!(view.backdrop(false,now),"rgba(15,20,30,0.0000)");
+        assert_eq!(view.backdrop(false,now+FADE/2),"rgba(15,20,30,0.1200)");
+        assert_eq!(view.backdrop(false,now+FADE),"rgba(15,20,30,0.2400)");
+        assert_eq!(view.backdrop(true,now+FADE/2),"rgba(0,0,0,0.1900)");
+        assert_eq!(view.backdrop(true,now+FADE*2),"rgba(0,0,0,0.3800)");
+        assert_eq!(view.refresh_ms(),Some(16.));
+        view.confirm();
+        assert_eq!(view.refresh_ms(),Some(16.),"sending during the fade keeps it smooth");
+        view.fade_started = now.checked_sub(FADE);
+        assert!(view.refresh_ms().is_none(),"sent sheets stop scheduling when the fade ends");
+        view.refused("denied");
+        view.cancel();
+        assert!(view.refresh_ms().is_none());
+    }
+
 }

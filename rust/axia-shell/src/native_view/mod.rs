@@ -308,7 +308,9 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
     } else if id == "shell:clock-status" {
         owner.as_ref().map(|_| Box::new(clock::Status::default()) as Box<dyn NativeApp>)
     } else if id == "shell:power" {
-        owner.as_ref().map(|_| Box::new(crate::power::dialog::View::default()) as Box<dyn NativeApp>)
+        owner.as_ref().map(|session| Box::new(if native_locale {
+            crate::power::dialog::View::with_displays(session, services::displays::reader())
+        } else { crate::power::dialog::View::default() }) as Box<dyn NativeApp>)
     } else if id == "shell:restore" {
         owner.map(|session| Box::new(crate::session_restore::View::new(session)) as Box<dyn NativeApp>)
     } else { app(id) };

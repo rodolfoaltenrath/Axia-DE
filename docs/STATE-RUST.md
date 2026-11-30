@@ -2688,3 +2688,59 @@ Instalação privada gerada, sem instalar ou reiniciar a sessão física. Três
 amostras de ociosidade passaram com limites impostos: 12,600 poll/s e 104,414 MiB de RSS,
 abaixo de 15 poll/s e 120 MiB. Sem prova de ganho causal; medições físicas
 continuam reservadas ao encerramento.
+
+
+### Reiniciar/Desligar: janelas, nomes e monitores por fontes nativas
+
+O diálogo vinculado à sessão empresta Readers de WindowState, catálogo e
+monitores físicos; assina revisões e não recebe listas de apps ou geometria
+nos fatos da view. O adaptador envia somente reboot/poweroff e monta uma
+âncora de tamanho zero. A importação compartilhada do catálogo ainda pertence
+ao SDK, mas a seleção dos nomes executa no Rust, incluindo apps internos,
+janelas minimizadas e outros desktops, pacotes isolados, correspondências
+.desktop e fallback de app_id. Não usa títulos de documentos e deduplica nomes
+em ordem de janelas, com limite de 64.
+
+Trocar nomes, fechar janelas e trocar/desconectar/reconectar monitores atualiza
+o host sem fatos JS novos e sem reiniciar o prazo ou repetir powerSend. Sem
+monitor físico, a cena fica oculta sem recorrer a geometria antiga. A view
+fechada não agenda trabalho por revisões. Montagens locais sem Session mantêm
+fatos explícitos para compatibilidade.
+
+Quatro testes Rust novos cobrem essas políticas, isolamento entre contextos,
+monitor principal/primeiro monitor, coordenadas negativas, 300 px e o host
+montado após recusa. A integração existente tem runner e asserções Rust;
+o driver de transição ainda carrega o SDK JS e substitui a chamada de energia,
+sem solicitar desligamento/reinício real. O driver exige ausência de transporte
+de fontes, revisão nativa sem novos fatos, rejeição de fatos antigos e mantém
+o espelho JS de telas incorreto. Montagem, efeitos,
+salvamento/restauração e resposta do host ainda usam adaptadores; não se declara
+concluída a migração desse fluxo nem uma fase inteira.
+
+Validação em Fedora privado: 750 testes da shell passaram (sete ignorados),
+oito contratos LPK, 16 cenários gráficos do diálogo e o encerramento da
+instalação por timeout/SIGTERM. Build GPU=1, bundles e instalação privada
+aprovados; capturas claras/escuras de 640 px inspecionadas. Evidências em
+`build/validation/native-power-sources/`. A sessão física não foi reinstalada
+nem reiniciada; medições físicas permanecem para o encerramento do roadmap.
+
+A pedido do usuário, a apresentação também foi refinada em Rust: painel de
+440 px com fundo neutro, símbolo de energia feito de primitivas da cena,
+título de 21 px, mensagem curta para salvar trabalho, apps em bloco separado e
+botões de 42 px. Reiniciar usa a cor de destaque e Desligar usa vermelho.
+Textos e plurais atualizados em português, inglês e espanhol.
+
+O fundo escurece progressivamente durante 280 ms, com interpolação smoothstep
+calculada por Instant e quadros de 16 ms apenas durante a transição; após isso,
+retoma a atualização da contagem ou fica ocioso se a solicitação foi enviada.
+Confirmar durante a animação preserva sua continuidade. Um teste Rust cobre
+início, meio e fim em claro/escuro e o fim do agendamento após envio/fechamento.
+Os 16 cenários gráficos cobrem Reiniciar/Desligar em português/inglês,
+claro/escuro e 640/1000 px, com teclado e ponteiro. Capturas das duas ações em
+português e inglês inspecionadas. O driver JS de transição permanece necessário
+até a remoção da montagem e dos efeitos do SDK; as asserções e os testes de
+política/animação estão em Rust.
+
+Três amostras de ociosidade da instalação final passaram com limites impostos:
+12,600 poll/s e 107,629 MiB de RSS (limites de 15 poll/s e 120 MiB).
+Sem prova de ganho causal; medições físicas seguem no encerramento.
