@@ -352,7 +352,7 @@ all: $(ALL)
 # helpers (axia-media, axia-doc), the sandbox (Landlock kernel) and the HarfBuzz comparison.
 test: build/vt-dump build/shape-test build/bidi-test build/ime-test build/thbrk-test build/wasm-test build/wasm-js-test build/fsops-test build/sign-test build/canvas-test build/arcpath-test build/tp-test build/media-test
 	@sh tests/run_suites.sh
-test-full: test build/sandbox-test build/doc-test $(filter build/axia-media build/axia-doc,$(ALL))
+test-full: test build/sandbox-test $(filter build/axia-media build/axia-doc,$(ALL))
 	@sh tests/run_suites.sh full
 SHAPE_SRC := src/ui/otf.c src/ui/shape.c src/ui/shape_indic.c src/ui/shape_syl.c src/ui/shape_khmer.c src/ui/shape_myanmar.c src/ui/shape_use.c src/ui/unicode.c
 build/shape-test: tests/shape_test.c $(SHAPE_SRC) $(HDR)
@@ -726,11 +726,6 @@ build/netconn-test: tests/netconn_test.c $(NETCONN_SRC) src/sec/netconn.h src/se
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/netconn_test.c $(NETCONN_SRC) -lpthread $(FW_LINK)
 	./$@ || { rm -f $@; exit 1; }
-# axia-doc end to end: malicious archives, PDF and the lockdown (needs build/axia-doc)
-build/doc-test: tests/doc_test.c src/doc/wire.c $(wildcard src/doc/*.h) $(CODEC_LIB)
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/doc_test.c src/doc/wire.c $(FW_LINK)
-
 # Passwords and the system keyring (docs/PASSWORDS.md): rules in mk/vault*.mk
 include $(sort $(wildcard mk/*.mk))
 

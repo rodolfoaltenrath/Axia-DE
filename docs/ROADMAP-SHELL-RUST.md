@@ -1,5 +1,25 @@
 # Roadmap: shell, SDK e temas em Rust
 
+**Direção atual (2026-11-30):** o usuário pediu a migração integral de C,
+JavaScript e JSX para Rust, incluindo testes. Isso amplia o escopo deste plano e
+substitui a decisão histórica abaixo de manter um host JavaScript para `.lpk`;
+o caminho de compatibilidade e as dependências ainda precisam ser planejados e
+implementados. Nenhuma remoção é considerada concluída apenas por essa decisão.
+
+O cliente de testes de documentos foi migrado para `cargo xtask doc-test`,
+com transporte Linux em Rust (`SOCK_SEQPACKET`, `SCM_RIGHTS` e JSON em
+`memfd`). A suíte `doc-evil-check` usa esse cliente diretamente, sem compilação
+do antigo `doc_test.c`. A validação no Fedora/WSL cobriu extração, confinamento,
+ZIP, PDF, miniaturas e fontes com o helper real; formatos opcionais da suíte
+continuam condicionados às ferramentas e amostra disponíveis.
+
+Nesta entrega passaram seis testes unitários relacionados a documentos e 39
+verificações da suíte com `axia-doc` real, no Fedora/WSL como usuário sem
+privilégios. PDF (abertura, renderização, busca e cópia anotada), miniaturas,
+fonte e ZIP foram exercitados separadamente; o ZIP também passou em `unzip -t`.
+Os cinco formatos opcionais e a amostra fixa de PDF da suíte foram pulados por
+ausência de `bsdtar` e da amostra esperada. Nenhuma fase inteira foi concluída.
+
 Este roadmap acompanha **uma migração específica**: tirar React e JavaScript da
 sessão da Axia (`sdk/`, `runtime/` e `themes/`, 16.368 linhas em 2026-11-18)
 e substituí-los por Rust. Ele complementa:

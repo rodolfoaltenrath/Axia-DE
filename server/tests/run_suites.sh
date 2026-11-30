@@ -219,7 +219,7 @@ EOF
         run "media-test sandbox" build/media-test sandbox "$T/tone.wav"
     else skip "media-test" "build/axia-media (FFmpeg -dev packages) and python3"; fi
     # document helper: malicious archives and the confinement
-    if [ -x build/axia-doc ] && [ -x build/doc-test ] && have cargo; then run "doc-evil-check (axia-doc)" cargo run --quiet --offline --manifest-path ../rust/Cargo.toml -p xtask -- doc-evil-check
+    if [ -x build/axia-doc ] && have cargo; then run "doc-evil-check (axia-doc)" cargo run --quiet --offline --manifest-path ../rust/Cargo.toml -p xtask -- doc-evil-check
     else skip "doc-evil-check" "build/axia-doc (Poppler and libarchive -dev packages) and cargo"; fi
     # sandbox: Landlock and seccomp of the running kernel
     if [ -r /sys/kernel/security/lsm ] && grep -q landlock /sys/kernel/security/lsm; then

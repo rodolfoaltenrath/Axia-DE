@@ -270,7 +270,7 @@ axia-server (no Poppler or libarchive)
     - the syscalls are in a per-architecture list (x86-64 and ARM64).
   - **Also:** no capabilities, `no_new_privs`, its own cgroup `lordos-doc.scope` (768 MB/1 GB),
     1.5 GB `RLIMIT_AS`, `PR_SET_PDEATHSIG` and no core dumps.
-  - **Tested:** `build/doc-test … selftest` and `selftest-arc` try what's forbidden. They can't
+  - **Tested:** `cargo xtask doc-test … selftest` and `selftest-arc` try what's forbidden. They can't
     open `~/.ssh` or `~/.bashrc`, write to `/tmp`, open sockets (neither network nor unix, so no
     D-Bus, CUPS or Wayland) or fork. Fonts can be read.
 - **What comes back:**
@@ -332,10 +332,10 @@ The measurements show up in the session log:
 ## Tests
 
 ```sh
-make -C server test        # includes build/arcpath-test and build/doc-test (`cargo test -p axia-print` covers printing)
+make -C server test        # includes build/arcpath-test (`cargo test -p axia-print` covers printing)
 server/build/arcpath-test  # 37/37: names and link targets
 cargo xtask doc-evil-check  # malicious archives, formats, confinement and annotated copy
-server/build/doc-test server/build/axia-doc pdf file.pdf 900   # open, draw and measure
+cargo xtask doc-test server/build/axia-doc pdf file.pdf 900   # open, draw and measure
 ```
 
 ## Pending

@@ -50,8 +50,10 @@ impl Checks {
         }
     }
 }
-fn command(program: &Path, args: &[&Path]) -> crate::Result<(bool, String)> {
-    let output = Command::new(program)
+fn command(args: &[&Path]) -> crate::Result<(bool, String)> {
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let output = Command::new(&program)
+        .arg("doc-test")
         .args(args)
         .output()
         .map_err(|e| format!("{}: {e}", program.display()))?;
@@ -133,10 +135,9 @@ pub fn execute(repo: &Path, args: &[String]) -> crate::Result<ExitCode> {
         return Err("usage: cargo xtask doc-evil-check".into());
     }
     let server = repo.join("server");
-    let cli = server.join("build/doc-test");
     let helper = server.join("build/axia-doc");
-    if !cli.is_file() || !helper.is_file() {
-        return Err("build server/build/doc-test and server/build/axia-doc first".into());
+    if !helper.is_file() {
+        return Err("build server/build/axia-doc first".into());
     }
     let temp = Temp::create()?;
     let root = &temp.0;
@@ -161,10 +162,7 @@ pub fn execute(repo: &Path, args: &[String]) -> crate::Result<ExitCode> {
     ] {
         let dest = root.join(format!("dest-{name}/adentro"));
         fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-        let (ok, text) = command(
-            &cli,
-            &[&helper, Path::new("extract"), &arch.join(name), &dest],
-        )?;
+        let (ok, text) = command(&[&helper, Path::new("extract"), &arch.join(name), &dest])?;
         println!(
             "== {name}: {}",
             text.lines()
@@ -243,6 +241,35 @@ pub fn execute(repo: &Path, args: &[String]) -> crate::Result<ExitCode> {
             "texto comprimido suelto",
         ),
     );
+    // Exercise the Rust client's JSON escaping and its read-only directory role.
+    let zip_source = root.join("source");
+    fs::create_dir_all(&zip_source).map_err(|e| e.to_string())?;
+    let quoted = zip_source.join("a\"b.txt");
+    fs::write(&quoted, "quoted name\n").map_err(|e| e.to_string())?;
+    let folder = zip_source.join("folder");
+    fs::create_dir(&folder).map_err(|e| e.to_string())?;
+    fs::write(folder.join("nested.txt"), "nested\n").map_err(|e| e.to_string())?;
+    let created = root.join("created.zip");
+    let (ok, text) = command(&[&helper, Path::new("zip"), &created, &quoted, &folder])?;
+    checks.check("zip creation", ok && report(&text, "done ").is_some());
+    let (ok, text) = command(&[&helper, Path::new("list"), &created])?;
+    checks.check(
+        "zip listing quoted name",
+        ok && report(&text, "done ").is_some_and(|v| {
+            v["entries"]
+                .as_array()
+                .is_some_and(|entries| entries.iter().any(|entry| entry["p"] == "a\"b.txt"))
+        }),
+    );
+    let unpacked = root.join("unpacked");
+    fs::create_dir(&unpacked).map_err(|e| e.to_string())?;
+    let (ok, text) = command(&[&helper, Path::new("extract"), &created, &unpacked])?;
+    checks.check(
+        "zip round trip",
+        ok && report(&text, "done ").is_some()
+            && checked_read(&unpacked.join("a\"b.txt"), "quoted name")
+            && checked_read(&unpacked.join("folder/nested.txt"), "nested"),
+    );
     let rw = root.join("rw");
     fs::create_dir(&rw).map_err(|e| e.to_string())?;
     for (mode, arguments) in [
@@ -252,7 +279,7 @@ pub fn execute(repo: &Path, args: &[String]) -> crate::Result<ExitCode> {
             vec![helper.as_path(), Path::new("selftest-arc"), rw.as_path()],
         ),
     ] {
-        let (ok, text) = command(&cli, &arguments)?;
+        let (ok, text) = command(&arguments)?;
         println!("== {mode}: {text}");
         let result = report(&text, "done ").unwrap_or(Value::Null);
         checks.check(&format!("{mode}: response"), ok && result.is_object());
@@ -300,10 +327,7 @@ pub fn execute(repo: &Path, args: &[String]) -> crate::Result<ExitCode> {
         for name in ["t.7z", "t.tar.xz", "t.tar.zst", "t.tar.gz", "t.zip"] {
             let dir = fmt.join(format!("out-{name}"));
             fs::create_dir(&dir).map_err(|e| e.to_string())?;
-            let (ok, text) = command(
-                &cli,
-                &[&helper, Path::new("extract"), &fmt.join(name), &dir],
-            )?;
+            let (ok, text) = command(&[&helper, Path::new("extract"), &fmt.join(name), &dir])?;
             checks.check(
                 &format!("format {name}"),
                 ok && checked_read(&dir.join("sub/b.txt"), "日本語")
@@ -316,7 +340,7 @@ pub fn execute(repo: &Path, args: &[String]) -> crate::Result<ExitCode> {
     let pdf = Path::new("/usr/share/cups/data/form_english.pdf");
     if pdf.is_file() {
         let out = root.join("copy.pdf");
-        let (ok, text) = command(&cli, &[&helper, Path::new("save"), pdf, &out])?;
+        let (ok, text) = command(&[&helper, Path::new("save"), pdf, &out])?;
         let valid = Command::new("pdfinfo")
             .arg(&out)
             .output()
