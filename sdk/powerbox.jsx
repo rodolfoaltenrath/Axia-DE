@@ -4,7 +4,6 @@ import { createStore, useStore } from './store.js';
 import { useLocale, appName } from './i18n.js';
 import { getApp } from './windows.js';
 import { RustFileDialog } from './rustfiles.js';
-import { filesRequest } from './fileshost.js';
 // The store only signals a new visible item; Rust owns the queue and completion rules.
 const visible = createStore(null);
 function chooser(cmd, fields = {}) {
@@ -17,23 +16,11 @@ globalThis.__lordBrokerPick = (reqid, app, save, suggest) => {
   chooser('enqueue', { item: { reqid, app, save: !!save, suggest: suggest || '' } });
 };
 globalThis.__axiaPortalPick = (request) => {
-  const native = filesRequest({ op: 'externalPrepare', ...request });
-  chooser('enqueue', { item: { external: true, request, native } });
+  chooser('enqueue', { item: { external: true, request } });
 };
 globalThis.__axiaPortalClose = (id) => chooser('closePortal', { id });
 function finish(item, path) {
-  item = chooser('finish', { key: item.key }).item;
-  if (!item) return;
-  if (item.external) {
-    const paths = path ? (Array.isArray(path) ? path : [path]) : [];
-    try {
-      const { uris } = filesRequest({ op: 'externalUris', paths, save: item.request.mode === 'save', files: item.native.files });
-      lord.portal.pickResult(item.request.id, uris);
-    } catch (error) {
-      lord.portal.pickResult(item.request.id, []);
-      console.log(`File chooser: ${error.message}`);
-    }
-  } else lord.broker.pickResult(item.reqid, path || '');
+  chooser('finish', { key: item.key, path: path || null });
 }
 // A dialog that breaks while drawing is answered as cancelled: the application that asked must
 // never be left waiting, and the next request must still be able to open.

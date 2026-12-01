@@ -22,6 +22,7 @@ mod volumes;
 
 pub use native_app::FilesView;
 pub use ffi::{bind_native_appearance, Appearance};
+pub use external::{prepare as prepare_external_dialog, uris as external_dialog_uris};
 pub use model::natural_cmp;
 pub use native_resources::discard_result as discard_native_result;
 

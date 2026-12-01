@@ -792,9 +792,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       Saíram as linhas sobre outros usuários e administrador, que nunca apareciam no Fedora (a lista era sempre vazia). Faltam confirmação e
       `powerbox`.
       A fila do Powerbox, a ordem dos pedidos, o cancelamento pelo portal e a
-      rejeição de respostas atrasadas agora pertencem ao Rust. O adaptador JS
-      mantém somente o item visível e entrega a resposta ao broker ou portal;
-      a montagem modal e esses transportes ainda precisam migrar.
+      rejeição de respostas atrasadas agora pertencem ao Rust. A preparação dos
+      filtros, validação de caminhos e entrega da resposta ao broker ou portal
+      também são chamadas diretamente do Rust. O adaptador JS mantém apenas o
+      item visível e monta o diálogo; a montagem modal ainda precisa migrar.
       O registro de pedidos D-Bus do seletor também está em Rust, incluindo
       propriedade por aplicativo, limites e substituições. O transporte C
       continua encarregado de enviar respostas e encaminhar abertura/fechamento.
