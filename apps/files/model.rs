@@ -238,6 +238,8 @@ pub struct Session {
     pub volume_busy: Option<String>,
     volume_paths: Vec<PathBuf>,
     pub side_width: f64,
+    /// The details panel is wanted; narrow windows and dialogs still hide it.
+    pub details: bool,
     pub zoom: f64,
     zoom_save: Option<Instant>,
     zoom_wheel: f64,
@@ -556,6 +558,7 @@ impl Session {
             video_thumbnails: super::video_thumbnails::Cache::default(),
             volume_busy: None,
             volume_paths: Vec::new(),
+            details: shared.preferences["detailsPanel"].as_bool().unwrap_or(true),
             side_width: shared.preferences["sideWidth"]
                 .as_f64()
                 .unwrap_or(190.)
@@ -1923,6 +1926,12 @@ impl Session {
                 "hidden" => {
                     self.hidden = !self.hidden;
                 }
+                "details" => {
+                    self.details = !self.details;
+                    self.clamp_scroll();
+                    shared.preferences["detailsPanel"] = json!(self.details);
+                    shared.save(&self.policy)?;
+                }
                 "query" => {
                     if self.searching {
                         self.load(shared);
@@ -2916,6 +2925,9 @@ impl Session {
                 _ => "icons",
             };
             self.event(&json!({"action":["view",mode]}), shared);
+            return Ok(());
+        } else if e["alt"] == true && lower == "p" && self.mode == Mode::Browser {
+            self.event(&json!({"action":["details"]}), shared);
             return Ok(());
         } else if modifier && lower == "tab" && self.mode == Mode::Browser {
             let next = if shift {

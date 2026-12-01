@@ -46,7 +46,8 @@ impl Env<'_> {
 /// A caption as the host reads it; a date, which it has no format for, as text.
 fn caption(env: &Env, v: &Value) -> Value {
     if v["format"] == "date" {
-        return Value::String(date(v["value"].as_i64().unwrap_or(0), env.lang));
+        // Entries carry milliseconds, as the file service reports them.
+        return Value::String(date(v["value"].as_i64().unwrap_or(0) / 1000, env.lang));
     }
     v.clone()
 }
@@ -205,12 +206,17 @@ fn tool(obj: &Map<String, Value>, mut out: Map<String, Value>, env: &Env) -> Val
             out.insert("hoverStyle".into(), json!({"backgroundColor":env.tok("hover", "rgba(255,255,255,0.08)")}));
         }
     }
+    if let Some(art) = obj.get("art").filter(|art| art.is_object()) {
+        out.insert("children".into(), Value::Array(vec![convert(art, env)]));
+        return Value::Object(out);
+    }
     let glyph = match &obj["icon"] {
         Value::String(s) => Value::String(s.clone()),
         Value::Number(n) => Value::String(n.to_string()),
         _ => Value::Null,
     };
-    out.insert("children".into(), json!([{"kind":"text","label":glyph,"style":{"fontSize":13,"color":color,"textAlign":"center"}}]));
+    let size = obj.get("glyphSize").and_then(Value::as_f64).unwrap_or(13.);
+    out.insert("children".into(), json!([{"kind":"text","label":glyph,"style":{"fontSize":size,"color":color,"textAlign":"center"}}]));
     Value::Object(out)
 }
 
@@ -282,10 +288,11 @@ mod tests {
     #[test]
     fn dates_are_written_for_the_language() {
         let theme = json!({});
-        let en = convert(&json!({"type":"text","text":{"format":"date","value":1_700_000_000}}), &Env { theme: &theme, lang: "en", menu: (-1, -1), sub_active:-1 });
-        let pt = convert(&json!({"type":"text","text":{"format":"date","value":1_700_000_000}}), &Env { theme: &theme, lang: "pt", menu: (-1, -1), sub_active:-1 });
+        let en = convert(&json!({"type":"text","text":{"format":"date","value":1_700_000_000_000_i64}}), &Env { theme: &theme, lang: "en", menu: (-1, -1), sub_active:-1 });
+        let pt = convert(&json!({"type":"text","text":{"format":"date","value":1_700_000_000_000_i64}}), &Env { theme: &theme, lang: "pt", menu: (-1, -1), sub_active:-1 });
         let (en, pt) = (en["label"].as_str().unwrap().to_owned(), pt["label"].as_str().unwrap().to_owned());
         assert!(en.ends_with("AM") || en.ends_with("PM"), "{en}");
+        assert!(en.contains("/2023 ") && pt.contains("/2023 "), "{en} {pt}");
         assert!(pt.contains('/') && pt.contains(':') && !pt.contains("AM"), "{pt}");
         // a caption that isn't a date stays for the host
         assert_eq!(convert(&json!({"type":"text","text":{"key":"files.name"}}), &env(&theme))["label"], json!({"key":"files.name"}));

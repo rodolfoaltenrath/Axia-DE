@@ -1,20 +1,22 @@
 //! Native widget descriptions. Layout, menus and dialogs are authored in Rust;
 //! the SDK adapter only binds these nodes to the existing Axia renderer.
 use super::{
+    art,
+    details::{type_label, FRAME_X, FRAME_Y},
     model::{archive, kind, Dialog, Location, Mode, Session, Shared},
     operations::Entry,
-    thumbnails,
+    skin, thumbnails,
 };
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::Path};
 
-fn node(kind: &str, style: Value, children: Vec<Value>) -> Value {
+pub(super) fn node(kind: &str, style: Value, children: Vec<Value>) -> Value {
     json!({"type":kind,"style":style,"children":children})
 }
-fn view(style: Value, children: Vec<Value>) -> Value {
+pub(super) fn view(style: Value, children: Vec<Value>) -> Value {
     node("view", style, children)
 }
-fn label(text: Value, style: Value) -> Value {
+pub(super) fn label(text: Value, style: Value) -> Value {
     json!({"type":"text","text":text,"style":style})
 }
 fn file_label(s: &Session, text: Value, full: Value, style: Value) -> Value {
@@ -23,7 +25,7 @@ fn file_label(s: &Session, text: Value, full: Value, style: Value) -> Value {
 pub fn tr(key: &str) -> Value {
     json!({"key":key})
 }
-fn button(text: Value, action: Value, disabled: bool) -> Value {
+pub(super) fn button(text: Value, action: Value, disabled: bool) -> Value {
     json!({"type":"button","label":text,"action":action,"disabled":disabled})
 }
 fn input(value: &str, action: &str, placeholder: Value) -> Value {
@@ -51,13 +53,16 @@ fn input(value: &str, action: &str, placeholder: Value) -> Value {
     }
     field
 }
-fn color(s: &Session, key: &str, default: &str) -> String {
-    s.theme[key].as_str().unwrap_or(default).into()
+pub(super) fn color(s: &Session, key: &str, default: &str) -> String {
+    skin::color(&s.theme, key)
+        .or_else(|| s.theme[key].as_str())
+        .unwrap_or(default)
+        .into()
 }
-fn txt(s: &Session) -> String {
+pub(super) fn txt(s: &Session) -> String {
     color(s, "text", "#ececf2")
 }
-fn dim(s: &Session) -> String {
+pub(super) fn dim(s: &Session) -> String {
     color(s, "textDim", "#a4a4af")
 }
 fn row() -> Value {
@@ -102,6 +107,9 @@ pub fn icon(name: &str, size: f64) -> Value {
                 ),
             ],
         );
+    }
+    if let Some(symbol) = art::place(name, size) {
+        return symbol;
     }
     let folder = name == "folder";
     let base = if folder {
@@ -167,7 +175,7 @@ mod transfer_tests {
         assert_eq!(transfer_percent(&json!({"total":0,"done":true})), 100);
     }
 }
-fn entry_icon(s: &Session, e: &Entry, size: f64, thumb: bool) -> Value {
+pub(super) fn entry_icon(s: &Session, e: &Entry, size: f64, thumb: bool) -> Value {
     if thumb && !e.dir && kind(&e.name) == "pdf" {
         if let Some(image) = s.pdf_thumbnails.get(e) {
             return json!({"type":"documentImage","image":image,"style":{"width":size,"height":size,"objectFit":"contain","borderRadius":3}});
@@ -200,20 +208,14 @@ fn entry_icon(s: &Session, e: &Entry, size: f64, thumb: bool) -> Value {
 }
 fn side_item(s: &Session, text: Value, command: Value, selected: bool, kind: &str) -> Value {
     let traditional = s.theme["nativeStyle"] == "adwaita";
-    let selected_bg = if traditional {
-        color(s, "accent", "#3584e4")
-    } else if s.theme["mode"] == "light" {
-        "rgba(0,0,0,0.08)".into()
-    } else {
-        "rgba(255,255,255,0.12)".into()
-    };
+    let selected_bg = skin::selection(&s.theme);
     let mut n = view(
-        json!({"height":28,"flexShrink":0,"flexDirection":"row","alignItems":"center","gap":8,"paddingHorizontal":8,"borderRadius":if traditional{3}else{6},"backgroundColor":if selected{selected_bg}else{"transparent".into()}}),
+        json!({"height":28,"flexShrink":0,"flexDirection":"row","alignItems":"center","gap":8,"paddingHorizontal":8,"borderRadius":if traditional{6}else{8},"backgroundColor":if selected{selected_bg}else{"transparent".into()}}),
         vec![
             icon_ref(kind, 19.),
             label(
                 text.clone(),
-                json!({"fontSize":13,"color":if selected&&traditional{"#ffffff".into()}else{txt(s)},"flex":1,"minWidth":0,"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"}),
+                json!({"fontSize":13,"color":txt(s),"flex":1,"minWidth":0,"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"}),
             ),
         ],
     );
@@ -233,6 +235,20 @@ fn side_item(s: &Session, text: Value, command: Value, selected: bool, kind: &st
         n["dropPath"] = json!("trash");
     }
     n
+}
+
+/// One place of the shortcut grid: the sidebar row, restacked as a tile.
+fn side_tile(s: &Session, text: Value, command: Value, selected: bool, kind: &str, width: f64) -> Value {
+    let mut tile = side_item(s, text, command, selected, kind);
+    tile["style"]["width"] = json!(width);
+    tile["style"]["height"] = json!(52);
+    tile["style"]["flexDirection"] = json!("column");
+    tile["style"]["justifyContent"] = json!("center");
+    tile["style"]["gap"] = json!(5);
+    tile["style"]["paddingHorizontal"] = json!(2);
+    tile["children"][0] = icon_ref(kind, 20.);
+    tile["children"][1]["style"] = json!({"width":width-4.,"fontSize":11,"textAlign":"center","color":txt(s),"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"});
+    tile
 }
 
 impl Session {
@@ -268,37 +284,54 @@ impl Session {
         }
     }
     fn sidebar(&self, shared: &Shared) -> Value {
-        let mut items = vec![label(
-            tr("files.rust.favorites"),
-            json!({"color":dim(self),"fontSize":11,"padding":8}),
-        )];
-        items.push(side_item(
+        let heading = |key: &str, top: f64| {
+            label(
+                tr(key),
+                json!({"color":dim(self),"fontSize":11,"fontWeight":600,"paddingHorizontal":8,"paddingVertical":6,"marginTop":top,"flexShrink":0}),
+            )
+        };
+        let mut items = vec![side_item(
             self,
             tr("files.place.home"),
             json!(["place", "home"]),
             self.tab().location == Location::Directory(self.policy.home.clone()),
-            "folder",
-        ));
+            "place-home",
+        )];
+        // Two columns keep long folder names readable; wide sidebars fit three.
+        let columns = if self.side_width >= 232. { 3. } else { 2. };
+        let tile_width = ((self.side_width - 16. - 4. * (columns - 1.)) / columns).floor();
         let hidden = shared.preferences["hiddenSide"].as_array();
-        for place in &self.places {
-            if hidden.is_some_and(|v| v.iter().any(|i| i.as_str() == Some(&place.label))) {
-                continue;
-            }
-            items.push(side_item(
-                self,
-                tr(&format!("files.place.{}", place.label)),
-                json!(["navigate", place.path]),
-                self.tab().location == Location::Directory(place.path.clone()),
-                "folder",
+        let tiles: Vec<Value> = self
+            .places
+            .iter()
+            .filter(|place| {
+                !hidden.is_some_and(|v| v.iter().any(|i| i.as_str() == Some(&place.label)))
+            })
+            .map(|place| {
+                side_tile(
+                    self,
+                    tr(&format!("files.place.{}", place.label)),
+                    json!(["navigate", place.path]),
+                    self.tab().location == Location::Directory(place.path.clone()),
+                    &format!("place-{}", place.label),
+                    tile_width,
+                )
+            })
+            .collect();
+        if !tiles.is_empty() {
+            items.push(view(
+                json!({"flexDirection":"row","flexWrap":"wrap","gap":4,"marginTop":4,"flexShrink":0}),
+                tiles,
             ));
         }
+        let mut favorites = Vec::new();
         for favorite in shared.preferences["favoriteFolders"]
             .as_array()
             .into_iter()
             .flatten()
         {
             if let Some(path) = favorite["path"].as_str() {
-                items.push(side_item(
+                favorites.push(side_item(
                     self,
                     json!(favorite["name"].as_str().unwrap_or(path)),
                     json!(["navigate", path]),
@@ -307,16 +340,17 @@ impl Session {
                 ));
             }
         }
+        if !favorites.is_empty() {
+            items.push(heading("files.rust.favorites", 10.));
+            items.extend(favorites);
+        }
         if self.mode == Mode::Browser {
-            items.push(label(
-                tr("files.rust.locations"),
-                json!({"color":dim(self),"fontSize":11,"padding":8,"marginTop":8}),
-            ));
+            items.push(heading("files.rust.locations", 10.));
             for (key, location, ico) in [
-                ("recent", Location::Recent, "file"),
-                ("computer", Location::Directory("/".into()), "file"),
-                ("apps", Location::Apps, "file"),
-                ("network", Location::Network, "folder"),
+                ("recent", Location::Recent, "place-recent"),
+                ("computer", Location::Directory("/".into()), "place-computer"),
+                ("apps", Location::Apps, "place-apps"),
+                ("network", Location::Network, "place-network"),
                 ("trash", Location::Trash, "trash"),
             ] {
                 items.push(side_item(
@@ -329,10 +363,7 @@ impl Session {
             }
         }
         if !shared.volumes.is_empty() {
-            items.push(label(
-                tr("files.rust.devices"),
-                json!({"color":dim(self),"fontSize":11,"padding":8,"marginTop":8}),
-            ));
+            items.push(heading("files.rust.devices", 10.));
             for volume in &shared.volumes {
                 let mut entry = side_item(
                     self,
@@ -380,10 +411,7 @@ impl Session {
             ));
         }
         if self.mode == Mode::Browser {
-            items.push(label(
-                tr("files.menu.tags"),
-                json!({"color":dim(self),"fontSize":11,"padding":8,"marginTop":8}),
-            ));
+            items.push(heading("files.menu.tags", 10.));
             for (color, hex) in [
                 ("red", "#ff6257"),
                 ("orange", "#ff9d33"),
@@ -415,14 +443,27 @@ impl Session {
         }
         node(
             "scroll",
-            json!({"width":self.side_width,"flex":0,"flexShrink":0,"backgroundColor":color(self,"sidebarBg","#25252b"),"padding":8,"borderRight":format!("1px solid {}",color(self,"separator","#38383e"))}),
+            json!({"width":self.side_width,"flex":0,"flexShrink":0,"backgroundColor":color(self,"sidebarBg","#25252b"),"padding":8,"gap":1}),
             items,
         )
     }
     fn toolbar(&self) -> Value {
-        let control = |glyph: &str, key: &str, command: Value, disabled: bool, active: bool| json!({"type":"tool","icon":glyph,"title":tr(key),"action":command,"disabled":disabled,"active":active});
-        let available = self.width - self.side_width - 5.;
-        let narrow = available < 620.;
+        let control = |glyph: &str, key: &str, command: Value, disabled: bool, active: bool| json!({"type":"tool","icon":glyph,"glyphSize":17,"title":tr(key),"action":command,"disabled":disabled,"active":active,"style":{"height":28,"minWidth":28}});
+        let symbol = |name: &str, key: &str, command: Value, disabled: bool, active: bool| {
+            let tint = if active {
+                color(self, "accent", "#3584e4")
+            } else if disabled {
+                dim(self)
+            } else {
+                txt(self)
+            };
+            let mut tool = control("", key, command, disabled, active);
+            tool["art"] = art::symbol(name, 15., &tint).unwrap_or(Value::Null);
+            tool
+        };
+        let available = self.panel_width();
+        let narrow = available < 640.;
+        let compact = available < 470.;
         let mut controls = vec![
             control(
                 "‹",
@@ -438,25 +479,50 @@ impl Session {
                 self.tab().forward.is_empty(),
                 false,
             ),
-            file_label(
-                self,
-                self.title_value(),
-                self.title_value(),
-                json!({"flex":1,"minWidth":0,"fontSize":15,"fontWeight":600,"color":txt(self),"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"}),
-            ),
         ];
+        if !compact {
+            controls.push(control(
+                "↑",
+                "files.menu.up",
+                action("up"),
+                self.tab().location.path().is_none(),
+                false,
+            ));
+        }
+        if !narrow {
+            controls.push(control(
+                "↻",
+                "files.rust.refresh",
+                action("refresh"),
+                self.visibly_loading(),
+                false,
+            ));
+        }
+        let search_width = if available < 360. {
+            80.
+        } else if narrow {
+            120.
+        } else {
+            190.
+        };
+        // What the buttons, the search field and the gaps leave for the path.
+        let buttons = if compact { 200. } else { 340. };
+        controls.push(self.breadcrumbs(available - search_width - buttons));
+        let mut search = input(&self.tab().query, "query", tr("files.search"));
+        search["style"] = json!({"width":search_width,"flex":0,"height":28,"flexShrink":0,"borderRadius":8,"backgroundColor":color(self,"inputBg","#131416")});
+        controls.push(search);
         let modes = [
-            ("icons", "▦"),
-            ("list", "≡"),
-            ("columns", "◫"),
-            ("gallery", "▣"),
+            ("icons", "grid"),
+            ("list", "list"),
+            ("columns", "columns"),
+            ("gallery", "gallery"),
         ];
-        if narrow {
+        if compact {
             let at = modes
                 .iter()
                 .position(|(key, _)| *key == self.tab().view)
                 .unwrap_or(0);
-            controls.push(control(
+            controls.push(symbol(
                 modes[at].1,
                 "files.menu.view",
                 json!(["view", modes[(at + 1) % 4].0]),
@@ -469,9 +535,9 @@ impl Session {
                 json!({}),
                 modes
                     .iter()
-                    .map(|(key, glyph)| {
-                        control(
-                            glyph,
+                    .map(|(key, art)| {
+                        symbol(
+                            art,
                             &format!("files.view.{key}"),
                             json!(["view", key]),
                             false,
@@ -480,38 +546,26 @@ impl Session {
                     })
                     .collect(),
             ));
-            controls.push(control(
-                "↑",
-                "files.menu.up",
-                action("up"),
-                self.tab().location.path().is_none(),
+        }
+        if self.details_fit() {
+            controls.push(symbol(
+                "details",
+                "files.menu.details",
+                action("details"),
                 false,
-            ));
-            controls.push(control(
-                "↻",
-                "files.rust.refresh",
-                action("refresh"),
-                self.visibly_loading(),
-                false,
+                self.details,
             ));
         }
-        controls.push(control(
-            "⋯",
+        controls.push(symbol(
+            "more",
             "files.actions",
             json!(["context", null]),
             false,
             false,
         ));
-        let mut search = input(&self.tab().query, "query", tr("files.search"));
-        search["style"] = json!({"width":if available<330.{90}else if narrow{120}else{180},"height":28,"flexShrink":0});
-        controls.push(search);
         node(
             "toolbar",
-            if self.theme["nativeStyle"] == "adwaita" {
-                json!({"flexShrink":0,"backgroundColor":color(self,"titleBg","#353535")})
-            } else {
-                json!({"flexShrink":0})
-            },
+            json!({"flexShrink":0,"gap":6,"paddingHorizontal":10}),
             controls,
         )
     }
@@ -531,7 +585,13 @@ impl Session {
     }
     pub(super) fn entry_width(&self) -> f64 {
         let past = self.past_columns();
-        (self.width - self.side_width - 5. - past as f64 * self.column_width()).max(1.)
+        (self.width
+            - self.side_width
+            - 5.
+            - FRAME_X
+            - self.details_width()
+            - past as f64 * self.column_width())
+        .max(1.)
     }
     // One geometry for painting, keyboard movement, scrolling and PDF requests.
     // Leave room for the scrollbar, then distribute the full width across cells.
@@ -559,7 +619,7 @@ impl Session {
         if self.tab().view != "columns" {
             return 0;
         }
-        let available = self.width - self.side_width - 5.;
+        let available = self.panel_width() - self.details_width();
         let capacity = ((available - 160. * self.zoom) / self.column_width())
             .floor()
             .clamp(0., 2.) as usize;
@@ -568,7 +628,7 @@ impl Session {
     pub(super) fn entry_height(&self) -> f64 {
         (self.height
             - 44.
-            - 26.
+            - FRAME_Y
             - 27.
             - self.tabs_height()
             - self.search_height()
@@ -588,7 +648,64 @@ impl Session {
     }
     pub(super) fn entry_area(&self) -> f64 {
         let h = self.entry_height();
-        h - self.gallery_height()
+        h - self.gallery_height() - self.header_height()
+    }
+    /// The list's column titles.
+    fn header_height(&self) -> f64 {
+        if self.tab().view == "list" {
+            28.
+        } else {
+            0.
+        }
+    }
+    /// The list's columns that fit this width, after the name.
+    fn list_columns(&self, width: f64) -> Vec<(&'static str, &'static str, f64)> {
+        [
+            ("date", "files.col.date", 130., 520.),
+            ("kind", "files.col.kind", 130., 660.),
+            ("size", "files.col.size", 82., 360.),
+        ]
+        .into_iter()
+        .filter(|(_, _, _, from)| width > from * self.zoom)
+        .map(|(key, title, w, _)| (key, title, w * self.zoom))
+        .collect()
+    }
+    fn list_header(&self, width: f64) -> Value {
+        let title = |key: &str, text: &str, style: Value| {
+            let sorted = self.tab().sort == key;
+            let arrow = if !sorted {
+                ""
+            } else if self.tab().descending {
+                "  ▾"
+            } else {
+                "  ▴"
+            };
+            let mut cell = view(
+                style,
+                vec![label(
+                    json!({"key":text,"suffix":arrow}),
+                    json!({"fontSize":11,"fontWeight":600,"color":if sorted{txt(self)}else{dim(self)},"whiteSpace":"nowrap","overflow":"hidden"}),
+                )],
+            );
+            cell["events"] = json!({"onClick":["sort",key]});
+            cell
+        };
+        let mut cells = vec![title(
+            "name",
+            "files.col.name",
+            json!({"flex":1,"minWidth":0,"height":27,"justifyContent":"center","paddingLeft":30.*self.zoom}),
+        )];
+        for (key, text, w) in self.list_columns(width) {
+            cells.push(title(
+                key,
+                text,
+                json!({"width":w,"flexShrink":0,"height":27,"justifyContent":"center","alignItems":if key=="size"{"flex-end"}else{"flex-start"}}),
+            ));
+        }
+        view(
+            json!({"width":width,"height":28,"flexShrink":0,"flexDirection":"row","alignItems":"center","gap":8.*self.zoom,"paddingHorizontal":7,"borderBottom":format!("1px solid {}",color(self,"separator","#38383e"))}),
+            cells,
+        )
     }
     fn gallery_height(&self) -> f64 {
         if self.tab().view == "gallery" {
@@ -640,7 +757,7 @@ impl Session {
             tabs,
         )
     }
-    fn path_bar(&self) -> Value {
+    fn breadcrumbs(&self, width: f64) -> Value {
         let mut children = Vec::new();
         if let Some(path) = self.tab().location.path() {
             let mut ancestors: Vec<_> = path.ancestors().collect();
@@ -649,23 +766,26 @@ impl Session {
                 ancestors.retain(|p| p.starts_with(&self.policy.home));
             }
             // Keep the current folder and its nearest parents visible in small windows.
-            let capacity = (((self.width - self.side_width - 5.) / 130.).floor() as usize).max(1);
-            for p in ancestors
+            let capacity = ((width / 110.).floor() as usize).max(1);
+            let shown: Vec<_> = ancestors
                 .iter()
                 .skip(ancestors.len().saturating_sub(capacity))
-            {
+                .collect();
+            let last = shown.len().saturating_sub(1);
+            for (at, p) in shown.into_iter().enumerate() {
                 if !children.is_empty() {
-                    children.push(label(json!("›"), json!({"fontSize":12,"color":dim(self)})));
+                    children.push(label(
+                        json!("›"),
+                        json!({"fontSize":13,"color":dim(self),"flexShrink":0}),
+                    ));
                 }
+                let current = at == last;
                 let mut crumb = view(
-                    json!({"flexDirection":"row","alignItems":"center","gap":4,"flexShrink":1,"minWidth":0}),
-                    vec![
-                        icon_ref("folder", 13.),
-                        label(
-                            self.location_title(&Location::Directory(p.to_path_buf())),
-                            json!({"fontSize":11,"color":txt(self),"whiteSpace":"nowrap","overflow":"hidden"}),
-                        ),
-                    ],
+                    json!({"height":28,"flexDirection":"row","alignItems":"center","paddingHorizontal":4,"borderRadius":6,"flexShrink":if current{1}else{2},"minWidth":0,"overflow":"hidden"}),
+                    vec![label(
+                        self.location_title(&Location::Directory(p.to_path_buf())),
+                        json!({"fontSize":13,"fontWeight":if current{600}else{400},"color":if current{txt(self)}else{dim(self)},"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"}),
+                    )],
                 );
                 if let Some(path) = p.to_str() {
                     crumb["events"] = json!({"onClick":["navigate",path]});
@@ -673,13 +793,15 @@ impl Session {
                 children.push(crumb);
             }
         } else {
-            children.push(label(
+            children.push(file_label(
+                self,
                 self.title_value(),
-                json!({"fontSize":11,"color":dim(self)}),
+                self.title_value(),
+                json!({"minWidth":0,"fontSize":14,"fontWeight":600,"color":txt(self),"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"}),
             ));
         }
         let mut bar = view(
-            json!({"height":26,"flexShrink":0,"flexDirection":"row","alignItems":"center","gap":5,"paddingHorizontal":10,"overflow":"hidden","borderTop":format!("1px solid {}",color(self,"separator","#38383e"))}),
+            json!({"flex":1,"minWidth":0,"height":28,"flexDirection":"row","alignItems":"center","gap":2,"overflow":"hidden"}),
             children,
         );
         bar["events"] = json!({"onDoubleClick":["goTo"]});
@@ -710,11 +832,7 @@ impl Session {
             e.name.clone()
         };
         let selected = self.tab().selected.contains(&i);
-        let fg = if selected {
-            "#ffffff".to_owned()
-        } else {
-            txt(self)
-        };
+        let fg = txt(self);
         let content = if icons {
             vec![
                 entry_icon(self, e, 56. * self.zoom, true),
@@ -731,18 +849,7 @@ impl Session {
                     json!({"fontSize":(13.*self.zoom).max(11.),"color":fg,"flex":1,"minWidth":0,"whiteSpace":"nowrap","numberOfLines":1,"textOverflow":"ellipsis","overflow":"hidden"}),
                 ),
             ];
-            if width > 400. * self.zoom {
-                c.push(label(
-                    json!(if e.dir { String::new() } else { bytes(e.size) }),
-                    json!({"fontSize":12.*self.zoom,"color":dim(self),"width":82.*self.zoom,"textAlign":"right"}),
-                ));
-            }
-            if width > 560. * self.zoom {
-                c.push(label(
-                    json!({"format":"date","value":e.mtime}),
-                    json!({"fontSize":11.*self.zoom,"color":dim(self),"width":135.*self.zoom}),
-                ));
-            }
+            // Tags sit by the name, so they never push the columns out of line.
             if let Some(tags) = shared.tags.get(&e.path) {
                 for tag in tags.iter().take(3) {
                     let hex = match tag.as_str() {
@@ -754,15 +861,34 @@ impl Session {
                         _ => "#479eff",
                     };
                     c.push(view(
-                        json!({"width":7,"height":7,"borderRadius":4,"backgroundColor":hex}),
+                        json!({"width":7,"height":7,"borderRadius":4,"flexShrink":0,"backgroundColor":hex}),
                         vec![],
                     ));
                 }
             }
+            if self.tab().view == "list" {
+                for (key, _, column) in self.list_columns(width) {
+                    let value = match key {
+                        "date" => json!({"format":"date","value":e.mtime}),
+                        "kind" => type_label(e),
+                        _ if e.dir => json!("—"),
+                        _ => json!(bytes(e.size)),
+                    };
+                    c.push(label(
+                        value,
+                        json!({"fontSize":(12.*self.zoom).max(10.),"color":dim(self),"width":column,"flexShrink":0,"textAlign":if key=="size"{"right"}else{"left"},"whiteSpace":"nowrap","numberOfLines":1,"textOverflow":"ellipsis","overflow":"hidden"}),
+                    ));
+                }
+            } else if width > 400. * self.zoom {
+                c.push(label(
+                    json!(if e.dir { String::new() } else { bytes(e.size) }),
+                    json!({"fontSize":12.*self.zoom,"color":dim(self),"width":82.*self.zoom,"textAlign":"right"}),
+                ));
+            }
             c
         };
         let mut cell = view(
-            json!({"position":"absolute","left":x,"top":y,"width":width,"height":height,"paddingHorizontal":7,"gap":if icons{5.*self.zoom}else{8.*self.zoom},"flexDirection":if icons{"column"}else{"row"},"alignItems":"center","justifyContent":if icons{"center"}else{"flex-start"},"borderRadius":6,"backgroundColor":if selected{color(self,"accent","#1485f8")}else{"transparent".into()}}),
+            json!({"position":"absolute","left":x,"top":y,"width":width,"height":height,"paddingHorizontal":7,"gap":if icons{5.*self.zoom}else{8.*self.zoom},"flexDirection":if icons{"column"}else{"row"},"alignItems":"center","justifyContent":if icons{"center"}else{"flex-start"},"borderRadius":if icons{10}else{6},"backgroundColor":if selected{skin::selection(&self.theme)}else{"transparent".into()}}),
             content,
         );
         cell["key"] = json!(format!("entry:{}", e.path));
@@ -857,6 +983,14 @@ impl Session {
         if self.mode == Mode::Browser {
             list["events"]["onMouseUp"] = json!(["drop", null]);
         }
+        let list = if self.header_height() > 0. {
+            view(
+                json!({"flex":1,"overflow":"hidden"}),
+                vec![self.list_header(width - 12.), list],
+            )
+        } else {
+            list
+        };
         if columns && !self.tab().columns.is_empty() {
             let mut cols = Vec::new();
             let column_width = self.column_width();
@@ -1244,6 +1378,9 @@ impl Session {
             let mut views: Vec<_> = ["icons","list","columns","gallery"].into_iter().map(|v|json!({"label":tr(&format!("files.view.{v}")),"checked":self.tab().view==v,"action":["view",v]})).collect();
             views.push(json!("-"));
             views.push(json!({"label":tr("files.menu.showHidden"),"checked":self.hidden,"action":["hidden"]}));
+            if self.mode == Mode::Browser {
+                views.push(json!({"label":tr("files.menu.details"),"checked":self.details,"action":["details"]}));
+            }
             section(vec![
                 json!({"label":tr("files.menu.view"),"submenu":views}),
                 item("files.menu.goToFolder", "goTo"),
@@ -1402,7 +1539,11 @@ impl Session {
                 } else if let Some(image) = image {
                     content.push(json!({"type":"documentImage","image":image,"style":{"height":preview_height,"width":preview_width}}));
                 } else if kind(&entry.name) == "image" {
-                    content.push(view(json!({"height":preview_height,"width":preview_width,"alignItems":"center","justifyContent":"center"}),vec![entry_icon(self, entry,preview_height.min(preview_width),true)]));
+                    let picture = match thumbnails::preview(entry) {
+                        Some(src) => json!({"type":"image","src":src,"style":{"width":preview_width,"height":preview_height,"objectFit":"contain","borderRadius":4}}),
+                        None => entry_icon(self, entry, preview_height.min(preview_width), true),
+                    };
+                    content.push(view(json!({"height":preview_height,"width":preview_width,"alignItems":"center","justifyContent":"center"}),vec![picture]));
                 } else if let Some(text) = text {
                     content.push(node("scroll",json!({"height":preview_height,"width":preview_width}),vec![label(json!(text),json!({"fontSize":12,"color":txt(self),"fontFamily":"monospace","lineHeight":1.4}))]));
                 } else {
@@ -1503,7 +1644,7 @@ impl Session {
             buttons,
         ));
         let mut panel = view(
-            json!({"width":if wide{(self.width-60.).min(650.)}else{(self.width-60.).min(440.)},"maxHeight":self.height-30.,"padding":20,"gap":14,"borderRadius":self.theme["dialogRadius"].as_f64().unwrap_or(12.),"backgroundColor":color(self,"windowBg","#24242a"),"border":format!("1px solid {}",color(self,"separator","#45454c")),"boxShadow":"0 16px 40px rgba(0,0,0,0.5)"}),
+            json!({"width":if wide{(self.width-60.).min(650.)}else{(self.width-60.).min(440.)},"maxHeight":self.height-30.,"padding":20,"gap":14,"borderRadius":12,"backgroundColor":color(self,"popupBg","#24242a"),"border":format!("1px solid {}",color(self,"separator","#45454c")),"boxShadow":"0 16px 40px rgba(0,0,0,0.5)"}),
             body,
         );
         panel["events"] = json!({"onMouseDown":["noop"],"onClick":["noop"]});
@@ -1513,7 +1654,9 @@ impl Session {
         ))
     }
     pub fn render(&self, shared: &Shared) -> Value {
-        let mut main = vec![self.toolbar()];
+        // The panel is asked for first, so its picture takes the next free decoder.
+        let details = self.details_view();
+        let mut main = Vec::new();
         if self.search_height() > 0. {
             main.push(view(json!({"height":32,"flexShrink":0,"paddingHorizontal":10,"flexDirection":"row","alignItems":"center","gap":8}),vec![label(tr("files.searchIn"),json!({"fontSize":12,"color":dim(self)})),button(tr(if self.search_home {"files.place.home"} else {"files.settings.scopeHere"}),action("searchScope"),false)]));
         }
@@ -1553,7 +1696,6 @@ impl Session {
             main.push(view(json!({"height":32,"flexShrink":0,"paddingHorizontal":8,"flexDirection":"row","alignItems":"center","gap":8}),vec![label(json!({"error":error}),json!({"flex":1,"fontSize":12,"color":"#ff8278"})),button(tr("files.rust.dismiss"),json!(["jobForget",0]),false)]));
         }
         main.push(self.entries_view(shared));
-        main.push(self.path_bar());
         main.push(self.footer());
         if self.mode != Mode::Browser {
             main.push(self.selection_footer());
@@ -1567,7 +1709,17 @@ impl Session {
                     grip["events"] = json!({"onMouseDown":["resizeSide"]});
                     grip
                 },
-                view(json!({"flex":1,"overflow":"hidden"}), main),
+                {
+                    let mut row = vec![view(json!({"flex":1,"minWidth":0,"overflow":"hidden"}), main)];
+                    row.extend(details);
+                    view(
+                        json!({"flex":1,"minWidth":0,"overflow":"hidden","marginTop":6,"marginBottom":6,"marginRight":6,"borderRadius":12,"borderWidth":1,"borderColor":color(self,"separator","#38383e"),"backgroundColor":color(self,"windowBg","#202025")}),
+                        vec![
+                            self.toolbar(),
+                            view(json!({"flex":1,"flexDirection":"row","overflow":"hidden"}), row),
+                        ],
+                    )
+                },
             ],
         );
         let mut all = Vec::new();
@@ -1585,7 +1737,7 @@ impl Session {
             all.push(dialog);
         }
         let mut root = view(
-            json!({"flex":1,"backgroundColor":color(self,"windowBg","#202025"),"overflow":"hidden"}),
+            json!({"flex":1,"backgroundColor":color(self,"sidebarBg","#25252b"),"overflow":"hidden"}),
             all,
         );
         if self.mode==Mode::Browser && self.dialog.is_none() && self.can_write && !self.visibly_loading() {
@@ -1605,7 +1757,7 @@ impl Session {
         json!([
             {"label":{"key":"files.menu.file"},"items":[item("files.menu.newWindow","newWindow",false),item("files.menu.newTab","newTab",false),item("files.menu.newFolder","newFolder",!writable),"-",item("files.menu.open","open",!selected),item("files.menu.getInfo","info",!selected),item("files.menu.rename","rename",!writable||self.tab().selected.len()!=1),item("files.menu.duplicate","duplicate",!writable||!selected),item("files.menu.trash","trash",!writable||!selected)]},
             {"label":{"key":"files.menu.edit"},"items":[item("files.menu.copy","copy",!selected),item("files.menu.cut","cut",!selected||!writable),item("files.menu.paste","paste",!writable||shared.clipboard.is_empty()),item("files.menu.selectAll","selectAll",false)]},
-            {"label":{"key":"files.menu.view"},"items":[{"label":{"key":"files.view.icons"},"action":["view","icons"],"checked":self.tab().view=="icons"},{"label":{"key":"files.view.list"},"action":["view","list"],"checked":self.tab().view=="list"},{"label":{"key":"files.view.columns"},"action":["view","columns"],"checked":self.tab().view=="columns"},{"label":{"key":"files.view.gallery"},"action":["view","gallery"],"checked":self.tab().view=="gallery"},"-",item("files.menu.showHidden","hidden",false),{"label":{"key":"files.rust.sortName"},"action":["sort","name"]},{"label":{"key":"files.rust.sortSize"},"action":["sort","size"]},{"label":{"key":"files.rust.sortDate"},"action":["sort","date"]}]},
+            {"label":{"key":"files.menu.view"},"items":[{"label":{"key":"files.view.icons"},"action":["view","icons"],"checked":self.tab().view=="icons"},{"label":{"key":"files.view.list"},"action":["view","list"],"checked":self.tab().view=="list"},{"label":{"key":"files.view.columns"},"action":["view","columns"],"checked":self.tab().view=="columns"},{"label":{"key":"files.view.gallery"},"action":["view","gallery"],"checked":self.tab().view=="gallery"},"-",item("files.menu.showHidden","hidden",false),{"label":{"key":"files.menu.details"},"action":["details"],"checked":self.details},"-",{"label":{"key":"files.rust.sortName"},"action":["sort","name"]},{"label":{"key":"files.rust.sortSize"},"action":["sort","size"]},{"label":{"key":"files.rust.sortDate"},"action":["sort","date"]},{"label":{"key":"files.col.kind"},"action":["sort","kind"]}]},
             {"label":{"key":"files.menu.go"},"items":[item("files.menu.back","back",self.tab().back.is_empty()),item("files.menu.forward","forward",self.tab().forward.is_empty()),item("files.menu.up","up",self.tab().location.path().is_none()),item("files.menu.goToFolder","goTo",false),item("files.menu.connect","connect",false)]},
             {"label":{"key":"files.settings.title"},"items":[item("files.settings.open","preferences",false)]}
         ])

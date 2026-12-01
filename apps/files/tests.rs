@@ -2110,3 +2110,91 @@ fn rendering_drop_metadata_uses_worker_facts_and_rejects_stale_destination_on_ac
     s.navigate(Location::Directory(home.path("Moved")),&shared,true);
     assert!(s.render(&shared)["dropPath"].is_null(),"a new listing has not verified the destination yet");
 }
+
+fn walk<'a>(node: &'a Value, found: &mut Vec<&'a Value>) {
+    found.push(node);
+    for child in node["children"].as_array().into_iter().flatten() {
+        walk(child, found);
+    }
+}
+fn nodes(tree: &Value) -> Vec<&Value> {
+    let mut found = Vec::new();
+    walk(tree, &mut found);
+    found
+}
+fn says(tree: &Value, key: &str) -> bool {
+    nodes(tree).iter().any(|n| n["text"]["key"] == key)
+}
+
+#[test]
+fn the_details_panel_toggles_is_remembered_and_narrows_the_listing() {
+    let h = Home::new();
+    h.file("notes.txt", "abc");
+    let (mut s, mut shared) = h.session(json!({"width":1000,"height":700}));
+    s.poll(&json!({"width":1000,"height":700}), &shared);
+    assert!(s.details, "the panel starts on");
+    let with_panel = s.entry_width();
+    assert!(says(&s.render(&shared), "files.details.hint"));
+    select(&mut s, &mut shared, "notes.txt");
+    let tree = s.render(&shared);
+    for key in ["files.col.kind", "files.col.size", "files.info.modified", "files.info.where"] {
+        assert!(says(&tree, key), "the selection's facts include {key}");
+    }
+    assert!(!says(&tree, "files.details.dimensions"), "text has no dimensions");
+
+    event(&mut s, &mut shared, "details", Value::Null);
+    assert_eq!(shared.preferences["detailsPanel"], json!(false));
+    assert!(s.entry_width() > with_panel);
+    assert!(!says(&s.render(&shared), "files.info.where"));
+    let other = Session::new(2, &json!({}), &mut shared).unwrap();
+    assert!(!other.details, "new windows keep the choice");
+
+    s.event(&json!({"action":["key"],"key":"p","alt":true}), &mut shared);
+    assert!(s.details, "Alt+P brings it back");
+    assert_eq!(s.entry_width(), with_panel);
+}
+
+#[test]
+fn narrow_windows_and_file_dialogs_leave_the_details_panel_out() {
+    let h = Home::new();
+    h.file("notes.txt", "abc");
+    for mode in ["browser", "open"] {
+        let (mut s, mut shared) = h.session(json!({"mode":mode}));
+        for width in [640, 1000, 1600] {
+            s.poll(&json!({"width":width,"height":700}), &shared);
+            let fits = mode == "browser" && width >= 1000;
+            let tree = s.render(&shared);
+            assert_eq!(says(&tree, "files.details.hint"), fits, "{mode} {width}");
+            assert_eq!(
+                nodes(&tree).iter().any(|n| n["action"] == json!(["details"])),
+                fits,
+                "the button is offered only where the panel fits: {mode} {width}"
+            );
+        }
+        event(&mut s, &mut shared, "details", Value::Null);
+    }
+}
+
+#[test]
+fn the_list_has_column_titles_that_sort_and_scrolling_accounts_for_them() {
+    let h = Home::new();
+    h.file("a.txt", "a");
+    h.file("b.txt", "bbbbbbbb");
+    let (mut s, mut shared) = h.session(json!({}));
+    s.poll(&json!({"width":1400,"height":700}), &shared);
+    let icons = s.entry_area();
+    event(&mut s, &mut shared, "view", json!("list"));
+    assert_eq!(s.entry_area(), icons - 28.);
+    let tree = s.render(&shared);
+    let titles: Vec<_> = nodes(&tree)
+        .iter()
+        .filter(|n| n["events"]["onClick"][0] == "sort")
+        .map(|n| n["events"]["onClick"][1].clone())
+        .collect();
+    assert_eq!(titles, [json!("name"), json!("date"), json!("kind"), json!("size")]);
+    assert!(says(&tree, "files.kind.text"), "rows name their type");
+    event(&mut s, &mut shared, "sort", json!("size"));
+    event(&mut s, &mut shared, "sort", json!("size"));
+    assert!(s.tab().descending);
+    assert_eq!(s.tab().entries[0].name, "b.txt");
+}

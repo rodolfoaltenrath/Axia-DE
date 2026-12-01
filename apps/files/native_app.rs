@@ -153,7 +153,8 @@ impl FilesView {
     }
     fn translate(&self, input: &Value, theme: &Value) -> Value {
         let lang = input["lang"].as_str().unwrap_or("en");
-        convert(&self.raw, &Env { theme, lang, menu: self.menu, sub_active:self.sub_active })
+        let theme = super::skin::apply(theme);
+        convert(&self.raw, &Env { theme: &theme, lang, menu: self.menu, sub_active:self.sub_active })
     }
     /// The context menu of the new tree: its items (for the keyboard), and the row and submenu back to
     /// none when there is no menu or it is another one.

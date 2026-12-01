@@ -1,6 +1,8 @@
 //! Arquivos: one Rust application and filesystem service for browser and dialogs.
 mod address;
+mod art;
 mod compat;
+mod details;
 mod external;
 mod ffi;
 mod model;
@@ -10,6 +12,7 @@ mod native_resources;
 pub use axia_fs::operations;
 mod pdf_thumbnails;
 pub use axia_fs::policy;
+mod skin;
 mod thumbnails;
 pub use axia_fs::trash;
 mod udisks;

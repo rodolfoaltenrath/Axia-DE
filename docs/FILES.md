@@ -131,6 +131,32 @@ columns and the sidebar. Hovering a file tile (including the icon) or sidebar ro
 shows its complete name after a short delay. Tooltips are drawn outside clipped
 rows, remain inside the screen and are cleared on input, resizing or unmount.
 
+## Content panel, details and list columns
+
+The sidebar sits on the window's background and the rest of Files in one rounded
+panel. `skin.rs` gives Files its own surfaces for light and dark; the shared
+tokens still choose the mode and the accent, which tints selections. Other native
+apps, the window frame, menus and dialog buttons keep the shared style. `art.rs`
+draws the toolbar and sidebar symbols from compositor views, without an icon
+theme or emoji font.
+
+The sidebar shows Home and a grid of the XDG folders (two columns, or three from
+232 px). Breadcrumbs are in the toolbar; a double click on them opens “Go to
+folder”. The toolbar drops Refresh below 640 px of panel width, and below 470 px
+also drops Up and shows a single view button; both stay in the shortcuts.
+
+The **details panel** (`details.rs`) is on the right of the browser. Alt+P, the
+toolbar button or View → Details Panel toggles it, and `detailsPanel` in the
+Files preferences keeps the choice for new windows. It hides itself when the
+listing would get less than 380 px, and file dialogs never show it. It lists the
+selection's type, size, modification time and folder, with a preview; pictures
+also show their dimensions. Several items show their count and file sizes, and no
+selection summarizes the folder. Rendering it reads only the listing and the
+thumbnail caches. PDF previews reuse the small first-page image at its own size.
+
+The list view has Name, Modified, Type and Size titles that sort on click; the
+narrower the listing, the fewer columns it keeps. Column widths are fixed.
+
 ## Everyday use
 
 - Home, Downloads, Documents, Desktop, Pictures, Music and Videos follow
@@ -194,8 +220,10 @@ Escape closes the current dialog or cancels a chooser.
 The interface polls lightweight snapshots; unchanged windows return `null`.
 Inotify refreshes local directory changes. Listing, recursive search, copy,
 size calculation and thumbnails run on bounded workers. One image
-thumbnail decoder runs at a time, with a 64 MiB decoded-pixel limit and a
-32 MiB encoded-file limit. Common 12-megapixel RGB photographs fit this budget.
+thumbnail decoder runs at a time, with a 192 MiB decoded-pixel limit and a
+64 MiB encoded-file limit, enough for a 48-megapixel RGBA photograph. Besides
+the 320×240 grid thumbnail, the details panel and the quick preview ask for one
+of at most 1024×1024 for the selected picture, which also reports its size.
 PNG, JPEG, WebP, GIF and BMP thumbnails preserve orientation and never enlarge
 a small source. Other formats, oversized sources and damaged images retain an
 ordinary file icon. A FIFO or special file cannot stall the decoder.

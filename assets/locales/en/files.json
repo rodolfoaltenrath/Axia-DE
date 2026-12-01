@@ -1,4 +1,9 @@
 {
+  "menu.details": "Details Panel",
+  "details.dimensions": "Dimensions",
+  "details.fileSize": "Size of files",
+  "details.hint": "Select a file to see its preview and details.",
+  "kind.font": "Font",
   "rust.manageVolume": "{name} (manage)",
   "rust.devices": "Devices",
   "rust.refresh": "Refresh folder",
