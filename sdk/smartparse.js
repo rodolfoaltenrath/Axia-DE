@@ -49,3 +49,8 @@ export const summaryFromOwn = (own, t = Date.now()) => summary(request('summaryF
 
 // health order, to notice when a disk gets worse
 export const HEALTH_RANK = { unknown: 0, ok: 1, warning: 2, failing: 3 };
+
+// Refresh decisions live in the Rust model; the SDK performs the chosen read.
+export const refreshPlan = (input) => request('refreshPlan', input);
+export const refreshSmartctl = (model, old, t) => request('refreshSmartctl', { model, old, t }).summary;
+export const refreshError = (error, t) => request('refreshError', { error, t }).summary;

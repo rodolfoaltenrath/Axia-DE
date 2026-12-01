@@ -10,7 +10,8 @@ import '@ROOT@/sdk/diskwatch.js';
 import {notifyHistory} from '@ROOT@/sdk/notify.js';
 import {notificationBridge} from '@ROOT@/sdk/nativenotifications.js';
 import {settings} from '@ROOT@/sdk/settings.js';
-import {smart} from '@ROOT@/sdk/smart.js';
+import {smart,smartSummaries} from '@ROOT@/sdk/smart.js';
+import {admin} from '@ROOT@/sdk/admin.js';
 import {wm} from '@ROOT@/sdk/windows.js';
 import '@ROOT@/sdk/nativeview.js';
 import {media} from '@ROOT@/sdk/media.js';
@@ -126,6 +127,39 @@ fn production_health_scan_persists_and_delivers_native_alerts() {
         "action",
         "forwarded",
     ] {
+        assert_eq!(report[flag], true, "{flag}: {report}");
+    }
+}
+
+#[test]
+#[ignore = "requires a normal built compositor"]
+fn production_smart_refresh_preserves_cache_and_sleeping_disks() {
+    let report = run(r#"
+ const oldInstalled=smart.installed,oldHealth=smart.health,oldRun=admin.run;
+ let calls=0;smart.installed=()=>false;
+ admin.run=async(action,name,write)=>{calls++;write('smart '+JSON.stringify({kind:'ata',health:'ok',temp:31,hours:42}));return 'ok';};
+ const sleeping={name:'sda',rotational:true};
+ smartSummaries.set({});
+ const idle=await smart.refresh(sleeping);
+ const noWake=idle?.idle===true&&idle?.t===0&&calls===0;
+ const retried=await smart.refresh(sleeping,{awake:true});
+ const ownRead=retried?.health==='ok'&&retried?.temp===31&&calls===1;
+ const cached=await smart.refresh(sleeping);
+ const cache=cached===retried&&calls===1;
+ smart.installed=()=>true;
+ smart.health=async()=>({standby:true,health:'unknown'});
+ const preserved=await smart.refresh(sleeping,{force:true});
+ const standby=preserved?.health==='ok'&&preserved?.temp===31&&preserved?.standby===true;
+ smart.health=async()=>{throw {code:'admin.unavailable'};};
+ const failed=await smart.refresh(sleeping,{force:true});
+ const error=failed?.health==='unknown'&&failed?.supported===false&&failed?.error==='admin.unavailable';
+ smart.health=async()=>({standby:true,health:'unknown'});
+ const standbyError=await smart.refresh(sleeping,{force:true});
+ const errorPreserved=standbyError?.standby===true&&standbyError?.error==='admin.unavailable';
+ smart.installed=oldInstalled;smart.health=oldHealth;admin.run=oldRun;
+ const checks={noWake,ownRead,cache,standby,error,errorPreserved};
+ "#);
+    for flag in ["noTimer", "noLegacyReads", "saved", "noWake", "ownRead", "cache", "standby", "error", "errorPreserved"] {
         assert_eq!(report[flag], true, "{flag}: {report}");
     }
 }
