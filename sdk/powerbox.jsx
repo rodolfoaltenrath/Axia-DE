@@ -5,18 +5,25 @@ import { useLocale, appName } from './i18n.js';
 import { getApp } from './windows.js';
 import { RustFileDialog } from './rustfiles.js';
 import { filesRequest } from './fileshost.js';
-const queue = createStore([]);
-let sequence = 0;
+// The store only signals a new visible item; Rust owns the queue and completion rules.
+const visible = createStore(null);
+function chooser(cmd, fields = {}) {
+  const reply = lord.launcher.request(JSON.stringify({ op: 'powerbox', cmd, ...fields }));
+  if (reply?.error) throw new Error(`file chooser: ${reply.error}`);
+  visible.set(() => reply.head);
+  return reply;
+}
 globalThis.__lordBrokerPick = (reqid, app, save, suggest) => {
-  queue.set((q) => [...q, { key: ++sequence, reqid, app, save: !!save, suggest: suggest || '' }]);
+  chooser('enqueue', { item: { reqid, app, save: !!save, suggest: suggest || '' } });
 };
 globalThis.__axiaPortalPick = (request) => {
   const native = filesRequest({ op: 'externalPrepare', ...request });
-  queue.set((q) => [...q, { key: ++sequence, external: true, request, native }]);
+  chooser('enqueue', { item: { external: true, request, native } });
 };
-globalThis.__axiaPortalClose = (id) => queue.set((q) => q.filter((x) => !x.external || x.request.id !== id));
+globalThis.__axiaPortalClose = (id) => chooser('closePortal', { id });
 function finish(item, path) {
-  queue.set((q) => q.filter((x) => x.key !== item.key));
+  item = chooser('finish', { key: item.key }).item;
+  if (!item) return;
   if (item.external) {
     const paths = path ? (Array.isArray(path) ? path : [path]) : [];
     try {
@@ -37,9 +44,8 @@ class DialogGuard extends Component {
   render() { return this.state.failed ? null : this.props.children; }
 }
 export function Powerbox() {
-  const q = useStore(queue);
+  const item = useStore(visible);
   const { t } = useLocale();
-  const item = q[0];
   if (!item) return null;
   const answer = { onPick: (path) => finish(item, path), onClose: () => finish(item, '') };
   // only the pattern's text goes on to Rust, which built it: no JavaScript RegExp in between

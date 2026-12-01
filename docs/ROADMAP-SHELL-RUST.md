@@ -791,6 +791,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       `power.jsx` importa catálogo e transporta o pedido/resposta do host.
       Saíram as linhas sobre outros usuários e administrador, que nunca apareciam no Fedora (a lista era sempre vazia). Faltam confirmação e
       `powerbox`.
+      A fila do Powerbox, a ordem dos pedidos, o cancelamento pelo portal e a
+      rejeição de respostas atrasadas agora pertencem ao Rust. O adaptador JS
+      mantém somente o item visível e entrega a resposta ao broker ou portal;
+      a montagem modal e esses transportes ainda precisam migrar.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).
