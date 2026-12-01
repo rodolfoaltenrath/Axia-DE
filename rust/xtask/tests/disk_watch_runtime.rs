@@ -6,7 +6,7 @@ mod ui;
 const DRIVER: &str = r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';
-import {startDiskWatch} from '@ROOT@/sdk/diskwatch.js';
+import '@ROOT@/sdk/diskwatch.js';
 import {notifyHistory} from '@ROOT@/sdk/notify.js';
 import {notificationBridge} from '@ROOT@/sdk/nativenotifications.js';
 import {settings} from '@ROOT@/sdk/settings.js';
@@ -25,7 +25,7 @@ async function run(){
  globalThis.setTimeout=(fn,ms,...args)=>{if(ms===180000)timers++;return oldTimeout(fn,ms,...args)};
  lord.monitor.watchDisks=(...a)=>{watches++;return oldWatch(...a)};
  lord.monitor.diskTemps=(...a)=>{reads++;return oldTemps(...a)};
- settings.set({monitor:{diskAlerts:true}});startDiskWatch();
+ settings.set({monitor:{diskAlerts:true}});
  const noTimer=timers===0,noLegacyReads=watches===0&&reads===0;
  const result=request({cmd:'diskWatchTest',disks:[
   {name:'nvme0n1',model:'Test disk',sensor:'nvme',temp:75,tempCrit:80},

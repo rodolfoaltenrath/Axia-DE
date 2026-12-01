@@ -100,7 +100,7 @@ export { clockAlarms, clockTimer, timerStart, timerPause, timerResume, timerRese
 export { help } from './help.js';
 import { NotificationBanner } from './nativebanner.js';
 import { startAlarms } from './alarms.js';
-import { startDiskWatch } from './diskwatch.js';
+import './diskwatch.js';
 import { maybeStartTour } from './help.js';
 import { getApp as getAppOf, isLiveSystem as isLiveSystemOf, wm as wmOf, windows as windowsStore } from './windows.js';
 export const windowIcon = (w) => windowIconOf(w, getAppOf);
@@ -222,7 +222,6 @@ export function startShell(element) {
   startReminders();                     // calendar and reminder alarms, with the apps closed
   maybeStartTour();                     // "Welcome to LordOS", the first time
   startHardware();                      // idle timers and battery in the menu bar (hardware.jsx)
-  startDiskWatch();                     // notices when a disk gets too hot or its health gets worse
   startVideo();                         // browser video without hardware decoding (video.js, docs/VIDEO.md)
   startBrowserFrame();                  // "Browsers: tabs in the title bar" left for Chromium to quit (browserframe.js)
   startNetStatus();                     // (0.8.5) the menu bar's network item and the blocklists' daily update
