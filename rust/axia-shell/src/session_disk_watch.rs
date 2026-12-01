@@ -2,7 +2,10 @@
 use super::disk_policy::DiskWatch;
 use axia_state::{Reader, Subscription};
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 const INTERVAL: Duration = Duration::from_secs(30);
 const HEALTH_FIRST: Duration = Duration::from_secs(3 * 60);
@@ -82,6 +85,8 @@ pub(crate) struct Service {
     enabled: Option<bool>,
     until: Option<Instant>,
     health_until: Instant,
+    fallback: crate::smart_fallback::Worker,
+    latest_health: HashMap<String, u64>,
 }
 impl Service {
     /// Accept one completed health read, update the profile and return worsening health.
@@ -98,6 +103,12 @@ impl Service {
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             })
             .ok_or("invalid disk")?;
+        if let Some(t) = summary["t"].as_u64().filter(|t| *t > 0) {
+            if self.latest_health.len() < 4096 || self.latest_health.contains_key(name) {
+                let latest = self.latest_health.entry(name.to_owned()).or_default();
+                *latest = (*latest).max(t);
+            }
+        }
         let health = summary["health"].as_str().unwrap_or("");
         let rank = |value: &str| match value {
             "ok" => Some(1),
@@ -166,6 +177,8 @@ impl Service {
             enabled: None,
             until: None,
             health_until: Instant::now() + HEALTH_FIRST,
+            fallback: crate::smart_fallback::Worker::default(),
+            latest_health: HashMap::new(),
         }
     }
     pub(crate) fn matches(&self, home: &str) -> bool {
@@ -184,7 +197,10 @@ impl Service {
                 .as_secs_f64()
                 * 1000.
         });
-        temp.into_iter().chain(health).reduce(f64::min)
+        temp.into_iter()
+            .chain(health)
+            .chain(self.fallback.wait(now))
+            .reduce(f64::min)
     }
     pub(crate) fn health_scan(&self) -> Vec<Value> {
         let disks = axia_codecs::disk_list_snapshot_json()
@@ -193,6 +209,49 @@ impl Service {
             Some(disks) => health_candidates(&disks, self.sampler.disks().as_ref()),
             None => Vec::new(),
         }
+    }
+    fn same_disk(a: &Value, b: &Value) -> bool {
+        ["name", "model", "serial", "size", "transport"]
+            .iter()
+            .all(|key| a[*key] == b[*key])
+    }
+    pub(crate) fn fallback_if_unavailable(&mut self, input: &Value, now: Instant) {
+        if input["summary"]["error"] != "admin.unavailable"
+            || self.prefs.read()["monitor"]["diskAlerts"] == false
+        {
+            return;
+        }
+        if let Some(candidate) = self
+            .health_scan()
+            .into_iter()
+            .find(|candidate| Self::same_disk(&candidate["disk"], &input["disk"]))
+        {
+            self.fallback.enqueue(candidate["disk"].clone(), now);
+        }
+    }
+    pub(crate) fn take_fallback(&mut self, now: Instant) -> Option<(Value, Value, Option<Value>)> {
+        let (disk, result) = self.fallback.take(now)?;
+        let summary = result.ok()?;
+        if disk["name"]
+            .as_str()
+            .and_then(|name| self.latest_health.get(name))
+            .is_some_and(|latest| summary["t"].as_u64().is_none_or(|t| t < *latest))
+        {
+            return None;
+        }
+        if self.prefs.read()["monitor"]["diskAlerts"] == false
+            || !self
+                .health_scan()
+                .iter()
+                .any(|candidate| Self::same_disk(&candidate["disk"], &disk))
+        {
+            return None;
+        }
+        let alert = self
+            .health(&json!({"disk":disk,"summary":summary}))
+            .ok()
+            .flatten();
+        Some((disk, summary, alert))
     }
     pub(crate) fn health_due(&mut self, now: Instant) -> bool {
         if self.enabled != Some(true) || now < self.health_until {
@@ -206,6 +265,9 @@ impl Service {
         let enabled = self.prefs.read()["monitor"]["diskAlerts"] != false;
         let changed = self.enabled != Some(enabled);
         if changed {
+            if !enabled {
+                self.fallback.clear();
+            }
             self.sampler.enable(enabled);
             self.enabled = Some(enabled);
             self.until = enabled.then_some(now);
@@ -246,6 +308,52 @@ mod tests {
             s.samples.clone()
         }
     }
+    #[test]
+    #[ignore = "reads a specifically selected physical disk using the native fallback"]
+    fn physical_fallback_only_when_legacy_admin_is_unavailable() {
+        let name = std::env::var("AXIA_SMART_TEST_DISK").expect("select a disk");
+        let path = std::env::temp_dir().join(format!("axia-smart-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        let home = path.to_str().unwrap();
+        crate::settings::with(home, |s| {
+            s.command(&json!({"cmd":"initialize","text":r#"{"monitor":{"diskAlerts":true}}"#}))
+        });
+        let mut service = Service::new(home);
+        let now = Instant::now();
+        service.tick(now, 0);
+        let disk = service
+            .health_scan()
+            .into_iter()
+            .find(|candidate| candidate["disk"]["name"] == name)
+            .expect("selected disk must exist")["disk"]
+            .clone();
+        service.fallback_if_unavailable(&json!({"disk":disk,"summary":{"error":"other"}}), now);
+        assert_eq!(service.fallback.wait(now), None);
+        service.fallback_if_unavailable(
+            &json!({"disk":disk,"summary":{"error":"admin.unavailable"}}),
+            now,
+        );
+        assert!(service.fallback.wait(now).is_some());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let result = loop {
+            if let Some(result) = service.take_fallback(Instant::now()) {
+                break result;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "fallback did not deliver a valid result"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(result.0["name"], name);
+        assert!(matches!(
+            result.1["health"].as_str(),
+            Some("ok" | "warning" | "failing")
+        ));
+        assert_eq!(service.fallback.wait(Instant::now()), None);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
     #[test]
     fn health_scan_selects_whole_disks_and_only_marks_sampled_activity() {
         let disks = json!([
@@ -325,6 +433,21 @@ mod tests {
         });
         let mut service = Service::new(home);
         let disk = json!({"name":"sda","model":"Drive","serial":"ABC"});
+        let now = Instant::now();
+        service
+            .health(&json!({"disk":disk,"summary":{"health":"unknown","t":200}}))
+            .unwrap();
+        service
+            .fallback
+            .inject_result(disk.clone(), Ok(json!({"health":"ok","t":100})), now);
+        assert!(
+            service.take_fallback(now).is_none(),
+            "older readings must not be published"
+        );
+        assert!(!Service::same_disk(
+            &disk,
+            &json!({"name":"sda","model":"Drive","serial":"REPLACED"})
+        ));
         let check = |service: &mut Service, health: &str, standby: bool| {
             service
                 .health(&json!({"disk":disk,"summary":{"health":health,"standby":standby}}))

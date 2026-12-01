@@ -45,6 +45,8 @@ mod session_restore;
 mod desktop_session;
 mod desktop_animation;
 mod notifications;
+mod smart_udisks;
+mod smart_fallback;
 mod settings;
 mod locale;
 #[path = "../../../server/src/app/mod.rs"]

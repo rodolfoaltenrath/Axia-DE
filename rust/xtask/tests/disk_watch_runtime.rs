@@ -113,7 +113,14 @@ fn production_health_scan_persists_and_delivers_native_alerts() {
  const action=opened?.app==='disks'&&opened?.options?.args?.disk==='sda';
  smart.refresh=oldRefresh;
  const forwarded=seen.length===4&&seen.every(x=>x.name==='sda'&&x.awake===true);
- const checks={normalOnly,baseline,warning,repeated,failing,action,forwarded};
+ let pending=true;lord.nativeApps.takeServices=()=>pending?(pending=false,[{kind:'diskHealthNative',disk:{name:'sda'},summary:{health:'ok',t:123}}]):null;
+ globalThis.__lordNativeView();lord.nativeApps.takeServices=oldTake;
+ const nativePublished=smartSummaries.get().sda?.health==='ok'&&smartSummaries.get().sda?.t===123;
+ smartSummaries.set({sda:{health:'warning',t:124}});pending=true;
+ lord.nativeApps.takeServices=()=>pending?(pending=false,[{kind:'diskHealthNative',disk:{name:'sda'},summary:{health:'ok',t:123}}]):null;
+ globalThis.__lordNativeView();lord.nativeApps.takeServices=oldTake;
+ const newestPreserved=smartSummaries.get().sda?.health==='warning';
+ const checks={normalOnly,baseline,warning,repeated,failing,action,forwarded,nativePublished,newestPreserved};
  "#);
     for flag in [
         "noTimer",
@@ -126,6 +133,8 @@ fn production_health_scan_persists_and_delivers_native_alerts() {
         "failing",
         "action",
         "forwarded",
+        "nativePublished",
+        "newestPreserved",
     ] {
         assert_eq!(report[flag], true, "{flag}: {report}");
     }
