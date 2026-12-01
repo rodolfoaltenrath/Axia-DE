@@ -1,5 +1,7 @@
 # Arquivos
 
+Pending work is tracked in [ROADMAP-FILES.md](ROADMAP-FILES.md).
+
 The launcher name remains **Arquivos** in Portuguese (**Files** in English).
 Its description is “Axia file explorer”. The app and native open/save/folder
 choosers share one Rust implementation in `apps/files/`.
