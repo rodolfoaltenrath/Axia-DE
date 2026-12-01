@@ -179,37 +179,6 @@ static JSValue f_portal_pick_result(JSContext *c, JSValueConst self, int argc, J
     free(uris); return JS_NewBool(c,used==count);
 }
 
-int js_portal_pick(unsigned id, const char *mode, const char *title, const char *folder,
-                   const char *name, int multiple, const char *filters) {
-    JSContext *c=wctx; if (!c) return 0;
-    JSValue g=JS_GetGlobalObject(c), fn=JS_GetPropertyStr(c,g,"__axiaPortalPick");
-    int ok=JS_IsFunction(c,fn);
-    if (ok) {
-        JSValue v=JS_NewObject(c);
-        JS_SetPropertyStr(c,v,"id",JS_NewUint32(c,id));
-        JS_SetPropertyStr(c,v,"mode",JS_NewString(c,mode));
-        JS_SetPropertyStr(c,v,"title",JS_NewString(c,title));
-        JS_SetPropertyStr(c,v,"start",JS_NewString(c,folder));
-        JS_SetPropertyStr(c,v,"name",JS_NewString(c,name));
-        JS_SetPropertyStr(c,v,"multiple",JS_NewBool(c,multiple));
-        JS_SetPropertyStr(c,v,"patterns",JS_NewString(c,filters));
-        JSValue result=JS_Call(c,fn,g,1,&v);
-        if (JS_IsException(result)) { JSValue error=JS_GetException(c);JS_FreeValue(c,error);ok=0; }
-        JS_FreeValue(c,result);JS_FreeValue(c,v);
-    }
-    JS_FreeValue(c,fn);JS_FreeValue(c,g);return ok;
-}
-void js_portal_close(unsigned id) {
-    JSContext *c=wctx; if (!c) return;
-    JSValue g=JS_GetGlobalObject(c), fn=JS_GetPropertyStr(c,g,"__axiaPortalClose");
-    if (JS_IsFunction(c,fn)) {
-        JSValue value=JS_NewUint32(c,id),result=JS_Call(c,fn,g,1,&value);
-        if (JS_IsException(result)) { JSValue e=JS_GetException(c);JS_FreeValue(c,e); }
-        JS_FreeValue(c,result);JS_FreeValue(c,value);
-    }
-    JS_FreeValue(c,fn);JS_FreeValue(c,g);
-}
-
 /* Rust owns hover timing, paging and the aggregate capture budget. This bridge
  * only validates native handles and paints into a node-owned, bounded image. */
 extern char *axia_dock_preview_request(const char *, double);

@@ -7,11 +7,11 @@ static unsigned calls,closed,errors,replies,signals,id,last_status,last_closed;
 static char mode[32],patterns[16384],handle[512],signal_path[512],signal_to[256];
 static uint8_t signal_body[8192];static size_t signal_len;
 static DConn conn;
-int js_portal_pick(unsigned request,const char *kind,const char *title,const char *folder,const char *name,int multiple,const char *filter) {
+int __wrap_axia_powerbox_portal_open(unsigned request,const char *kind,const char *title,const char *folder,const char *name,int multiple,const char *filter) {
     (void)title;(void)folder;(void)name;(void)multiple;
     calls++;id=request;snprintf(mode,sizeof mode,"%s",kind);snprintf(patterns,sizeof patterns,"%s",filter);return 1;
 }
-void js_portal_close(unsigned request) {assert(request>0);closed++;last_closed=request;}
+void __wrap_axia_powerbox_portal_close(unsigned request) {assert(request>0);closed++;last_closed=request;}
 uint32_t __wrap_dbus_reply(DConn *c,const DMsg *m,const char *sig,const DBuf *b) {
     (void)c;(void)m;replies++;
     if (sig) {assert(dbus_body_valid(sig,b->p,b->n,0));DMsg v={.body=b->p,.body_len=b->n};DRd r;dr_init(&r,&v);snprintf(handle,sizeof handle,"%s",dr_str(&r,NULL));}

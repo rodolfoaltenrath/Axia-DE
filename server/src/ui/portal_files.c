@@ -2,7 +2,6 @@
  * the user interface and path validation live there too. A request for a file is never refused
  * for what it asks: an application that gets an error often shows nothing at all. */
 #include "portal_files.h"
-#include "js_wm.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +29,9 @@ unsigned axia_portal_pick_oldest(const char *owner, unsigned *count);
 unsigned axia_portal_pick_find(const char *path, const char *owner);
 int axia_portal_pick_insert(unsigned id, const char *owner, const char *path, const char *choices);
 int axia_portal_pick_take(unsigned id, struct Pick *out);
+int axia_powerbox_portal_open(unsigned id, const char *mode, const char *title, const char *start,
+                             const char *name, int multiple, const char *patterns);
+void axia_powerbox_portal_close(unsigned id);
 static DConn *bus;
 
 static int copy(char *out, size_t size, const char *in) {
@@ -40,7 +42,7 @@ static int copy(char *out, size_t size, const char *in) {
 /* Closes a dialog that makes room for a newer one, and tells its caller it was cancelled. */
 static void replace(unsigned id, const char *why) {
     fprintf(stderr, "portal: file dialog %u cancelled: %s\n", id, why);
-    js_portal_close(id);
+    axia_powerbox_portal_close(id);
     portal_files_result(id, NULL, 0);
 }
 static void open_file(DConn *c, const DMsg *m) {
@@ -67,7 +69,7 @@ static void open_file(DConn *c, const DMsg *m) {
     }
     struct Pick discarded;
     for (unsigned i = 0; i < admission.duplicate_count; i++) {
-        js_portal_close(admission.duplicates[i]);
+        axia_powerbox_portal_close(admission.duplicates[i]);
         axia_portal_pick_take(admission.duplicates[i], &discarded);
     }
     if (admission.caller_cancel) replace(admission.caller_cancel, "the application asked for another one");
@@ -84,7 +86,7 @@ static void open_file(DConn *c, const DMsg *m) {
     dw_str(&reply, path);
     dbus_reply(c, m, "o", &reply);
     dw_free(&reply);
-    if (!js_portal_pick(id, ask.mode, ask.title, ask.folder, ask.name, ask.multiple, ask.patterns)) {
+    if (!axia_powerbox_portal_open(id, ask.mode, ask.title, ask.folder, ask.name, ask.multiple, ask.patterns)) {
         fprintf(stderr, "portal: file dialog %u could not be shown\n", id);
         portal_files_result(id, NULL, 0);
     }
@@ -142,7 +144,7 @@ int portal_files_handle(DConn *c, const DMsg *m) {
             unsigned id;
             struct Pick discarded;
             while ((id = axia_portal_pick_oldest(name, NULL))) {
-                js_portal_close(id);
+                axia_powerbox_portal_close(id);
                 axia_portal_pick_take(id, &discarded);
             }
         }
@@ -153,7 +155,7 @@ int portal_files_handle(DConn *c, const DMsg *m) {
         unsigned id = m->sender ? axia_portal_pick_find(m->path, m->sender) : 0;
         if (id) {
             struct Pick discarded;
-            js_portal_close(id);
+            axia_powerbox_portal_close(id);
             axia_portal_pick_take(id, &discarded);
             dbus_reply(c, m, NULL, NULL);
             return 1;

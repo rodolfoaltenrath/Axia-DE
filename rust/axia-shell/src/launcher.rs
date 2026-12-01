@@ -3,7 +3,7 @@
 mod session;
 pub(crate) mod dock_model;
 mod osk_model;
-mod powerbox;
+pub(crate) mod powerbox;
 pub(crate) mod session_model;
 use axia_hw::smart as smart_model;
 mod ui;
@@ -76,7 +76,6 @@ pub struct AxiaLauncher {
     menus: HashMap<u64, session::Menu>,
     sequence: u64,
     search: crate::search::Search,
-    powerbox: powerbox::Queue,
 }
 
 impl AxiaLauncher {
@@ -305,7 +304,7 @@ impl AxiaLauncher {
             "osk" => osk_model::request(args),
             "smart" => smart_model::request(args),
             "session" => session_model::request(args),
-            "powerbox" => self.powerbox.request(args),
+            "powerbox" => powerbox::request(args),
             "search" => self.search.request(args),
             "sync" => self.sync(args),
             "catalog" => Ok(self.catalog()),

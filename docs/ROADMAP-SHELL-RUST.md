@@ -799,7 +799,8 @@ Fatias de interface (cada uma completa, com seus chamadores):
       a camada e os callbacks, que ainda precisam migrar para a sessão nativa.
       O registro de pedidos D-Bus do seletor também está em Rust, incluindo
       propriedade por aplicativo, limites e substituições. O transporte C
-      continua encarregado de enviar respostas e encaminhar abertura/fechamento.
+      envia respostas e encaminha abertura/fechamento diretamente ao Rust, sem
+      chamar funções JavaScript; o aviso para remontar a view segue temporário.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).

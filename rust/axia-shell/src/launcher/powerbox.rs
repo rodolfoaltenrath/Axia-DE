@@ -1,6 +1,48 @@
 //! Queue ownership for file chooser requests from isolated apps and the portal.
 use serde_json::{json, Value};
 use std::collections::VecDeque;
+use std::{cell::{Cell, RefCell}, ffi::{c_char, CStr}};
+
+thread_local! {
+    static QUEUE: RefCell<Queue> = RefCell::new(Queue::default());
+    static DIRTY: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn pending() -> bool { DIRTY.with(Cell::get) }
+pub(crate) fn reset() {
+    QUEUE.with(|queue| *queue.borrow_mut() = Queue::default());
+    DIRTY.with(|dirty| dirty.set(false));
+}
+pub(super) fn request(args: &Value) -> Result<Value, &'static str> {
+    if args["cmd"] == "drain" {
+        return Ok(if DIRTY.with(|dirty| dirty.replace(false)) {
+            QUEUE.with(|queue| json!({"changed":true,"head":queue.borrow().head()}))
+        } else { json!({"changed":false}) });
+    }
+    let reply = QUEUE.with(|queue| queue.borrow_mut().request(args))?;
+    DIRTY.with(|dirty| dirty.set(false));
+    Ok(reply)
+}
+
+/// Requests from the portal arrive on the compositor thread after its D-Bus reply.
+#[no_mangle]
+pub unsafe extern "C" fn axia_powerbox_portal_open(id: u32, mode: *const c_char, title: *const c_char,
+    start: *const c_char, name: *const c_char, multiple: i32, patterns: *const c_char) -> i32 {
+    if id == 0 { return 0; }
+    let read = |p: *const c_char| if p.is_null() { None } else { CStr::from_ptr(p).to_str().ok() };
+    let (Some(mode), Some(title), Some(start), Some(name), Some(patterns)) =
+        (read(mode), read(title), read(start), read(name), read(patterns)) else { return 0 };
+    let args = json!({"cmd":"enqueue","item":{"external":true,"request":{
+        "id":id,"mode":mode,"title":title,"start":start,"name":name,"multiple":multiple != 0,"patterns":patterns}}});
+    if QUEUE.with(|queue| queue.borrow_mut().request(&args)).is_err() { return 0; }
+    DIRTY.with(|dirty| dirty.set(true));
+    1
+}
+#[no_mangle]
+pub extern "C" fn axia_powerbox_portal_close(id: u32) {
+    let result = QUEUE.with(|queue| queue.borrow_mut().request(&json!({"cmd":"closePortal","id":id})));
+    if result.is_ok() { DIRTY.with(|dirty| dirty.set(true)); }
+}
 
 #[derive(Debug, PartialEq)]
 enum Delivery {
@@ -109,6 +151,30 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_portal_arrival_and_close_publish_only_unread_changes() {
+        use std::ffi::CString;
+        reset();
+        let open = CString::new("open").unwrap();
+        let invalid = CString::new("invalid").unwrap();
+        let empty = CString::new("").unwrap();
+        unsafe {
+            assert_eq!(axia_powerbox_portal_open(9, invalid.as_ptr(), empty.as_ptr(), empty.as_ptr(), empty.as_ptr(), 0, empty.as_ptr()), 0);
+            assert!(!pending());
+            assert_eq!(axia_powerbox_portal_open(9, open.as_ptr(), empty.as_ptr(), empty.as_ptr(), empty.as_ptr(), 0, empty.as_ptr()), 1);
+        }
+        assert!(pending());
+        let first = request(&json!({"cmd":"drain"})).unwrap();
+        assert_eq!(first["head"]["request"]["id"], 9);
+        assert!(!pending());
+        assert_eq!(request(&json!({"cmd":"drain"})).unwrap()["changed"], false);
+        axia_powerbox_portal_close(9);
+        assert!(pending());
+        let closed = request(&json!({"cmd":"drain"})).unwrap();
+        assert!(closed["head"].is_null());
+        assert!(!pending());
+        reset();
+    }
     #[test]
     fn fifo_cancellation_and_stale_callbacks() {
         let mut queue = Queue::default();

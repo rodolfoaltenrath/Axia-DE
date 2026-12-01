@@ -6,6 +6,7 @@
 // opening apps, saving settings, firewall calls, the clipboard and the window title.
 import { version as reactVersion, createElement as h, useEffect, useLayoutEffect, useRef, useState, useMemo, memo } from 'react';
 import { powerBridge } from './nativepower.js';
+import { refreshPowerbox } from './nativepowerbox.js';
 import { displayConfirmBridge } from './nativedisplay.js';
 import { publishDiskHealth } from './nativediskhealth.js';
 import { View, screen, onScreenChange, shellHasKeyboard, onShellKeyboard, refreshShellKeyboard, layerContainer } from '@lordos/runtime';
@@ -62,6 +63,7 @@ export function addRunner(handle, run) { runners.set(handle, run); return () => 
 let drainingServices = false;
 globalThis.__lordNativeView = () => {
   if (!appHost && !drainingServices) {
+    refreshPowerbox();
     drainingServices = true;
     try {
       for (let n = 0, list; n < 64 && (list = lord.nativeApps?.takeServices?.()); n++)

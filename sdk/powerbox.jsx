@@ -1,26 +1,15 @@
 // Broker permissions/descriptor transport. All picker UI/state belongs to Rust.
 import { createElement as h, Component } from 'react';
-import { createStore, useStore } from './store.js';
+import { useStore } from './store.js';
 import { useLocale, appName } from './i18n.js';
 import { getApp } from './windows.js';
 import { RustFileDialog } from './rustfiles.js';
-// The store only signals a new visible item; Rust owns the queue and completion rules.
-const visible = createStore(null);
-function chooser(cmd, fields = {}) {
-  const reply = lord.launcher.request(JSON.stringify({ op: 'powerbox', cmd, ...fields }));
-  if (reply?.error) throw new Error(`file chooser: ${reply.error}`);
-  visible.set(() => reply.head);
-  return reply;
-}
+import { visiblePowerbox, powerboxRequest } from './nativepowerbox.js';
 globalThis.__lordBrokerPick = (reqid, app, save, suggest) => {
-  chooser('enqueue', { item: { reqid, app, save: !!save, suggest: suggest || '' } });
+  powerboxRequest('enqueue', { item: { reqid, app, save: !!save, suggest: suggest || '' } });
 };
-globalThis.__axiaPortalPick = (request) => {
-  chooser('enqueue', { item: { external: true, request } });
-};
-globalThis.__axiaPortalClose = (id) => chooser('closePortal', { id });
 function finish(item, path) {
-  chooser('finish', { key: item.key, path: path || null });
+  powerboxRequest('finish', { key: item.key, path: path || null });
 }
 // A dialog that breaks while drawing is answered as cancelled: the application that asked must
 // never be left waiting, and the next request must still be able to open.
@@ -31,7 +20,7 @@ class DialogGuard extends Component {
   render() { return this.state.failed ? null : this.props.children; }
 }
 export function Powerbox() {
-  const item = useStore(visible);
+  const item = useStore(visiblePowerbox);
   const { t } = useLocale();
   if (!item) return null;
   const answer = { onPick: (path) => finish(item, path), onClose: () => finish(item, '') };

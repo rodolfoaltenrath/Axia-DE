@@ -349,6 +349,7 @@ pub extern "C" fn axia_view_unmount(handle: u32) {
 /// app's own thread-local service has already been destroyed.
 #[no_mangle]
 pub extern "C" fn axia_view_shutdown() {
+    crate::launcher::powerbox::reset();
     let hosts = with(|r| { r.owned.clear(); std::mem::take(&mut r.hosts) });
     // App close callbacks must run outside the registry borrow, as on unmount.
     // Keep the handle sequence: a stale JS callback must never target a new host.
@@ -550,7 +551,7 @@ pub extern "C" fn axia_notes_background_ack() { crate::notes_app::store::backgro
 /// Effects are waiting for the shell (it calls `__lordNativeView`).
 #[no_mangle]
 pub extern "C" fn axia_view_pending() -> i32 {
-    i32::from(services::pending() || with(|r| r.hosts.values().any(Host::pending)))
+    i32::from(crate::launcher::powerbox::pending() || services::pending() || with(|r| r.hosts.values().any(Host::pending)))
 }
 
 #[cfg(test)]
