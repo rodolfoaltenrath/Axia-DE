@@ -738,7 +738,7 @@ views nativas lerem direto, sem JSON.
   hardware gráfico e medição de despertares permanecem pendentes.
 - [ ] Correio, calendário e contatos (`mail.js`, `calendar.js`, `contacts.js`).
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
-      `diskwatch.js`, `hardware.jsx`).
+      `hardware.jsx`; a vigilância de discos já é residente em Rust).
   - Os casos de temperatura, gama, horários solares, transição noturna e
     coordenadas passaram do teste C de hardware para testes Rust da ABI em
     `axia-codecs`; `make test` e `test-platform` executam `test-night` mesmo
@@ -753,12 +753,13 @@ views nativas lerem direto, sem JSON.
     temperatura dos discos, incluindo histerese, intervalo entre avisos e
     agendamento da coleta no worker do Monitor e criação das notificações,
     está em Rust. A abertura da janela usa o executor de efeitos existente;
-    a vigilância SMART agenda e avalia resultados em Rust, mas a leitura ainda
-    depende do adaptador JS e da disponibilidade do backend de administração.
+    a vigilância SMART também agenda, lê pelo UDisks e avalia resultados em Rust,
+    sem o adaptador JS periódico. Uma ponte ainda publica resumos para o SDK;
+    a tela SMART completa e os comandos administrativos seguem pendentes.
 - [ ] Sugestões, atualizações e `smart.js`, conforme o inventário da Fase 0
       (parte está indisponível no Fedora).
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,
-      `diskwatch`): trocar por eventos empurrados do Rust.
+      outros adaptadores restantes): trocar por eventos empurrados do Rust.
 
 **Saída:** nenhum estado de janelas atravessa JSON; os serviços têm só um
 adaptador fino para os `.lpk`; os despertares ociosos caem na tabela da Fase 0.
@@ -1117,3 +1118,4 @@ mostraram.
 | 2026-11-30 | Fase 2: assinatura ociosa de discos | Árvore de trabalho | Removida a assinatura de hotplug usada apenas pela oferta de formatos, já desativada na política Fedora; as assinaturas dos aplicativos continuam independentes. A ponte temporária SMART segue carregada. Passaram duas integrações headless e nove contratos LPK. |
 | 2026-11-30 | Fase 2: política de atualização SMART | Árvore de trabalho | A política de cache, seleção do leitor, repouso e preservação de resultados e erros passou ao modelo Rust; o SDK ainda executa as leituras e mantém seu armazenamento. O Makefile agora acompanha mudanças em axia-hw ao reconstruir a shell. Passaram 11 testes de hardware, 793 da shell, nove contratos LPK e três integrações headless com leituras simuladas. A coleta física e o transporte administrativo seguem pendentes. |
 | 2026-11-30 | Fase 2: leitura SMART residente via UDisks | Árvore de trabalho | Quando o backend administrativo retorna `admin.unavailable`, um worker Rust consulta o UDisks sem autenticação interativa; ATA usa `nowakeup` e dados essenciais ausentes não viram saúde positiva. O resultado é descartado se a identidade registrada do disco mudar, os alertas forem desativados ou houver leitura mais recente. O NVMe físico foi lido com sucesso também pelo serviço residente; ATA e repouso físico ainda não foram testados. Passaram 797 testes da shell (nove ignorados), nove contratos LPK, build Fedora CPU e três integrações headless. A tela SMART completa e o transporte JS/administrativo continuam pendentes. |
+| 2026-11-30 | Fase 2: vigilância SMART diretamente em Rust | Árvore de trabalho | O agendamento residente agora envia discos diretamente ao worker UDisks, removendo `diskwatch.js` e os comandos/efeitos de leitura pelo JavaScript. Uma ponte de compatibilidade ainda publica resumos ao SDK; dados ausentes são reportados como saúde desconhecida. Passaram 797 testes da shell (nove ignorados), nove contratos LPK, build Fedora CPU, três cenários headless normais e dois simulados. A leitura do NVMe físico pela fila nativa passou; ATA e repouso físico continuam sem teste. |

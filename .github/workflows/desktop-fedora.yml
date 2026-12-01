@@ -721,7 +721,7 @@ jobs:
           make -C server GPU=1 RUST_TARGET_DIR=build/rust-display-test build/axia-server
           cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test display_confirm_runtime -- --ignored --nocapture
           cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test night_light_runtime schedule_runs_without_js_timers -- --ignored --nocapture
-          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_watch_runtime simulated_disk_alerts -- --ignored --nocapture
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_watch_runtime simulated_ -- --ignored --nocapture
           AXIA_TEST_PENDING_DISPLAY=1 cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test session_shutdown_runtime -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1

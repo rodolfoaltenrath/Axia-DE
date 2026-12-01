@@ -6,7 +6,6 @@ mod ui;
 const DRIVER: &str = r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';
-import '@ROOT@/sdk/diskwatch.js';
 import {notifyHistory} from '@ROOT@/sdk/notify.js';
 import {notificationBridge} from '@ROOT@/sdk/nativenotifications.js';
 import {settings} from '@ROOT@/sdk/settings.js';
@@ -94,48 +93,44 @@ fn production_compositor_does_not_expose_the_test_sampler() {
 }
 
 #[test]
-#[ignore = "requires a normal built compositor"]
-fn production_health_scan_persists_and_delivers_native_alerts() {
+#[ignore = "requires a compositor built with disk-watch-test"]
+fn simulated_health_results_persist_and_deliver_native_alerts() {
     let report = run(r#"
- const normalOnly=result.error==='app.invalidRequest';
- const oldRefresh=smart.refresh,oldTake=lord.nativeApps.takeServices;
- let health='ok',seen=[];smart.refresh=async(d,options)=>{seen.push({name:d.name,awake:options.awake});return {health,standby:false};};
- const scan=()=>{let once=true;lord.nativeApps.takeServices=()=>once?(once=false,[{kind:'diskHealthScan',candidates:[{disk:{name:'sda',model:'Health drive',serial:'S'},awake:true}]}]):null;globalThis.__lordNativeView();lord.nativeApps.takeServices=oldTake;};
+ const disk={name:'sda',model:'Health drive',serial:'S'};
  const savedHealth=()=>settings.get().monitor?.diskHealth?.['Health drive|S'];
- scan();const baseline=await until(()=>savedHealth()==='ok');
- health='warning';scan();const warning=await until(()=>savedHealth()==='warning'&&notifyHistory.get().some(n=>n.title.includes('Health drive')));
- const count=notifyHistory.get().length;scan();await sleep(50);const repeated=notifyHistory.get().length===count;
- health='failing';scan();const failing=await until(()=>savedHealth()==='failing'&&notifyHistory.get().some(n=>n.title.includes('Health drive')&&n.sticky));
+ const submit=health=>{const reply=request({cmd:'diskHealthTest',disk,summary:{health,standby:false}});for(const e of reply.effects||[])notificationBridge.perform(e);return reply.ok===true;};
+ const accepted=submit('ok');const baseline=await until(()=>savedHealth()==='ok');
+ submit('warning');const warning=await until(()=>savedHealth()==='warning'&&notifyHistory.get().some(n=>n.title.includes('Health drive')));
+ const count=notifyHistory.get().length;submit('warning');await sleep(50);const repeated=notifyHistory.get().length===count;
+ submit('failing');const failing=await until(()=>savedHealth()==='failing'&&notifyHistory.get().some(n=>n.title.includes('Health drive')&&n.sticky));
  const notice=notifyHistory.get().find(n=>n.title.includes('Health drive')&&n.sticky);let opened=null;
  const oldOpen=wm.open;wm.open=(app,options)=>{opened={app,options};return 'test';};
  const reply=request({cmd:'notifications',action:'act',id:notice?.id,index:0,history:true});
  for(const e of reply.effects||[])notificationBridge.perform(e);wm.open=oldOpen;
  const action=opened?.app==='disks'&&opened?.options?.args?.disk==='sda';
- smart.refresh=oldRefresh;
- const forwarded=seen.length===4&&seen.every(x=>x.name==='sda'&&x.awake===true);
- let pending=true;lord.nativeApps.takeServices=()=>pending?(pending=false,[{kind:'diskHealthNative',disk:{name:'sda'},summary:{health:'ok',t:123}}]):null;
+ const checks={accepted,baseline,warning,repeated,failing,action};
+ "#);
+    for flag in ["noTimer", "noLegacyReads", "saved", "accepted", "baseline", "warning", "repeated", "failing", "action"] {
+        assert_eq!(report[flag], true, "{flag}: {report}");
+    }
+}
+
+#[test]
+#[ignore = "requires a normal built compositor"]
+fn production_health_publication_ignores_stale_results() {
+    let report = run(r#"
+ const normalOnly=result.error==='app.invalidRequest'&&request({cmd:'diskHealthTest',disk:{name:'sda'},summary:{health:'ok'}}).error==='app.invalidRequest';
+ const oldTake=lord.nativeApps.takeServices;let pending=true;
+ lord.nativeApps.takeServices=()=>pending?(pending=false,[{kind:'diskHealthNative',disk:{name:'sda'},summary:{health:'ok',t:123}}]):null;
  globalThis.__lordNativeView();lord.nativeApps.takeServices=oldTake;
  const nativePublished=smartSummaries.get().sda?.health==='ok'&&smartSummaries.get().sda?.t===123;
  smartSummaries.set({sda:{health:'warning',t:124}});pending=true;
  lord.nativeApps.takeServices=()=>pending?(pending=false,[{kind:'diskHealthNative',disk:{name:'sda'},summary:{health:'ok',t:123}}]):null;
  globalThis.__lordNativeView();lord.nativeApps.takeServices=oldTake;
  const newestPreserved=smartSummaries.get().sda?.health==='warning';
- const checks={normalOnly,baseline,warning,repeated,failing,action,forwarded,nativePublished,newestPreserved};
+ const checks={normalOnly,nativePublished,newestPreserved};
  "#);
-    for flag in [
-        "noTimer",
-        "noLegacyReads",
-        "saved",
-        "normalOnly",
-        "baseline",
-        "warning",
-        "repeated",
-        "failing",
-        "action",
-        "forwarded",
-        "nativePublished",
-        "newestPreserved",
-    ] {
+    for flag in ["noTimer", "noLegacyReads", "saved", "normalOnly", "nativePublished", "newestPreserved"] {
         assert_eq!(report[flag], true, "{flag}: {report}");
     }
 }

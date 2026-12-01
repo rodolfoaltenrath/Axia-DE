@@ -47,6 +47,10 @@ impl Controller {
     }
     pub fn request(&mut self, input: &Value) -> Value {
         #[cfg(feature = "disk-watch-test")]
+        if input["cmd"] == "diskHealthTest" {
+            return self.windows.as_ref().map_or_else(|| json!({"error":"app.invalidRequest"}), |session| session.inject_disk_health(input));
+        }
+        #[cfg(feature = "disk-watch-test")]
         if input["cmd"] == "diskWatchTest" {
             return self.windows.as_ref().map_or_else(|| json!({"error":"app.invalidRequest"}), |session| session.inject_disk_watch(input));
         }
@@ -72,10 +76,6 @@ impl Controller {
         if input["cmd"] == "nightCommand" {
             let Some(windows) = &self.windows else { return json!({"available":false}); };
             return windows.night_command(input);
-        }
-        if input["cmd"] == "diskHealthResult" {
-            let Some(windows) = &self.windows else { return json!({"error":"app.invalidRequest"}); };
-            return windows.disk_health_command(input);
         }
         if input["cmd"] == "powerCommand" {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };

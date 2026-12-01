@@ -1034,19 +1034,15 @@ impl Session {
             *disk_watch = Some(crate::native_view::services::disk_watch::Service::new(home));
         }
     }
-    pub(crate) fn disk_health_command(&self, input: &Value) -> Value {
+    #[cfg(feature = "disk-watch-test")]
+    pub(crate) fn inject_disk_health(&self, input: &Value) -> Value {
         if !self.resident() { return json!({"error":"app.invalidRequest"}); }
-        let result = self.core.disk_watch.borrow_mut().as_mut()
-            .map(|service| {
-                service.fallback_if_unavailable(input, std::time::Instant::now());
-                service.health(input)
-            });
+        let result = self.core.disk_watch.borrow_mut().as_mut().map(|service| service.health(input));
         match result {
-            Some(Ok(Some(alert))) => {
-                let effects = self.core.notifications.borrow_mut().disk_health_alert(&alert, std::time::Instant::now());
+            Some(Ok(alert)) => {
+                let effects = alert.map(|alert| self.core.notifications.borrow_mut().disk_health_alert(&alert, std::time::Instant::now())).unwrap_or_default();
                 json!({"ok":true,"effects":effects})
             }
-            Some(Ok(None)) => json!({"ok":true,"effects":[]}),
             _ => json!({"error":"app.invalidRequest"}),
         }
     }
@@ -1067,7 +1063,7 @@ impl Session {
                     let effects = self.core.notifications.borrow_mut().disk_alerts(&alerts, now);
                     self.queue_service_effects(effects);
                 }
-                if let Some((disk, summary, alert)) = service.take_fallback(now) {
+                if let Some((disk, summary, alert)) = service.take_health(now) {
                     if let Some(alert) = alert {
                         let effects = self.core.notifications.borrow_mut().disk_health_alert(&alert, now);
                         self.queue_service_effects(effects);
@@ -1075,8 +1071,7 @@ impl Session {
                     self.queue_service_effects(vec![json!({"kind":"diskHealthNative","disk":disk,"summary":summary})]);
                 }
                 if service.health_due(now) {
-                    let candidates = service.health_scan();
-                    self.queue_service_effects(vec![json!({"kind":"diskHealthScan","candidates":candidates})]);
+                    service.start_health_scan(now);
                 }
             }
         }

@@ -20,8 +20,8 @@ The `disk-*` and `smart-*` actions of the privileged helper (`disk_admin.c`, `sm
 desktop: `server/src/platform/admin.c` is a stub (`admin_known()` is 0, `admin_send()` fails with
 `ENOTSUP`), nothing registered `DISK_ADMIN_ACTIONS`, no build listed those files and the Imager that
 used the `disk_admin_*` API is gone. So the Disks app's format, erase, mount and SMART buttons already
-answer `admin.unavailable`. The resident disk-health monitor has a separate Rust UDisks fallback
-when that administrative reader is unavailable: it runs off the UI thread, requests no interactive
+answer `admin.unavailable`. The resident disk-health monitor reads SMART through Rust and UDisks
+without that administrative helper: it runs off the UI thread, requests no interactive
 authorization, and uses `nowakeup` for ATA. It discards stale or replaced-disk replies. The full
 Disks SMART view and administrative actions still need a native backend. Nothing outside the folder
 referenced the files or their symbols, and the declarations only they used were removed from `disk.h`. They are in the git history (before commit

@@ -100,7 +100,6 @@ export { clockAlarms, clockTimer, timerStart, timerPause, timerResume, timerRese
 export { help } from './help.js';
 import { NotificationBanner } from './nativebanner.js';
 import { startAlarms } from './alarms.js';
-import './diskwatch.js';
 import { maybeStartTour } from './help.js';
 import { getApp as getAppOf, isLiveSystem as isLiveSystemOf, wm as wmOf, windows as windowsStore } from './windows.js';
 export const windowIcon = (w) => windowIconOf(w, getAppOf);
