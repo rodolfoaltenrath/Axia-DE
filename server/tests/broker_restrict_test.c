@@ -32,6 +32,15 @@
 
 static int fails, total;
 static void check(int ok, const char *what) { total++; printf("%s: %s\n", ok ? "ok  " : "FAIL", what); if (!ok) fails++; }
+static uint32_t chooser_id;
+static unsigned chooser_calls;
+static int chooser_available = 1;
+int axia_powerbox_broker_open(uint32_t id, const char *app, int save, const char *suggest) {
+    (void)app; (void)save; (void)suggest;
+    chooser_calls++;
+    chooser_id = id;
+    return chooser_available;
+}
 
 /* ---- stand-ins for the rest of axia-server ---- */
 const char *term_clipboard(void) { return "clipboard text"; }
@@ -297,9 +306,9 @@ int main(void) {
     restrict_app("lpk:game", 0);
 
     /* ---- files: the picker and the camera's save dialog ---- */
-    check(call(BOP_PICK, "0\0x.txt", 7) == 0 && has_event("pick"), "files: the picker opens without the restriction");
-    unsigned pick = 0;
-    for (int i = 0; i < nevs; i++) { const char *q = strstr(evs[i], "\"reqid\":"); if (strstr(evs[i], "pick") && q) pick = (unsigned)strtoul(q + 8, NULL, 10); }
+    unsigned before_chooser = chooser_calls;
+    check(call(BOP_PICK, "0\0x.txt", 7) == 0 && chooser_calls == before_chooser + 1 && chooser_id, "files: the picker opens without the restriction");
+    unsigned pick = chooser_id;
     restrict_app("lpk:game", FW_R_NO_FILES);
     char picked[600];
     snprintf(picked, sizeof picked, "%s/picked.txt", home);
@@ -308,8 +317,11 @@ int main(void) {
     read_reply();
     check(got_status == BST_DENIED, "files: a file picked after the restriction is not handed over");
     check(call(BOP_PICK, "0\0x.txt", 7) && denied_with("fw.restricted.files"), "files: no-files refuses the picker with fw.restricted.files");
-    check(!has_event("pick"), "files: and no dialog is shown");
+    check(chooser_calls == before_chooser + 1, "files: and no dialog is shown");
     restrict_app("lpk:game", 0);
+    chooser_available = 0;
+    check(call(BOP_PICK, "0\0x.txt", 7) && got_status == BST_DENIED, "files: an unavailable chooser denies immediately");
+    chooser_available = 1;
     CALLS(BOP_CAMERA, "open /dev/video9 640 480");
     sid = atoi(got);
     restrict_app("lpk:game", FW_R_NO_FILES);

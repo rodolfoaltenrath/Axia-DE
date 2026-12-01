@@ -510,9 +510,10 @@ static void handle(AppConn *a, BrokerHdr *h, char *payload, int *fds, int nfds) 
         for (int i = 0; i < MAX_PENDING; i++) if (!picks[i].used) {
             picks[i] = (Pick){ .used = 1, .save = save, .ui = next_ui_id(), .reqid = h->reqid, .fd = fd };
             snprintf(picks[i].id, sizeof picks[i].id, "%s", a->id);
-            char sq[300];
-            json_quote(sq, sizeof sq, suggest);
-            queue_evt("pick", "{\"reqid\":%u,\"app\":\"%s\",\"save\":%s,\"suggest\":%s}", picks[i].ui, a->id, save ? "true" : "false", sq);
+            if (!axia_powerbox_broker_open(picks[i].ui, a->id, save, suggest)) {
+                picks[i].used = 0;
+                send_reply(fd, h->reqid, BST_DENIED, NULL, 0);
+            }
             return;
         }
         send_reply(fd, h->reqid, BST_DENIED, NULL, 0);
@@ -725,9 +726,8 @@ void brokersrv_device(const char *app, const char *kind, int on) {
 }
 
 void brokersrv_powerbox_save(uint32_t reqid, const char *app, const char *suggest) {
-    char sq[300];
-    json_quote(sq, sizeof sq, suggest);
-    queue_evt("pick", "{\"reqid\":%u,\"app\":\"%s\",\"save\":true,\"suggest\":%s}", reqid, app, sq);
+    if (!axia_powerbox_broker_open(reqid, app, 1, suggest))
+        brokersrv_pick_result(reqid, NULL);
 }
 
 void brokersrv_events(BrokerEventFn fn) {

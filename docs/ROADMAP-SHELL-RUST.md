@@ -801,6 +801,13 @@ Fatias de interface (cada uma completa, com seus chamadores):
       propriedade por aplicativo, limites e substituições. O transporte C
       envia respostas e encaminha abertura/fechamento diretamente ao Rust, sem
       chamar funções JavaScript; o aviso para remontar a view segue temporário.
+      Os pedidos do broker de aplicativos isolados e da câmera também entram
+      diretamente na mesma fila Rust, sem o evento JavaScript `__lordBrokerPick`.
+      Uma recusa da fila encerra o pedido imediatamente; a montagem e os
+      callbacks do seletor continuam pendentes de migração.
+      O teste de restrições do broker passou (59/59); os testes Rust desta
+      alteração precisam ser repetidos, pois a compilação foi interrompida por
+      falta de espaço no ambiente de validação.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).

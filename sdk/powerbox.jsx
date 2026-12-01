@@ -5,9 +5,6 @@ import { useLocale, appName } from './i18n.js';
 import { getApp } from './windows.js';
 import { RustFileDialog } from './rustfiles.js';
 import { visiblePowerbox, powerboxRequest } from './nativepowerbox.js';
-globalThis.__lordBrokerPick = (reqid, app, save, suggest) => {
-  powerboxRequest('enqueue', { item: { reqid, app, save: !!save, suggest: suggest || '' } });
-};
 function finish(item, path) {
   powerboxRequest('finish', { key: item.key, path: path || null });
 }

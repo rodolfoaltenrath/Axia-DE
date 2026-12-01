@@ -24,6 +24,18 @@ pub(super) fn request(args: &Value) -> Result<Value, &'static str> {
     Ok(reply)
 }
 
+/// Queue a picker from the isolated-app broker without a JavaScript event.
+#[no_mangle]
+pub unsafe extern "C" fn axia_powerbox_broker_open(id: u32, app: *const c_char, save: i32, suggest: *const c_char) -> i32 {
+    if id == 0 || app.is_null() || suggest.is_null() { return 0; }
+    let (Ok(app), Ok(suggest)) = (CStr::from_ptr(app).to_str(), CStr::from_ptr(suggest).to_str()) else { return 0 };
+    if app.is_empty() { return 0; }
+    let args = json!({"cmd":"enqueue","item":{"reqid":id,"app":app,"save":save != 0,"suggest":suggest}});
+    if QUEUE.with(|queue| queue.borrow_mut().request(&args)).is_err() { return 0; }
+    DIRTY.with(|dirty| dirty.set(true));
+    1
+}
+
 /// Requests from the portal arrive on the compositor thread after its D-Bus reply.
 #[no_mangle]
 pub unsafe extern "C" fn axia_powerbox_portal_open(id: u32, mode: *const c_char, title: *const c_char,
@@ -151,6 +163,28 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_broker_requests_share_fifo_and_reject_invalid_input() {
+        reset();
+        let app = c"calculator";
+        let name = c"report.txt";
+        unsafe {
+            assert_eq!(axia_powerbox_broker_open(0, app.as_ptr(), 0, name.as_ptr()), 0);
+            assert_eq!(axia_powerbox_broker_open(4, std::ptr::null(), 0, name.as_ptr()), 0);
+            assert!(!pending());
+            assert_eq!(axia_powerbox_broker_open(4, app.as_ptr(), 1, name.as_ptr()), 1);
+            assert_eq!(axia_powerbox_broker_open(5, app.as_ptr(), 0, c"".as_ptr()), 1);
+        }
+        let first = request(&json!({"cmd":"drain"})).unwrap();
+        assert_eq!(first["head"]["reqid"], 4);
+        assert_eq!(first["head"]["app"], "calculator");
+        assert_eq!(first["head"]["suggest"], "report.txt");
+        assert_eq!(first["head"]["save"], true);
+        let done = request(&json!({"cmd":"finish","key":first["head"]["key"],"path":null})).unwrap();
+        assert_eq!(done["head"]["reqid"], 5);
+        SENT.with(|sent| { assert_eq!(sent.borrow().last(), Some(&Delivery::Broker(4, String::new()))); sent.borrow_mut().clear(); });
+        reset();
+    }
     #[test]
     fn native_portal_arrival_and_close_publish_only_unread_changes() {
         use std::ffi::CString;

@@ -15,6 +15,8 @@ int  brokersrv_reply(int fd, uint32_t reqid, int status, const void *data, uint3
 void brokersrv_device(const char *app, const char *kind, int on);
 /* System save dialog (powerbox) for `app`; the answer comes back as brokersrv_pick_result(reqid). */
 void brokersrv_powerbox_save(uint32_t reqid, const char *app, const char *suggest);
+/* The session's Rust queue accepts the request and schedules the chooser mount. */
+int axia_powerbox_broker_open(uint32_t reqid, const char *app, int save, const char *suggest);
 
 /* A system consent prompt (privacy.js draws it; the answer comes back as brokersrv_resolve). */
 void brokersrv_prompt_event(const char *json);
