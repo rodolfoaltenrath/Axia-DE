@@ -18,6 +18,7 @@ pub(crate) use menu::measure as measure_text;
 mod menubar;
 mod desktop_hud;
 mod display_identify;
+mod modal_files;
 mod display_confirm_view;
 mod notifications;
 mod clock;
@@ -270,6 +271,7 @@ pub unsafe extern "C" fn axia_view_mount_session(
 }
 unsafe fn mount(node: i32, id: &str, facts: *const c_char,
     owner: Option<crate::winmodel::Session>, native_locale: bool) -> u32 {
+    let facts = json(facts);
     let windows=owner.as_ref().map(crate::winmodel::Session::reader);
     let (assets, home) = with(|r| (r.assets.clone(), r.home.clone()));
     if matches!(id, "clock" | "shell:clock-status") && owner.is_some() {
@@ -280,7 +282,9 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
             session.notification_service().borrow_mut().bind_settings(home.as_deref().unwrap_or(""));
         }
     }
-    let app = if id == "shell:titlebar" {
+    let app = if id == "files" && facts["args"]["dialog"]["nativeFrame"] == true {
+        Some(Box::new(modal_files::ModalFiles::new(Box::new(crate::files::FilesView::default()))) as Box<dyn NativeApp>)
+    } else if id == "shell:titlebar" {
         owner.clone().map(|session| Box::new(if native_locale {
             titlebar::TitleBar::with_session(session)
         } else { titlebar::TitleBar::with_windows(session.reader()) }) as Box<dyn NativeApp>).or_else(|| app(id))
@@ -323,7 +327,6 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
     if !crate::runtime::native::exists(node) {
         return 0;
     }
-    let facts = json(facts);
     let mut host = Host::new(node, app, &assets, home.as_deref());
     if native_locale && id == "settings" && facts["icon"].is_null() {
         if let Some(owner) = owner.as_ref() { host.bind_display_identify(owner); host.bind_display_apply(owner); host.bind_night_action(owner); }

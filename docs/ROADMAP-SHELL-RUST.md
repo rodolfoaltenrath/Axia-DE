@@ -794,8 +794,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       A fila do Powerbox, a ordem dos pedidos, o cancelamento pelo portal e a
       rejeição de respostas atrasadas agora pertencem ao Rust. A preparação dos
       filtros, validação de caminhos e entrega da resposta ao broker ou portal
-      também são chamadas diretamente do Rust. O adaptador JS mantém apenas o
-      item visível e monta o diálogo; a montagem modal ainda precisa migrar.
+      também são chamadas diretamente do Rust. A moldura, o fundo e a geometria
+      modal do seletor são montados em Rust; o adaptador JS mantém o item visível,
+      a camada e os callbacks, que ainda precisam migrar para a sessão nativa.
       O registro de pedidos D-Bus do seletor também está em Rust, incluindo
       propriedade por aplicativo, limites e substituições. O transporte C
       continua encarregado de enviar respostas e encaminhar abertura/fechamento.

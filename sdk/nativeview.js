@@ -224,7 +224,7 @@ function NativeInputs(props) {
     region: props.region || '', winId: win.id, windowSource,
     focused: windowSource ? undefined : win.focused !== false, windowMode: win.mode });
 }
-const NativeBridge = memo(function NativeBridge({ manifest, args, style, mountRef, handleRef, stateSource, theme, lang, region, dir, localeRevision, winId, windowSource, focused, windowMode, onEffect }) {
+const NativeBridge = memo(function NativeBridge({ manifest, args, style, protected: isProtected, mountRef, handleRef, stateSource, theme, lang, region, dir, localeRevision, winId, windowSource, focused, windowMode, onEffect }) {
   const effectHandler = useRef(onEffect);
   effectHandler.current = onEffect;
   const preferences = useStore(appHost && manifest.settings ? preferenceFacts : emptyFactsStore);
@@ -300,5 +300,5 @@ const NativeBridge = memo(function NativeBridge({ manifest, args, style, mountRe
     lord.nativeViews.facts(m.handle, json);
     globalThis.__lordNativeView();
   });
-  return h(View, { ref, style: [{ flex: 1 }, style] });
+  return h(View, { ref, protected: isProtected, style: [{ flex: 1 }, style] });
 });

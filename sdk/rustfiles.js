@@ -1,7 +1,7 @@
 // The frame of the file dialogs behind FilePicker and the file portal. What is inside is the native
 // Files view (apps/files/native_app.rs): the browser and the transfer window are that view too.
 import { createElement as h, useEffect, useRef, useState } from 'react';
-import { View, mainBox } from '@lordos/runtime';
+import { mainBox } from '@lordos/runtime';
 import { useAppWindow } from './components.jsx';
 import { Layer } from './layers.js';
 import { NativeView } from './nativeview.js';
@@ -18,7 +18,7 @@ function FileDialogBody({ mode = 'open', args = {}, title = '', start = '', filt
   const [opened] = useState(() => ({
     // a dialog of no window (the portal's, an app's) is the shell's own: it has the keyboard
     manifest: { ...NATIVE_FILES, defaultArgs: undefined, shell: !win?.id },
-    args: { mode, dialog: { args, title, start, name, multiple: !!multiple, filter: filter?.source || '', ignoreCase: !!filter?.ignoreCase } },
+    args: { mode, dialog: { args, title, start, name, multiple: !!multiple, filter: filter?.source || '', ignoreCase: !!filter?.ignoreCase, nativeFrame: true } },
   }));
   const onEffect = useRef((effect) => {
     const { multiple: several, onPick: pick, onClose: close } = answer.current;
@@ -26,7 +26,8 @@ function FileDialogBody({ mode = 'open', args = {}, title = '', start = '', filt
     if (effect.kind === 'cancel' || effect.kind === 'close') { close?.(); return true; }
     return false;
   }).current;
-  return h(NativeView, { manifest: opened.manifest, args: opened.args, onEffect });
+  return h(Layer, { name: 'system' }, h(NativeView, { manifest: opened.manifest, args: opened.args, onEffect,
+    protected: !!win?.protected, style: { position: 'absolute', ...mainBox() } }));
 }
 
 // An isolated app has no view of the user's files (it may only mount its own view): it asks the
@@ -37,11 +38,5 @@ function Unavailable({ onClose }) {
 }
 
 export function RustFileDialog(props) {
-  return appHost ? h(Unavailable, props) : h(FileDialogFrame, props);
-}
-function FileDialogFrame(props) {
-  const box = mainBox();
-  const win = useAppWindow();
-  return h(Layer, { name: 'system' }, h(View, { protected: !!win?.protected, onMouseDown: (e) => e.stopPropagation?.(), style: { position: 'absolute', ...box, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.3)' } },
-    h(View, { style: { width: Math.min(920, box.width - 40), height: Math.min(620, box.height - 80), borderRadius: 12, overflow: 'hidden', boxShadow: '0 16px 40px rgba(0,0,0,0.45)' } }, h(FileDialogBody, props))));
+  return appHost ? h(Unavailable, props) : h(FileDialogBody, props);
 }
