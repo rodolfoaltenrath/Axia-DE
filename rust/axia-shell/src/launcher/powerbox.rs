@@ -125,6 +125,10 @@ impl Queue {
                     request["id"].as_u64().and_then(|v| u32::try_from(v).ok()).ok_or("invalid portal id")?;
                     let native = crate::files::prepare_external_dialog(request).map_err(|_| "invalid portal request")?;
                     item.insert("native".into(), native);
+                } else {
+                    let mode = if item.get("save") == Some(&Value::Bool(true)) { "save" } else { "open" };
+                    let name = item.get("suggest").and_then(Value::as_str).unwrap_or("");
+                    item.insert("native".into(), json!({"mode":mode,"name":name}));
                 }
                 // Stay within JavaScript's exact integer range; never reuse a live key.
                 loop {
@@ -171,6 +175,7 @@ mod tests {
         unsafe {
             assert_eq!(axia_powerbox_broker_open(0, app.as_ptr(), 0, name.as_ptr()), 0);
             assert_eq!(axia_powerbox_broker_open(4, std::ptr::null(), 0, name.as_ptr()), 0);
+            assert_eq!(axia_powerbox_broker_open(4, app.as_ptr(), 0, c"\xff".as_ptr()), 0);
             assert!(!pending());
             assert_eq!(axia_powerbox_broker_open(4, app.as_ptr(), 1, name.as_ptr()), 1);
             assert_eq!(axia_powerbox_broker_open(5, app.as_ptr(), 0, c"".as_ptr()), 1);
@@ -180,8 +185,10 @@ mod tests {
         assert_eq!(first["head"]["app"], "calculator");
         assert_eq!(first["head"]["suggest"], "report.txt");
         assert_eq!(first["head"]["save"], true);
+        assert_eq!(first["head"]["native"], json!({"mode":"save","name":"report.txt"}));
         let done = request(&json!({"cmd":"finish","key":first["head"]["key"],"path":null})).unwrap();
         assert_eq!(done["head"]["reqid"], 5);
+        assert_eq!(done["head"]["native"], json!({"mode":"open","name":""}));
         SENT.with(|sent| { assert_eq!(sent.borrow().last(), Some(&Delivery::Broker(4, String::new()))); sent.borrow_mut().clear(); });
         reset();
     }

@@ -803,6 +803,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       chamar funções JavaScript; o aviso para remontar a view segue temporário.
       Os pedidos do broker de aplicativos isolados e da câmera também entram
       diretamente na mesma fila Rust, sem o evento JavaScript `__lordBrokerPick`.
+      O modo de abertura/salvamento e o nome sugerido do broker são preparados
+      na fila Rust, assim como os parâmetros dos pedidos do portal; o adaptador
+      ainda traduz o título dos pedidos de aplicativos isolados.
       Uma recusa da fila encerra o pedido imediatamente; a montagem e os
       callbacks do seletor continuam pendentes de migração.
       O teste de restrições do broker passou (59/59), assim como os seis testes

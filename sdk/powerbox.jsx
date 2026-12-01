@@ -22,10 +22,10 @@ export function Powerbox() {
   if (!item) return null;
   const answer = { onPick: (path) => finish(item, path), onClose: () => finish(item, '') };
   // only the pattern's text goes on to Rust, which built it: no JavaScript RegExp in between
-  const dialog = item.external
-    ? h(RustFileDialog, { ...item.native, filter: item.native.filter ? { source: item.native.filter } : null, ...answer })
-    : h(RustFileDialog, { mode: item.save ? 'save' : 'open', name: item.suggest,
-      title: t(item.save ? 'powerbox.saveTitle' : 'powerbox.openTitle', { app: appName(getApp(item.app)) || item.app }), ...answer });
+  const title = item.external ? item.native.title
+    : t(item.save ? 'powerbox.saveTitle' : 'powerbox.openTitle', { app: appName(getApp(item.app)) || item.app });
+  const dialog = h(RustFileDialog, { ...item.native, title,
+    filter: item.native.filter ? { source: item.native.filter } : null, ...answer });
   return h(DialogGuard, { key: item.key, onFail: () => finish(item, '') }, dialog);
 }
 const inApp = () => typeof lord !== 'undefined' && lord.broker && typeof lord.broker.pick === 'function';
