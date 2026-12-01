@@ -154,6 +154,23 @@ impl Queue {
                 }
                 Ok(json!({"item":item,"head":self.head()}))
             }
+            "effect" => {
+                let key = args["key"].as_u64().ok_or("invalid chooser key")?;
+                let effect = &args["effect"];
+                let path = match effect["kind"].as_str() {
+                    Some("choose") => {
+                        let paths = effect["paths"].as_array().ok_or("invalid chooser paths")?;
+                        if self.items.front().is_some_and(|item| item["key"] == key && item["native"]["multiple"] == true) {
+                            Value::Array(paths.clone())
+                        } else {
+                            paths.first().cloned().unwrap_or(Value::Null)
+                        }
+                    }
+                    Some("cancel" | "close") => Value::Null,
+                    _ => return Err("invalid chooser effect"),
+                };
+                self.request(&json!({"cmd":"finish","key":key,"path":path}))
+            }
             "closePortal" => {
                 let id = args["id"].as_u64().ok_or("invalid portal id")?;
                 self.items.retain(|v| v["external"] != true || v["request"]["id"] != id);
@@ -275,5 +292,29 @@ mod tests {
         let broker = queue.request(&json!({"cmd":"enqueue","item":{"reqid":2}})).unwrap();
         queue.request(&json!({"cmd":"finish","key":broker["head"]["key"]})).unwrap();
         SENT.with(|sent| assert_eq!(*sent.borrow(), vec![Delivery::Portal(1, vec![]), Delivery::Broker(2, String::new())]));
+    }
+    #[test]
+    fn native_effects_deliver_single_and_multiple_selections_once() {
+        SENT.with(|sent| sent.borrow_mut().clear());
+        let mut queue = Queue::default();
+        let broker = queue.request(&json!({"cmd":"enqueue","item":{"reqid":5}})).unwrap()["head"].clone();
+        queue.request(&json!({"cmd":"enqueue","item":{"external":true,"request":{"id":6,"mode":"open","multiple":true}}})).unwrap();
+        assert!(queue.request(&json!({"cmd":"effect","key":broker["key"],"effect":{"kind":"choose"}})).is_err());
+        let next = queue.request(&json!({"cmd":"effect","key":broker["key"],"effect":{"kind":"choose","paths":["/first","/second"]}})).unwrap()["head"].clone();
+        queue.request(&json!({"cmd":"effect","key":broker["key"],"effect":{"kind":"cancel"}})).unwrap();
+        assert_eq!(queue.head()["key"], next["key"]);
+        let first = std::env::temp_dir().join(format!("axia chooser multi {} 1", std::process::id()));
+        let second = std::env::temp_dir().join(format!("axia chooser multi {} 2", std::process::id()));
+        std::fs::write(&first, b"one").unwrap();
+        std::fs::write(&second, b"two").unwrap();
+        queue.request(&json!({"cmd":"effect","key":next["key"],"effect":{"kind":"choose","paths":[first, second]}})).unwrap();
+        SENT.with(|sent| {
+            let sent = sent.borrow();
+            assert_eq!(sent[0], Delivery::Broker(5, "/first".into()));
+            let Delivery::Portal(6, uris) = &sent[1] else { panic!("expected portal response") };
+            assert_eq!(uris.len(), 2);
+        });
+        std::fs::remove_file(first).unwrap();
+        std::fs::remove_file(second).unwrap();
     }
 }

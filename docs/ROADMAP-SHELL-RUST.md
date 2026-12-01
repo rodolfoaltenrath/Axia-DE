@@ -806,11 +806,16 @@ Fatias de interface (cada uma completa, com seus chamadores):
       O modo de abertura/salvamento e o nome sugerido do broker são preparados
       na fila Rust, assim como os parâmetros dos pedidos do portal; o adaptador
       ainda traduz o título dos pedidos de aplicativos isolados.
+      A interpretação das respostas de escolha, cancelamento e fechamento é
+      feita em Rust, incluindo seleção múltipla e descarte de respostas antigas;
+      o adaptador encaminha os efeitos enquanto a montagem visual não migra.
       Uma recusa da fila encerra o pedido imediatamente; a montagem e os
       callbacks do seletor continuam pendentes de migração.
-      O teste de restrições do broker passou (59/59), assim como os seis testes
-      Rust da fila do Powerbox no Fedora 44. A validação foi feita em memória
-      devido ao pouco espaço disponível no disco do ambiente.
+      O teste de restrições do broker passou (59/59); no Fedora 44 passaram os
+      sete testes Rust da fila e 809 testes da shell (nove ignorados).
+      O compositor CPU compilou e a integração headless abriu e salvou pelo
+      portal com `zenity`; o seletor compartilhado também passou em oito
+      cenários de aparência, tema e tamanho.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).

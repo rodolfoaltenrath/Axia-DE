@@ -10,10 +10,10 @@ const appHost = typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__;
 
 // A file dialog is the native Files window (apps/files/native_app.rs) in a modal frame: this places
 // it and hands its answer back. Listing, keyboard, disks and previews are the view's own.
-function FileDialogBody({ mode = 'open', args = {}, title = '', start = '', filter = null, multiple = false, name = '', onPick, onClose }) {
+function FileDialogBody({ mode = 'open', args = {}, title = '', start = '', filter = null, multiple = false, name = '', onPick, onClose, onNativeEffect }) {
   const win = useAppWindow();
   const answer = useRef(null);
-  answer.current = { multiple, onPick, onClose };
+  answer.current = { multiple, onPick, onClose, onNativeEffect };
   // what a dialog was opened for does not change while it is open
   const [opened] = useState(() => ({
     // a dialog of no window (the portal's, an app's) is the shell's own: it has the keyboard
@@ -21,7 +21,8 @@ function FileDialogBody({ mode = 'open', args = {}, title = '', start = '', filt
     args: { mode, dialog: { args, title, start, name, multiple: !!multiple, filter: filter?.source || '', ignoreCase: !!filter?.ignoreCase, nativeFrame: true } },
   }));
   const onEffect = useRef((effect) => {
-    const { multiple: several, onPick: pick, onClose: close } = answer.current;
+    const { multiple: several, onPick: pick, onClose: close, onNativeEffect: nativeEffect } = answer.current;
+    if (nativeEffect && (effect.kind === 'choose' || effect.kind === 'cancel' || effect.kind === 'close')) { nativeEffect(effect); return true; }
     if (effect.kind === 'choose') { pick?.(several ? effect.paths : effect.paths[0]); return true; }
     if (effect.kind === 'cancel' || effect.kind === 'close') { close?.(); return true; }
     return false;

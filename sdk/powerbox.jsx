@@ -5,8 +5,8 @@ import { useLocale, appName } from './i18n.js';
 import { getApp } from './windows.js';
 import { RustFileDialog } from './rustfiles.js';
 import { visiblePowerbox, powerboxRequest } from './nativepowerbox.js';
-function finish(item, path) {
-  powerboxRequest('finish', { key: item.key, path: path || null });
+function finish(item, effect) {
+  powerboxRequest('effect', { key: item.key, effect });
 }
 // A dialog that breaks while drawing is answered as cancelled: the application that asked must
 // never be left waiting, and the next request must still be able to open.
@@ -20,13 +20,13 @@ export function Powerbox() {
   const item = useStore(visiblePowerbox);
   const { t } = useLocale();
   if (!item) return null;
-  const answer = { onPick: (path) => finish(item, path), onClose: () => finish(item, '') };
+  const answer = { onNativeEffect: (effect) => finish(item, effect) };
   // only the pattern's text goes on to Rust, which built it: no JavaScript RegExp in between
   const title = item.external ? item.native.title
     : t(item.save ? 'powerbox.saveTitle' : 'powerbox.openTitle', { app: appName(getApp(item.app)) || item.app });
   const dialog = h(RustFileDialog, { ...item.native, title,
     filter: item.native.filter ? { source: item.native.filter } : null, ...answer });
-  return h(DialogGuard, { key: item.key, onFail: () => finish(item, '') }, dialog);
+  return h(DialogGuard, { key: item.key, onFail: () => finish(item, { kind: 'cancel' }) }, dialog);
 }
 const inApp = () => typeof lord !== 'undefined' && lord.broker && typeof lord.broker.pick === 'function';
 export async function openFile() {
