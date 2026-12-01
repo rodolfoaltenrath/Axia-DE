@@ -1064,6 +1064,7 @@ impl Session {
                     self.queue_service_effects(effects);
                 }
                 if let Some((disk, summary, alert)) = service.take_health(now) {
+                    axia_app_monitor::publish_disk_health(&disk, &summary);
                     if let Some(alert) = alert {
                         let effects = self.core.notifications.borrow_mut().disk_health_alert(&alert, now);
                         self.queue_service_effects(effects);

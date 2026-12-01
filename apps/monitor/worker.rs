@@ -28,6 +28,60 @@ pub struct Want {
 mod disk_watch_tests {
     use super::*;
     #[test]
+    fn published_health_reaches_sampler_and_older_results_are_ignored() {
+        let root = std::env::temp_dir().join(format!("axia-monitor-publish-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("sys/block/sda/queue")).unwrap();
+        std::fs::create_dir_all(root.join("run/udev/data")).unwrap();
+        std::fs::create_dir_all(root.join("proc")).unwrap();
+        std::fs::write(root.join("sys/block/sda/dev"), "8:0\n").unwrap();
+        std::fs::write(root.join("sys/block/sda/size"), "1\n").unwrap();
+        std::fs::write(root.join("run/udev/data/b8:0"), "E:ID_SERIAL_SHORT=serial\n").unwrap();
+        std::fs::write(root.join("proc/diskstats"), "8 0 sda 0 0 0 0 0 0 0 0 0 0 0\n").unwrap();
+        let service = Service::new(root.clone(), PathBuf::new());
+        let lease = service.disk_watch();
+        let disk = json!({"name":"sda","serial":"serial","size":512});
+        service.disk_health(&disk, &json!({"health":"warning","t":200}));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if lease.disks().is_some_and(|d| d[0]["health"] == "warning") { break; }
+            assert!(Instant::now() < deadline, "health did not reach the sampler");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let before = service.snapshot().seq;
+        service.disk_health(&disk, &json!({"health":"ok","t":100}));
+        loop {
+            if service.snapshot().seq > before { break; }
+            assert!(Instant::now() < deadline, "older result was not processed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(lease.disks().unwrap()[0]["health"], "warning");
+        drop(lease);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn smart_health_requires_current_device_identity() {
+        let root = std::env::temp_dir().join(format!("axia-monitor-health-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("sys/block/sda")).unwrap();
+        std::fs::create_dir_all(root.join("run/udev/data")).unwrap();
+        std::fs::write(root.join("sys/block/sda/dev"), "8:0\n").unwrap();
+        let udev = root.join("run/udev/data/b8:0");
+        std::fs::write(&udev, "E:ID_SERIAL_SHORT=original\n").unwrap();
+        let mut health = BTreeMap::new();
+        health.insert("sda".into(), (json!({"serial":"original","size":512}), json!({"health":"warning"})));
+        let mut sample = json!({"disk":{"disks":[{"name":"sda","size":512}]}});
+        apply_disk_health(&root, &mut sample, &health);
+        assert_eq!(sample["disk"]["disks"][0]["health"], "warning");
+        assert!(sample.to_string().find("original").is_none());
+        std::fs::write(&udev, "E:ID_SERIAL_SHORT=replacement\n").unwrap();
+        apply_disk_health(&root, &mut sample, &health);
+        assert_eq!(sample["disk"]["disks"][0]["health"], "unknown");
+        std::fs::write(&udev, "E:ID_SERIAL_SHORT=original\n").unwrap();
+        sample["disk"]["disks"][0]["size"] = json!(1024);
+        apply_disk_health(&root, &mut sample, &health);
+        assert_eq!(sample["disk"]["disks"][0]["health"], "unknown");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn leases_do_not_disable_legacy_or_other_watchers() {
         let service = Service::new(
             PathBuf::from("/nonexistent-axia-monitor-test"),
@@ -66,6 +120,7 @@ pub struct Snapshot {
     pub maps: BTreeMap<u64, Arc<super::charts::Raster>>,
 }
 pub enum Job {
+    DiskHealth(Value, Value),
     Signal(i32, u64, String),
     FanForce(bool),
     Clear,
@@ -132,6 +187,42 @@ pub fn wall() -> u64 {
         .unwrap_or_default()
         .as_millis()
         .min(u64::MAX as u128) as u64
+}
+// Match the current udev identity before attaching a result to a sampled device.
+// The serial stays internal and is never added to the public metrics JSON.
+fn apply_disk_health(
+    root: &std::path::Path,
+    sample: &mut Value,
+    health: &BTreeMap<String, (Value, Value)>,
+) {
+    let Some(disks) = sample["disk"]["disks"].as_array_mut() else {
+        return;
+    };
+    for disk in disks {
+        disk["health"] = json!("unknown");
+        let Some(name) = disk["name"].as_str() else { continue };
+        let Some((identity, summary)) = health.get(name) else { continue };
+        let serial = identity["serial"].as_str().unwrap_or("");
+        if serial.is_empty() || identity["size"] != disk["size"] {
+            continue;
+        }
+        let dev = read(&root.join("sys/block").join(name).join("dev"), 64);
+        let dev = dev.trim();
+        if dev.is_empty() || !dev.bytes().all(|c| c.is_ascii_digit() || c == b':') {
+            continue;
+        }
+        let udev = read(&root.join("run/udev/data").join(format!("b{dev}")), 65536);
+        let current = udev.lines().find_map(|line| line.strip_prefix("E:ID_SERIAL_SHORT="));
+        if current != Some(serial) {
+            continue;
+        }
+        disk["health"] = json!(match summary["health"].as_str() {
+            Some("ok") => "ok",
+            Some("warning") => "warning",
+            Some("failing") => "failing",
+            _ => "unknown",
+        });
+    }
 }
 fn history_path() -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
@@ -255,9 +346,17 @@ impl Service {
         drop(state);
         self.wake.notify_one();
     }
+    pub fn disk_health(&self, disk: &Value, summary: &Value) {
+        let Some(name) = disk["name"].as_str() else { return };
+        if name.is_empty() || name.len() > 32 || !name.bytes().all(|c| c.is_ascii_alphanumeric()) {
+            return;
+        }
+        self.job(Job::DiskHealth(disk.clone(), summary.clone()));
+    }
     fn run(&self, root: PathBuf, path: PathBuf) {
         let start = Instant::now();
         let mut sampler = metrics::Sampler::default();
+        let mut disk_health: BTreeMap<String, (Value, Value)> = BTreeMap::new();
         let mut proc = processes::Collector::default();
         let mut snapshot = Snapshot {
             info: metrics::info(&root),
@@ -309,6 +408,18 @@ impl Service {
             let mut changed = !jobs.is_empty();
             for job in jobs {
                 match job {
+                    Job::DiskHealth(disk, summary) => {
+                        let name = disk["name"].as_str().unwrap_or("").to_owned();
+                        let newer = disk_health.get(&name).is_none_or(|(_, old)| {
+                            summary["t"].as_u64().unwrap_or(0) >= old["t"].as_u64().unwrap_or(0)
+                        });
+                        if newer && (disk_health.len() < 128 || disk_health.contains_key(&name)) {
+                            disk_health.insert(name, (disk, summary));
+                            if let Some(sample) = snapshot.samples.back_mut() {
+                                apply_disk_health(&root, Arc::make_mut(sample), &disk_health);
+                            }
+                        }
+                    }
                     Job::FanForce(on) => {
                         snapshot.result = json!({"error":super::fan::force(on).err()});
                         snapshot.fan = super::fan::status();
@@ -414,12 +525,13 @@ impl Service {
             let sample_interval = Duration::from_millis(if active { SAMPLE_MS } else { 30_000 });
             if (active || watch) && last_sample.elapsed() >= sample_interval {
                 last_sample = Instant::now();
-                let sample = sampler.sample(
+                let mut sample = sampler.sample(
                     &root,
                     start.elapsed().as_secs_f64() + 0.001,
                     now,
                     &snapshot.sensors,
                 );
+                apply_disk_health(&root, &mut sample, &disk_health);
                 let sample = Arc::new(sample);
                 changed = true;
                 if active {
