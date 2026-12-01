@@ -795,6 +795,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       rejeição de respostas atrasadas agora pertencem ao Rust. O adaptador JS
       mantém somente o item visível e entrega a resposta ao broker ou portal;
       a montagem modal e esses transportes ainda precisam migrar.
+      O registro de pedidos D-Bus do seletor também está em Rust, incluindo
+      propriedade por aplicativo, limites e substituições. O transporte C
+      continua encarregado de enviar respostas e encaminhar abertura/fechamento.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).

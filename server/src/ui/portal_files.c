@@ -10,7 +10,6 @@
 #define REQUEST "org.freedesktop.portal.Request"
 #define ROOT "/org/freedesktop/portal/desktop"
 #define SLOTS 8
-#define PER_CALLER 2
 /* A request bigger than this is not a file dialog. */
 #define LARGEST (4u * 1024 * 1024)
 
@@ -23,8 +22,14 @@ typedef struct {
 } AxiaChooser;
 void axia_portal_chooser(const char *member, const unsigned char *body, size_t len, int big_endian, AxiaChooser *out);
 
-static struct Pick { unsigned id; char owner[256], path[512], choices[4096]; } picks[SLOTS];
-static unsigned sequence;
+struct Pick { unsigned id; char owner[256], path[512], choices[4096]; };
+struct Admission { unsigned duplicates[SLOTS], duplicate_count, caller_cancel, capacity_cancel; };
+unsigned axia_portal_pick_next(void);
+int axia_portal_pick_admission(const char *owner, const char *path, struct Admission *out);
+unsigned axia_portal_pick_oldest(const char *owner, unsigned *count);
+unsigned axia_portal_pick_find(const char *path, const char *owner);
+int axia_portal_pick_insert(unsigned id, const char *owner, const char *path, const char *choices);
+int axia_portal_pick_take(unsigned id, struct Pick *out);
 static DConn *bus;
 
 static int copy(char *out, size_t size, const char *in) {
@@ -32,23 +37,11 @@ static int copy(char *out, size_t size, const char *in) {
     memcpy(out, in, strlen(in) + 1);
     return 1;
 }
-/* The dialog of the oldest request of `owner` (any caller when NULL), NULL if there is none. */
-static struct Pick *oldest(const char *owner, unsigned *count) {
-    struct Pick *found = NULL;
-    unsigned n = 0;
-    for (unsigned i = 0; i < SLOTS; i++) {
-        if (!picks[i].id || (owner && strcmp(picks[i].owner, owner))) continue;
-        n++;
-        if (!found || picks[i].id < found->id) found = &picks[i];
-    }
-    if (count) *count = n;
-    return found;
-}
 /* Closes a dialog that makes room for a newer one, and tells its caller it was cancelled. */
-static void replace(struct Pick *p, const char *why) {
-    fprintf(stderr, "portal: file dialog %u cancelled: %s\n", p->id, why);
-    js_portal_close(p->id);
-    portal_files_result(p->id, NULL, 0);
+static void replace(unsigned id, const char *why) {
+    fprintf(stderr, "portal: file dialog %u cancelled: %s\n", id, why);
+    js_portal_close(id);
+    portal_files_result(id, NULL, 0);
 }
 static void open_file(DConn *c, const DMsg *m) {
     if (!m->sig || strcmp(m->sig, "ssa{sv}") || !m->sender || m->body_len > LARGEST) {
@@ -61,37 +54,34 @@ static void open_file(DConn *c, const DMsg *m) {
     char sender[256];
     if (!copy(sender, sizeof sender, m->sender + 1)) return;
     for (char *q = sender; *q; q++) if (*q == '.') *q = '_';
-    unsigned id = ++sequence;
-    if (!id) id = ++sequence;
+    unsigned id = axia_portal_pick_next();
     if (!ask.token[0]) snprintf(ask.token, sizeof ask.token, "axia%u", id);
     char path[512];
     snprintf(path, sizeof path, ROOT "/request/%s/%s", sender, ask.token);
     bus = c;
     /* the same request again: the old dialog goes, without an answer (it would reach the new one) */
-    for (unsigned i = 0; i < SLOTS; i++)
-        if (picks[i].id && !strcmp(picks[i].path, path)) {
-            js_portal_close(picks[i].id);
-            picks[i].id = 0;
-        }
-    unsigned theirs = 0;
-    struct Pick *old = oldest(m->sender, &theirs);
-    if (theirs >= PER_CALLER) replace(old, "the application asked for another one");
-    struct Pick *p = NULL;
-    for (unsigned i = 0; i < SLOTS && !p; i++) if (!picks[i].id) p = &picks[i];
-    if (!p) {
-        p = oldest(NULL, NULL);
-        replace(p, "too many dialogs were open");
+    struct Admission admission;
+    if (!axia_portal_pick_admission(m->sender, path, &admission)) {
+        dbus_error(c, m, "org.freedesktop.DBus.Error.Failed", "Could not register file chooser request");
+        return;
     }
-    p->id = id;
-    copy(p->owner, sizeof p->owner, m->sender);
-    copy(p->path, sizeof p->path, path);
-    copy(p->choices, sizeof p->choices, ask.choices);
+    struct Pick discarded;
+    for (unsigned i = 0; i < admission.duplicate_count; i++) {
+        js_portal_close(admission.duplicates[i]);
+        axia_portal_pick_take(admission.duplicates[i], &discarded);
+    }
+    if (admission.caller_cancel) replace(admission.caller_cancel, "the application asked for another one");
+    if (admission.capacity_cancel) replace(admission.capacity_cancel, "too many dialogs were open");
+    if (!axia_portal_pick_insert(id, m->sender, path, ask.choices)) {
+        dbus_error(c, m, "org.freedesktop.DBus.Error.Failed", "Could not register file chooser request");
+        return;
+    }
     fprintf(stderr, "portal: file dialog %u for %s: %s, %u filters%s\n", id, m->sender, ask.mode, ask.filters,
             ask.ignored ? " (some options were left out)" : "");
     /* A queued UI cannot answer until this event returns, so return the handle first. */
     DBuf reply;
     dw_init(&reply);
-    dw_str(&reply, p->path);
+    dw_str(&reply, path);
     dbus_reply(c, m, "o", &reply);
     dw_free(&reply);
     if (!js_portal_pick(id, ask.mode, ask.title, ask.folder, ask.name, ask.multiple, ask.patterns)) {
@@ -119,8 +109,8 @@ static void put_choices(DBuf *b, char *lines) {
 }
 void portal_files_result(unsigned id, const char *const *uris, unsigned count) {
     if (!bus || !id) return;
-    for (unsigned i = 0; i < SLOTS; i++) {
-        if (picks[i].id != id) continue;
+    struct Pick pick;
+    if (axia_portal_pick_take(id, &pick)) {
         DBuf b;
         dw_init(&b);
         dw_u32(&b, count ? 0 : 1);
@@ -132,13 +122,12 @@ void portal_files_result(unsigned id, const char *const *uris, unsigned count) {
             size_t list = dw_arr_begin(&b, 4);
             for (unsigned j = 0; j < count; j++) dw_str(&b, uris[j]);
             dw_arr_end(&b, list);
-            if (picks[i].choices[0]) put_choices(&b, picks[i].choices);
+            if (pick.choices[0]) put_choices(&b, pick.choices);
         }
         dw_arr_end(&b, dict);
-        DHdr h = {.type = DBUS_SIGNAL, .path = picks[i].path, .iface = REQUEST, .member = "Response", .dest = picks[i].owner, .sig = "ua{sv}"};
+        DHdr h = {.type = DBUS_SIGNAL, .path = pick.path, .iface = REQUEST, .member = "Response", .dest = pick.owner, .sig = "ua{sv}"};
         dbus_send(bus, &h, &b);
         dw_free(&b);
-        picks[i].id = 0;
         return;
     }
 }
@@ -149,23 +138,26 @@ int portal_files_handle(DConn *c, const DMsg *m) {
         const char *name = dr_str(&r, NULL);
         dr_str(&r, NULL);
         const char *owner = dr_str(&r, NULL);
-        if (!r.err && !owner[0])
-            for (unsigned i = 0; i < SLOTS; i++)
-                if (picks[i].id && !strcmp(picks[i].owner, name)) {
-                    js_portal_close(picks[i].id);
-                    picks[i].id = 0;
-                }
+        if (!r.err && !owner[0]) {
+            unsigned id;
+            struct Pick discarded;
+            while ((id = axia_portal_pick_oldest(name, NULL))) {
+                js_portal_close(id);
+                axia_portal_pick_take(id, &discarded);
+            }
+        }
         return 1;
     }
     if (m->type != DBUS_CALL || !m->path || !m->member) return 0;
     if (m->iface && !strcmp(m->iface, REQUEST) && !strcmp(m->member, "Close")) {
-        for (unsigned i = 0; i < SLOTS; i++)
-            if (picks[i].id && !strcmp(picks[i].path, m->path) && m->sender && !strcmp(picks[i].owner, m->sender)) {
-                js_portal_close(picks[i].id);
-                picks[i].id = 0;
-                dbus_reply(c, m, NULL, NULL);
-                return 1;
-            }
+        unsigned id = m->sender ? axia_portal_pick_find(m->path, m->sender) : 0;
+        if (id) {
+            struct Pick discarded;
+            js_portal_close(id);
+            axia_portal_pick_take(id, &discarded);
+            dbus_reply(c, m, NULL, NULL);
+            return 1;
+        }
         dbus_error(c, m, "org.freedesktop.DBus.Error.UnknownObject", "Request no longer exists");
         return 1;
     }

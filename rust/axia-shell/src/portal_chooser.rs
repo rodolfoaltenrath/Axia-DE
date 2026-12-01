@@ -7,6 +7,9 @@
 
 use std::ffi::{c_char, c_int, CStr};
 
+#[path = "portal_registry.rs"]
+mod registry;
+
 const TOKEN: usize = 129;
 const MODE: usize = 12;
 const TITLE: usize = 1025;
