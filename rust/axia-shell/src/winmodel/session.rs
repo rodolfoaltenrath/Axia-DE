@@ -1065,7 +1065,8 @@ impl Session {
                     self.queue_service_effects(effects);
                 }
                 if service.health_due(now) {
-                    self.queue_service_effects(vec![json!({"kind":"diskHealthScan"})]);
+                    let candidates = service.health_scan();
+                    self.queue_service_effects(vec![json!({"kind":"diskHealthScan","candidates":candidates})]);
                 }
             }
         }

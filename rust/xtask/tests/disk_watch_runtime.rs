@@ -97,10 +97,9 @@ fn production_compositor_does_not_expose_the_test_sampler() {
 fn production_health_scan_persists_and_delivers_native_alerts() {
     let report = run(r#"
  const normalOnly=result.error==='app.invalidRequest';
- const oldList=lord.disks.list,oldRefresh=smart.refresh,oldTake=lord.nativeApps.takeServices;
- lord.disks.list=()=>[{name:'sda',model:'Health drive',serial:'S'}];
- let health='ok';smart.refresh=async()=>({health,standby:false});
- const scan=()=>{let once=true;lord.nativeApps.takeServices=()=>once?(once=false,[{kind:'diskHealthScan'}]):null;globalThis.__lordNativeView();lord.nativeApps.takeServices=oldTake;};
+ const oldRefresh=smart.refresh,oldTake=lord.nativeApps.takeServices;
+ let health='ok',seen=[];smart.refresh=async(d,options)=>{seen.push({name:d.name,awake:options.awake});return {health,standby:false};};
+ const scan=()=>{let once=true;lord.nativeApps.takeServices=()=>once?(once=false,[{kind:'diskHealthScan',candidates:[{disk:{name:'sda',model:'Health drive',serial:'S'},awake:true}]}]):null;globalThis.__lordNativeView();lord.nativeApps.takeServices=oldTake;};
  const savedHealth=()=>settings.get().monitor?.diskHealth?.['Health drive|S'];
  scan();const baseline=await until(()=>savedHealth()==='ok');
  health='warning';scan();const warning=await until(()=>savedHealth()==='warning'&&notifyHistory.get().some(n=>n.title.includes('Health drive')));
@@ -111,8 +110,9 @@ fn production_health_scan_persists_and_delivers_native_alerts() {
  const reply=request({cmd:'notifications',action:'act',id:notice?.id,index:0,history:true});
  for(const e of reply.effects||[])notificationBridge.perform(e);wm.open=oldOpen;
  const action=opened?.app==='disks'&&opened?.options?.args?.disk==='sda';
- lord.disks.list=oldList;smart.refresh=oldRefresh;
- const checks={normalOnly,baseline,warning,repeated,failing,action};
+ smart.refresh=oldRefresh;
+ const forwarded=seen.length===4&&seen.every(x=>x.name==='sda'&&x.awake===true);
+ const checks={normalOnly,baseline,warning,repeated,failing,action,forwarded};
  "#);
     for flag in [
         "noTimer",
@@ -124,6 +124,7 @@ fn production_health_scan_persists_and_delivers_native_alerts() {
         "repeated",
         "failing",
         "action",
+        "forwarded",
     ] {
         assert_eq!(report[flag], true, "{flag}: {report}");
     }

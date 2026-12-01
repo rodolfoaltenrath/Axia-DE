@@ -14,22 +14,16 @@ import { diskHealthBridge } from './nativediskhealth.js';
 
 let started = false;
 
-async function checkHealth() {
+async function checkHealth(candidates) {
   if (!diskAlertPrefs()) return;
-  let list = [];
-  try { list = lord.disks.list() || []; } catch (e) { return; }
-  let temps = null;
-  try { temps = lord.monitor.diskTemps(); } catch (e) { /* none yet */ }
-  const awake = new Set((temps?.disks || []).filter((d) => d.awake).map((d) => d.name));
-  for (const d of list) {
-    if (!smart.smartable(d.name) || d.transport === 'loop') continue;
-    const s = await smart.refresh(d, { awake: awake.has(d.name) });
+  for (const { disk: d, awake } of candidates || []) {
+    const s = await smart.refresh(d, { awake });
     if (!s) continue;
     const reply = lord.nativeApps.request(JSON.stringify({cmd:'diskHealthResult',disk:d,summary:s}));
     for (const effect of reply?.effects || []) notificationBridge.perform?.(effect);
   }
 }
-diskHealthBridge.perform = () => { checkHealth().catch(e => console.error('disk health:', e)); };
+diskHealthBridge.perform = (effect) => { checkHealth(effect.candidates).catch(e => console.error('disk health:', e)); };
 
 // A disk plugged in with a format that needs Disk Formats: one offer per volume while this session lasts.
 const offered = new Set();

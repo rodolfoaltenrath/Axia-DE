@@ -783,6 +783,11 @@ unsafe fn epoll_add(ep: c_int, fd: c_int, events: u32) {
     libc::epoll_ctl(ep, libc::EPOLL_CTL_ADD, fd, &mut ev);
 }
 
+/// Snapshot of the same disks exposed by the legacy list API.
+pub fn list_snapshot_json() -> Option<Vec<u8>> {
+    list_json(&fs())
+}
+
 // ---- C ABI ----
 
 #[no_mangle]

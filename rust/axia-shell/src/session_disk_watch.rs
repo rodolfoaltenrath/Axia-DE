@@ -8,6 +8,43 @@ const INTERVAL: Duration = Duration::from_secs(30);
 const HEALTH_FIRST: Duration = Duration::from_secs(3 * 60);
 const HEALTH_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// Match the whole-disk names accepted by the existing SMART service.
+fn smartable(name: &str) -> bool {
+    let b = name.as_bytes();
+    if b.starts_with(b"sd") || b.starts_with(b"hd") {
+        return (3..=5).contains(&b.len()) && b[2..].iter().all(u8::is_ascii_lowercase);
+    }
+    let Some(rest) = name.strip_prefix("nvme") else {
+        return false;
+    };
+    let Some((controller, namespace)) = rest.split_once('n') else {
+        return false;
+    };
+    let digits = |s: &str| (1..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    digits(controller) && digits(namespace)
+}
+
+fn health_candidates(disks: &Value, samples: Option<&Value>) -> Vec<Value> {
+    let awake = samples.and_then(Value::as_array);
+    disks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|disk| {
+            let name = disk["name"].as_str()?;
+            if disk["transport"] == "loop" || !smartable(name) {
+                return None;
+            }
+            let active = awake.is_some_and(|samples| {
+                samples
+                    .iter()
+                    .any(|sample| sample["name"] == name && sample["awake"] == true)
+            });
+            Some(json!({"disk":disk,"awake":active}))
+        })
+        .collect()
+}
+
 trait Sampler {
     fn enable(&mut self, enabled: bool);
     fn disks(&self) -> Option<Value>;
@@ -149,6 +186,14 @@ impl Service {
         });
         temp.into_iter().chain(health).reduce(f64::min)
     }
+    pub(crate) fn health_scan(&self) -> Vec<Value> {
+        let disks = axia_codecs::disk_list_snapshot_json()
+            .and_then(|data| serde_json::from_slice::<Value>(&data).ok());
+        match disks {
+            Some(disks) => health_candidates(&disks, self.sampler.disks().as_ref()),
+            None => Vec::new(),
+        }
+    }
     pub(crate) fn health_due(&mut self, now: Instant) -> bool {
         if self.enabled != Some(true) || now < self.health_until {
             return false;
@@ -201,6 +246,23 @@ mod tests {
             s.samples.clone()
         }
     }
+    #[test]
+    fn health_scan_selects_whole_disks_and_only_marks_sampled_activity() {
+        let disks = json!([
+            {"name":"sda","rotational":true}, {"name":"hdb"},
+            {"name":"nvme0n1"}, {"name":"nvme00n01"},
+            {"name":"sda1"}, {"name":"nvme0n1p1"}, {"name":"sdc","transport":"loop"},
+            {"name":"nvme١n1"}, {"name":"sdAAAA"}, {"name":"/dev/sda"}, {}
+        ]);
+        let samples = json!([{"name":"sda","awake":true}, {"name":"hdb","awake":false}]);
+        let candidates = health_candidates(&disks, Some(&samples));
+        assert_eq!(candidates.len(), 4);
+        assert_eq!(candidates[0]["awake"], true);
+        assert_eq!(candidates[1]["awake"], false);
+        assert_eq!(candidates[2]["awake"], false);
+        assert_eq!(health_candidates(&disks, None)[0]["awake"], false);
+    }
+
     #[test]
     fn resident_scheduler_obeys_preferences_and_only_samples_when_due() {
         let path = std::env::temp_dir().join(format!("axia-disk-watch-{}", std::process::id()));
