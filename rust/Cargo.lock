@@ -126,6 +126,7 @@ dependencies = [
 name = "axia-app-disks"
 version = "0.1.0"
 dependencies = [
+ "axia-app-monitor",
  "axia-hw",
  "axia-native",
  "regex",

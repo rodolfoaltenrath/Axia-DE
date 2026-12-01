@@ -6,6 +6,7 @@ license = "MIT"
 
 [dependencies]
 axia-native = { path = "../axia-native" }
+axia-app-monitor = { path = "../axia-app-monitor" }
 axia-hw = { path = "../axia-hw" }
 serde_json = "1"
 regex = "1"

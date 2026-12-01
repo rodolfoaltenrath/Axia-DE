@@ -531,6 +531,9 @@ impl App {
                         }
                         if result["src"] == "smartctl" {
                             let summary = smart("summarize", json!({"model":result["m"],"t":now}));
+                            if let Some(identity) = arr(&self.list).iter().find(|d| d["name"] == disk) {
+                                axia_app_monitor::publish_disk_health(identity, &summary);
+                            }
                             self.jobs
                                 .enqueue(Tag::Ignore, "disks.summary", json!([disk, summary]));
                         }
