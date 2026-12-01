@@ -805,9 +805,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       diretamente na mesma fila Rust, sem o evento JavaScript `__lordBrokerPick`.
       Uma recusa da fila encerra o pedido imediatamente; a montagem e os
       callbacks do seletor continuam pendentes de migração.
-      O teste de restrições do broker passou (59/59); os testes Rust desta
-      alteração precisam ser repetidos, pois a compilação foi interrompida por
-      falta de espaço no ambiente de validação.
+      O teste de restrições do broker passou (59/59), assim como os seis testes
+      Rust da fila do Powerbox no Fedora 44. A validação foi feita em memória
+      devido ao pouco espaço disponível no disco do ambiente.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).
