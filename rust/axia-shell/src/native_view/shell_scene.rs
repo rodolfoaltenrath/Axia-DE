@@ -127,7 +127,7 @@ impl Service {
         self.display_changes.take();
         if !scene::insert(layer,id,0) { scene::destroy(id); cancel(); return; }
         let (assets,home) = super::resource_roots();
-        let files = super::files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default()));
+        let files = super::files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default())).with_catalog(owner.catalog_reader());
         let dialog = super::modal_files::ModalFiles::new(Box::new(files)).with_powerbox(key);
         let mut host = Host::new(id,Box::new(dialog),&assets,home.as_deref());
         host.bind_session_clipboard();

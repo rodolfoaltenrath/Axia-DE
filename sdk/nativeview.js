@@ -280,7 +280,7 @@ const NativeBridge = memo(function NativeBridge({ manifest, args, style, protect
   const json = `{${parts.join(',')}}`;
   useLayoutEffect(() => {
     const m = mounted.current;
-    if (!appHost && manifest.catalogSource === 'native') syncNativeCatalog();
+    if (!appHost && (manifest.catalogSource === 'native' || manifest.id === 'files')) syncNativeCatalog();
     const source = stateSource || windowSource || (appHost ? null : lord.windowList);
     m.handle = ref.current ? (source ? lord.nativeViews.mount(ref.current.id, manifest.id, json, source)
       : lord.nativeViews.mount(ref.current.id, manifest.id, json)) : 0;

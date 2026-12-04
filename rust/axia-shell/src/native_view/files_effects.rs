@@ -13,11 +13,14 @@ pub(super) trait Backend {
     fn abandon(&mut self, job: u64);
 }
 trait ApplicationBackend { fn launch(&mut self,app:&str,uri:&str); fn open_file(&mut self,app:&str,path:&str)->bool; fn file_default(&mut self,path:&str)->Option<String>; }
-struct SystemApplication;
+struct SystemApplication { catalog:Option<axia_state::Reader<Value>> }
 impl ApplicationBackend for SystemApplication {
     fn launch(&mut self,app:&str,uri:&str) { crate::applications::launch_uri(app,uri); }
     fn open_file(&mut self,app:&str,path:&str)->bool { crate::applications::launch_file(app,path) }
-    fn file_default(&mut self,path:&str)->Option<String> { crate::applications::file_default(path) }
+    fn file_default(&mut self,path:&str)->Option<String> {
+        let catalog=self.catalog.as_ref().map(|reader|reader.read());
+        crate::applications::file_opener(path,|id|catalog.as_deref().and_then(|catalog|catalog["registry"].as_array()).map(|apps|apps.iter().any(|app|app["id"]==id)))
+    }
 }
 struct System;
 impl Backend for System {
@@ -56,11 +59,12 @@ pub(super) struct FilesEffects {
 }
 impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
-        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication {catalog:None}), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
+    pub(super) fn with_catalog(mut self,catalog:axia_state::Reader<Value>)->Self { self.application_backend=Box::new(SystemApplication {catalog:Some(catalog)}); self }
     #[cfg(test)]
     pub(super) fn with_backend(inner: Box<dyn NativeApp>, backend: Box<dyn Backend>) -> Self {
-        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication {catalog:None}), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_network_backend(mut self, backend: Box<dyn super::files_network::Backend>) -> Self {
@@ -80,7 +84,7 @@ impl FilesEffects {
         let mut pending: VecDeque<_> = object.remove("effects").and_then(|v| v.as_array().cloned()).unwrap_or_default().into();
         let mut kept = Vec::new();
         let mut handled = 0;
-        while let Some(effect) = pending.pop_front() {
+        while let Some(mut effect) = pending.pop_front() {
             handled += 1;
             if handled > 64 { kept.push(effect); kept.extend(pending); break; }
             let kind = effect["kind"].as_str().unwrap_or("");
@@ -102,6 +106,9 @@ impl FilesEffects {
                     }
                     continue;
                 }
+                if let Some(app)=app { effect["app"]=json!(app); }
+                kept.push(effect);
+                continue;
             }
             if kind == "networkScan" {
                 if let Some(answer) = self.network.start(effect["generation"].clone(), std::time::Instant::now()) {
@@ -456,16 +463,17 @@ mod tests {
         impl ApplicationBackend for Open {
             fn launch(&mut self,_:&str,_:&str) {}
             fn open_file(&mut self,app:&str,path:&str)->bool { self.0.borrow_mut().push((app.into(),path.into())); false }
-            fn file_default(&mut self,path:&str)->Option<String> { (path=="/home/default.txt").then(||"system-editor.desktop".into()) }
+            fn file_default(&mut self,path:&str)->Option<String> { match path { "/home/default.txt"=>Some("system-editor.desktop".into()),"/home/native.txt"=>Some("lordos-editor.desktop".into()),_=>None } }
         }
         let state=Rc::new(RefCell::new(State::default()));
         let calls=Rc::new(RefCell::new(Vec::new()));
         let mut view=FilesEffects::with_backend(Box::new(FakeView(state.clone())),Box::new(FakeBackend(state.clone())));
         view.application_backend=Box::new(Open(calls.clone()));
         let reply=view.effects(json!({"effects":[{"kind":"openPath","app":"editor.desktop","path":"/home/file.txt"},{"kind":"openPath","path":"/home/default.txt"},
-            {"kind":"openPath","app":"lordos-editor.desktop","path":"/home/file.txt"},{"kind":"openPath","path":"/home/file.txt"}]}));
+            {"kind":"openPath","app":"lordos-editor.desktop","path":"/home/file.txt"},{"kind":"openPath","path":"/home/file.txt"},{"kind":"openPath","path":"/home/native.txt"}]}));
         assert_eq!(*calls.borrow(),vec![("editor".into(),"/home/file.txt".into()),("system-editor".into(),"/home/default.txt".into())]);
         assert_eq!(state.borrow().replies,vec![json!({"kind":"openPath","generation":null,"error":"files.openFailed"}),json!({"kind":"openPath","generation":null,"error":"files.openFailed"})]);
-        assert_eq!(reply["effects"].as_array().unwrap().len(),2);
+        assert_eq!(reply["effects"].as_array().unwrap().len(),3);
+        assert_eq!(reply["effects"][2]["app"],"lordos-editor.desktop");
     }
 }

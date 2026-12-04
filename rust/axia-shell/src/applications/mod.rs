@@ -69,8 +69,8 @@ fn category_mimes(mime:&str)->Option<&'static [&'static str]> {
         match family { "audio"=>Some(MUSIC_MIMES),"video"=>Some(VIDEO_MIMES),"image"=>Some(IMAGE_MIMES),"text"=>Some(TEXT_MIMES),_=>None }
     })
 }
-/// Resolve a path when no native-app registry lookup is needed.
-pub fn file_default(path:&str)->Option<String> {
+/// Resolve a path using the session's native-app registry when available.
+pub fn file_opener(path:&str,native:impl Fn(&str)->Option<bool>)->Option<String> {
     let path=CString::new(path).ok()?;
     let mut mime=[0 as c_char;128];
     if unsafe { defaults::defaults_guess(path.as_ptr(),mime.as_mut_ptr(),mime.len()) }!=0 { return None; }
@@ -84,9 +84,16 @@ pub fn file_default(path:&str)->Option<String> {
             return unsafe { CStr::from_ptr(id.as_ptr()) }.to_str().ok().map(str::to_owned);
         }
     }
-    // The browser category has no built-in fallback; other categories first
-    // ask the session registry whether their native handler is installed.
-    if category==BROWSER_MIMES { resolved.and_then(|(_,id)|String::from_utf8(id).ok()) } else { None }
+    let builtin=if category==BROWSER_MIMES { None }
+        else if category==MAIL_MIMES { Some("mail") }
+        else if category==MUSIC_MIMES || category==VIDEO_MIMES { Some("player") }
+        else if category==IMAGE_MIMES { Some("photos") }
+        else if category==PDF_MIMES { Some("pdf") }
+        else if category==TEXT_MIMES { Some("editor") } else { None };
+    if let Some(id)=builtin {
+        if native(id)? { return Some(format!("lordos-{id}.desktop")); }
+    }
+    resolved.and_then(|(_,id)|String::from_utf8(id).ok())
 }
 unsafe fn path<'a>(p: *const c_char) -> &'a Path {
     Path::new(OsStr::from_bytes(bytes(p)))

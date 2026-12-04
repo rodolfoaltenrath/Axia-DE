@@ -450,10 +450,17 @@ fn environment_contract_child() {
     write(&system.join("mimeinfo.cache"),b"[MIME Cache]\ntext/plain=zeta.desktop;beta.desktop;\napplication/x-axia-test=beta.desktop;\n");
     let file = home.join("a ;$(touch injected).txt");
     write(&file, b"hello");
-    assert_eq!(file_default(file.to_str().unwrap()).as_deref(),Some("beta.desktop"));
+    assert_eq!(file_opener(file.to_str().unwrap(), |_|None).as_deref(),Some("beta.desktop"));
     // Category lookup preserves the first configured id, even if it is missing.
-    assert_eq!(file_default(home.join("report.log").to_str().unwrap()).as_deref(),Some("missing.desktop"));
-    assert_eq!(file_default(home.join("sample.axiatest").to_str().unwrap()).as_deref(),Some("beta.desktop"));
+    assert_eq!(file_opener(home.join("report.log").to_str().unwrap(), |_|None).as_deref(),Some("missing.desktop"));
+    assert_eq!(file_opener(home.join("sample.axiatest").to_str().unwrap(), |_|None).as_deref(),Some("beta.desktop"));
+    let system_defaults=root.join("etc/xdg/mimeapps.list");
+    let saved=std::fs::read(&system_defaults).unwrap();
+    write(&system_defaults,b"[Default Applications]\n");
+    assert_eq!(file_opener(file.to_str().unwrap(), |id|Some(id=="editor")).as_deref(),Some("lordos-editor.desktop"));
+    assert_eq!(file_opener(file.to_str().unwrap(), |_|Some(false)).as_deref(),Some("zeta.desktop"));
+    assert_eq!(file_opener(file.to_str().unwrap(), |_|None),None);
+    write(&system_defaults,&saved);
     unsafe {
         assert_eq!(
             launch::apps_launch_with(c"".as_ptr(), cstring(file.as_os_str().as_bytes()).as_ptr()),
