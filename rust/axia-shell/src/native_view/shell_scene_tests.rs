@@ -98,6 +98,76 @@ fn tick(session: &mut Session) { session.service_tick(Instant::now()); }
 fn handle(control: &mut Controller) -> u32 { control.request(&json!({"cmd":"switcherStatus"}))["handle"].as_u64().unwrap() as u32 }
 
 #[test]
+fn powerbox_mount_is_owned_by_the_session_and_survives_root_replacement() {
+    use crate::launcher::powerbox;
+    powerbox::reset();
+    let (mut session,mut control,root) = fixture();
+    unsafe {
+        assert_eq!(powerbox::axia_powerbox_broker_open(71,c"demo".as_ptr(),0,c"".as_ptr()),1);
+        assert_eq!(powerbox::axia_powerbox_broker_open(72,c"demo".as_ptr(),1,c"doc.txt".as_ptr()),1);
+    }
+    let key = powerbox::native_key().unwrap();
+    assert!(powerbox::request(&json!({"cmd":"drain"})).unwrap()["head"].is_null(), "the compatibility drain cannot mount the same request");
+    assert_eq!(session.service_wait(Instant::now()),Some(0.));
+    tick(&mut session);
+    let status = control.request(&json!({"cmd":"powerboxStatus"}));
+    let first = status["handle"].as_u64().unwrap() as u32;
+    assert_ne!(first,0);
+    assert_eq!(status["key"],key);
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],true);
+    let effects = session.take_service_effects().unwrap();
+    assert!(effects.as_array().unwrap().iter().any(|effect|effect["kind"]=="nativeFilesMount" && effect["handle"]==first));
+    let next_root = scene::create(scene::VIEW);
+    scene::set_test_root(next_root);
+    assert_eq!(control.request(&json!({"cmd":"shellRoot","node":next_root}))["bound"],true);
+    tick(&mut session);
+    let second = control.request(&json!({"cmd":"powerboxStatus"}))["handle"].as_u64().unwrap() as u32;
+    assert_ne!(second,0); assert_ne!(second,first);
+    assert_eq!(powerbox::native_key(),Some(key));
+    assert!(super::super::with_host(first, |_| ()).is_none());
+    super::super::with_host(second,|host|host.action(&json!({"action":["cancel"]})));
+    assert_ne!(powerbox::native_key(),Some(key));
+    tick(&mut session);
+    let third = control.request(&json!({"cmd":"powerboxStatus"}))["handle"].as_u64().unwrap() as u32;
+    assert_ne!(third,0); assert_ne!(third,second);
+    super::super::with_host(third,|host|host.action(&json!({"action":["cancel"]})));
+    tick(&mut session);
+    assert!(powerbox::native_key().is_none());
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],false);
+    scene::destroy(root); scene::destroy(next_root); tick(&mut session);
+    powerbox::reset();
+}
+
+#[test]
+fn closing_a_portal_request_replaces_only_its_native_mount() {
+    use crate::launcher::powerbox;
+    powerbox::reset();
+    let (mut session,mut control,root) = fixture();
+    unsafe {
+        for id in [81,82] {
+            assert_eq!(powerbox::axia_powerbox_portal_open(id,c"open".as_ptr(),c"Title".as_ptr(),c"".as_ptr(),c"".as_ptr(),0,c"".as_ptr()),1);
+        }
+    }
+    tick(&mut session);
+    let first = control.request(&json!({"cmd":"powerboxStatus"}));
+    let first_handle = first["handle"].as_u64().unwrap() as u32;
+    let first_key = first["key"].as_u64().unwrap();
+    assert_ne!(first_handle,0);
+    powerbox::axia_powerbox_portal_close(81);
+    tick(&mut session);
+    let second = control.request(&json!({"cmd":"powerboxStatus"}));
+    assert_ne!(second["key"],first_key);
+    assert_ne!(second["handle"],first_handle);
+    assert!(super::super::with_host(first_handle,|host|host.action(&json!({"action":["cancel"]}))).is_none());
+    assert_eq!(powerbox::native_key(),second["key"].as_u64());
+    powerbox::axia_powerbox_portal_close(82);
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"powerboxStatus"}))["handle"],0);
+    scene::destroy(root); tick(&mut session);
+    powerbox::reset();
+}
+
+#[test]
 fn resident_mount_queues_fast_release_and_closes_without_a_js_component() {
     let (mut session,mut control,root) = fixture();
     let layer = control.request(&json!({"cmd":"shellLayer","z":40}))["node"].as_i64().unwrap() as i32;

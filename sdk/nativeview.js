@@ -77,6 +77,8 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'diskHealthNative') publishDiskHealth(effect);
           else if (effect.kind === 'capturePipeline') captureBridge.perform?.(effect);
           else if (effect.kind === 'shellKeyboard') refreshShellKeyboard();
+          else if (effect.kind === 'nativeFilesMount') runners.set(effect.handle, runner(effect.handle, { id: 'files' }, 0, () => effect.node));
+          else if (effect.kind === 'nativeFilesUnmount') runners.delete(effect.handle);
           else if (effect.kind === 'switcher') { if (effect.reply) applyNativeWindowState(effect.reply); }
           else if (effect.kind === 'windowModel') applyNativeWindowState(effect.reply);
           else if (effect.kind === 'shellGesture') gestureBridge.perform?.(effect);

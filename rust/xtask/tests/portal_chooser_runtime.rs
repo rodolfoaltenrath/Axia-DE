@@ -48,8 +48,8 @@ fn own(path: &Path, mode: u32) {
 
 /// 35 filters, the first with 213 patterns: three spellings of 71 formats, PNG among them.
 fn filters() -> Vec<String> {
-    let mut formats = vec!["png".to_owned(), "pcraft".to_owned()];
-    formats.extend((0..69).map(|i| format!("fmt{i}")));
+    let mut formats = vec!["png".to_owned(), "pcraft".to_owned(), "pdf".to_owned()];
+    formats.extend((0..68).map(|i| format!("fmt{i}")));
     let spellings = |e: &str| {
         let classes: String = e.chars().map(|c| if c.is_ascii_alphabetic() { format!("[{c}{}]", c.to_ascii_uppercase()) } else { c.to_string() }).collect();
         format!("*.{e} *.{} *.{classes}", e.to_uppercase())
@@ -106,6 +106,18 @@ fn start(home: &Path, processes: &mut Processes) {
     let picture = folder.join("foto.png");
     fs::write(&picture, b"not really a picture").unwrap();
     own(&picture, 0o644);
+    let objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R>>", "<</Length 0>>\nstream\n\nendstream"];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (i,object) in objects.iter().enumerate() { offsets.push(pdf.len()); pdf.push_str(&format!("{} 0 obj\n{}\nendobj\n", i+1, object)); }
+    let xref = pdf.len();
+    pdf.push_str("xref\n0 5\n0000000000 65535 f \n");
+    for offset in offsets { pdf.push_str(&format!("{offset:010} 00000 n \n")); }
+    pdf.push_str(&format!("trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n"));
+    let preview = folder.join("preview.pdf");
+    fs::write(&preview, pdf).unwrap();
+    own(&preview, 0o644);
     own(&home.join("runtime"), 0o700);
     let socket: PathBuf = home.join("runtime/bus");
     let mut bus = Command::new("dbus-daemon");
@@ -125,13 +137,15 @@ fn start(home: &Path, processes: &mut Processes) {
 fn a_gtk_application_with_a_huge_filter_list_opens_and_saves_files() {
     assert!(Command::new("zenity").arg("--version").output().is_ok_and(|o| o.status.success()), "this test needs zenity");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-    let mut processes = Processes::default();
-    let report = ui::run_ui_with_home(repo, "portal_chooser", DRIVER, "light", 1000, "chooser.png", |home| start(home, &mut processes));
-    for flag in ["openShown", "openListed", "openAnswered", "saveShown", "saveAnswered", "nativeAnswers"] {
-        assert_eq!(report[flag], true, "{flag}: {report}");
+    for width in [640, 1000] {
+        let mut processes = Processes::default();
+        let report = ui::run_ui_with_home(repo, "portal_chooser", DRIVER, "light", width, "chooser.png", |home| start(home, &mut processes));
+        for flag in ["openShown", "openListed", "thumbnailDelivered", "openAnswered", "saveShown", "saveAnswered", "nativeAnswers", "nativeMounts", "keyboardHeld", "keyboardReleased"] {
+            assert_eq!(report[flag], true, "{width}/{flag}: {report}");
+        }
+        assert_eq!(report["opened"].as_str().map(|s| s.trim().ends_with("/Documentos/foto.png")), Some(true), "{width}: {report}");
+        assert_eq!(report["saved"].as_str().map(|s| s.trim().ends_with("/Documentos/novo.pcraft")), Some(true), "{width}: {report}");
     }
-    assert_eq!(report["opened"].as_str().map(|s| s.trim().ends_with("/Documentos/foto.png")), Some(true), "{report}");
-    assert_eq!(report["saved"].as_str().map(|s| s.trim().ends_with("/Documentos/novo.pcraft")), Some(true), "{report}");
 }
 
 const DRIVER: &str = r#"
@@ -140,17 +154,21 @@ async function until(fn,steps=300){for(let i=0;i<steps&&!fn();i++)await sleep(20
 let jsAnswers=0;
 const launcherRequest=lord.launcher.request;
 lord.launcher.request=raw=>{const input=JSON.parse(raw);if(input.op==='powerbox'&&input.cmd==='effect')jsAnswers++;return launcherRequest.call(lord.launcher,raw);};
-// the dialogs the shell mounts: native Files views with the portal's request in their arguments
-const dialogs=[];
+// Session-owned mounts are observed through the native scene, not React's mount API.
+const dialogs=[],reactMounts=[];
 const mount=lord.nativeViews.mount;
 lord.nativeViews.mount=(node,id,raw,...sources)=>{const handle=mount(node,id,raw,...sources);const args=JSON.parse(raw).args;
- if(id==='files'&&args?.dialog)dialogs.push({handle,mode:args.mode});return handle;};
+ if(id==='files'&&args?.dialog)reactMounts.push(handle);return handle;};
+const results=[];const nativeResult=lord.nativeViews.result;
+lord.nativeViews.result=(handle,value)=>{results.push({handle,value});return nativeResult(handle,value);};
+const observe=()=>{const status=lord.nativeApps.request('{"cmd":"powerboxStatus"}');
+ if(status?.handle&&!dialogs.some(d=>d.handle===status.handle))dialogs.push({handle:status.handle,key:status.key});};
 const shows=(index,text)=>(lord.nativeViews.text(dialogs[index].handle)||'').includes(text);
 async function run(){
- const [{createElement:h},{render,View},{Powerbox},{configureWindows},{media}]=await Promise.all([
-  import('react'),import('@lordos/runtime'),import('@ROOT@/sdk/powerbox.jsx'),import('@ROOT@/sdk/windows.js'),import('@ROOT@/sdk/media.js'),import('@ROOT@/sdk/wayland.js')]);
+ const [{createElement:h},{render,View},{configureWindows},{media}]=await Promise.all([
+  import('react'),import('@lordos/runtime'),import('@ROOT@/sdk/windows.js'),import('@ROOT@/sdk/media.js'),import('@ROOT@/sdk/wayland.js'),import('@ROOT@/sdk/nativeview.js')]);
  configureWindows({apps:[],workArea:{x:0,y:0,w:@WIDTH@,h:700}});
- render(h(View,{style:{width:@WIDTH@,height:700,backgroundColor:'#d8d8dd'}},h(Powerbox)));
+ render(h(View,{style:{width:@WIDTH@,height:700,backgroundColor:'#d8d8dd'}}));
  const report={};
  const read=name=>{try{return lord.fs.read(name);}catch{return'';}};
  const key=name=>{__lordKey(0,1,name,'',name,0);__lordKey(0,0,name,'',name,0);};
@@ -158,22 +176,24 @@ async function run(){
  const capture=async()=>{const source=lord.media.screenshot('screenshots');await media.saveImage(source,@IMAGE@);media.close(source);};
  const give=async()=>{for(const [name,file] of [['openError','open'],['saveError','save']])report[name]=read(file+'.status')+read(file+'.err').slice(-1500);
   report.asked=dialogs.map(d=>d.mode);await capture();console.log('portal_chooser-observation '+JSON.stringify(report));};
- report.openShown=await until(()=>dialogs.length===1,500);
+ report.openShown=await until(()=>(observe(),dialogs.length===1),500);
  if(!report.openShown){await give();return;}
- report.openMode=dialogs[0].mode;
+ report.keyboardHeld=lord.nativeApps.request('{"cmd":"shellKeyboard"}').busy===true;
  report.openListed=await until(()=>shows(0,'foto.png'));
+ report.thumbnailDelivered=await until(()=>results.some(result=>result.handle===dialogs[0].handle&&result.value.kind==='pdfThumbnail'&&result.value.result?.id));
  await sleep(300);
  key('ArrowDown');await sleep(150);key('Enter');
  report.openAnswered=await until(()=>read('open.status').trim()==='0');
  report.opened=read('open.out');report.openError=read('open.status')+read('open.err').slice(0,400);
- report.saveShown=await until(()=>dialogs.length===2);
- report.saveMode=dialogs[1]?.mode;
+ report.saveShown=await until(()=>(observe(),dialogs.length===2));
  await sleep(500);
  await capture();
  key('Enter');
  report.saveAnswered=await until(()=>read('save.status').trim()==='0');
  report.saved=read('save.out');report.saveError=read('save.status')+read('save.err').slice(0,400);
  report.nativeAnswers=jsAnswers===0;
+ report.nativeMounts=reactMounts.length===0;
+ report.keyboardReleased=await until(()=>lord.nativeApps.request('{"cmd":"shellKeyboard"}').busy===false);
  console.log('portal_chooser-observation '+JSON.stringify(report));
 }
 setTimeout(()=>run().catch(error=>console.error('portal_chooser driver: '+(error.stack||error))),20);

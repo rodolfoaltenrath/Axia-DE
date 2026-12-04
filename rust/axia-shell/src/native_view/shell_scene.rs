@@ -35,6 +35,9 @@ pub(crate) struct Service {
     hud: Option<Mount>,
     identify: Option<(Mount, std::rc::Rc<std::cell::Cell<bool>>)>,
     display_confirm: Option<Mount>,
+    powerbox: Option<Mount>,
+    displays: Reader<Vec<Value>>,
+    display_changes: Subscription,
     display_keys: std::collections::BTreeSet<i32>,
     power: super::shell_power::Service,
     swipe: swipe::Swipe,
@@ -47,8 +50,10 @@ impl Service {
         let opening = owner.switcher_reader();
         let changes = opening.subscribe();
         let home = super::resource_roots().1.unwrap_or_default();
+        let displays = super::services::displays::reader();
+        let display_changes = displays.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
-            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
+            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
             commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
     fn root_live(&self) -> bool {
@@ -58,6 +63,7 @@ impl Service {
         let Some((root,generation)) = scene::root().filter(|(root,_)| *root == id) else { return false; };
         let next = Node(root,generation);
         if self.root == Some(next) { return true; }
+        self.clear_powerbox(owner);
         if self.root.is_some() { self.cancel(owner); self.power.reset_root(owner); }
         self.hud = None;
         self.identify = None;
@@ -66,6 +72,7 @@ impl Service {
         self.swipe.reset();
         self.layers.clear();
         self.root = Some(next);
+        crate::launcher::powerbox::native_mount((root,generation));
         if self.power.opened() { owner.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]); }
         self.ensure_hud(owner);
         true
@@ -90,6 +97,58 @@ impl Service {
         self.hud = Some(Mount { nonce:0,handle,node });
     }
     pub(crate) fn power_opened(&self) -> bool { self.root_live() && self.power.opened() }
+    pub(crate) fn powerbox_opened(&self) -> bool { self.root_live() && crate::launcher::powerbox::native_key().is_some() }
+    pub(crate) fn powerbox_status(&self) -> Value {
+        let mount = self.powerbox.as_ref().filter(|mount| self.root_live() && mount.node.live());
+        json!({"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0),"key":mount.map(|mount|mount.nonce)})
+    }
+    fn clear_powerbox(&mut self, owner: &Session) {
+        if let Some(mount) = self.powerbox.take() {
+            owner.queue_service_effects(vec![json!({"kind":"nativeFilesUnmount","handle":mount.handle}),json!({"kind":"shellKeyboard"})]);
+        }
+    }
+    fn sync_powerbox(&mut self, owner: &Session) {
+        let key = crate::launcher::powerbox::native_key();
+        if self.powerbox.as_ref().is_some_and(|mount|Some(mount.nonce)!=key || !mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle))) {
+            self.clear_powerbox(owner);
+        }
+        let Some(key) = key else { self.display_changes.take(); return; };
+        if let Some(mount) = &self.powerbox {
+            if self.display_changes.take().is_some() { Self::place_powerbox(mount.node.0,&self.displays.read()); }
+            return;
+        }
+        let item = crate::launcher::powerbox::native_head();
+        if item["key"].as_u64() != Some(key) { return; }
+        let cancel = || { crate::launcher::powerbox::answer(key,&json!({"kind":"cancel"})); };
+        let (Some(layer),Some(popover),Some(modal),Some(tooltip)) = (self.layer(100),self.layer(50),self.layer(60),self.layer(80)) else { cancel(); return; };
+        let id = scene::create(scene::VIEW);
+        let Some(node) = Node::bind(id) else { scene::destroy(id); cancel(); return; };
+        Self::place_powerbox(id,&self.displays.read());
+        self.display_changes.take();
+        if !scene::insert(layer,id,0) { scene::destroy(id); cancel(); return; }
+        let (assets,home) = super::resource_roots();
+        let files = super::files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default()));
+        let dialog = super::modal_files::ModalFiles::new(Box::new(files)).with_powerbox(key);
+        let mut host = Host::new(id,Box::new(dialog),&assets,home.as_deref());
+        host.bind_locale(home.as_deref().unwrap_or(""),&assets);
+        let mut dialog = item["native"].clone();
+        dialog["nativeFrame"] = json!(true);
+        dialog["powerboxKey"] = json!(key);
+        host.facts(json!({"focused":true,"keyboard":true,"args":{"mode":dialog["mode"],"dialog":dialog},"layers":{"popover":popover,"modal":modal,"tooltip":tooltip}}));
+        let handle = super::register_host(host,None);
+        self.powerbox = Some(Mount {nonce:key,handle,node});
+        owner.queue_service_effects(vec![json!({"kind":"nativeFilesMount","handle":handle,"node":id}),json!({"kind":"shellKeyboard"})]);
+    }
+    fn place_powerbox(id: i32, displays: &[Value]) {
+        use scene::Prop::{Num,Str};
+        let main = displays.iter().find(|display|display["main"] == true).or_else(||displays.first());
+        let number = |key|main.and_then(|display|display[key].as_f64());
+        let props = [("position",Str("absolute".into())),("left",Num(number("x").unwrap_or(0.))),
+            ("top",Num(number("y").unwrap_or(0.))),
+            ("width",number("w").map_or_else(||Str("100%".into()),Num)),
+            ("height",number("h").map_or_else(||Str("100%".into()),Num))];
+        scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+    }
     pub(crate) fn power_allows(&self, effect: &Value) -> bool {
         self.generation().is_some_and(|generation| effect["scene"].as_u64()==Some(generation))
             && effect["nonce"].as_u64().is_some_and(|nonce|self.power.allows(nonce))
@@ -190,7 +249,7 @@ impl Service {
     pub(crate) fn generation(&self) -> Option<u64> { self.root.filter(|_|self.root_live()).map(|root|root.1) }
     pub(crate) fn swipe(&mut self, owner: &mut Session, phase: i32, fingers: i32, dx: f64, dy: f64) -> bool {
         let Some(generation) = self.generation() else { self.swipe.reset(); return false; };
-        if owner.display_confirm_open() || self.opening.read().is_some() || self.power.opened() { self.swipe.reset(); return true; }
+        if owner.display_confirm_open() || self.opening.read().is_some() || self.power.opened() || self.powerbox_opened() { self.swipe.reset(); return true; }
         if let Some(gesture) = self.swipe.event(phase,fingers,dx,dy) {
             if matches!(gesture.direction,"left"|"right") {
                 let reply = owner.desktop_service().borrow().swipe(owner,gesture.direction=="left");
@@ -252,6 +311,7 @@ impl Service {
             if value != 0 && self.power.opened() { self.power.key(owner,key,self.root.unwrap().1); }
             return 1 | if super::shell_input::Input::modifier(code) {2} else {0};
         }
+        if self.powerbox_opened() { return 0; }
         self.sync_input(owner);
         let nonce = self.opening.read().as_ref().map(|opening|opening.nonce);
         use super::shell_input::{Claim,Input};
@@ -303,6 +363,8 @@ impl Service {
             self.hud = None;
             self.identify = None;
             self.display_confirm = None;
+            self.clear_powerbox(owner);
+            if let Some(root) = self.root { crate::launcher::powerbox::native_unmount((root.0,root.1)); }
             self.display_keys.clear();
             self.swipe.reset();
             self.root = None;
@@ -310,6 +372,7 @@ impl Service {
             return;
         }
         self.sync_display_confirm(owner);
+        self.sync_powerbox(owner);
         let power_layer = if self.power.opened() { self.layer(60) } else { None };
         self.power.tick(owner,power_layer,self.root.unwrap().1);
         self.ensure_hud(owner);
@@ -353,6 +416,8 @@ impl Service {
         let active = self.owner.upgrade().is_some_and(|owner|owner.display_confirm_open());
         let display_pending = active != self.display_confirm.is_some()
             || self.display_confirm.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
-        self.root.is_some() && (display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
+        let powerbox_pending = crate::launcher::powerbox::native_key() != self.powerbox.as_ref().map(|mount|mount.nonce)
+            || self.powerbox.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
+        self.root.is_some() && (powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
     }
 }

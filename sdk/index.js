@@ -42,7 +42,6 @@ import { ClipboardPanel, ClipboardToast, clipboard as clipboardApi } from './cli
 import { SpotlightPanel } from './rustsearch.jsx';
 export { perms, permsRev, requestPermission, markDeviceUse, useIndicators, PrivacyIndicators, PermissionPrompt, registerPrivacySection, privacySections, PERMISSIONS, onPermissionRevoked, micStart, micStop, micLevel } from './privacy.js';
 import { PermissionPrompt } from './privacy.js';
-import { Powerbox } from './powerbox.jsx';
 export { openFile, saveFile, Powerbox } from './powerbox.jsx';
 // documents and printing (M9): PDF, archives, fonts, print dialog and emoji
 export { docAvailable, DocImage, releaseImage, releaseBlob, saveBlob, fontInfo, fontSample, fontGrid, decodeImage, convertImage, makeTextPdf, makeImagePdf, pdfThumb, warmDocs } from './doc.js';
@@ -265,7 +264,7 @@ function LocaleRoot({ children }) {
     at('modal', PrintDialog),
     createElement(RestorePrompt, { key: 'restore' }),
     at('notification', NotificationBanner, ClipboardToast),
-    at('system', PermissionPrompt, Powerbox, KeyringPrompt, BluetoothPrompt),
+    at('system', PermissionPrompt, KeyringPrompt, BluetoothPrompt),
     at('input', OskPanel, ImeOverlay));
 }
 export { lordosWallpapers, wallpaperSrc, wallpaperThumb, findWallpaper, DEFAULT_WALLPAPER, GREETER_WALLPAPER, WALLPAPER_CATEGORIES } from './wallpapers.js';

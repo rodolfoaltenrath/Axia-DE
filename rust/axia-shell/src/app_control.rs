@@ -82,18 +82,19 @@ impl Controller {
             let scene = windows.shell_scene();
             return scene.borrow_mut().power_command(windows,input);
         }
-        if matches!(input["cmd"].as_str(),Some("shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus")) {
+        if matches!(input["cmd"].as_str(),Some("shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             match input["cmd"].as_str().unwrap() {
                 "switcherStatus" => return windows.switcher_status(),
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),
                 "displayConfirmStatus" => return windows.shell_scene().borrow().display_confirm_status(),
+                "powerboxStatus" => return windows.shell_scene().borrow().powerbox_status(),
                 "displayIdentifyStatus" => return windows.shell_scene().borrow().identify_status(),
                 "displayIdentify" => {
                     if !windows.resident() { return json!({"shown":false}); }
                     return json!({"shown":windows.shell_scene().borrow_mut().identify_displays(windows,&input["ids"])});
                 },
-                "shellKeyboard" => return json!({"busy":windows.display_confirm_open() || windows.switcher_reader().read().is_some() || windows.shell_scene().borrow().power_opened()}),
+                "shellKeyboard" => { let scene = windows.shell_scene(); let scene = scene.borrow(); return json!({"busy":windows.display_confirm_open() || windows.switcher_reader().read().is_some() || scene.power_opened() || scene.powerbox_opened()}); },
                 "shellRoot" => {
                     let Some(node) = input["node"].as_i64().and_then(|id|i32::try_from(id).ok()).filter(|_|windows.resident()) else {
                         return json!({"error":"app.invalidRequest"});

@@ -16,8 +16,11 @@ impl ModalFiles {
     pub fn with_powerbox(mut self, key: u64) -> Self { self.powerbox = Some(key); self }
     fn deliver(&self, mut reply: Value) -> Value {
         let Some(key) = self.powerbox else { return reply; };
-        let answer = |effect: &Value| matches!(effect["kind"].as_str(), Some("choose" | "cancel" | "close"))
-            && crate::launcher::powerbox::answer(key, effect);
+        let answer = |effect: &Value| {
+            if !matches!(effect["kind"].as_str(), Some("choose" | "cancel" | "close")) { return false; }
+            crate::launcher::powerbox::answer(key, effect);
+            true // stale answers are consumed too; they must not reach a later request
+        };
         if answer(&reply["effect"]) { reply.as_object_mut().unwrap().remove("effect"); }
         if let Some(effects) = reply["effects"].as_array_mut() { effects.retain(|effect| !answer(effect)); }
         reply
@@ -125,7 +128,8 @@ mod tests {
         assert_eq!(next["reqid"], 42);
         assert!(view.request(&json!({"cmd":"choose"}))["effect"].is_null());
         assert!(view.key("Escape", "", 0).unwrap()["effect"].is_null());
-        assert_eq!(powerbox::request(&json!({"cmd":"drain"})).unwrap()["head"]["key"], next["key"], "stale answers cannot finish the next request");
+        assert_eq!(powerbox::native_key(), next["key"].as_u64(), "stale answers cannot finish the next request");
+        assert!(!powerbox::pending(), "stale answers do not publish a spurious update");
         powerbox::reset();
     }
 }

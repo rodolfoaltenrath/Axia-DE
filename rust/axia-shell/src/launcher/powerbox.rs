@@ -8,12 +8,27 @@ use std::{cell::{Cell, RefCell}, ffi::{c_char, CStr}};
 thread_local! {
     static QUEUE: RefCell<Queue> = RefCell::new(Queue::default());
     static DIRTY: Cell<bool> = const { Cell::new(false) };
+    static NATIVE_MOUNT: Cell<Option<(i32,u64)>> = const { Cell::new(None) };
 }
 
 pub(crate) fn pending() -> bool { DIRTY.with(Cell::get) }
 pub(crate) fn reset() {
     QUEUE.with(|queue| *queue.borrow_mut() = Queue::default());
     DIRTY.with(|dirty| dirty.set(false));
+    NATIVE_MOUNT.with(|mounted| mounted.set(None));
+}
+/// Session-owned scenes observe the queue independently of the legacy JS drain.
+pub(crate) fn native_key() -> Option<u64> {
+    QUEUE.with(|queue| queue.borrow().items.front().and_then(|item|item["key"].as_u64()))
+}
+pub(crate) fn native_head() -> Value { QUEUE.with(|queue|queue.borrow_mut().head()) }
+pub(crate) fn native_mount(root: (i32,u64)) {
+    if NATIVE_MOUNT.with(|mounted| mounted.replace(Some(root)) != Some(root)) { DIRTY.with(|dirty|dirty.set(true)); }
+}
+pub(crate) fn native_unmount(root: (i32,u64)) {
+    if NATIVE_MOUNT.with(|mounted| if mounted.get() == Some(root) { mounted.set(None); true } else { false }) {
+        DIRTY.with(|dirty|dirty.set(true));
+    }
 }
 /// The chooser uses the same profile and application metadata as the session.
 pub(crate) fn bind(catalog: Reader<Value>, home: &str, assets: &str) {
@@ -26,7 +41,7 @@ pub(crate) fn bind(catalog: Reader<Value>, home: &str, assets: &str) {
 pub(crate) fn request(args: &Value) -> Result<Value, &'static str> {
     if args["cmd"] == "drain" {
         return Ok(if DIRTY.with(|dirty| dirty.replace(false)) {
-            QUEUE.with(|queue| json!({"changed":true,"head":queue.borrow_mut().head()}))
+            QUEUE.with(|queue| json!({"changed":true,"head":if NATIVE_MOUNT.with(Cell::get).is_some_and(|root|crate::runtime::native::root()==Some(root)) { Value::Null } else { queue.borrow_mut().head() }}))
         } else { json!({"changed":false}) });
     }
     let reply = QUEUE.with(|queue| queue.borrow_mut().request(args))?;
@@ -38,7 +53,11 @@ pub(crate) fn is_visible(key: u64) -> bool {
     QUEUE.with(|queue| queue.borrow().items.front().is_some_and(|item| item["key"] == key))
 }
 pub(crate) fn answer(key: u64, effect: &Value) -> bool {
-    let accepted = QUEUE.with(|queue| queue.borrow_mut().request(&json!({"cmd":"effect","key":key,"effect":effect})).is_ok());
+    let accepted = QUEUE.with(|queue| {
+        let mut queue = queue.borrow_mut();
+        queue.items.front().is_some_and(|item| item["key"] == key)
+            && queue.request(&json!({"cmd":"effect","key":key,"effect":effect})).is_ok()
+    });
     if accepted { DIRTY.with(|dirty| dirty.set(true)); }
     accepted
 }
@@ -348,6 +367,19 @@ mod tests {
         let done = queue.request(&json!({"cmd":"finish","key":done["head"]["key"]})).unwrap();
         assert_eq!(done["item"]["reqid"], 8);
         assert!(done["head"].is_null());
+    }
+    #[test]
+    fn native_answers_reject_stale_keys_without_marking_the_queue_dirty() {
+        reset();
+        unsafe { assert_eq!(axia_powerbox_broker_open(41,c"test".as_ptr(),0,c"".as_ptr()),1); }
+        let key = request(&json!({"cmd":"drain"})).unwrap()["head"]["key"].as_u64().unwrap();
+        assert!(!answer(key + 1, &json!({"kind":"cancel"})));
+        assert!(!pending());
+        assert_eq!(native_key(), Some(key));
+        assert!(answer(key, &json!({"kind":"cancel"})));
+        assert!(pending());
+        assert!(!answer(key, &json!({"kind":"cancel"})));
+        reset();
     }
     #[test]
     fn closing_active_portal_advances_and_preserves_broker_requests() {

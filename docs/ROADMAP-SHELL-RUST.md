@@ -803,8 +803,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       rejeição de respostas atrasadas agora pertencem ao Rust. A preparação dos
       filtros, validação de caminhos e entrega da resposta ao broker ou portal
       também são chamadas diretamente do Rust. A moldura, o fundo e a geometria
-      modal do seletor são montados em Rust; o adaptador JS mantém o item visível,
-      a camada e os callbacks, que ainda precisam migrar para a sessão nativa.
+      modal do seletor são montados em Rust. A cena da sessão agora acompanha a
+      fila e monta a view na camada do sistema, sem o componente React; troca de
+      raiz remonta o mesmo pedido e o foco é retomado ao fechar.
       O registro de pedidos D-Bus do seletor também está em Rust, incluindo
       propriedade por aplicativo, limites e substituições. O transporte C
       envia respostas e encaminha abertura/fechamento diretamente ao Rust, sem
@@ -820,8 +821,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       incluindo seleção múltipla e descarte de respostas antigas. Montagens
       isoladas não podem tomar posse da fila; o callback JS permanece como
       compatibilidade para montagens que não pertencem à sessão.
-      Uma recusa da fila encerra o pedido imediatamente; a montagem visual e
-      os demais efeitos do Arquivos ainda precisam migrar para a sessão nativa.
+      Uma recusa da fila encerra o pedido imediatamente. A compatibilidade do
+      seletor ainda existe no SDK, e um adaptador JS executa efeitos do Arquivos
+      ainda não migrados, como miniaturas de documentos.
       Nos seletores e na janela principal da sessão, montagem e ejeção de volumes já são iniciadas e
       acompanhadas em Rust; o estado da operação retorna à view com os discos
       atualizados. Montagens isoladas ainda utilizam a ponte JS. Operações em andamento conservam seu limite de concorrência ao
@@ -860,6 +862,13 @@ Fatias de interface (cada uma completa, com seus chamadores):
       cada dois segundos. Testes Rust cobrem assinaturas simultâneas, revisões,
       falhas e atualização de uma view com discos simulados. A integração
       headless verifica ausência da assinatura JS; não comprova hotplug físico.
+      Na montagem residente passaram 832 testes da shell (nove ignorados); o
+      portal headless abriu e salvou com `zenity` sem montar o componente React
+      nem encaminhar respostas por JS. O mesmo teste verificou foco e uma
+      miniatura PDF entregue pelo adaptador de efeitos ainda existente, nas
+      larguras de 640 e 1000 pixels. As duas capturas foram inspecionadas;
+      passaram também os nove contratos LPK. Os fluxos reais de aplicativos
+      isolados e de dispositivos físicos não foram exercitados nesta etapa.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).
