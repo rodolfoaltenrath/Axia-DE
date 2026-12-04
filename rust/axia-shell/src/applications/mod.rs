@@ -50,6 +50,11 @@ pub fn launch_uri(id:&str,uri:&str)->bool {
     let (Ok(id),Ok(uri))=(CString::new(id),CString::new(uri)) else { return false; };
     unsafe { launch::apps_launch_uri(id.as_ptr(),uri.as_ptr())==0 }
 }
+/// Open an allowed local path with an installed desktop application.
+pub fn launch_file(id:&str,path:&str)->bool {
+    let (Ok(id),Ok(path))=(CString::new(id),CString::new(path)) else { return false; };
+    unsafe { launch::apps_launch_with(id.as_ptr(),path.as_ptr())==0 }
+}
 unsafe fn path<'a>(p: *const c_char) -> &'a Path {
     Path::new(OsStr::from_bytes(bytes(p)))
 }

@@ -4,6 +4,8 @@ fn uri_launcher_rejects_invalid_input_before_launching() {
     assert!(!launch_uri("browser\0bad","https://example.test"));
     assert!(!launch_uri("browser","https://example.test\0bad"));
     assert!(!launch_uri("browser","file:///etc/passwd"));
+    assert!(!launch_file("editor\0bad","/tmp/file"));
+    assert!(!launch_file("editor","/tmp/file\0bad"));
 }
 
 #[test]

@@ -12,10 +12,11 @@ pub(super) trait Backend {
     fn disks(&mut self) -> Value;
     fn abandon(&mut self, job: u64);
 }
-trait UriBackend { fn launch(&mut self,app:&str,uri:&str); }
-struct SystemUri;
-impl UriBackend for SystemUri {
+trait ApplicationBackend { fn launch(&mut self,app:&str,uri:&str); fn open_file(&mut self,app:&str,path:&str)->bool; }
+struct SystemApplication;
+impl ApplicationBackend for SystemApplication {
     fn launch(&mut self,app:&str,uri:&str) { crate::applications::launch_uri(app,uri); }
+    fn open_file(&mut self,app:&str,path:&str)->bool { crate::applications::launch_file(app,path) }
 }
 struct System;
 impl Backend for System {
@@ -46,7 +47,7 @@ pub(super) struct FilesEffects {
     disk_source: bool,
     document_backend: Box<dyn super::files_documents::Backend>,
     playback_backend: Box<dyn super::files_playback::Backend>,
-    uri_backend: Box<dyn UriBackend>,
+    application_backend: Box<dyn ApplicationBackend>,
     documents: Vec<Job>,
     thumbnails: Vec<Job>,
     assets: String,
@@ -54,11 +55,11 @@ pub(super) struct FilesEffects {
 }
 impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
-        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), uri_backend:Box::new(SystemUri), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_backend(inner: Box<dyn NativeApp>, backend: Box<dyn Backend>) -> Self {
-        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), uri_backend:Box::new(SystemUri), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_network_backend(mut self, backend: Box<dyn super::files_network::Backend>) -> Self {
@@ -87,8 +88,17 @@ impl FilesEffects {
                 continue;
             }
             if kind == "openUri" {
-                self.uri_backend.launch(effect["app"].as_str().unwrap_or(""),effect["uri"].as_str().unwrap_or(""));
+                self.application_backend.launch(effect["app"].as_str().unwrap_or(""),effect["uri"].as_str().unwrap_or(""));
                 continue;
+            }
+            if kind == "openPath" {
+                if let Some(app)=effect["app"].as_str().and_then(|app|app.strip_suffix(".desktop")).filter(|app|!app.is_empty() && !app.starts_with("lordos-")) {
+                    if !self.application_backend.open_file(app,effect["path"].as_str().unwrap_or("")) {
+                        let next=self.inner.request(&json!({"cmd":"next","result":{"kind":kind,"generation":effect["generation"],"error":"files.openFailed"}}));
+                        pending.extend(next["effects"].as_array().into_iter().flatten().cloned());
+                    }
+                    continue;
+                }
             }
             if kind == "networkScan" {
                 if let Some(answer) = self.network.start(effect["generation"].clone(), std::time::Instant::now()) {
@@ -428,13 +438,30 @@ mod tests {
     #[test]
     fn network_address_is_dispatched_to_the_native_application_launcher() {
         struct Uri(Rc<RefCell<Vec<(String,String)>>>);
-        impl UriBackend for Uri { fn launch(&mut self,app:&str,uri:&str) { self.0.borrow_mut().push((app.into(),uri.into())); } }
+        impl ApplicationBackend for Uri { fn launch(&mut self,app:&str,uri:&str) { self.0.borrow_mut().push((app.into(),uri.into())); } fn open_file(&mut self,_:&str,_:&str)->bool { true } }
         let state=Rc::new(RefCell::new(State::default()));
         let calls=Rc::new(RefCell::new(Vec::new()));
         let mut view=FilesEffects::with_backend(Box::new(FakeView(state)),Box::new(FakeBackend(Rc::new(RefCell::new(State::default())))));
-        view.uri_backend=Box::new(Uri(calls.clone()));
+        view.application_backend=Box::new(Uri(calls.clone()));
         let reply=view.effects(json!({"effects":[{"kind":"before"},{"kind":"openUri","app":"browser","uri":"https://example.test"},{"kind":"after"}]}));
         assert_eq!(reply["effects"],json!([{"kind":"before"},{"kind":"after"}]));
         assert_eq!(*calls.borrow(),vec![("browser".into(),"https://example.test".into())]);
+    }
+    #[test]
+    fn explicit_desktop_file_open_is_native_and_failures_return_to_the_view() {
+        struct Open(Rc<RefCell<Vec<(String,String)>>>);
+        impl ApplicationBackend for Open {
+            fn launch(&mut self,_:&str,_:&str) {}
+            fn open_file(&mut self,app:&str,path:&str)->bool { self.0.borrow_mut().push((app.into(),path.into())); false }
+        }
+        let state=Rc::new(RefCell::new(State::default()));
+        let calls=Rc::new(RefCell::new(Vec::new()));
+        let mut view=FilesEffects::with_backend(Box::new(FakeView(state.clone())),Box::new(FakeBackend(state.clone())));
+        view.application_backend=Box::new(Open(calls.clone()));
+        let reply=view.effects(json!({"effects":[{"kind":"openPath","app":"editor.desktop","path":"/home/file.txt"},
+            {"kind":"openPath","app":"lordos-editor.desktop","path":"/home/file.txt"},{"kind":"openPath","path":"/home/file.txt"}]}));
+        assert_eq!(*calls.borrow(),vec![("editor".into(),"/home/file.txt".into())]);
+        assert_eq!(state.borrow().replies,vec![json!({"kind":"openPath","generation":null,"error":"files.openFailed"})]);
+        assert_eq!(reply["effects"].as_array().unwrap().len(),2);
     }
 }
