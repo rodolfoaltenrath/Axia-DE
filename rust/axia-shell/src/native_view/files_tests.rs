@@ -56,6 +56,8 @@ fn native_dialog_mounts_a_simulated_volume_without_a_javascript_effect() {
             self.calls.borrow_mut().push(format!("{action}:{device}")); json!({"job":1})
         }
         fn poll(&mut self, _: u64) -> Value { json!({"done":true,"result":self.path}) }
+        fn ready(&self, _: u64) -> bool { true }
+        fn wake_available(&self) -> bool { true }
         fn disks(&mut self) -> Value { json!([{"name":"sdb","removable":true,"partitions":[{"name":"sdb1","fstype":"exfat","label":"USB fixture","mountpoint":self.path}]}]) }
         fn abandon(&mut self, _: u64) { panic!("finished jobs are not abandoned"); }
     }

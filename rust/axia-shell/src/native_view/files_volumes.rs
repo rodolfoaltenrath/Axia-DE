@@ -7,6 +7,8 @@ use std::rc::Rc;
 pub(super) trait Backend {
     fn start(&mut self, action: &str, device: &str) -> Value;
     fn poll(&mut self, job: u64) -> Value;
+    fn ready(&self, job: u64) -> bool;
+    fn wake_available(&self) -> bool;
     fn disks(&mut self) -> Value;
     fn abandon(&mut self, job: u64);
 }
@@ -14,6 +16,8 @@ struct System;
 impl Backend for System {
     fn start(&mut self, action: &str, device: &str) -> Value { crate::files::start_volume(action, device) }
     fn poll(&mut self, job: u64) -> Value { crate::files::poll_volume(job) }
+    fn ready(&self, job: u64) -> bool { crate::files::volume_ready(job) }
+    fn wake_available(&self) -> bool { crate::files::volume_wake_fd() >= 0 }
     fn abandon(&mut self, job: u64) { crate::files::abandon_volume(job); }
     fn disks(&mut self) -> Value {
         axia_codecs::disk_list_snapshot_json().and_then(|json| serde_json::from_slice(&json).ok())
@@ -65,6 +69,7 @@ impl Volumes {
         let mut effects = Vec::new();
         let mut index = 0;
         while index < self.jobs.len() {
+            if !self.backend.ready(self.jobs[index].id) { index += 1; continue; }
             let result = self.backend.poll(self.jobs[index].id);
             if result["done"] != true { index += 1; continue; }
             let job = self.jobs.remove(index);
@@ -92,7 +97,7 @@ impl Volumes {
         reply
     }
     fn interval(&self, inner: Option<f64>) -> Option<f64> {
-        if self.jobs.is_empty() { inner } else { Some(inner.unwrap_or(80.).min(80.)) }
+        if self.jobs.is_empty() || self.backend.wake_available() { inner } else { Some(inner.unwrap_or(80.).min(80.)) }
     }
 }
 impl NativeApp for Volumes {
@@ -102,7 +107,7 @@ impl NativeApp for Volumes {
     fn set_native_appearance(&mut self, theme: Rc<Value>) { self.inner.set_native_appearance(theme); }
     fn set_native_appearance_catalogs(&mut self, wallpapers: &'static Value, accents: &'static Value) { self.inner.set_native_appearance_catalogs(wallpapers, accents); }
     fn resources(&mut self, assets: &str, home: Option<&str>) { self.inner.resources(assets, home); }
-    fn invalidated(&self) -> bool { self.inner.invalidated() }
+    fn invalidated(&self) -> bool { self.inner.invalidated() || self.jobs.iter().any(|job| self.backend.ready(job.id)) }
     fn retained_tree(&self, key: &str) -> Option<&Value> { self.inner.retained_tree(key) }
     fn text_input(&self) -> bool { self.inner.text_input() }
     fn paste(&mut self, text: &str) -> Option<Value> { let reply = self.inner.paste(text)?; Some(self.effects(reply)) }
@@ -130,7 +135,7 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     #[derive(Default)]
-    struct State { calls: Vec<Value>, polls: usize, replies: Vec<Value>, abandoned: Vec<u64> }
+    struct State { calls: Vec<Value>, polls: usize, replies: Vec<Value>, abandoned: Vec<u64>, ready: bool }
     struct FakeBackend(Rc<RefCell<State>>);
     impl Backend for FakeBackend {
         fn start(&mut self, action: &str, device: &str) -> Value {
@@ -143,6 +148,8 @@ mod tests {
         }
         fn disks(&mut self) -> Value { json!([{"name":"updated"}]) }
         fn abandon(&mut self, job: u64) { self.0.borrow_mut().abandoned.push(job); }
+        fn ready(&self, _: u64) -> bool { self.0.borrow().ready }
+        fn wake_available(&self) -> bool { true }
     }
     struct FakeView(Rc<RefCell<State>>);
     impl NativeApp for FakeView {
@@ -164,10 +171,15 @@ mod tests {
         assert_eq!(started["effects"], json!([{"kind":"before"},{"kind":"after"}]));
         assert_eq!(state.borrow().calls, vec![json!(["mount","usb"]),json!(["release","bad"])]);
         assert_eq!(state.borrow().replies[0]["error"], "files.deviceUnavailable");
-        assert_eq!(view.refresh_ms(), Some(80.));
-        assert_eq!(view.background_refresh_ms(), Some(80.), "a background view still finishes its job");
+        assert_eq!(view.refresh_ms(), Some(100.));
+        assert_eq!(view.background_refresh_ms(), None);
+        assert!(!view.invalidated());
         view.request(&json!({"cmd":"sync"}));
         assert_eq!(state.borrow().replies.len(), 1);
+        assert_eq!(state.borrow().polls, 0, "an unfinished job is not polled on unrelated syncs");
+        state.borrow_mut().ready = true;
+        assert!(view.invalidated(), "a completed job wakes even a background view");
+        view.request(&json!({"cmd":"sync"}));
         view.request(&json!({"cmd":"sync"}));
         assert_eq!(state.borrow().replies[1], json!({"kind":"diskMount","generation":9,"result":"/media/test","disks":[{"name":"updated"}]}));
         assert_eq!(view.refresh_ms(), Some(100.));
@@ -186,11 +198,30 @@ mod tests {
             fn poll(&mut self, _: u64) -> Value { json!({"done":true,"failure":"files.deviceBusy"}) }
             fn disks(&mut self) -> Value { panic!("failed operations must not report a new disk snapshot") }
             fn abandon(&mut self, _: u64) { panic!("the failed job has already finished") }
+            fn ready(&self, _: u64) -> bool { true }
+            fn wake_available(&self) -> bool { true }
         }
         let state = Rc::new(RefCell::new(State::default()));
         let mut view = Volumes { inner:Box::new(FakeView(state.clone())), backend:Box::new(Failure), jobs:Vec::new() };
         view.effects(json!({"effects":[{"kind":"diskRelease","device":"sdb","generation":5}]}));
         view.request(&json!({"cmd":"sync"}));
         assert_eq!(state.borrow().replies, vec![json!({"kind":"diskRelease","generation":5,"error":"files.deviceBusy"})]);
+    }
+    #[test]
+    fn failed_eventfd_falls_back_to_timed_checks_while_a_job_is_running() {
+        struct NoWake;
+        impl Backend for NoWake {
+            fn start(&mut self, _: &str, _: &str) -> Value { json!({"job":8}) }
+            fn poll(&mut self, _: u64) -> Value { json!({"done":false}) }
+            fn disks(&mut self) -> Value { json!([]) }
+            fn abandon(&mut self, _: u64) {}
+            fn ready(&self, _: u64) -> bool { false }
+            fn wake_available(&self) -> bool { false }
+        }
+        let state = Rc::new(RefCell::new(State::default()));
+        let mut view = Volumes { inner:Box::new(FakeView(state)), backend:Box::new(NoWake), jobs:Vec::new() };
+        view.effects(json!({"effects":[{"kind":"diskMount","device":"sdb1"}]}));
+        assert_eq!(view.refresh_ms(), Some(80.));
+        assert_eq!(view.background_refresh_ms(), Some(80.));
     }
 }

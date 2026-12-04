@@ -34,6 +34,9 @@ pub fn poll_volume(job: u64) -> serde_json::Value {
     ffi::request(&serde_json::json!({"op":"volumePoll","job":job}))
 }
 pub fn abandon_volume(job: u64) { udisks::abandon(job); }
+pub fn volume_ready(job: u64) -> bool { udisks::ready(job) }
+pub fn volume_wake_fd() -> i32 { udisks::wake_fd() }
+pub fn volume_wake_ack() { udisks::wake_ack(); }
 
 pub use axia_fs::{io_error, Result};
 

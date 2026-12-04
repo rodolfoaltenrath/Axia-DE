@@ -7,6 +7,30 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
+struct Wake(i32);
+impl Wake {
+    fn new() -> Self { Self(unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) }) }
+    fn signal(&self) {
+        if self.0 < 0 { return; }
+        let value = 1u64;
+        loop {
+            let result = unsafe { libc::write(self.0, (&value as *const u64).cast(), 8) };
+            if result >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted { break; }
+        }
+    }
+    fn ack(&self) {
+        if self.0 < 0 { return; }
+        let mut value = 0u64;
+        loop {
+            let result = unsafe { libc::read(self.0, (&mut value as *mut u64).cast(), 8) };
+            if result >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted { break; }
+        }
+    }
+}
+impl Drop for Wake { fn drop(&mut self) { if self.0 >= 0 { unsafe { libc::close(self.0); } } } }
+static WAKE: OnceLock<Wake> = OnceLock::new();
+pub fn wake_fd() -> i32 { WAKE.get().map_or(-1, |wake| wake.0) }
+pub fn wake_ack() { if let Some(wake) = WAKE.get() { wake.ack(); } }
 type Obj = *mut c_void;
 #[repr(C)]
 struct GError {
@@ -315,9 +339,11 @@ struct Jobs {
     abandoned: HashSet<u64>,
 }
 impl Jobs {
-    fn complete(&mut self, id: u64, result: Result<Option<String>>) {
-        if self.abandoned.remove(&id) { self.items.remove(&id); }
-        else if let Some((_, value)) = self.items.get_mut(&id) { *value = Some(result); }
+    fn ready(&self, id: u64) -> bool { self.items.get(&id).is_none_or(|(_, result)| result.is_some()) }
+    fn complete(&mut self, id: u64, result: Result<Option<String>>) -> bool {
+        if self.abandoned.remove(&id) { self.items.remove(&id); false }
+        else if let Some((_, value)) = self.items.get_mut(&id) { *value = Some(result); true }
+        else { false }
     }
     fn abandon(&mut self, id: u64) {
         match self.items.get(&id) {
@@ -346,6 +372,7 @@ pub fn start(plan: Plan) -> Result<u64> {
             }
         }
     }
+    let wake = WAKE.get_or_init(Wake::new);
     let mut jobs = state().lock().unwrap_or_else(|e| e.into_inner());
     jobs.items
         .retain(|_, (at, result)| result.is_none() || at.elapsed() < Duration::from_secs(90));
@@ -360,7 +387,7 @@ pub fn start(plan: Plan) -> Result<u64> {
         .name("axia-volume".into())
         .spawn(move || {
             let result = Bus::open().and_then(|mut bus| execute(&plan, &mut bus));
-            state().lock().unwrap_or_else(|e| e.into_inner()).complete(id, result);
+            if state().lock().unwrap_or_else(|e| e.into_inner()).complete(id, result) { wake.signal(); }
         });
     if thread.is_err() {
         state()
@@ -371,6 +398,9 @@ pub fn start(plan: Plan) -> Result<u64> {
         return Err("files.deviceFailed".into());
     }
     Ok(id)
+}
+pub fn ready(id: u64) -> bool {
+    state().lock().unwrap_or_else(|e| e.into_inner()).ready(id)
 }
 pub fn poll(id: u64) -> Value {
     let mut jobs = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -395,12 +425,36 @@ pub fn abandon(id: u64) {
 mod tests {
     use super::*;
     #[test]
+    fn worker_wake_coalesces_completions_and_can_be_drained() {
+        let wake = std::sync::Arc::new(Wake::new());
+        assert!(wake.0 >= 0);
+        let readable = || {
+            let mut fd = libc::pollfd { fd:wake.0, events:libc::POLLIN, revents:0 };
+            (unsafe { libc::poll(&mut fd, 1, 0) }) == 1 && fd.revents & libc::POLLIN != 0
+        };
+        assert!(!readable());
+        let worker = wake.clone();
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            worker.signal(); worker.signal();
+        });
+        let mut blocked = libc::pollfd { fd:wake.0, events:libc::POLLIN, revents:0 };
+        assert_eq!(unsafe { libc::poll(&mut blocked, 1, 1000) }, 1, "the worker must wake a sleeping compositor");
+        thread.join().unwrap();
+        assert!(readable());
+        wake.ack();
+        assert!(!readable());
+        wake.ack();
+        wake.signal();
+        assert!(readable());
+    }
+    #[test]
     fn abandoned_jobs_keep_the_worker_slot_until_completion() {
         let mut jobs = Jobs::default();
         jobs.items.insert(1, (Instant::now(), None));
         jobs.abandon(1);
         assert!(jobs.items.contains_key(&1));
-        jobs.complete(1, Ok(Some("/media/test".into())));
+        assert!(!jobs.complete(1, Ok(Some("/media/test".into()))), "an abandoned job must not wake a view");
         assert!(!jobs.items.contains_key(&1));
         assert!(!jobs.abandoned.contains(&1));
         jobs.items.insert(2, (Instant::now(), Some(Ok(None))));
@@ -408,6 +462,12 @@ mod tests {
         assert!(!jobs.items.contains_key(&2));
         jobs.abandon(99);
         assert!(jobs.abandoned.is_empty());
+        jobs.items.insert(3, (Instant::now(), None));
+        jobs.items.insert(4, (Instant::now(), None));
+        assert!(!jobs.ready(3) && !jobs.ready(4));
+        assert!(jobs.complete(3, Err("files.deviceBusy".into())));
+        assert!(jobs.ready(3) && !jobs.ready(4), "a completion must not wake an unrelated job");
+        assert!(jobs.ready(99), "a missing job completes as unavailable");
     }
     #[derive(Default)]
     struct Fake {

@@ -44,6 +44,8 @@ int      axia_session_prepare_display_shutdown(void *context, int fd, int (*pend
 void     axia_view_tick(double now);
 double   axia_view_timeout(double now);
 int      axia_view_pending(void);
+int      axia_volume_jobs_fd(void);
+void     axia_volume_jobs_ack(void);
 
 /* lord.nativeViews */
 void js_nativeview_register(JSContext *ctx, JSValue lord, const char *assets_dir);
