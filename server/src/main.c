@@ -2505,6 +2505,8 @@ int main(int argc, char **argv) {
         if (searchbase >= 0) pfd[n++] = (struct pollfd){ search_fd, POLLIN, 0 };
         int volume_fd = axia_volume_jobs_fd(), volumebase = volume_fd >= 0 ? n : -1;
         if (volumebase >= 0) pfd[n++] = (struct pollfd){ volume_fd, POLLIN, 0 };
+        int net_fd = axia_files_network_fd(), netbase = net_fd >= 0 ? n : -1;
+        if (netbase >= 0) pfd[n++] = (struct pollfd){ net_fd, POLLIN, 0 };
         if (poll(pfd, n, wait) < 0 && errno != EINTR) { perror("poll"); break; }
         loop_wake = mono_ns();                  /* LordBench's frame phases: the next frame starts from here */
         loop_wake_flip = 0;
@@ -2535,6 +2537,7 @@ int main(int argc, char **argv) {
         if (notesbase >= 0 && (pfd[notesbase].revents & POLLIN)) js_notes_dispatch();
         if (searchbase >= 0 && (pfd[searchbase].revents & POLLIN)) js_search_dispatch();
         if (volumebase >= 0 && (pfd[volumebase].revents & POLLIN)) axia_volume_jobs_ack();
+        if (netbase >= 0 && (pfd[netbase].revents & POLLIN)) axia_files_network_ack();
         int lost[INPUT_MAX_DEVICES], nlost = 0;
         for (int i = 0; i < s.input.count; i++) {
             if (pfd[2 + i].revents & POLLIN) input_dispatch(&s.input, i, on_input, &s);

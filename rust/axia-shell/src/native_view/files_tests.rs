@@ -146,6 +146,31 @@ fn browser_copies_selected_path_directly_to_the_session_clipboard() {
     }
     crate::clipboard::axia_native_reset();
 }
+#[test]
+fn files_network_results_reach_the_native_browser_without_javascript_polling() {
+    struct Lan(std::rc::Rc<std::cell::Cell<bool>>);
+    impl super::files_network::Backend for Lan {
+        fn start(&mut self) {}
+        fn snapshot(&mut self) -> Value { json!({"running":!self.0.get(),"hosts":[{"addr":"192.0.2.7","name":"fixture-server","smb":true}]}) }
+        fn revision(&self) -> u64 { u64::from(self.0.get()) }
+        fn wake_available(&self) -> bool { true }
+    }
+    let home = Home::new();
+    let completed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let app = super::files_effects::FilesEffects::new(Box::new(FilesView::default()))
+        .with_network_backend(Box::new(Lan(completed.clone())));
+    let node = scene::create(scene::VIEW);
+    let mut host = Host::new(node, Box::new(app), "", None);
+    host.facts(facts(&home.path("")));
+    host.action(&json!({"action":["place","network"]}));
+    let effects = host.take().unwrap_or(json!([]));
+    assert!(effects.as_array().unwrap().iter().all(|effect| effect["kind"] != "networkScan"));
+    completed.set(true);
+    wait_for(&mut host, "fixture-server");
+    assert!(host.take().unwrap_or(json!([])).as_array().unwrap().iter().all(|effect| effect["kind"] != "networkScan"));
+    drop(host);
+    scene::destroy(node);
+}
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 struct Home {
     root: std::path::PathBuf,

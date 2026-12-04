@@ -838,6 +838,13 @@ Fatias de interface (cada uma completa, com seus chamadores):
       de transferência Rust da sessão, com origem e marcação de privacidade
       equivalentes às da shell; montagens legadas continuam enviando o efeito ao
       adaptador. Os demais efeitos do Arquivos ainda precisam migrar.
+      A espera pela descoberta de rede da sessão agora pertence ao host Rust:
+      resultado em cache é imediato, conclusão acorda por `eventfd` e o prazo
+      continua limitado a 30 segundos. Se o descritor falhar, há consulta a cada
+      500 ms enquanto a busca estiver ativa. A descoberta ainda usa o backend C,
+      e montagens legadas conservam o adaptador JS. Testes Rust cobrem múltiplas
+      views, gerações antigas, prazo, contingência e entrega à view real com
+      backend simulado; não foi executada uma varredura de rede real.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).

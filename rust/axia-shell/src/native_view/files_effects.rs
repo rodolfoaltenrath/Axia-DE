@@ -32,14 +32,20 @@ pub(super) struct FilesEffects {
     inner: Box<dyn NativeApp>,
     backend: Box<dyn Backend>,
     jobs: Vec<Job>,
+    network: super::files_network::Network,
 }
 impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
-        Self { inner, backend: Box::new(System), jobs: Vec::new() }
+        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new() }
     }
     #[cfg(test)]
     pub(super) fn with_backend(inner: Box<dyn NativeApp>, backend: Box<dyn Backend>) -> Self {
-        Self { inner, backend, jobs: Vec::new() }
+        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new() }
+    }
+    #[cfg(test)]
+    pub(super) fn with_network_backend(mut self, backend: Box<dyn super::files_network::Backend>) -> Self {
+        self.network = super::files_network::Network::with_backend(backend);
+        self
     }
     /// Preserve unrelated effects for their existing host, while consuming
     /// volume work and immediately reporting errors to the originating view.
@@ -54,6 +60,13 @@ impl FilesEffects {
             let kind = effect["kind"].as_str().unwrap_or("");
             if kind == "clipboardText" {
                 if let Some(text) = effect["text"].as_str() { crate::clipboard::copy_session_text(text); }
+                continue;
+            }
+            if kind == "networkScan" {
+                if let Some(answer) = self.network.start(effect["generation"].clone(), std::time::Instant::now()) {
+                    let next = self.inner.request(&json!({"cmd":"next","result":answer}));
+                    pending.extend(next["effects"].as_array().into_iter().flatten().cloned());
+                }
                 continue;
             }
             let action = match kind { "diskMount" => "mount", "diskRelease" => "release", _ => { kept.push(effect); continue; } };
@@ -71,6 +84,11 @@ impl FilesEffects {
     }
     fn completed(&mut self) -> Vec<Value> {
         let mut effects = Vec::new();
+        if let Some(answer) = self.network.complete(std::time::Instant::now()) {
+            let next = self.inner.request(&json!({"cmd":"next","result":answer}));
+            let next = self.effects(next);
+            effects.extend(next["effects"].as_array().into_iter().flatten().cloned());
+        }
         let mut index = 0;
         while index < self.jobs.len() {
             if !self.backend.ready(self.jobs[index].id) { index += 1; continue; }
@@ -101,7 +119,8 @@ impl FilesEffects {
         reply
     }
     fn interval(&self, inner: Option<f64>) -> Option<f64> {
-        if self.jobs.is_empty() || self.backend.wake_available() { inner } else { Some(inner.unwrap_or(80.).min(80.)) }
+        let volume = if self.jobs.is_empty() || self.backend.wake_available() { None } else { Some(80.) };
+        [inner, volume, self.network.interval(std::time::Instant::now())].into_iter().flatten().reduce(f64::min)
     }
 }
 impl NativeApp for FilesEffects {
@@ -111,7 +130,7 @@ impl NativeApp for FilesEffects {
     fn set_native_appearance(&mut self, theme: Rc<Value>) { self.inner.set_native_appearance(theme); }
     fn set_native_appearance_catalogs(&mut self, wallpapers: &'static Value, accents: &'static Value) { self.inner.set_native_appearance_catalogs(wallpapers, accents); }
     fn resources(&mut self, assets: &str, home: Option<&str>) { self.inner.resources(assets, home); }
-    fn invalidated(&self) -> bool { self.inner.invalidated() || self.jobs.iter().any(|job| self.backend.ready(job.id)) }
+    fn invalidated(&self) -> bool { self.inner.invalidated() || self.jobs.iter().any(|job| self.backend.ready(job.id)) || self.network.invalidated(std::time::Instant::now()) }
     fn retained_tree(&self, key: &str) -> Option<&Value> { self.inner.retained_tree(key) }
     fn text_input(&self) -> bool { self.inner.text_input() }
     fn paste(&mut self, text: &str) -> Option<Value> { let reply = self.inner.paste(text)?; Some(self.effects(reply)) }
@@ -170,7 +189,7 @@ mod tests {
     #[test]
     fn native_volume_jobs_keep_other_effects_and_return_results_to_the_same_view() {
         let state = Rc::new(RefCell::new(State::default()));
-        let mut view = FilesEffects { inner:Box::new(FakeView(state.clone())), backend:Box::new(FakeBackend(state.clone())), jobs:Vec::new() };
+        let mut view = FilesEffects::with_backend(Box::new(FakeView(state.clone())),Box::new(FakeBackend(state.clone())));
         let started = view.request(&json!({"cmd":"start"}));
         assert_eq!(started["effects"], json!([{"kind":"before"},{"kind":"after"}]));
         assert_eq!(state.borrow().calls, vec![json!(["mount","usb"]),json!(["release","bad"])]);
@@ -206,7 +225,7 @@ mod tests {
             fn wake_available(&self) -> bool { true }
         }
         let state = Rc::new(RefCell::new(State::default()));
-        let mut view = FilesEffects { inner:Box::new(FakeView(state.clone())), backend:Box::new(Failure), jobs:Vec::new() };
+        let mut view = FilesEffects::with_backend(Box::new(FakeView(state.clone())),Box::new(Failure));
         view.effects(json!({"effects":[{"kind":"diskRelease","device":"sdb","generation":5}]}));
         view.request(&json!({"cmd":"sync"}));
         assert_eq!(state.borrow().replies, vec![json!({"kind":"diskRelease","generation":5,"error":"files.deviceBusy"})]);
@@ -223,9 +242,41 @@ mod tests {
             fn wake_available(&self) -> bool { false }
         }
         let state = Rc::new(RefCell::new(State::default()));
-        let mut view = FilesEffects { inner:Box::new(FakeView(state)), backend:Box::new(NoWake), jobs:Vec::new() };
+        let mut view = FilesEffects::with_backend(Box::new(FakeView(state)),Box::new(NoWake));
         view.effects(json!({"effects":[{"kind":"diskMount","device":"sdb1"}]}));
         assert_eq!(view.refresh_ms(), Some(80.));
         assert_eq!(view.background_refresh_ms(), Some(80.));
+    }
+    #[test]
+    fn network_effect_waits_in_the_host_and_delivers_the_result_to_its_view() {
+        struct LanState { running:bool, revision:u64 }
+        struct Lan(Rc<RefCell<LanState>>);
+        impl super::super::files_network::Backend for Lan {
+            fn start(&mut self) {}
+            fn snapshot(&mut self) -> Value { json!({"running":self.0.borrow().running,"hosts":[{"name":"fixture"}]}) }
+            fn revision(&self) -> u64 { self.0.borrow().revision }
+            fn wake_available(&self) -> bool { true }
+        }
+        struct NetworkView(Rc<RefCell<State>>);
+        impl NativeApp for NetworkView {
+            fn request(&mut self, input: &Value) -> Value {
+                match input["cmd"].as_str() {
+                    Some("start") => json!({"effects":[{"kind":"before"},{"kind":"networkScan","generation":17},{"kind":"after"}]}),
+                    Some("next") => { self.0.borrow_mut().replies.push(input["result"].clone()); json!({}) },
+                    _ => json!({"same":true}),
+                }
+            }
+        }
+        let state = Rc::new(RefCell::new(State::default()));
+        let lan = Rc::new(RefCell::new(LanState { running:true, revision:0 }));
+        let mut view = FilesEffects::with_backend(Box::new(NetworkView(state.clone())), Box::new(FakeBackend(state.clone())));
+        view.network = super::super::files_network::Network::with_backend(Box::new(Lan(lan.clone())));
+        assert_eq!(view.request(&json!({"cmd":"start"}))["effects"], json!([{"kind":"before"},{"kind":"after"}]));
+        assert!(!view.invalidated());
+        { let mut s = lan.borrow_mut(); s.running = false; s.revision += 1; }
+        assert!(view.invalidated());
+        view.request(&json!({"cmd":"sync"}));
+        assert_eq!(state.borrow().replies, vec![json!({"kind":"networkScan","generation":17,"result":{"running":false,"hosts":[{"name":"fixture"}]}})]);
+        assert!(!view.invalidated());
     }
 }

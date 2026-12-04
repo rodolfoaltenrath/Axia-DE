@@ -753,6 +753,8 @@ out:
     running = 0;
     if (atomic_load(&cancel)) last_start = 0;
     pthread_mutex_unlock(&mu);
+    extern void axia_files_network_notify(void) __attribute__((weak));
+    if (axia_files_network_notify) axia_files_network_notify();
     return NULL;
 }
 

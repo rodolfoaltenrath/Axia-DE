@@ -20,6 +20,7 @@ mod desktop_hud;
 mod display_identify;
 mod modal_files;
 mod files_effects;
+mod files_network;
 mod display_confirm_view;
 mod notifications;
 mod clock;
@@ -564,6 +565,10 @@ pub extern "C" fn axia_notes_background_ack() { crate::notes_app::store::backgro
 pub extern "C" fn axia_volume_jobs_fd() -> i32 { crate::files::volume_wake_fd() }
 #[no_mangle]
 pub extern "C" fn axia_volume_jobs_ack() { crate::files::volume_wake_ack(); }
+#[no_mangle]
+pub extern "C" fn axia_files_network_fd() -> i32 { files_network::fd() }
+#[no_mangle]
+pub extern "C" fn axia_files_network_ack() { files_network::ack(); }
 /// Effects are waiting for the shell (it calls `__lordNativeView`).
 #[no_mangle]
 pub extern "C" fn axia_view_pending() -> i32 {
