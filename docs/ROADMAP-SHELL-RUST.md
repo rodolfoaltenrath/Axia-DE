@@ -366,6 +366,8 @@ views nativas lerem direto, sem JSON.
       Contrato e limites em `STATE-RUST.md`.
       O cálculo da área útil do tema, incluindo barra e Dock nos monitores, já
       está em Rust; o adaptador mantém um cache por geometria e preferências.
+      Os padrões e a normalização das preferências do Dock também são Rust,
+      com transporte limitado aos campos usados e cache para leituras repetidas.
 - [ ] Lista de janelas: trocar o espelho em JS (`sdk/windows.js`) e o ciclo
       `JSON.stringify` / `JSON.parse` por revisões numéricas (o campo `rev` já
       existe) lidas pelo Rust.

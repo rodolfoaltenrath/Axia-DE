@@ -6,6 +6,40 @@ const GAP: f64 = 8.;
 const SEP: f64 = 9.;
 const MARGIN: f64 = 6.;
 pub(crate) fn thickness(size:f64)->f64 { size+PAD*2.+MARGIN+4. }
+fn numeric(value:&Value)->f64 {
+    match value {
+        Value::Null => 0.,
+        Value::Bool(value) => u8::from(*value) as f64,
+        Value::Number(value) => value.as_f64().unwrap_or(f64::NAN),
+        Value::String(value) => {
+            let value=value.trim();
+            if value.is_empty() { 0. }
+            else if let Some(hex)=value.strip_prefix("0x").or_else(||value.strip_prefix("0X")) { u64::from_str_radix(hex,16).map_or(f64::NAN,|n|n as f64) }
+            else if let Some(binary)=value.strip_prefix("0b").or_else(||value.strip_prefix("0B")) { u64::from_str_radix(binary,2).map_or(f64::NAN,|n|n as f64) }
+            else if let Some(octal)=value.strip_prefix("0o").or_else(||value.strip_prefix("0O")) { u64::from_str_radix(octal,8).map_or(f64::NAN,|n|n as f64) }
+            else { value.parse().unwrap_or(f64::NAN) }
+        },
+        Value::Array(values) if values.is_empty() => 0.,
+        Value::Array(values) if values.len()==1 => match &values[0] {
+            Value::Null => 0., Value::String(_) | Value::Number(_) => numeric(&values[0]), _=>f64::NAN,
+        },
+        _ => f64::NAN,
+    }
+}
+fn rounded(value:&Value,default:f64)->f64 {
+    let number=numeric(value); let number=(number+0.5).floor();
+    if number.is_nan() || number==0. { default } else { number }
+}
+/// Normalize the public Dock preferences without copying unrelated settings.
+pub(crate) fn preferences(input:&Value)->Value {
+    let value=|key:&str,default:Value|input.get(key).filter(|value|!value.is_null()).cloned().unwrap_or(default);
+    let position=value("dockPosition",json!("bottom"));
+    let position=position.as_str().filter(|position|["bottom","left","right"].contains(position)).unwrap_or("bottom");
+    let size=rounded(&value("dockSize",json!(54)),54.).clamp(36.,80.);
+    let maximum=rounded(&value("dockMagnifySize",json!(86)),86.).min(128.).max(size);
+    json!({"dockPosition":position,"dockSize":size,"dockMagnify":value("dockMagnify",json!(false)),
+        "dockMagnifySize":maximum,"dockAutohide":value("dockAutohide",json!(false)),"dockRecents":value("dockRecents",json!(false))})
+}
 #[derive(Clone, Copy)]
 enum Token {
     Item(usize),
@@ -190,6 +224,20 @@ pub fn request(v: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dock_preferences_preserve_defaults_coercion_and_limits() {
+        let defaults=preferences(&json!({}));
+        assert_eq!(defaults,json!({"dockPosition":"bottom","dockSize":54.,"dockMagnify":false,"dockMagnifySize":86.,"dockAutohide":false,"dockRecents":false}));
+        let prefs=preferences(&json!({"dockPosition":"left","dockSize":"79.8","dockMagnifySize":12,"dockMagnify":true,"dockRecents":true}));
+        assert_eq!(prefs["dockPosition"],"left"); assert_eq!(prefs["dockSize"],80.); assert_eq!(prefs["dockMagnifySize"],80.);
+        assert_eq!(prefs["dockMagnify"],true); assert_eq!(prefs["dockRecents"],true);
+        let invalid=preferences(&json!({"dockPosition":"top","dockSize":"","dockMagnifySize":"bad","dockAutohide":null}));
+        assert_eq!(invalid,defaults);
+        assert_eq!(preferences(&json!({"dockSize":-0.5}))["dockSize"],54.);
+        assert_eq!(preferences(&json!({"dockSize":-1}))["dockSize"],36.);
+        assert_eq!(preferences(&json!({"dockSize":"0x40","dockMagnifySize":999}))["dockMagnifySize"],128.);
+        assert_eq!(preferences(&json!({"dockSize":"0b1000000"}))["dockSize"],64.);
+    }
     fn compare(expected: &Value, actual: &Value) {
         match (expected, actual) {
             (Value::Number(a), Value::Number(b)) => {

@@ -106,21 +106,18 @@ export const dock = {
 // ---- Dock preferences (Settings → Desktop & Dock) ----
 // Stored in settings.json. Left and right are physical sides of the screen, even with a
 // right-to-left language.
-export const DOCK_DEFAULTS = {
-  dockPosition: 'bottom',     // 'bottom' | 'left' | 'right'
-  dockSize: 54,               // px of each icon (36–80)
-  dockMagnify: false,         // opt-in; hover and press feedback work at a fixed size
-  dockMagnifySize: 86,        // px of the largest icon when magnified (more than dockSize)
-  dockAutohide: false,        // hides and comes back when the edge is touched
-  dockRecents: false,         // shows the most recently used apps that aren't pinned
-};
+export const DOCK_DEFAULTS = lord.appearance.request('{"op":"dockPrefs"}');
+const dockPreferenceKeys = Object.keys(DOCK_DEFAULTS);
+let cachedDockInputs, cachedDockPrefs;
 export function dockPrefs(s = settings.get()) {
-  const p = { ...DOCK_DEFAULTS };
-  for (const k of Object.keys(DOCK_DEFAULTS)) if (s[k] !== undefined && s[k] !== null) p[k] = s[k];
-  if (!['bottom', 'left', 'right'].includes(p.dockPosition)) p.dockPosition = 'bottom';
-  p.dockSize = Math.max(36, Math.min(80, Math.round(+p.dockSize) || 54));
-  p.dockMagnifySize = Math.max(p.dockSize, Math.min(128, Math.round(+p.dockMagnifySize) || 86));
-  return p;
+  const values = dockPreferenceKeys.map((key) => s[key]);
+  if (!cachedDockInputs || values.some((value, index) => value !== cachedDockInputs[index])) {
+    const input = { op: 'dockPrefs' };
+    dockPreferenceKeys.forEach((key, index) => { input[key] = values[index]; });
+    cachedDockPrefs = lord.appearance.request(JSON.stringify(input));
+    cachedDockInputs = values;
+  }
+  return { ...cachedDockPrefs };
 }
 
 // Recently used apps (for «Show recent apps»): each app that opens a window moves to the front.

@@ -26,6 +26,8 @@ pub unsafe extern "C" fn axia_native_style_request(
                 shell_theme::tokens(&source)
             } else if source["op"] == "dockLayout" {
                 crate::dock_layout::request(&source)
+            } else if source["op"] == "dockPrefs" {
+                crate::dock_layout::preferences(&source)
             } else {
                 let tokens = files_theme(&source);
                 json!({"tokens":tokens,"chrome":frame(&tokens),"dockFeedback":dock_feedback(source["mode"] != "light")})
