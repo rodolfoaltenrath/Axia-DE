@@ -814,10 +814,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       compatibilidade para montagens que não pertencem à sessão.
       Uma recusa da fila encerra o pedido imediatamente; a montagem visual e
       os demais efeitos do Arquivos ainda precisam migrar para a sessão nativa.
-      Nos seletores da sessão, montagem e ejeção de volumes já são iniciadas e
+      Nos seletores e na janela principal da sessão, montagem e ejeção de volumes já são iniciadas e
       acompanhadas em Rust; o estado da operação retorna à view com os discos
-      atualizados. A janela principal e as montagens isoladas ainda utilizam a
-      ponte JS. Operações em andamento conservam seu limite de concorrência ao
+      atualizados. Montagens isoladas ainda utilizam a ponte JS. Operações em andamento conservam seu limite de concorrência ao
       fechar o seletor e descartam o resultado após terminar. Enquanto uma
       operação está ativa, o worker sinaliza sua conclusão por `eventfd` e o
       compositor acorda a view correspondente; uma consulta a cada 80 ms só é
@@ -830,6 +829,11 @@ Fatias de interface (cada uma completa, com seus chamadores):
       O compositor CPU compilou e a integração headless abriu e salvou pelo
       portal com `zenity`, sem encaminhar as escolhas por JavaScript; o seletor compartilhado também passou em oito
       cenários de aparência, tema e tamanho.
+      A janela principal também usa esse executor: testes Rust simulam montagem,
+      navegação e ejeção nas duas views e verificam a compatibilidade das montagens
+      legadas. A regressão headless usa um dispositivo inexistente, verifica a
+      exibição do erro e exige zero chamadas JavaScript de volume; não testa
+      montagem ou ejeção de dispositivos físicos.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).

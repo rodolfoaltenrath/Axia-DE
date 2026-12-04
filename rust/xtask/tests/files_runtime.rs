@@ -84,8 +84,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "pickerSave",
                     "pickerFolder",
                     "hotplug",
-                    "mounted",
-                    "ejected",
+                    "mountRejected",
                     "menusPublished",
                     "menusStable",
                     "closed",
@@ -98,7 +97,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                 }
                 assert_eq!(
                     report["volumeCalls"],
-                    serde_json::json!(["mount", "release"])
+                    serde_json::json!([])
                 );
                 let rect = report["fileRect"].as_array().unwrap();
                 assert!(
@@ -137,15 +136,16 @@ const mount=lord.nativeViews.mount,unmount=lord.nativeViews.unmount,result=lord.
 lord.nativeViews.mount=(node,app,text,...source)=>{const id=mount(node,app,text,...source);if(app==='files'){const facts=JSON.parse(text);if(facts.icon)iconHandle=id;else if(facts.args?.transferOwner)transferId=id;else if(facts.args?.dialog)pickerId=id;else handle=id;}return id;};
 lord.nativeViews.unmount=id=>{if(id===handle)handle=0;if(id===iconHandle)iconHandle=0;if(id===pickerId)pickerId=0;if(id===transferId)transferId=0;return unmount(id);};
 lord.nativeViews.result=(id,value)=>{results.push(value);return result(id,value);};
-// Only disk facts and volume replies are simulated. No real host disk is changed.
+// Only disk facts are simulated. The deliberately nonexistent device cannot name a real disk.
+// Any legacy JavaScript volume request is recorded and fails the test.
 lord.files.request=raw=>{const input=JSON.parse(raw);if(input.op==='create'){if(input.mode==='browser')legacyCreates++;else reactDialogs++;}
- if(input.op==='volumeStart'){volumeCalls.push(input.action);facts=input.action==='mount'?disk(true):[];return{job:input.action==='mount'?1:2};}
- if(input.op==='volumePoll')return{done:true,result:input.job===1?devicePath:null};
+ if(input.op==='volumeStart'){volumeCalls.push(input.action);return{error:'files.deviceUnavailable'};}
  return request(raw);};
 lord.disks.list=()=>facts;
 wm.setMenus=(...args)=>{menuUpdates++;return setMenus(...args);};
 const open=wm.open;wm.open=(id,options)=>{const win=open.call(wm,id,options);if(options?.args?.transferOwner)transferWindow={id:win,args:options.args};return win;};
-const disk=mounted=>[{name:'sdb',removable:true,transport:'usb',system:false,partitions:[{name:'sdb1',fstype:'exfat',label:'USB integration',mountpoint:mounted?devicePath:''}]}];
+const fakeDisk='axia-test-'+('x'.repeat(100));
+const disk=mounted=>[{name:fakeDisk,removable:true,transport:'usb',system:false,partitions:[{name:fakeDisk,fstype:'exfat',label:'USB integration',mountpoint:mounted?devicePath:''}]}];
 const app=nativeApp(lord.nativeApps.request(JSON.stringify({cmd:'catalog'})).find(app=>app.id==='files'));
 configureWindows({apps:[app],workArea:{x:0,y:0,w:@WIDTH@,h:700}});
 settings.set({language:'en',mode:'@MODE@',nativeAppearance:'@APPEARANCE@',effects:false,filesNativeView:false,reduceMotion:true});
@@ -243,10 +243,10 @@ async function run(){
   transferDismissed=await until(()=>transferText().includes(t('files.transfer.empty')));}
  setTransfer(null);await until(()=>!transferId);act(['back']);await until(()=>visible('renamed.txt'));
  facts=disk(false);globalThis.__lordDisks('change');const hotplug=await until(()=>text().includes('USB integration'));
- act(['volumeOpen','sdb1']);const mounted=await until(()=>visible('note.txt')&&wm.get(winId)?.title==='files-device');
- act(['volumeRelease','sdb1']);const ejected=await until(()=>!text().includes('USB integration')&&wm.get(winId)?.title!=='files-device');
+ const failed=()=>['The drive is no longer available.', 'Could not complete the drive operation.', 'Access to the drive was not authorized.'].some(message=>text().includes(message));
+ act(['volumeOpen',fakeDisk]);const mountRejected=await until(failed);
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,listView,pdfThumbnail,pdfPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,mounted,ejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,listView,pdfThumbnail,pdfPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;

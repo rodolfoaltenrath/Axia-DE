@@ -48,36 +48,64 @@ fn powerbox_mount_delivers_cancel_from_real_files_view_only_in_the_shell_session
     powerbox::reset();
 }
 #[test]
-fn native_dialog_mounts_a_simulated_volume_without_a_javascript_effect() {
+fn native_files_views_mount_a_simulated_volume_without_a_javascript_effect() {
     use super::files_volumes::{Backend, Volumes};
-    struct Volume { path: std::path::PathBuf, calls: std::rc::Rc<std::cell::RefCell<Vec<String>>> }
+    struct Volume { path: std::path::PathBuf, action: String, calls: std::rc::Rc<std::cell::RefCell<Vec<String>>> }
     impl Backend for Volume {
         fn start(&mut self, action: &str, device: &str) -> Value {
-            self.calls.borrow_mut().push(format!("{action}:{device}")); json!({"job":1})
+            self.action = action.into(); self.calls.borrow_mut().push(format!("{action}:{device}")); json!({"job":1})
         }
         fn poll(&mut self, _: u64) -> Value { json!({"done":true,"result":self.path}) }
         fn ready(&self, _: u64) -> bool { true }
         fn wake_available(&self) -> bool { true }
-        fn disks(&mut self) -> Value { json!([{"name":"sdb","removable":true,"partitions":[{"name":"sdb1","fstype":"exfat","label":"USB fixture","mountpoint":self.path}]}]) }
+        fn disks(&mut self) -> Value { if self.action == "release" { json!([]) } else { json!([{"name":"sdb","removable":true,"partitions":[{"name":"sdb1","fstype":"exfat","label":"USB fixture","mountpoint":self.path}]}]) } }
         fn abandon(&mut self, _: u64) { panic!("finished jobs are not abandoned"); }
     }
     let home = Home::new();
     std::fs::create_dir(home.path("usb")).unwrap();
     home.file("usb/note.txt", "fixture");
     let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let volume = Volume { path:home.path("usb"), calls:calls.clone() };
-    let files = Volumes::with_backend(Box::new(FilesView::default()), Box::new(volume));
-    let dialog = super::modal_files::ModalFiles::new(Box::new(files));
-    let node = scene::create(scene::VIEW);
-    let mut host = Host::new(node, Box::new(dialog), "", None);
-    host.facts(json!({"focused":true,"lang":"en","args":{"mode":"open","dialog":{"start":home.path("")}},"context":{"width":1000,"height":700}}));
-    host.action(&json!({"action":["disks"],"extra":{"disks":[{"name":"sdb","removable":true,"partitions":[{"name":"sdb1","fstype":"exfat","label":"USB fixture","mountpoint":""}]}]}}));
-    host.action(&json!({"action":["volumeOpen","sdb1"]}));
-    assert_eq!(*calls.borrow(), vec!["mount:sdb1"]);
-    wait_for(&mut host, "note.txt");
-    assert!(host.take().unwrap_or(json!([])).as_array().unwrap().iter().all(|effect|effect["kind"] != "diskMount"));
-    drop(host);
-    scene::destroy(node);
+    for dialog in [false, true] {
+        let volume = Volume { path:home.path("usb"), action:String::new(), calls:calls.clone() };
+        let files = Volumes::with_backend(Box::new(FilesView::default()), Box::new(volume));
+        let app: Box<dyn super::NativeApp> = if dialog { Box::new(super::modal_files::ModalFiles::new(Box::new(files))) } else { Box::new(files) };
+        let node = scene::create(scene::VIEW);
+        let mut host = Host::new(node, app, "", None);
+        let args = if dialog { json!({"mode":"open","dialog":{"start":home.path("")}}) } else { json!({"mode":"browser","path":home.path("")}) };
+        host.facts(json!({"focused":true,"lang":"en","args":args,"context":{"width":1000,"height":700}}));
+        host.action(&json!({"action":["disks"],"extra":{"disks":[{"name":"sdb","removable":true,"partitions":[{"name":"sdb1","fstype":"exfat","label":"USB fixture","mountpoint":""}]}]}}));
+        host.action(&json!({"action":["volumeOpen","sdb1"]}));
+        wait_for(&mut host, "note.txt");
+        host.action(&json!({"action":["volumeRelease","sdb1"]}));
+        for _ in 0..10 { host.tick(1e18); }
+        assert!(host.take().unwrap_or(json!([])).as_array().unwrap().iter().all(|effect|effect["kind"] != "diskMount" && effect["kind"] != "diskRelease"));
+        drop(host);
+        scene::destroy(node);
+    }
+    assert_eq!(*calls.borrow(), vec!["mount:sdb1", "release:sdb", "mount:sdb1", "release:sdb"]);
+}
+#[test]
+fn browser_volume_effect_is_owned_by_the_session_but_remains_available_to_legacy_mounts() {
+    let home = Home::new();
+    super::install_services();
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    super::with(|registry| { registry.assets = assets.to_string_lossy().into_owned(); registry.home = Some(home.root.to_string_lossy().into_owned()); });
+    let session = crate::winmodel::Session::default();
+    let facts = std::ffi::CString::new(json!({"focused":true,"args":{"mode":"browser","path":home.path("")},"context":{"width":1000,"height":700}}).to_string()).unwrap();
+    let disks = json!({"action":["disks"],"extra":{"disks":[{"name":"axia_test_disk_missing","removable":true,"partitions":[{"name":"axia_test_partition_missing","fstype":"exfat","label":"USB fixture","mountpoint":""}]}]}});
+    for native in [false, true] {
+        let node = scene::create(scene::VIEW);
+        let handle = unsafe {
+            if native { super::axia_view_mount_session(node, c"files".as_ptr(), facts.as_ptr(), &session) }
+            else { super::axia_view_mount_windows(node, c"files".as_ptr(), facts.as_ptr(), &session) }
+        };
+        assert_ne!(handle, 0);
+        super::with_host(handle, |host| { host.action(&disks); host.take(); host.action(&json!({"action":["volumeOpen","axia_test_partition_missing"]})); });
+        let effects = super::with_host(handle, |host| host.take()).flatten().unwrap_or(json!([]));
+        super::axia_view_unmount(handle);
+        scene::destroy(node);
+        assert_eq!(effects.as_array().unwrap().iter().any(|effect| effect["kind"] == "diskMount"), !native, "native={native}, effects={effects}");
+    }
 }
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 struct Home {
