@@ -69,6 +69,7 @@ struct Manager {
     complete:HashMap<u64,Value>,
     archives:HashSet<i32>,
     background:HashSet<i32>,
+    extracted:HashMap<u64,String>,
 }
 impl Manager {
     fn event(&mut self, event:&Value) {
@@ -80,7 +81,10 @@ impl Manager {
         self.background.remove(&sid);
         if self.archives.remove(&sid) { close_session(sid); }
         let Some(token)=token else { release(event); return; };
-        let reply=if kind=="img" && id(&event["image"]).is_some() {
+        let path=self.extracted.remove(&token);
+        let reply=if kind=="done" && path.is_some() {
+            json!({"path":path.unwrap()})
+        } else if kind=="img" && id(&event["image"]).is_some() {
             json!({"result":{"id":event["image"],"w":event["w"],"h":event["h"]}})
         } else if kind=="done" {
             json!({"result":event["data"].clone()})
@@ -91,6 +95,7 @@ impl Manager {
         self.complete.insert(token,reply);
     }
     fn abandon(&mut self, token:u64) {
+        self.extracted.remove(&token);
         if let Some(reply)=self.complete.remove(&token) {
             if let Some(image)=id(&reply["result"]["id"]) { release_image(image); }
         }
@@ -134,9 +139,14 @@ fn open_file(path:&str, font:bool, assets:&str)->Result<std::fs::File,&'static s
     Ok(file)
 }
 /// Start a PDF thumbnail or preview, or a font preview; result is owned by the caller.
-pub(super) fn start(kind:&str, format:&str, path:&str, paths:&Value, destination:&str, assets:&str)->Result<u64,&'static str> {
+pub(super) fn start(kind:&str, format:&str, path:&str, paths:&Value, destination:&str, entry:&str, assets:&str)->Result<u64,&'static str> {
     if kind=="archiveList" { return start_archive_list(path,assets); }
-    if kind=="archiveExtract" { return start_archive_extract(path,destination,assets); }
+    if kind=="archiveExtract" { return start_archive_extract(path,destination,None,assets); }
+    if matches!(kind,"archivePreview"|"archiveOpen") {
+        let clean=axia_codecs::arcpath::clean_path(entry.as_bytes(),4001).and_then(|v|String::from_utf8(v).ok()).ok_or("sys.badArgument")?;
+        let destination=preview_destination()?;
+        return start_archive_extract(path,&destination,Some(&clean),assets);
+    }
     if kind=="archiveCreate" { return start_archive_create(paths,destination,assets); }
     let (op,args,timeout,font)=match (kind,format) {
         ("pdfThumbnail",_) => (PDF_THUMB,json!({"width":128,"height":176,"invert":false}),20000,false),
@@ -208,7 +218,22 @@ fn raw_name(path:&str)->Option<&str> {
     let lower=name.to_ascii_lowercase();
     [".gz",".xz",".zst",".bz2"].iter().find_map(|ext|lower.strip_suffix(ext).filter(|stem|!stem.ends_with(".tar")).map(|stem|&name[..stem.len()]))
 }
-fn start_archive_extract(path:&str,destination:&str,assets:&str)->Result<u64,&'static str> {
+fn preview_destination()->Result<String,&'static str> {
+    use std::sync::atomic::{AtomicU64,Ordering};
+    static NEXT:AtomicU64=AtomicU64::new(0);
+    let policy=crate::files::policy::current();
+    let mut parent=policy.home.clone();
+    for part in [".cache","axia","files","extract"] {
+        let target=policy.target(&parent.join(part),false).map_err(|_|"fs.outsideHome")?;
+        match fs::create_dir(&target) { Ok(())=>(), Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(), Err(_)=>return Err("sys.errno") }
+        parent=fs::canonicalize(target).map_err(|_|"fs.openFailed")?;
+        if !policy.allowed(&parent) || !parent.is_dir() { return Err("fs.outsideHome"); }
+    }
+    let id=NEXT.fetch_add(1,Ordering::Relaxed);
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    Ok(parent.join(format!("{}-{now}-{id}",std::process::id())).to_string_lossy().into_owned())
+}
+fn start_archive_extract(path:&str,destination:&str,entry:Option<&str>,assets:&str)->Result<u64,&'static str> {
     let file=open_file(path,false,assets)?;
     let policy=crate::files::policy::current();
     let target=policy.target(Path::new(destination),false).map_err(|_|"fs.outsideHome")?;
@@ -216,6 +241,7 @@ fn start_archive_extract(path:&str,destination:&str,assets:&str)->Result<u64,&'s
     let dir=OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY|libc::O_NOFOLLOW|libc::O_CLOEXEC).open(&target).map_err(|_|"sys.errno")?;
     let mut args=json!({"slot":0,"dir":1});
     if let Some(name)=raw_name(path) { args["rawname"]=json!(name); }
+    if let Some(entry)=entry { args["only"]=json!([entry]); }
     WAKE.get_or_init(Wake::new);
     #[cfg(test)] { let _=(file,dir,args); Err("doc.noHelper") }
     #[cfg(not(test))]
@@ -231,7 +257,8 @@ fn start_archive_extract(path:&str,destination:&str,assets:&str)->Result<u64,&'s
         let token=manager.next;
         manager.pending.insert((sid,req),Some(token));
         manager.archives.insert(sid);
-        manager.background.insert(sid);
+        if let Some(entry)=entry { manager.extracted.insert(token,target.join(entry).to_string_lossy().into_owned()); }
+        else { manager.background.insert(sid); }
         Ok(token)
     })
 }
@@ -277,14 +304,14 @@ pub(super) fn fallback() -> Option<f64> {
 }
 
 pub(super) trait Backend {
-    fn start(&mut self, kind:&str, format:&str, path:&str, paths:&Value, destination:&str, assets:&str)->Result<u64,&'static str>;
+    fn start(&mut self, kind:&str, format:&str, path:&str, paths:&Value, destination:&str, entry:&str, assets:&str)->Result<u64,&'static str>;
     fn ready(&self, token:u64)->bool;
     fn take(&mut self, token:u64)->Option<Value>;
     fn abandon(&mut self, token:u64);
 }
 pub(super) struct System;
 impl Backend for System {
-    fn start(&mut self,kind:&str,format:&str,path:&str,paths:&Value,destination:&str,assets:&str)->Result<u64,&'static str> { start(kind,format,path,paths,destination,assets) }
+    fn start(&mut self,kind:&str,format:&str,path:&str,paths:&Value,destination:&str,entry:&str,assets:&str)->Result<u64,&'static str> { start(kind,format,path,paths,destination,entry,assets) }
     fn ready(&self,token:u64)->bool { ready(token) }
     fn take(&mut self,token:u64)->Option<Value> { take(token) }
     fn abandon(&mut self,token:u64) { abandon(token); }
@@ -336,6 +363,19 @@ mod tests {
         manager.event(&json!({"sid":9,"req":10,"type":"done","data":{"files":1}}));
         assert!(manager.pending.is_empty()); assert!(manager.archives.is_empty()); assert!(manager.background.is_empty());
         assert!(manager.complete.is_empty());
+    }
+    #[test]
+    fn archive_item_returns_extracted_path_only_for_success() {
+        let mut manager=Manager::default();
+        manager.pending.insert((9,10),Some(1)); manager.archives.insert(9);
+        manager.extracted.insert(1,"/cache/note.txt".into());
+        manager.event(&json!({"sid":9,"req":10,"type":"done","data":{"files":1}}));
+        assert_eq!(manager.complete[&1],json!({"path":"/cache/note.txt"}));
+        manager.pending.insert((11,12),Some(2)); manager.archives.insert(11);
+        manager.extracted.insert(2,"/cache/missing.txt".into());
+        manager.event(&json!({"sid":11,"req":12,"type":"err","data":{"error":"invalid"}}));
+        assert_eq!(manager.complete[&2],json!({"docError":"invalid"}));
+        assert!(manager.extracted.is_empty());
     }
     #[test]
     fn compressed_single_file_uses_original_basename() {

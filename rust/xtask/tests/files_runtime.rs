@@ -74,6 +74,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "nativeArchiveList",
                     "nativeArchiveExtract",
                     "nativeArchiveCreate",
+                    "nativeArchivePreview",
                     "previewClosed",
                     "zoomCached",
                     "preferencesMigrated",
@@ -228,6 +229,9 @@ async function run(){
  const nativeArchiveExtract=await until(()=>{try{return lord.fs.read('files-integration/sample/inner.txt')==='inner bytes';}catch{return false;}})&&extractCalls===0&&!results.some(value=>value.kind==='archiveExtract');
  click('sample.zip');await sleep(40);click('sample.zip');
  const nativeArchiveList=await until(()=>visible('inner.txt')&&!visible('report.txt'))&&archiveCalls===0&&!results.some(value=>value.kind==='archiveList');
+ click('inner.txt');act(['preview']);
+ const nativeArchivePreview=await until(()=>text().includes('inner bytes'))&&extractCalls===0&&!results.some(value=>value.kind==='archivePreview');
+ act(['cancelDialog']);
  act(['back']);await until(()=>visible('report.txt'));
  click('Folder');await sleep(40);click('Folder');const navigated=await until(()=>visible('inner.txt')&&!find('report.txt'));
  act(['back']);const back=await until(()=>visible('report.txt'));
@@ -272,7 +276,7 @@ async function run(){
  const failed=()=>['The drive is no longer available.', 'Could not complete the drive operation.', 'Access to the drive was not authorized.'].some(message=>text().includes(message));
  act(['volumeOpen',fakeDisk]);const mountRejected=await until(failed);
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,nativeArchiveExtract,nativeArchiveCreate,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,nativeArchiveExtract,nativeArchiveCreate,nativeArchivePreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;
