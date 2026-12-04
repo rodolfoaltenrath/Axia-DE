@@ -55,6 +55,16 @@ pub fn launch_file(id:&str,path:&str)->bool {
     let (Ok(id),Ok(path))=(CString::new(id),CString::new(path)) else { return false; };
     unsafe { launch::apps_launch_with(id.as_ptr(),path.as_ptr())==0 }
 }
+/// Return an explicit or system default desktop handler for a path. Declared-only
+/// associations are left to the caller's category and native-app fallbacks.
+pub fn file_default(path:&str)->Option<String> {
+    let path=CString::new(path).ok()?;
+    let mut mime=[0 as c_char;128];
+    if unsafe { defaults::defaults_guess(path.as_ptr(),mime.as_mut_ptr(),mime.len()) }!=0 { return None; }
+    let (source,id)=launch::default_for(unsafe { CStr::from_ptr(mime.as_ptr()) }.to_bytes())?;
+    if source==3 { return None; }
+    String::from_utf8(id).ok()
+}
 unsafe fn path<'a>(p: *const c_char) -> &'a Path {
     Path::new(OsStr::from_bytes(bytes(p)))
 }

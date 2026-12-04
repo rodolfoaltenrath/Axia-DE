@@ -441,6 +441,7 @@ fn environment_contract_child() {
     );
     let file = home.join("a ;$(touch injected).txt");
     write(&file, b"hello");
+    assert_eq!(file_default(file.to_str().unwrap()).as_deref(),Some("beta.desktop"));
     unsafe {
         assert_eq!(
             launch::apps_launch_with(c"".as_ptr(), cstring(file.as_os_str().as_bytes()).as_ptr()),

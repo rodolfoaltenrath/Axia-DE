@@ -12,11 +12,12 @@ pub(super) trait Backend {
     fn disks(&mut self) -> Value;
     fn abandon(&mut self, job: u64);
 }
-trait ApplicationBackend { fn launch(&mut self,app:&str,uri:&str); fn open_file(&mut self,app:&str,path:&str)->bool; }
+trait ApplicationBackend { fn launch(&mut self,app:&str,uri:&str); fn open_file(&mut self,app:&str,path:&str)->bool; fn file_default(&mut self,path:&str)->Option<String>; }
 struct SystemApplication;
 impl ApplicationBackend for SystemApplication {
     fn launch(&mut self,app:&str,uri:&str) { crate::applications::launch_uri(app,uri); }
     fn open_file(&mut self,app:&str,path:&str)->bool { crate::applications::launch_file(app,path) }
+    fn file_default(&mut self,path:&str)->Option<String> { crate::applications::file_default(path) }
 }
 struct System;
 impl Backend for System {
@@ -92,8 +93,10 @@ impl FilesEffects {
                 continue;
             }
             if kind == "openPath" {
-                if let Some(app)=effect["app"].as_str().and_then(|app|app.strip_suffix(".desktop")).filter(|app|!app.is_empty() && !app.starts_with("lordos-")) {
-                    if !self.application_backend.open_file(app,effect["path"].as_str().unwrap_or("")) {
+                let path=effect["path"].as_str().unwrap_or("");
+                let app=effect["app"].as_str().filter(|app|!app.is_empty()).map(str::to_owned).or_else(||self.application_backend.file_default(path));
+                if let Some(app)=app.as_deref().and_then(|app|app.strip_suffix(".desktop")).filter(|app|!app.is_empty() && !app.starts_with("lordos-")) {
+                    if !self.application_backend.open_file(app,path) {
                         let next=self.inner.request(&json!({"cmd":"next","result":{"kind":kind,"generation":effect["generation"],"error":"files.openFailed"}}));
                         pending.extend(next["effects"].as_array().into_iter().flatten().cloned());
                     }
@@ -438,7 +441,7 @@ mod tests {
     #[test]
     fn network_address_is_dispatched_to_the_native_application_launcher() {
         struct Uri(Rc<RefCell<Vec<(String,String)>>>);
-        impl ApplicationBackend for Uri { fn launch(&mut self,app:&str,uri:&str) { self.0.borrow_mut().push((app.into(),uri.into())); } fn open_file(&mut self,_:&str,_:&str)->bool { true } }
+        impl ApplicationBackend for Uri { fn launch(&mut self,app:&str,uri:&str) { self.0.borrow_mut().push((app.into(),uri.into())); } fn open_file(&mut self,_:&str,_:&str)->bool { true } fn file_default(&mut self,_:&str)->Option<String> { None } }
         let state=Rc::new(RefCell::new(State::default()));
         let calls=Rc::new(RefCell::new(Vec::new()));
         let mut view=FilesEffects::with_backend(Box::new(FakeView(state)),Box::new(FakeBackend(Rc::new(RefCell::new(State::default())))));
@@ -453,15 +456,16 @@ mod tests {
         impl ApplicationBackend for Open {
             fn launch(&mut self,_:&str,_:&str) {}
             fn open_file(&mut self,app:&str,path:&str)->bool { self.0.borrow_mut().push((app.into(),path.into())); false }
+            fn file_default(&mut self,path:&str)->Option<String> { (path=="/home/default.txt").then(||"system-editor.desktop".into()) }
         }
         let state=Rc::new(RefCell::new(State::default()));
         let calls=Rc::new(RefCell::new(Vec::new()));
         let mut view=FilesEffects::with_backend(Box::new(FakeView(state.clone())),Box::new(FakeBackend(state.clone())));
         view.application_backend=Box::new(Open(calls.clone()));
-        let reply=view.effects(json!({"effects":[{"kind":"openPath","app":"editor.desktop","path":"/home/file.txt"},
+        let reply=view.effects(json!({"effects":[{"kind":"openPath","app":"editor.desktop","path":"/home/file.txt"},{"kind":"openPath","path":"/home/default.txt"},
             {"kind":"openPath","app":"lordos-editor.desktop","path":"/home/file.txt"},{"kind":"openPath","path":"/home/file.txt"}]}));
-        assert_eq!(*calls.borrow(),vec![("editor".into(),"/home/file.txt".into())]);
-        assert_eq!(state.borrow().replies,vec![json!({"kind":"openPath","generation":null,"error":"files.openFailed"})]);
+        assert_eq!(*calls.borrow(),vec![("editor".into(),"/home/file.txt".into()),("system-editor".into(),"/home/default.txt".into())]);
+        assert_eq!(state.borrow().replies,vec![json!({"kind":"openPath","generation":null,"error":"files.openFailed"}),json!({"kind":"openPath","generation":null,"error":"files.openFailed"})]);
         assert_eq!(reply["effects"].as_array().unwrap().len(),2);
     }
 }
