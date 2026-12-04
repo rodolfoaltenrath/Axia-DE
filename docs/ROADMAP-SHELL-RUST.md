@@ -823,12 +823,14 @@ Fatias de interface (cada uma completa, com seus chamadores):
       compatibilidade para montagens que não pertencem à sessão.
       Uma recusa da fila encerra o pedido imediatamente. A compatibilidade do
       seletor ainda existe no SDK, e um adaptador JS executa efeitos do Arquivos
-      ainda não migrados, como prévias de mídia. A listagem, extração, criação,
+      ainda não migrados. A listagem, extração, criação,
       abertura e prévia de itens de compactados das views da sessão já usam o
       helper confinado diretamente em Rust, com uma sessão por pedido. Criações
       e extrações continuam ao fechar a view; o resultado é descartado ao terminar.
       As miniaturas de vídeo também são solicitadas e acompanhadas em Rust; o
       transporte de mídia ainda é C e notifica diretamente a view ao terminar.
+      A reprodução de prévias de áudio e vídeo também é iniciada em Rust,
+      com os recursos de reprodução liberados ao fechar a prévia ou a view.
       Nos seletores e na janela principal da sessão, montagem e ejeção de volumes já são iniciadas e
       acompanhadas em Rust; o estado da operação retorna à view com os discos
       atualizados. Montagens isoladas ainda utilizam a ponte JS. Operações em andamento conservam seu limite de concorrência ao

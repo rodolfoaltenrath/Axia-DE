@@ -40,6 +40,7 @@ pub(super) struct FilesEffects {
     disks: Option<super::files_disks::Disks>,
     disk_source: bool,
     document_backend: Box<dyn super::files_documents::Backend>,
+    playback_backend: Box<dyn super::files_playback::Backend>,
     documents: Vec<Job>,
     thumbnails: Vec<Job>,
     assets: String,
@@ -47,11 +48,11 @@ pub(super) struct FilesEffects {
 }
 impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
-        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_backend(inner: Box<dyn NativeApp>, backend: Box<dyn Backend>) -> Self {
-        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_network_backend(mut self, backend: Box<dyn super::files_network::Backend>) -> Self {
@@ -89,6 +90,13 @@ impl FilesEffects {
             if kind == "videoThumbnail" {
                 let id=super::files_thumbnails::start(effect["path"].as_str().unwrap_or(""));
                 self.thumbnails.push(Job { id,kind:kind.into(),generation:effect["generation"].clone() });
+                continue;
+            }
+            if kind == "mediaPreview" {
+                let result=self.playback_backend.play(effect["path"].as_str().unwrap_or(""));
+                let answer=match result { Ok(id)=>json!({"kind":kind,"generation":effect["generation"],"result":id}), Err(error)=>json!({"kind":kind,"generation":effect["generation"],"error":error}) };
+                let next=self.inner.request(&json!({"cmd":"next","result":answer}));
+                pending.extend(next["effects"].as_array().into_iter().flatten().cloned());
                 continue;
             }
             if matches!(kind,"pdfThumbnail"|"documentPreview"|"archiveList"|"archiveExtract"|"archiveCreate"|"archivePreview"|"archiveOpen") {
@@ -393,5 +401,18 @@ mod tests {
         unsafe { super::super::files_thumbnails::axia_files_thumbnail_done(c"/no-such-video.mp4".as_ptr(),c"/cache/poster.png".as_ptr()); }
         assert!(view.invalidated()); view.request(&json!({"cmd":"sync"}));
         assert_eq!(state.borrow().replies,vec![json!({"kind":"videoThumbnail","generation":17,"result":"/cache/poster.png"})]);
+    }
+    #[test]
+    fn media_preview_is_returned_directly_to_its_owning_view() {
+        struct Playback;
+        impl super::super::files_playback::Backend for Playback {
+            fn play(&mut self,path:&str)->Result<i32,&'static str> { if path=="ok.mp4" { Ok(42) } else { Err("media.noHelper") } }
+        }
+        let state=Rc::new(RefCell::new(State::default()));
+        let mut view=FilesEffects::with_backend(Box::new(FakeView(state.clone())),Box::new(FakeBackend(state.clone())));
+        view.playback_backend=Box::new(Playback);
+        let reply=view.effects(json!({"effects":[{"kind":"mediaPreview","path":"ok.mp4","generation":7},{"kind":"mediaPreview","path":"bad.mp4","generation":8}]}));
+        assert!(reply["effects"].is_null());
+        assert_eq!(state.borrow().replies,vec![json!({"kind":"mediaPreview","generation":7,"result":42}),json!({"kind":"mediaPreview","generation":8,"error":"media.noHelper"})]);
     }
 }

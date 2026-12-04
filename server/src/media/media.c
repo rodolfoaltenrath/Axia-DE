@@ -325,6 +325,11 @@ MediaSrc *media_src_get(int id) {
     return NULL;
 }
 
+/* Opaque source accessors for the native Files preview host. */
+void media_player_attach_audio(MediaSrc *s, MAudio *audio) { if (s) s->audio = audio; }
+void media_player_attach_process(MediaSrc *s, int sock, pid_t pid) { if (s) { s->sock = sock; s->pid = pid; } }
+int media_player_id(const MediaSrc *s) { return s ? s->id : 0; }
+
 void media_src_damage(MediaSrc *s) {
     Node *n = s->node ? node_get(s->node) : NULL;
     /* only the node's box (not the shadow margin): that way a new frame falls inside it (media_cover_node) */

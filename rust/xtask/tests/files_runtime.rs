@@ -27,6 +27,9 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     width,
                     "files.png",
                     |path| {
+                        let video=image::open(format!("{}.video.png",path.display())).unwrap().into_rgb8();
+                        let video_red=video.enumerate_pixels().filter(|(x,y,p)|*x>width/3 && (210..480).contains(y) && p[0]>180 && p[1]<80 && p[2]<80).count();
+                        assert!(video_red>5000,"video preview was not painted: {appearance}/{mode}/{width}, {video_red} red pixels");
                         let pixels = image::open(path).unwrap().into_rgb8();
                         let ink = pixels
                             .enumerate_pixels()
@@ -77,6 +80,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "nativeArchiveCreate",
                     "nativeArchivePreview",
                     "nativeVideoThumbnail",
+                    "nativeVideoPreview",
                     "previewClosed",
                     "zoomCached",
                     "preferencesMigrated",
@@ -144,6 +148,7 @@ let handle=0,iconHandle=0,transferId=0,transferWindow=null,setTransfer,show,fact
 const mount=lord.nativeViews.mount,unmount=lord.nativeViews.unmount,result=lord.nativeViews.result,request=lord.files.request,setMenus=wm.setMenus;
 const docUtil=lord.doc.util,docCalls=[];lord.doc.util=(op,...args)=>{if(op==='pdfthumb'||op==='fontrender')docCalls.push(op);return docUtil(op,...args);};
  const mediaThumb=lord.media.thumb;let thumbCalls=0;lord.media.thumb=(...args)=>{thumbCalls++;return mediaThumb(...args);};
+ const mediaPlay=lord.media.play;let playCalls=0;lord.media.play=(...args)=>{playCalls++;return mediaPlay(...args);};
 const setClipboard=lord.clipboard.set;lord.clipboard.set=(...args)=>{clipboardCalls++;return setClipboard(...args);};
 // the browser, its icon, the dialogs and the transfer window are all native Files views, told apart by their arguments
 lord.nativeViews.mount=(node,app,text,...source)=>{const id=mount(node,app,text,...source);if(app==='files'){const facts=JSON.parse(text);if(facts.icon)iconHandle=id;else if(facts.args?.transferOwner)transferId=id;else if(facts.args?.dialog)pickerId=id;else handle=id;}return id;};
@@ -224,6 +229,10 @@ async function run(){
  show(true);await until(()=>visible('report.txt'));await sleep(100);
  const nativeBrowser=!!handle,noReactBrowser=legacyCreates===0,iconNative=!!iconHandle,listed=visible('report.txt')&&visible('Folder');
  const nativeVideoThumbnail=await until(()=>{try{return lord.fs.list('.cache/axia/thumbs').some(e=>e.name.endsWith('.png'));}catch{return false;}})&&thumbCalls===0&&!results.some(value=>value.kind==='videoThumbnail');
+ click('video.mp4');act(['preview']);await sleep(700);
+ const videoImage=lord.media.screenshot('screenshots');const videoSaved=await media.saveImage(videoImage,@IMAGE@+'.video.png');media.close(videoImage);
+ const nativeVideoPreview=!!videoSaved?.ok&&playCalls===0&&!results.some(value=>value.kind==='mediaPreview');
+ act(['cancelDialog']);await sleep(100);
  const fileRect=lord.getLayout(find('report.txt'));
  click('report.txt');act(['compress']);
  const archiveCreated=await until(()=>visible('Archive.zip'));await sleep(100);
@@ -281,7 +290,7 @@ async function run(){
  const failed=()=>['The drive is no longer available.', 'Could not complete the drive operation.', 'Access to the drive was not authorized.'].some(message=>text().includes(message));
  act(['volumeOpen',fakeDisk]);const mountRejected=await until(failed);
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,nativeArchiveExtract,nativeArchiveCreate,nativeArchivePreview,nativeVideoThumbnail,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,nativeArchiveExtract,nativeArchiveCreate,nativeArchivePreview,nativeVideoThumbnail,nativeVideoPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;
