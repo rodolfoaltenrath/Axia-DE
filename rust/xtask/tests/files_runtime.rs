@@ -71,6 +71,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "pdfThumbnail",
                     "pdfPreview",
                     "nativeDocuments",
+                    "nativeArchiveList",
                     "previewClosed",
                     "zoomCached",
                     "preferencesMigrated",
@@ -130,6 +131,7 @@ import {enableShellLayers} from '@ROOT@/sdk/layers.js';
 import {FilePicker} from '@ROOT@/sdk/filepicker.jsx';
 import {t} from '@ROOT@/sdk/i18n.js';
 import {media} from '@ROOT@/sdk/media.js';
+import {archive} from '@ROOT@/sdk/archive.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const home=lord.fs.home(),base=home+'/files-integration',devicePath=home+'/files-device';
@@ -202,6 +204,8 @@ async function run(){
  }finally{lord.appearance.request=themeRequest;lord.settings.glassMaterial=glass;}
  lord.fs.mkdir('files-integration');lord.fs.mkdir('files-integration/Folder');lord.fs.write('files-integration/Folder/inner.txt','inner bytes');
  lord.fs.write('files-integration/report.txt','preserved report bytes');lord.fs.mkdir('files-device');lord.fs.write('files-device/note.txt','Private simulated USB contents');
+ await archive.create([base+'/Folder/inner.txt'],base+'/sample.zip');
+ const arcList=lord.doc.arcList;let archiveCalls=0;lord.doc.arcList=(...args)=>{archiveCalls++;return arcList(...args);};
  // A known visible mark proves that the document pixels reached the scene.
  // This fixture needs neither fonts nor a second PDF generation service.
  const stream='0.85 0.1 0.1 rg 50 150 300 300 re f\n0.1 0.2 0.85 rg 150 540 100 40 re f\n0.1 0.8 0.2 rg 150 20 100 40 re f\n';
@@ -211,6 +215,9 @@ async function run(){
  show(true);await until(()=>visible('report.txt'));await sleep(100);
  const nativeBrowser=!!handle,noReactBrowser=legacyCreates===0,iconNative=!!iconHandle,listed=visible('report.txt')&&visible('Folder');
  const fileRect=lord.getLayout(find('report.txt'));
+ click('sample.zip');await sleep(40);click('sample.zip');
+ const nativeArchiveList=await until(()=>visible('inner.txt')&&!visible('report.txt'))&&archiveCalls===0&&!results.some(value=>value.kind==='archiveList');
+ act(['back']);await until(()=>visible('report.txt'));
  click('Folder');await sleep(40);click('Folder');const navigated=await until(()=>visible('inner.txt')&&!find('report.txt'));
  act(['back']);const back=await until(()=>visible('report.txt'));
  act(['query'],{value:'report'});await until(()=>visible('report.txt')&&!find('preview.pdf'));const filtered=visible('report.txt')&&!find('preview.pdf');act(['query'],{value:''});await until(()=>visible('preview.pdf'));
@@ -254,7 +261,7 @@ async function run(){
  const failed=()=>['The drive is no longer available.', 'Could not complete the drive operation.', 'Access to the drive was not authorized.'].some(message=>text().includes(message));
  act(['volumeOpen',fakeDisk]);const mountRejected=await until(failed);
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;

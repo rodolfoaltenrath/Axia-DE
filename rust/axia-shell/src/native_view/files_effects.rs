@@ -84,7 +84,7 @@ impl FilesEffects {
                 }
                 continue;
             }
-            if matches!(kind,"pdfThumbnail"|"documentPreview") {
+            if matches!(kind,"pdfThumbnail"|"documentPreview"|"archiveList") {
                 match self.document_backend.start(kind,effect["format"].as_str().unwrap_or(""),effect["path"].as_str().unwrap_or(""),&self.assets) {
                     Ok(id) => self.documents.push(Job { id,kind:kind.into(),generation:effect["generation"].clone() }),
                     Err(error) => {

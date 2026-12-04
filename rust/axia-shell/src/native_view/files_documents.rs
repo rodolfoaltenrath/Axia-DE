@@ -2,12 +2,14 @@
 //! The helper remains the existing isolated axia-doc process; native requests
 //! have a separate completion queue from requests made by the JS SDK.
 use serde_json::{json, Value};
-use std::{cell::RefCell, collections::HashMap, fs::{self, OpenOptions},
+use std::{cell::RefCell, collections::{HashMap, HashSet}, fs::{self, OpenOptions},
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt}, path::{Path, PathBuf}, sync::OnceLock};
 #[cfg(not(test))]
 use std::{ffi::{c_char,CStr,CString},os::fd::IntoRawFd};
 
 const PDF_THUMB: u32 = 22;
+#[cfg(not(test))]
+const ARC_LIST: u32 = 30;
 const FONT_RENDER: u32 = 51;
 struct Wake(i32);
 impl Wake {
@@ -61,6 +63,7 @@ struct Manager {
     #[cfg(not(test))] next:u64,
     pending:HashMap<(i32,i32),Option<u64>>,
     complete:HashMap<u64,Value>,
+    archives:HashSet<i32>,
 }
 impl Manager {
     fn event(&mut self, event:&Value) {
@@ -69,9 +72,12 @@ impl Manager {
         let kind=event["type"].as_str().unwrap_or("");
         if matches!(kind,"prog"|"part") { return; }
         let token=self.pending.remove(&(sid,req)).flatten();
+        if self.archives.remove(&sid) { close_session(sid); }
         let Some(token)=token else { release(event); return; };
         let reply=if kind=="img" && id(&event["image"]).is_some() {
             json!({"result":{"id":event["image"],"w":event["w"],"h":event["h"]}})
+        } else if kind=="done" {
+            json!({"result":event["data"].clone()})
         } else {
             release(event);
             json!({"docError":event["data"]["error"].as_str().unwrap_or("unavailable")})
@@ -84,11 +90,20 @@ impl Manager {
         }
         if let Some((&(sid,req),value))=self.pending.iter_mut().find(|(_,value)|**value==Some(token)) {
             *value=None;
+            if self.archives.remove(&sid) {
+                self.pending.remove(&(sid,req));
+                close_session(sid);
+                return;
+            }
             #[cfg(not(test))]
             if unsafe { doc_cancel(sid,req) } != 0 { self.pending.remove(&(sid,req)); }
             #[cfg(test)] let _=(sid,req);
         }
     }
+}
+fn close_session(sid:i32) {
+    #[cfg(not(test))] unsafe { doc_close(sid); }
+    #[cfg(test)] let _=sid;
 }
 thread_local! { static MANAGER:RefCell<Manager>=RefCell::new(Manager::default()); }
 
@@ -113,6 +128,7 @@ fn open_file(path:&str, font:bool, assets:&str)->Result<std::fs::File,&'static s
 }
 /// Start a PDF thumbnail or preview, or a font preview; result is owned by the caller.
 pub(super) fn start(kind:&str, format:&str, path:&str, assets:&str)->Result<u64,&'static str> {
+    if kind=="archiveList" { return start_archive_list(path,assets); }
     let (op,args,timeout,font)=match (kind,format) {
         ("pdfThumbnail",_) => (PDF_THUMB,json!({"width":128,"height":176,"invert":false}),20000,false),
         ("documentPreview","pdf") => (PDF_THUMB,json!({"width":600,"height":500,"invert":false}),20000,false),
@@ -138,6 +154,29 @@ pub(super) fn start(kind:&str, format:&str, path:&str, assets:&str)->Result<u64,
         let token=manager.next;
         let sid=manager.sid;
         manager.pending.insert((sid,req),Some(token));
+        Ok(token)
+    })
+}
+#[cfg(not(test))]
+#[repr(C)]
+struct InitFd { fd:i32, role:*const c_char }
+fn start_archive_list(path:&str,assets:&str)->Result<u64,&'static str> {
+    let file=open_file(path,false,assets)?;
+    WAKE.get_or_init(Wake::new);
+    #[cfg(test)] { let _=file; Err("doc.noHelper") }
+    #[cfg(not(test))]
+    MANAGER.with(|manager| {
+        let mut init=InitFd { fd:file.into_raw_fd(),role:c"file".as_ptr() };
+        let sid=unsafe { doc_native_session(c"arc".as_ptr(),(&mut init as *mut InitFd).cast(),1) };
+        if sid<=0 { return Err("doc.noHelper"); }
+        let payload=c"{\"slot\":0}";
+        let req=unsafe { doc_request(sid,ARC_LIST,payload.as_ptr(),payload.to_bytes().len(),std::ptr::null_mut(),0,0,0) };
+        if req<=0 { close_session(sid); return Err("doc.noHelper"); }
+        let mut manager=manager.borrow_mut();
+        manager.next=manager.next.checked_add(1).expect("document token exhausted");
+        let token=manager.next;
+        manager.pending.insert((sid,req),Some(token));
+        manager.archives.insert(sid);
         Ok(token)
     })
 }
@@ -196,6 +235,19 @@ mod tests {
         manager.abandon(1);
         manager.event(&json!({"sid":99,"req":3,"type":"blob","blob":43}));
         RELEASED.with(|released|assert_eq!(&*released.borrow(),&[("image",42),("image",41),("blob",43)]));
+    }
+    #[test]
+    fn archive_results_and_abandoned_sessions_are_isolated() {
+        let mut manager=Manager::default();
+        manager.pending.insert((9,10),Some(1)); manager.archives.insert(9);
+        manager.pending.insert((11,12),Some(2)); manager.archives.insert(11);
+        manager.event(&json!({"sid":9,"req":10,"type":"done","data":{"entries":[{"p":"hello.txt","s":4}]}}));
+        assert_eq!(manager.complete[&1]["result"]["entries"][0]["p"],"hello.txt");
+        assert!(!manager.archives.contains(&9));
+        manager.abandon(2);
+        assert!(manager.pending.is_empty()); assert!(manager.archives.is_empty());
+        manager.event(&json!({"sid":11,"req":12,"type":"err","data":{"error":"cancelled"}}));
+        assert!(!manager.complete.contains_key(&2));
     }
     #[test]
     fn eventfd_wakes_and_acknowledges_coalesced_results() {
