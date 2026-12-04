@@ -25,7 +25,10 @@ impl Backend for System {
     }
 }
 impl Drop for FilesEffects {
-    fn drop(&mut self) { for job in self.jobs.drain(..) { self.backend.abandon(job.id); } }
+    fn drop(&mut self) {
+        for job in self.jobs.drain(..) { self.backend.abandon(job.id); }
+        for job in self.documents.drain(..) { self.document_backend.abandon(job.id); }
+    }
 }
 struct Job { id: u64, kind: String, generation: Value }
 pub(super) struct FilesEffects {
@@ -35,14 +38,18 @@ pub(super) struct FilesEffects {
     network: super::files_network::Network,
     disks: Option<super::files_disks::Disks>,
     disk_source: bool,
+    document_backend: Box<dyn super::files_documents::Backend>,
+    documents: Vec<Job>,
+    assets: String,
+    document_i18n: Option<axia_native::i18n::I18n>,
 }
 impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
-        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true }
+        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), documents:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_backend(inner: Box<dyn NativeApp>, backend: Box<dyn Backend>) -> Self {
-        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false }
+        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), documents:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_network_backend(mut self, backend: Box<dyn super::files_network::Backend>) -> Self {
@@ -77,6 +84,16 @@ impl FilesEffects {
                 }
                 continue;
             }
+            if matches!(kind,"pdfThumbnail"|"documentPreview") {
+                match self.document_backend.start(kind,effect["format"].as_str().unwrap_or(""),effect["path"].as_str().unwrap_or(""),&self.assets) {
+                    Ok(id) => self.documents.push(Job { id,kind:kind.into(),generation:effect["generation"].clone() }),
+                    Err(error) => {
+                        let next = self.inner.request(&json!({"cmd":"next","result":{"kind":kind,"generation":effect["generation"],"error":error}}));
+                        pending.extend(next["effects"].as_array().into_iter().flatten().cloned());
+                    },
+                }
+                continue;
+            }
             let action = match kind { "diskMount" => "mount", "diskRelease" => "release", _ => { kept.push(effect); continue; } };
             let result = self.backend.start(action, effect["device"].as_str().unwrap_or(""));
             if let Some(id) = result["job"].as_u64() {
@@ -97,6 +114,26 @@ impl FilesEffects {
             let next = self.effects(next);
             effects.extend(next["effects"].as_array().into_iter().flatten().cloned());
         }
+        let mut document_index=0;
+        while document_index < self.documents.len() {
+            let id=self.documents[document_index].id;
+            if !self.document_backend.ready(id) { document_index+=1; continue; }
+            let Some(mut answer)=self.document_backend.take(id) else { document_index+=1; continue; };
+            let job=self.documents.remove(document_index);
+            if let Some(code)=answer["docError"].as_str().map(str::to_owned) {
+                let error=self.document_i18n.as_mut().and_then(|i18n| {
+                    i18n.invalidate();
+                    i18n.localized(&format!("docs.err.{code}")).and_then(|value|value.as_str().map(str::to_owned))
+                }).unwrap_or(code);
+                answer.as_object_mut().unwrap().remove("docError");
+                answer["error"]=json!(error);
+            }
+            answer["kind"]=json!(job.kind);
+            answer["generation"]=job.generation;
+            let next=self.inner.request(&json!({"cmd":"next","result":answer}));
+            let next=self.effects(next);
+            effects.extend(next["effects"].as_array().into_iter().flatten().cloned());
+        }
         let mut index = 0;
         while index < self.jobs.len() {
             if !self.backend.ready(self.jobs[index].id) { index += 1; continue; }
@@ -113,6 +150,7 @@ impl FilesEffects {
         effects
     }
     fn sync(&mut self, input: &Value, preferences: Option<&Value>) -> Value {
+        if let Some(i18n)=&mut self.document_i18n { if let Some(lang)=input["lang"].as_str() { i18n.lang=lang.to_owned(); } }
         if let Some(disks) = &mut self.disks { disks.clear_render(); }
         let completed = self.completed();
         let reply = match preferences {
@@ -148,8 +186,8 @@ impl NativeApp for FilesEffects {
     fn uses_shell_appearance(&self) -> bool { self.inner.uses_shell_appearance() }
     fn set_native_appearance(&mut self, theme: Rc<Value>) { self.inner.set_native_appearance(theme); }
     fn set_native_appearance_catalogs(&mut self, wallpapers: &'static Value, accents: &'static Value) { self.inner.set_native_appearance_catalogs(wallpapers, accents); }
-    fn resources(&mut self, assets: &str, home: Option<&str>) { self.inner.resources(assets, home); }
-    fn invalidated(&self) -> bool { let now = std::time::Instant::now(); self.inner.invalidated() || self.jobs.iter().any(|job| self.backend.ready(job.id)) || self.network.invalidated(now) || self.disks.as_ref().is_some_and(|disks|disks.invalidated(now)) }
+    fn resources(&mut self, assets: &str, home: Option<&str>) { self.assets=assets.to_owned(); self.document_i18n=Some(axia_native::i18n::I18n::new(assets,home)); self.inner.resources(assets, home); }
+    fn invalidated(&self) -> bool { let now = std::time::Instant::now(); self.inner.invalidated() || self.jobs.iter().any(|job| self.backend.ready(job.id)) || self.documents.iter().any(|job|self.document_backend.ready(job.id)) || self.network.invalidated(now) || self.disks.as_ref().is_some_and(|disks|disks.invalidated(now)) }
     fn retained_tree(&self, key: &str) -> Option<&Value> { self.inner.retained_tree(key) }
     fn text_input(&self) -> bool { self.inner.text_input() }
     fn paste(&mut self, text: &str) -> Option<Value> { let reply = self.inner.paste(text)?; Some(self.effects(reply)) }
@@ -297,5 +335,36 @@ mod tests {
         view.request(&json!({"cmd":"sync"}));
         assert_eq!(state.borrow().replies, vec![json!({"kind":"networkScan","generation":17,"result":{"running":false,"hosts":[{"name":"fixture"}]}})]);
         assert!(!view.invalidated());
+    }
+    #[test]
+    fn document_jobs_return_to_their_view_and_abandon_when_closed() {
+        #[derive(Default)] struct Docs { next:u64,ready:bool,abandoned:Vec<u64>, calls:Vec<String> }
+        struct BackendDocs(Rc<RefCell<Docs>>);
+        impl super::super::files_documents::Backend for BackendDocs {
+            fn start(&mut self,kind:&str,_:&str,path:&str,_:&str)->Result<u64,&'static str> {
+                let mut state=self.0.borrow_mut(); state.next+=1;state.calls.push(format!("{kind}:{path}"));Ok(state.next)
+            }
+            fn ready(&self,_:u64)->bool { self.0.borrow().ready }
+            fn take(&mut self,token:u64)->Option<Value> { Some(if token==1 { json!({"result":{"id":9,"w":10,"h":20}}) } else { json!({"docError":"corrupt"}) }) }
+            fn abandon(&mut self,token:u64) { self.0.borrow_mut().abandoned.push(token); }
+        }
+        let state=Rc::new(RefCell::new(State::default()));
+        let docs=Rc::new(RefCell::new(Docs::default()));
+        let mut view=FilesEffects::with_backend(Box::new(FakeView(state.clone())),Box::new(FakeBackend(state.clone())));
+        view.document_backend=Box::new(BackendDocs(docs.clone()));
+        let assets=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        view.resources(assets.to_str().unwrap(),None);
+        let kept=view.effects(json!({"effects":[{"kind":"before"},{"kind":"pdfThumbnail","path":"a.pdf","generation":1},
+            {"kind":"documentPreview","format":"pdf","path":"b.pdf","generation":2},{"kind":"after"}]}));
+        assert_eq!(kept["effects"],json!([{"kind":"before"},{"kind":"after"}]));
+        assert!(!view.invalidated());
+        docs.borrow_mut().ready=true;
+        assert!(view.invalidated());
+        view.request(&json!({"cmd":"sync","lang":"en"}));
+        assert_eq!(state.borrow().replies,vec![json!({"kind":"pdfThumbnail","generation":1,"result":{"id":9,"w":10,"h":20}}),
+            json!({"kind":"documentPreview","generation":2,"error":"it is damaged"})]);
+        view.effects(json!({"effects":[{"kind":"pdfThumbnail","path":"c.pdf","generation":3}]}));
+        drop(view);
+        assert_eq!(docs.borrow().abandoned,vec![3]);
     }
 }

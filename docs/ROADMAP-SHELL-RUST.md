@@ -823,7 +823,7 @@ Fatias de interface (cada uma completa, com seus chamadores):
       compatibilidade para montagens que não pertencem à sessão.
       Uma recusa da fila encerra o pedido imediatamente. A compatibilidade do
       seletor ainda existe no SDK, e um adaptador JS executa efeitos do Arquivos
-      ainda não migrados, como miniaturas de documentos.
+      ainda não migrados, como operações de arquivos compactados.
       Nos seletores e na janela principal da sessão, montagem e ejeção de volumes já são iniciadas e
       acompanhadas em Rust; o estado da operação retorna à view com os discos
       atualizados. Montagens isoladas ainda utilizam a ponte JS. Operações em andamento conservam seu limite de concorrência ao
@@ -871,10 +871,19 @@ Fatias de interface (cada uma completa, com seus chamadores):
       Na montagem residente passaram 832 testes da shell (nove ignorados); o
       portal headless abriu e salvou com `zenity` sem montar o componente React
       nem encaminhar respostas por JS. O mesmo teste verificou foco e uma
-      miniatura PDF entregue pelo adaptador de efeitos ainda existente, nas
+      miniatura PDF, nas
       larguras de 640 e 1000 pixels. As duas capturas foram inspecionadas;
       passaram também os nove contratos LPK. Os fluxos reais de aplicativos
       isolados e de dispositivos físicos não foram exercitados nesta etapa.
+      Miniaturas PDF e prévias PDF/fontes agora são solicitadas e acompanhadas
+      pelo host Rust, mantendo o helper `axia-doc` confinado. Uma fila separada
+      preserva respostas do SDK e sinaliza o compositor por `eventfd`; se o
+      descritor falhar, há contingência periódica enquanto houver pedidos.
+      Respostas atrasadas de janelas fechadas liberam suas imagens. A prévia de
+      fontes também ganhou fundo claro e texto visível. Passaram 839 testes da
+      shell e integrações headless com PDF, fonte e solicitação simultânea pelo
+      SDK; o aplicativo PDF também passou pela regressão com o helper real.
+      O transporte do helper e os demais efeitos ainda precisam migrar.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).

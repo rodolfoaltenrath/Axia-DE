@@ -21,6 +21,7 @@ mod display_identify;
 mod modal_files;
 mod files_effects;
 mod files_disks;
+mod files_documents;
 mod files_network;
 mod display_confirm_view;
 mod notifications;
@@ -518,6 +519,7 @@ fn route_key(key: String, chr: String, flags: i32, code: i32, base: String, repe
 }
 #[no_mangle]
 pub extern "C" fn axia_view_tick(now: f64) {
+    files_documents::pump();
     crate::settings::tick();
     crate::locale::tick();
     crate::notes_app::store::background_tick(axia_native::clock::now());
@@ -542,7 +544,7 @@ pub unsafe extern "C" fn axia_session_prepare_display_shutdown(
 #[no_mangle]
 pub extern "C" fn axia_view_timeout(now: f64) -> f64 {
     if crate::locale::pending() {return 0.;}
-    let preferences = [crate::settings::timeout(), services::timeout(std::time::Instant::now()), crate::notes_app::store::background_wait(axia_native::clock::now())]
+    let preferences = [crate::settings::timeout(), services::timeout(std::time::Instant::now()), crate::notes_app::store::background_wait(axia_native::clock::now()),files_documents::fallback()]
         .into_iter().flatten().reduce(f64::min).unwrap_or(-1.);
     let views = with(|r| {
         r.hosts
@@ -573,6 +575,10 @@ pub extern "C" fn axia_volume_jobs_ack() { crate::files::volume_wake_ack(); }
 pub extern "C" fn axia_files_network_fd() -> i32 { files_network::fd() }
 #[no_mangle]
 pub extern "C" fn axia_files_network_ack() { files_network::ack(); }
+#[no_mangle]
+pub extern "C" fn axia_files_doc_fd() -> i32 { files_documents::fd() }
+#[no_mangle]
+pub extern "C" fn axia_files_doc_ack() { files_documents::ack(); }
 /// Effects are waiting for the shell (it calls `__lordNativeView`).
 #[no_mangle]
 pub extern "C" fn axia_view_pending() -> i32 {

@@ -144,6 +144,14 @@ pub fn run_ui_with_home(
     run_ui_config(repo, kind, driver_source, mode, width, image_name, 24, |_| {}, prepare_home)
 }
 
+#[allow(dead_code)]
+pub fn run_ui_with_home_and_capture(
+    repo: &Path, kind: &str, driver_source: &str, mode: &str, width: u32,
+    image_name: &str, check_capture: impl FnOnce(&Path), prepare_home: impl FnOnce(&Path),
+) -> Value {
+    run_ui_config(repo, kind, driver_source, mode, width, image_name, 24, check_capture, prepare_home)
+}
+
 fn run_ui_config(
     repo: &Path,
     kind: &str,

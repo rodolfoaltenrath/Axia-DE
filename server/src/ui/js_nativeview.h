@@ -48,6 +48,8 @@ int      axia_volume_jobs_fd(void);
 void     axia_volume_jobs_ack(void);
 int      axia_files_network_fd(void);
 void     axia_files_network_ack(void);
+int      axia_files_doc_fd(void);
+void     axia_files_doc_ack(void);
 
 /* lord.nativeViews */
 void js_nativeview_register(JSContext *ctx, JSValue lord, const char *assets_dir);

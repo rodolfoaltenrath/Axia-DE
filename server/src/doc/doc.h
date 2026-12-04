@@ -18,6 +18,8 @@ int  doc_available(void);
 /* New session with these startup fds (doc_session keeps them, also on failure).
  * mode: "pdf" | "arc" | "util". Returns the id (> 0) or -1. */
 int  doc_session(const char *mode, DocInitFd *fds, int n);
+/* Session whose events are consumed by Rust rather than the JS dispatcher. */
+int  doc_native_session(const char *mode, DocInitFd *fds, int n);
 /* Request to a session: op DQ_*, JSON arguments, extra fds (it keeps them), priority (higher
  * first) and deadline in ms (0 = no deadline, but it's killed if 60 s pass without progress). id > 0 or -1. */
 int  doc_request(int sid, uint32_t op, const char *json, size_t len, int *fds, int nfds, int prio, int timeout_ms);
@@ -27,6 +29,7 @@ int  doc_alive(int sid);                   /* 1 if the session exists and hasn't
 /* Pending events as a JSON array (malloc) or NULL if there are none. Each one:
  * {sid, req, type: ready|done|err|prog|part|img|blob|crash, data, image, w, h, blob, size} */
 char *doc_poll(void);
+char *doc_native_poll(void);
 int  doc_pending(void);                     /* unfinished requests (to know whether to keep polling) */
 
 /* Returned images (premultiplied ARGB32). doc_image_lock keeps the pointer valid until

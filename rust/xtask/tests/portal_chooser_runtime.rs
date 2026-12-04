@@ -48,8 +48,8 @@ fn own(path: &Path, mode: u32) {
 
 /// 35 filters, the first with 213 patterns: three spellings of 71 formats, PNG among them.
 fn filters() -> Vec<String> {
-    let mut formats = vec!["png".to_owned(), "pcraft".to_owned(), "pdf".to_owned()];
-    formats.extend((0..68).map(|i| format!("fmt{i}")));
+    let mut formats = vec!["png".to_owned(), "pcraft".to_owned(), "pdf".to_owned(), "ttf".to_owned()];
+    formats.extend((0..67).map(|i| format!("fmt{i}")));
     let spellings = |e: &str| {
         let classes: String = e.chars().map(|c| if c.is_ascii_alphabetic() { format!("[{c}{}]", c.to_ascii_uppercase()) } else { c.to_string() }).collect();
         format!("*.{e} *.{} *.{classes}", e.to_uppercase())
@@ -118,6 +118,10 @@ fn start(home: &Path, processes: &mut Processes) {
     let preview = folder.join("preview.pdf");
     fs::write(&preview, pdf).unwrap();
     own(&preview, 0o644);
+    let font = folder.join("preview.ttf");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    fs::copy(repo.join("assets/fonts/Inter-Regular.ttf"), &font).unwrap();
+    own(&font, 0o644);
     own(&home.join("runtime"), 0o700);
     let socket: PathBuf = home.join("runtime/bus");
     let mut bus = Command::new("dbus-daemon");
@@ -139,8 +143,24 @@ fn a_gtk_application_with_a_huge_filter_list_opens_and_saves_files() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     for width in [640, 1000] {
         let mut processes = Processes::default();
-        let report = ui::run_ui_with_home(repo, "portal_chooser", DRIVER, "light", width, "chooser.png", |home| start(home, &mut processes));
-        for flag in ["openShown", "openListed", "thumbnailDelivered", "openAnswered", "saveShown", "saveAnswered", "nativeAnswers", "nativeMounts", "keyboardHeld", "keyboardReleased", "clipboardNative"] {
+        let report = ui::run_ui_with_home_and_capture(repo, "portal_chooser", DRIVER, "light", width, "chooser.png", |path| {
+            let font=path.parent().unwrap().join("font.png");
+            let image=image::open(&font).expect("font preview screenshot").into_rgb8();
+            assert_eq!((image.width(),image.height()),(width,700));
+            let white=|pixel:&image::Rgb<u8>| pixel.0.iter().all(|&c|c>235);
+            let light=image.pixels().filter(|pixel|white(pixel)).count();
+            let mut ink=0;
+            for y in 180..500 { for x in 8..width-8 {
+                let pixel=image.get_pixel(x,y);
+                if pixel.0.iter().all(|&c|c<45) && (white(image.get_pixel(x-5,y)) || white(image.get_pixel(x+5,y))) { ink+=1; }
+            } }
+            assert!(light>10_000 && ink>30,"font sample needs dark text on a light background: {width}, light={light}, ink={ink}");
+            if let Some(dir)=std::env::var_os("AXIA_PORTAL_FONT_OUTPUT") {
+                let dir=PathBuf::from(dir);fs::create_dir_all(&dir).unwrap();
+                fs::copy(font,dir.join(format!("font-{width}.png"))).unwrap();
+            }
+        }, |home| start(home, &mut processes));
+        for flag in ["openShown", "openListed", "thumbnailDelivered", "fontPreview", "nativeDocuments", "legacyDocument", "openAnswered", "saveShown", "saveAnswered", "nativeAnswers", "nativeMounts", "keyboardHeld", "keyboardReleased", "clipboardNative"] {
             assert_eq!(report[flag], true, "{width}/{flag}: {report}");
         }
         assert_eq!(report["opened"].as_str().map(|s| s.trim().ends_with("/Documentos/foto.png")), Some(true), "{width}: {report}");
@@ -161,6 +181,7 @@ lord.nativeViews.mount=(node,id,raw,...sources)=>{const handle=mount(node,id,raw
  if(id==='files'&&args?.dialog)reactMounts.push(handle);return handle;};
 const results=[];const nativeResult=lord.nativeViews.result;
 lord.nativeViews.result=(handle,value)=>{results.push({handle,value});return nativeResult(handle,value);};
+let manualDocument=false;const docUtil=lord.doc.util,docCalls=[];lord.doc.util=(op,...args)=>{if(!manualDocument&&(op==='pdfthumb'||op==='fontrender'))docCalls.push(op);return docUtil(op,...args);};
 let copyBridge=0,pasteBridge=0;const clipboardSet=lord.clipboard.set,nativePaste=lord.nativeViews.paste;
 lord.clipboard.set=(...args)=>{copyBridge++;return clipboardSet(...args);};
 lord.nativeViews.paste=(...args)=>{pasteBridge++;return nativePaste(...args);};
@@ -168,8 +189,8 @@ const observe=()=>{const status=lord.nativeApps.request('{"cmd":"powerboxStatus"
  if(status?.handle&&!dialogs.some(d=>d.handle===status.handle))dialogs.push({handle:status.handle,key:status.key});};
 const shows=(index,text)=>(lord.nativeViews.text(dialogs[index].handle)||'').includes(text);
 async function run(){
- const [{createElement:h},{render,View},{configureWindows},{media}]=await Promise.all([
-  import('react'),import('@lordos/runtime'),import('@ROOT@/sdk/windows.js'),import('@ROOT@/sdk/media.js'),import('@ROOT@/sdk/wayland.js'),import('@ROOT@/sdk/nativeview.js')]);
+ const [{createElement:h},{render,View},{configureWindows},{media},{pdfThumb,releaseImage}]=await Promise.all([
+  import('react'),import('@lordos/runtime'),import('@ROOT@/sdk/windows.js'),import('@ROOT@/sdk/media.js'),import('@ROOT@/sdk/doc.js'),import('@ROOT@/sdk/wayland.js'),import('@ROOT@/sdk/nativeview.js')]);
  configureWindows({apps:[],workArea:{x:0,y:0,w:@WIDTH@,h:700}});
  render(h(View,{style:{width:@WIDTH@,height:700,backgroundColor:'#d8d8dd'}}));
  const report={};
@@ -183,10 +204,19 @@ async function run(){
  report.openShown=await until(()=>(observe(),dialogs.length===1),500);
  if(!report.openShown){await give();return;}
  report.keyboardHeld=lord.nativeApps.request('{"cmd":"shellKeyboard"}').busy===true;
+ manualDocument=true;const legacy=pdfThumb(lord.fs.home()+'/Documentos/preview.pdf',{width:48,height:48});manualDocument=false;
  report.openListed=await until(()=>shows(0,'foto.png'));
- report.thumbnailDelivered=await until(()=>results.some(result=>result.handle===dialogs[0].handle&&result.value.kind==='pdfThumbnail'&&result.value.result?.id));
+ const legacyImage=await legacy;report.legacyDocument=!!legacyImage.image;releaseImage(legacyImage.image);
+ report.thumbnailDelivered=await until(()=>lord.doc.stats().imageBytes>0);
+ const beforeFont=lord.doc.stats().imageBytes;
+ lord.nativeViews.action(dialogs[0].handle,{action:['select',2]});lord.nativeViews.action(dialogs[0].handle,{action:['preview']});
+ report.fontPreview=await until(()=>lord.doc.stats().imageBytes>beforeFont);
+ const fontImage=lord.media.screenshot('screenshots');const fontSaved=await media.saveImage(fontImage,lord.fs.home()+'/font.png');media.close(fontImage);
+ report.fontPreview=report.fontPreview&&!!fontSaved?.ok;
+ lord.nativeViews.action(dialogs[0].handle,{action:['cancelDialog']});lord.nativeViews.action(dialogs[0].handle,{action:['select',0]});
+ report.nativeDocuments=docCalls.length===0&&!results.some(result=>result.value.kind==='pdfThumbnail'||result.value.kind==='documentPreview');
  await sleep(300);
- key('ArrowDown');await sleep(150);key('Enter');
+ key('Enter');
  report.openAnswered=await until(()=>read('open.status').trim()==='0');
  report.opened=read('open.out');report.openError=read('open.status')+read('open.err').slice(0,400);
  report.saveShown=await until(()=>(observe(),dialogs.length===2));
