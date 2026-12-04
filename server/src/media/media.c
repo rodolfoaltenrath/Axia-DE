@@ -547,6 +547,7 @@ static void job_free(Job *j) {
 }
 
 static void thumb_done(const char *key, int ok);
+extern void axia_files_thumbnail_done(const char *source, const char *output);
 
 static void job_finish(Job *j, int status, int fd) {
     char esc[PATH_MAX * 2 + 8], res[MP_PAYLOAD_MAX * 2 + 8];
@@ -556,6 +557,7 @@ static void job_finish(Job *j, int status, int fd) {
         ok = ok && !media_finish_output(j->tmp, j->dst, 1);
         if (!ok && j->tmp) unlink(j->tmp);
         thumb_done(j->dst, ok);
+        axia_files_thumbnail_done(j->params ? j->params : "", ok && j->dst ? j->dst : "");
         media_json_str(esc, sizeof esc, j->params ? j->params : "");
         media_json_str(res, sizeof res, ok ? j->dst : "");
         media_event(0, "thumb", "{\"src\":%s,\"thumb\":%s}", esc, res);

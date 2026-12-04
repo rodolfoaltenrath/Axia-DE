@@ -827,6 +827,8 @@ Fatias de interface (cada uma completa, com seus chamadores):
       abertura e prévia de itens de compactados das views da sessão já usam o
       helper confinado diretamente em Rust, com uma sessão por pedido. Criações
       e extrações continuam ao fechar a view; o resultado é descartado ao terminar.
+      As miniaturas de vídeo também são solicitadas e acompanhadas em Rust; o
+      transporte de mídia ainda é C e notifica diretamente a view ao terminar.
       Nos seletores e na janela principal da sessão, montagem e ejeção de volumes já são iniciadas e
       acompanhadas em Rust; o estado da operação retorna à view com os discos
       atualizados. Montagens isoladas ainda utilizam a ponte JS. Operações em andamento conservam seu limite de concorrência ao

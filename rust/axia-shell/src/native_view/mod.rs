@@ -22,6 +22,7 @@ mod modal_files;
 mod files_effects;
 mod files_disks;
 mod files_documents;
+mod files_thumbnails;
 mod files_network;
 mod display_confirm_view;
 mod notifications;

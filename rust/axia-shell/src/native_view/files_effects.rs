@@ -28,6 +28,7 @@ impl Drop for FilesEffects {
     fn drop(&mut self) {
         for job in self.jobs.drain(..) { self.backend.abandon(job.id); }
         for job in self.documents.drain(..) { self.document_backend.abandon(job.id); }
+        for job in self.thumbnails.drain(..) { super::files_thumbnails::abandon(job.id); }
     }
 }
 struct Job { id: u64, kind: String, generation: Value }
@@ -40,16 +41,17 @@ pub(super) struct FilesEffects {
     disk_source: bool,
     document_backend: Box<dyn super::files_documents::Backend>,
     documents: Vec<Job>,
+    thumbnails: Vec<Job>,
     assets: String,
     document_i18n: Option<axia_native::i18n::I18n>,
 }
 impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
-        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), documents:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_backend(inner: Box<dyn NativeApp>, backend: Box<dyn Backend>) -> Self {
-        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), documents:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_network_backend(mut self, backend: Box<dyn super::files_network::Backend>) -> Self {
@@ -84,6 +86,11 @@ impl FilesEffects {
                 }
                 continue;
             }
+            if kind == "videoThumbnail" {
+                let id=super::files_thumbnails::start(effect["path"].as_str().unwrap_or(""));
+                self.thumbnails.push(Job { id,kind:kind.into(),generation:effect["generation"].clone() });
+                continue;
+            }
             if matches!(kind,"pdfThumbnail"|"documentPreview"|"archiveList"|"archiveExtract"|"archiveCreate"|"archivePreview"|"archiveOpen") {
                 match self.document_backend.start(kind,effect["format"].as_str().unwrap_or(""),effect["path"].as_str().unwrap_or(""),&effect["paths"],effect["destination"].as_str().unwrap_or(""),effect["entry"].as_str().unwrap_or(""),&self.assets) {
                     Ok(id) => self.documents.push(Job { id,kind:kind.into(),generation:effect["generation"].clone() }),
@@ -109,6 +116,15 @@ impl FilesEffects {
     }
     fn completed(&mut self) -> Vec<Value> {
         let mut effects = Vec::new();
+        let mut index=0;
+        while index<self.thumbnails.len() {
+            if !super::files_thumbnails::ready(self.thumbnails[index].id) { index+=1; continue; }
+            let job=self.thumbnails.remove(index);
+            let result=super::files_thumbnails::take(job.id);
+            let next=self.inner.request(&json!({"cmd":"next","result":{"kind":job.kind,"generation":job.generation,"result":result}}));
+            let next=self.effects(next);
+            effects.extend(next["effects"].as_array().into_iter().flatten().cloned());
+        }
         if let Some(answer) = self.network.complete(std::time::Instant::now()) {
             let next = self.inner.request(&json!({"cmd":"next","result":answer}));
             let next = self.effects(next);
@@ -177,7 +193,8 @@ impl FilesEffects {
     fn interval(&self, inner: Option<f64>) -> Option<f64> {
         let volume = if self.jobs.is_empty() || self.backend.wake_available() { None } else { Some(80.) };
         let now = std::time::Instant::now();
-        [inner, volume, self.network.interval(now), self.disks.as_ref().and_then(|disks|disks.interval(now))].into_iter().flatten().reduce(f64::min)
+        let thumbnail=self.thumbnails.iter().filter_map(|job|super::files_thumbnails::wait(job.id)).reduce(f64::min);
+        [inner, volume, thumbnail, self.network.interval(now), self.disks.as_ref().and_then(|disks|disks.interval(now))].into_iter().flatten().reduce(f64::min)
     }
 }
 impl NativeApp for FilesEffects {
@@ -187,7 +204,7 @@ impl NativeApp for FilesEffects {
     fn set_native_appearance(&mut self, theme: Rc<Value>) { self.inner.set_native_appearance(theme); }
     fn set_native_appearance_catalogs(&mut self, wallpapers: &'static Value, accents: &'static Value) { self.inner.set_native_appearance_catalogs(wallpapers, accents); }
     fn resources(&mut self, assets: &str, home: Option<&str>) { self.assets=assets.to_owned(); self.document_i18n=Some(axia_native::i18n::I18n::new(assets,home)); self.inner.resources(assets, home); }
-    fn invalidated(&self) -> bool { let now = std::time::Instant::now(); self.inner.invalidated() || self.jobs.iter().any(|job| self.backend.ready(job.id)) || self.documents.iter().any(|job|self.document_backend.ready(job.id)) || self.network.invalidated(now) || self.disks.as_ref().is_some_and(|disks|disks.invalidated(now)) }
+    fn invalidated(&self) -> bool { let now = std::time::Instant::now(); self.inner.invalidated() || self.jobs.iter().any(|job| self.backend.ready(job.id)) || self.documents.iter().any(|job|self.document_backend.ready(job.id)) || self.thumbnails.iter().any(|job|super::files_thumbnails::ready(job.id)) || self.network.invalidated(now) || self.disks.as_ref().is_some_and(|disks|disks.invalidated(now)) }
     fn retained_tree(&self, key: &str) -> Option<&Value> { self.inner.retained_tree(key) }
     fn text_input(&self) -> bool { self.inner.text_input() }
     fn paste(&mut self, text: &str) -> Option<Value> { let reply = self.inner.paste(text)?; Some(self.effects(reply)) }
@@ -366,5 +383,15 @@ mod tests {
         view.effects(json!({"effects":[{"kind":"pdfThumbnail","path":"c.pdf","generation":3}]}));
         drop(view);
         assert_eq!(docs.borrow().abandoned,vec![3]);
+    }
+    #[test]
+    fn thumbnail_completion_returns_to_the_originating_view() {
+        let state=Rc::new(RefCell::new(State::default()));
+        let mut view=FilesEffects::with_backend(Box::new(FakeView(state.clone())),Box::new(FakeBackend(state.clone())));
+        let reply=view.effects(json!({"effects":[{"kind":"videoThumbnail","path":"/no-such-video.mp4","generation":17}]}));
+        assert!(reply["effects"].is_null()); assert!(!view.invalidated());
+        unsafe { super::super::files_thumbnails::axia_files_thumbnail_done(c"/no-such-video.mp4".as_ptr(),c"/cache/poster.png".as_ptr()); }
+        assert!(view.invalidated()); view.request(&json!({"cmd":"sync"}));
+        assert_eq!(state.borrow().replies,vec![json!({"kind":"videoThumbnail","generation":17,"result":"/cache/poster.png"})]);
     }
 }
