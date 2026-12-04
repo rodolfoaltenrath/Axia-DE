@@ -834,8 +834,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       Endereços de rede abertos pelo Arquivos são enviados diretamente ao
       lançador Rust, que valida o esquema e a associação do aplicativo.
       A escolha explícita de um aplicativo Linux ou de um padrão definido pelo
-      usuário/sistema também usa esse lançador; abertura de apps nativos e
-      escolha por categoria ainda passam pelo gerenciador da sessão em JS.
+      usuário/sistema também usa esse lançador, incluindo padrões da categoria;
+      abertura de apps nativos e descoberta sem padrão ainda passam pelo
+      gerenciador da sessão em JS.
       Nos seletores e na janela principal da sessão, montagem e ejeção de volumes já são iniciadas e
       acompanhadas em Rust; o estado da operação retorna à view com os discos
       atualizados. Montagens isoladas ainda utilizam a ponte JS. Operações em andamento conservam seu limite de concorrência ao

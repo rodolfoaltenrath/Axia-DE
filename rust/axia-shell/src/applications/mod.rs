@@ -55,15 +55,37 @@ pub fn launch_file(id:&str,path:&str)->bool {
     let (Ok(id),Ok(path))=(CString::new(id),CString::new(path)) else { return false; };
     unsafe { launch::apps_launch_with(id.as_ptr(),path.as_ptr())==0 }
 }
-/// Return an explicit or system default desktop handler for a path. Declared-only
-/// associations are left to the caller's category and native-app fallbacks.
+const BROWSER_MIMES:&[&str]=&["x-scheme-handler/https","x-scheme-handler/http","text/html","application/xhtml+xml"];
+const MAIL_MIMES:&[&str]=&["x-scheme-handler/mailto","message/rfc822"];
+const MUSIC_MIMES:&[&str]=&["audio/mpeg","audio/flac","audio/ogg","audio/x-vorbis+ogg","audio/x-opus+ogg","audio/mp4","audio/aac","audio/x-wav","audio/x-m4a"];
+const VIDEO_MIMES:&[&str]=&["video/mp4","video/x-matroska","video/webm","video/quicktime","video/x-msvideo","video/mpeg","video/ogg"];
+const IMAGE_MIMES:&[&str]=&["image/png","image/jpeg","image/gif","image/webp","image/bmp","image/tiff","image/svg+xml","image/heic"];
+const PDF_MIMES:&[&str]=&["application/pdf"];
+const TEXT_MIMES:&[&str]=&["text/plain","text/markdown","text/x-log"];
+fn category_mimes(mime:&str)->Option<&'static [&'static str]> {
+    let categories=[BROWSER_MIMES,MAIL_MIMES,MUSIC_MIMES,VIDEO_MIMES,IMAGE_MIMES,PDF_MIMES,TEXT_MIMES];
+    categories.into_iter().find(|list|list.contains(&mime)).or_else(|| {
+        let family=mime.split('/').next().unwrap_or("");
+        match family { "audio"=>Some(MUSIC_MIMES),"video"=>Some(VIDEO_MIMES),"image"=>Some(IMAGE_MIMES),"text"=>Some(TEXT_MIMES),_=>None }
+    })
+}
+/// Return an explicit, system or category default for a path. Native and
+/// declared-only handlers continue through the session's window adapter.
 pub fn file_default(path:&str)->Option<String> {
     let path=CString::new(path).ok()?;
     let mut mime=[0 as c_char;128];
     if unsafe { defaults::defaults_guess(path.as_ptr(),mime.as_mut_ptr(),mime.len()) }!=0 { return None; }
-    let (source,id)=launch::default_for(unsafe { CStr::from_ptr(mime.as_ptr()) }.to_bytes())?;
-    if source==3 { return None; }
-    String::from_utf8(id).ok()
+    let mime=unsafe { CStr::from_ptr(mime.as_ptr()) }.to_str().ok()?;
+    if let Some((source,id))=launch::default_for(mime.as_bytes()) {
+        if source!=3 { return String::from_utf8(id).ok(); }
+    }
+    for mime in category_mimes(mime)? {
+        let mime=CString::new(*mime).ok()?; let mut id=[0 as c_char;160];
+        if unsafe { defaults::defaults_lookup(mime.as_ptr(),id.as_mut_ptr(),id.len()) }==0 {
+            return unsafe { CStr::from_ptr(id.as_ptr()) }.to_str().ok().map(str::to_owned);
+        }
+    }
+    None
 }
 unsafe fn path<'a>(p: *const c_char) -> &'a Path {
     Path::new(OsStr::from_bytes(bytes(p)))

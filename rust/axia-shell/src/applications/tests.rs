@@ -7,6 +7,14 @@ fn uri_launcher_rejects_invalid_input_before_launching() {
     assert!(!launch_file("editor\0bad","/tmp/file"));
     assert!(!launch_file("editor","/tmp/file\0bad"));
 }
+#[test]
+fn category_fallback_matches_specific_types_before_families() {
+    assert_eq!(category_mimes("text/html"),Some(BROWSER_MIMES));
+    assert_eq!(category_mimes("text/x-rust"),Some(TEXT_MIMES));
+    assert_eq!(category_mimes("audio/unknown"),Some(MUSIC_MIMES));
+    assert_eq!(category_mimes("application/pdf"),Some(PDF_MIMES));
+    assert_eq!(category_mimes("application/octet-stream"),None);
+}
 
 #[test]
 fn mime_validation() {
@@ -437,11 +445,13 @@ fn environment_contract_child() {
     std::fs::remove_file(config.join("mimeapps.list")).unwrap();
     write(
         &root.join("usr/share/mime/globs2"),
-        b"50:text/plain:*.txt\n",
+        b"50:text/plain:*.txt\n50:text/x-log:*.log\n",
     );
     let file = home.join("a ;$(touch injected).txt");
     write(&file, b"hello");
     assert_eq!(file_default(file.to_str().unwrap()).as_deref(),Some("beta.desktop"));
+    // Category lookup preserves the first configured id, even if it is missing.
+    assert_eq!(file_default(home.join("report.log").to_str().unwrap()).as_deref(),Some("missing.desktop"));
     unsafe {
         assert_eq!(
             launch::apps_launch_with(c"".as_ptr(), cstring(file.as_os_str().as_bytes()).as_ptr()),
