@@ -12,7 +12,7 @@ pub(super) trait Backend {
     fn disks(&mut self) -> Value;
     fn abandon(&mut self, job: u64);
 }
-trait ApplicationBackend { fn launch(&mut self,app:&str,uri:&str); fn open_file(&mut self,app:&str,path:&str)->bool; fn file_default(&mut self,path:&str)->Option<String>; }
+trait ApplicationBackend { fn launch(&mut self,app:&str,uri:&str); fn open_file(&mut self,app:&str,path:&str)->bool; fn file_default(&mut self,path:&str)->Option<String>; fn desktop(&mut self,app:&str)->Result<(),String>; }
 struct SystemApplication { catalog:Option<axia_state::Reader<Value>> }
 impl ApplicationBackend for SystemApplication {
     fn launch(&mut self,app:&str,uri:&str) { crate::applications::launch_uri(app,uri); }
@@ -21,6 +21,7 @@ impl ApplicationBackend for SystemApplication {
         let catalog=self.catalog.as_ref().map(|reader|reader.read());
         crate::applications::file_opener(path,|id|catalog.as_deref().and_then(|catalog|catalog["registry"].as_array()).map(|apps|apps.iter().any(|app|app["id"]==id)))
     }
+    fn desktop(&mut self,app:&str)->Result<(),String> { crate::applications::launch_desktop(app) }
 }
 struct System;
 impl Backend for System {
@@ -52,6 +53,7 @@ pub(super) struct FilesEffects {
     document_backend: Box<dyn super::files_documents::Backend>,
     playback_backend: Box<dyn super::files_playback::Backend>,
     application_backend: Box<dyn ApplicationBackend>,
+    session:Option<crate::winmodel::WeakSession>,
     documents: Vec<Job>,
     thumbnails: Vec<Job>,
     assets: String,
@@ -59,12 +61,12 @@ pub(super) struct FilesEffects {
 }
 impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
-        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication {catalog:None}), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication {catalog:None}), session:None, documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
-    pub(super) fn with_catalog(mut self,catalog:axia_state::Reader<Value>)->Self { self.application_backend=Box::new(SystemApplication {catalog:Some(catalog)}); self }
+    pub(super) fn with_session(mut self,session:&crate::winmodel::Session)->Self { self.application_backend=Box::new(SystemApplication {catalog:Some(session.catalog_reader())}); self.session=Some(session.downgrade()); self }
     #[cfg(test)]
     pub(super) fn with_backend(inner: Box<dyn NativeApp>, backend: Box<dyn Backend>) -> Self {
-        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication {catalog:None}), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), application_backend:Box::new(SystemApplication {catalog:None}), session:None, documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_network_backend(mut self, backend: Box<dyn super::files_network::Backend>) -> Self {
@@ -95,6 +97,21 @@ impl FilesEffects {
             if kind == "openUri" {
                 self.application_backend.launch(effect["app"].as_str().unwrap_or(""),effect["uri"].as_str().unwrap_or(""));
                 continue;
+            }
+            if kind == "launchApp" {
+                if let Some(app)=effect["id"].as_str().and_then(|id|id.strip_prefix("desktop:")) {
+                    if let Err(error)=self.application_backend.desktop(app) {
+                        if !error.is_empty() {
+                            if let Some(session)=self.session.as_ref().and_then(|session|session.upgrade()) {
+                                let title=self.document_i18n.as_mut().map(|i18n|i18n.error(&error)).unwrap_or(error);
+                                let service=session.notification_service();
+                                let reply=service.borrow_mut().command(&json!({"action":"push","notice":{"app":"settings","title":title}}),std::time::Instant::now());
+                                session.queue_service_effects(reply["effects"].as_array().cloned().unwrap_or_default());
+                            }
+                        }
+                    }
+                    continue;
+                }
             }
             if kind == "openPath" {
                 let path=effect["path"].as_str().unwrap_or("");
@@ -448,7 +465,7 @@ mod tests {
     #[test]
     fn network_address_is_dispatched_to_the_native_application_launcher() {
         struct Uri(Rc<RefCell<Vec<(String,String)>>>);
-        impl ApplicationBackend for Uri { fn launch(&mut self,app:&str,uri:&str) { self.0.borrow_mut().push((app.into(),uri.into())); } fn open_file(&mut self,_:&str,_:&str)->bool { true } fn file_default(&mut self,_:&str)->Option<String> { None } }
+        impl ApplicationBackend for Uri { fn launch(&mut self,app:&str,uri:&str) { self.0.borrow_mut().push((app.into(),uri.into())); } fn open_file(&mut self,_:&str,_:&str)->bool { true } fn file_default(&mut self,_:&str)->Option<String> { None } fn desktop(&mut self,_:&str)->Result<(),String> { Ok(()) } }
         let state=Rc::new(RefCell::new(State::default()));
         let calls=Rc::new(RefCell::new(Vec::new()));
         let mut view=FilesEffects::with_backend(Box::new(FakeView(state)),Box::new(FakeBackend(Rc::new(RefCell::new(State::default())))));
@@ -464,6 +481,7 @@ mod tests {
             fn launch(&mut self,_:&str,_:&str) {}
             fn open_file(&mut self,app:&str,path:&str)->bool { self.0.borrow_mut().push((app.into(),path.into())); false }
             fn file_default(&mut self,path:&str)->Option<String> { match path { "/home/default.txt"=>Some("system-editor.desktop".into()),"/home/native.txt"=>Some("lordos-editor.desktop".into()),_=>None } }
+            fn desktop(&mut self,_:&str)->Result<(),String> { Ok(()) }
         }
         let state=Rc::new(RefCell::new(State::default()));
         let calls=Rc::new(RefCell::new(Vec::new()));
@@ -475,5 +493,29 @@ mod tests {
         assert_eq!(state.borrow().replies,vec![json!({"kind":"openPath","generation":null,"error":"files.openFailed"}),json!({"kind":"openPath","generation":null,"error":"files.openFailed"})]);
         assert_eq!(reply["effects"].as_array().unwrap().len(),3);
         assert_eq!(reply["effects"][2]["app"],"lordos-editor.desktop");
+    }
+    #[test]
+    fn linux_app_launch_reports_actionable_errors_to_session_notifications() {
+        struct Launcher(Rc<RefCell<Vec<String>>>);
+        impl ApplicationBackend for Launcher {
+            fn launch(&mut self,_:&str,_:&str) {}
+            fn open_file(&mut self,_:&str,_:&str)->bool { false }
+            fn file_default(&mut self,_:&str)->Option<String> { None }
+            fn desktop(&mut self,app:&str)->Result<(),String> { self.0.borrow_mut().push(app.into()); Err("apps.restrictKernel".into()) }
+        }
+        let state=Rc::new(RefCell::new(State::default()));
+        let calls=Rc::new(RefCell::new(Vec::new()));
+        let session=crate::winmodel::Session::default();
+        let mut view=FilesEffects::with_backend(Box::new(FakeView(state.clone())),Box::new(FakeBackend(state))).with_session(&session);
+        view.application_backend=Box::new(Launcher(calls.clone()));
+        let reply=view.effects(json!({"effects":[{"kind":"launchApp","id":"desktop:org.example.App"},{"kind":"launchApp","id":"editor"}]}));
+        assert_eq!(*calls.borrow(),vec!["org.example.App"]);
+        assert_eq!(reply["effects"],json!([{"kind":"launchApp","id":"editor"}]));
+        let notifications=session.notification_service();
+        let reader=notifications.borrow().reader();
+        let state=reader.read();
+        assert_eq!(state.history.len(),1);
+        assert_eq!(state.history[0]["app"],"settings");
+        assert_eq!(state.history[0]["title"],"apps.restrictKernel");
     }
 }

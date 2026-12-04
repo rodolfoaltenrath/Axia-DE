@@ -55,6 +55,13 @@ pub fn launch_file(id:&str,path:&str)->bool {
     let (Ok(id),Ok(path))=(CString::new(id),CString::new(path)) else { return false; };
     unsafe { launch::apps_launch_with(id.as_ptr(),path.as_ptr())==0 }
 }
+/// Launch a desktop application and return the actionable error, if any.
+pub fn launch_desktop(id:&str)->Result<(),String> {
+    let id=CString::new(id).map_err(|_|String::new())?;
+    if unsafe { launch::apps_launch(id.as_ptr()) }==0 { return Ok(()); }
+    let error=launch::apps_last_error();
+    Err(if error.is_null() {String::new()} else {unsafe {CStr::from_ptr(error)}.to_string_lossy().into_owned()})
+}
 const BROWSER_MIMES:&[&str]=&["x-scheme-handler/https","x-scheme-handler/http","text/html","application/xhtml+xml"];
 const MAIL_MIMES:&[&str]=&["x-scheme-handler/mailto","message/rfc822"];
 const MUSIC_MIMES:&[&str]=&["audio/mpeg","audio/flac","audio/ogg","audio/x-vorbis+ogg","audio/x-opus+ogg","audio/mp4","audio/aac","audio/x-wav","audio/x-m4a"];
