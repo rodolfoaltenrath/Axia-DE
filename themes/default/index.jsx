@@ -14,9 +14,10 @@ import { apps } from '@lordos/apps';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { makeTheme } from './tokens.js';
 import { MenuBar } from './components/MenuBar.jsx';
-import { Dock, LaunchpadIcon, dockThickness } from './components/Dock.jsx';
+import { Dock, LaunchpadIcon } from './components/Dock.jsx';
 import { Window } from './components/Window.jsx';
 import { ControlCenter } from './components/ControlCenter.jsx';
+import { workAreaFor } from './workarea.js';
 import { Menu } from '../../sdk/menu.jsx';
 
 const MENU_H = 28;
@@ -27,16 +28,6 @@ const DOCK_ORDER = ['files', DOCK_LAUNCHER, 'terminal', 'calculator', 'settings'
 // so maximized and new windows don't end up under the Dock.
 // Several displays (docs/DISPLAYS.md): the menu bar and the Dock go on the main one; the menu bar
 // also on the others with Settings → Displays → "Show menu bar on all displays".
-function workAreaFor(p, d, menuAll) {
-  const bar = d.main || menuAll ? MENU_H : 0;
-  const a = { x: d.x, y: d.y + bar, w: d.w, h: d.h - bar };
-  if (!d.main || p.dockAutohide) return a;
-  const k = dockThickness(p.dockSize);
-  if (p.dockPosition === 'left') { a.x += k; a.w -= k; }
-  else if (p.dockPosition === 'right') a.w -= k;
-  else a.h -= k;
-  return a;
-}
 const areaFn = (d) => { const s = settings.get(); return workAreaFor(dockPrefs(s), d, !!s.menuBarAllDisplays); };
 
 // chrome: borders (1 + 1) and title bar (40 + 1 separator) of Window.jsx's frame

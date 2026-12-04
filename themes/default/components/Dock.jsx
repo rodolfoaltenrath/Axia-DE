@@ -19,9 +19,6 @@ const REORDER_MS = 150;       // neighbours sliding aside while dragging
 const NEAR = 60;              // dragged farther than this from the Dock: the remove cue (after a hold)
 const TRASH = '__trash';
 
-// What the Dock takes up from its screen edge (for the work area).
-export const dockThickness = (size) => size + PAD * 2 + MARGIN + 4;
-
 const launcherIcon = Object.freeze({ id: 'shell:dock-launcher' });
 const trashIcon = Object.freeze({ id: 'shell:dock-trash' });
 // One icon of the bar. The Dock renders on every pointer move over it (magnification) and on every

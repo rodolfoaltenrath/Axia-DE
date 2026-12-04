@@ -5,6 +5,7 @@ const PAD: f64 = 9.;
 const GAP: f64 = 8.;
 const SEP: f64 = 9.;
 const MARGIN: f64 = 6.;
+pub(crate) fn thickness(size:f64)->f64 { size+PAD*2.+MARGIN+4. }
 #[derive(Clone, Copy)]
 enum Token {
     Item(usize),

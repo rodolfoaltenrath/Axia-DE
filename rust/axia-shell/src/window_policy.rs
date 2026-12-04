@@ -78,6 +78,22 @@ pub fn place(
 
 pub fn request(input: &Value) -> Value {
     match input["op"].as_str().unwrap_or("") {
+        "workArea" => {
+            let Some(display)=Rect::from(&input["display"]) else { return json!({"error":"app.invalidRequest"}); };
+            let main=input["display"]["main"]==true;
+            let bar=if main || input["menuAll"]==true {28.} else {0.};
+            let mut area=Rect {x:display.x,y:display.y+bar,w:display.w,h:display.h-bar};
+            if main && input["autohide"]!=true {
+                let size=input["size"].as_f64().filter(|v|v.is_finite()).unwrap_or(54.);
+                let thickness=crate::dock_layout::thickness(size);
+                match input["position"].as_str().unwrap_or("bottom") {
+                    "left" => {area.x+=thickness;area.w-=thickness;},
+                    "right" => area.w-=thickness,
+                    _ => area.h-=thickness,
+                }
+            }
+            area.json()
+        }
         "remembers" => {
             let dialog = input["dialog"] == true;
             json!({"remembers": remembers(dialog, is_auxiliary(dialog, input["siblings"].as_u64().unwrap_or(0)) || input["auxiliary"] == true)})
@@ -133,6 +149,19 @@ mod tests {
     use super::*;
     const AREA: Rect = Rect { x: 0., y: 32., w: 1920., h: 980. };
     const EDITOR: Rect = Rect { x: 162., y: 182., w: 1595., h: 570. };
+
+    #[test]
+    fn work_area_accounts_for_menubar_dock_and_secondary_displays() {
+        let display=json!({"x":100,"y":20,"w":1920,"h":1080,"main":true});
+        let area=|position:&str,autohide:bool,display:Value,menu_all:bool|request(&json!({"op":"workArea","display":display,"size":54,"position":position,"autohide":autohide,"menuAll":menu_all}));
+        assert_eq!(area("bottom",false,display.clone(),false),json!({"x":100.,"y":48.,"w":1920.,"h":970.}));
+        assert_eq!(area("left",false,display.clone(),false),json!({"x":182.,"y":48.,"w":1838.,"h":1052.}));
+        assert_eq!(area("right",false,display.clone(),false),json!({"x":100.,"y":48.,"w":1838.,"h":1052.}));
+        assert_eq!(area("bottom",true,display.clone(),false),json!({"x":100.,"y":48.,"w":1920.,"h":1052.}));
+        let mut secondary=display;secondary["main"]=json!(false);
+        assert_eq!(area("left",false,secondary.clone(),false),json!({"x":100.,"y":20.,"w":1920.,"h":1080.}));
+        assert_eq!(area("left",false,secondary,true),json!({"x":100.,"y":48.,"w":1920.,"h":1052.}));
+    }
 
     #[test]
     fn a_dialog_never_takes_a_saved_or_remembered_frame() {

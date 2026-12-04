@@ -364,6 +364,8 @@ views nativas lerem direto, sem JSON.
       já agenda sincronização imediata de revisões pendentes; a barra de título
       e o conteúdo dos apps nativos leem seu foco diretamente do modelo.
       Contrato e limites em `STATE-RUST.md`.
+      O cálculo da área útil do tema, incluindo barra e Dock nos monitores, já
+      está em Rust; o adaptador mantém um cache por geometria e preferências.
 - [ ] Lista de janelas: trocar o espelho em JS (`sdk/windows.js`) e o ciclo
       `JSON.stringify` / `JSON.parse` por revisões numéricas (o campo `rev` já
       existe) lidas pelo Rust.
