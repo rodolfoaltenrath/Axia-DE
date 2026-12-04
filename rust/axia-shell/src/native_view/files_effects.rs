@@ -1,4 +1,4 @@
-//! Native execution of Files' volume jobs in shell-owned views.
+//! Native execution of Files' session effects in shell-owned views.
 use super::NativeApp;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -24,16 +24,16 @@ impl Backend for System {
             .filter(Value::is_array).unwrap_or_else(|| json!([]))
     }
 }
-impl Drop for Volumes {
+impl Drop for FilesEffects {
     fn drop(&mut self) { for job in self.jobs.drain(..) { self.backend.abandon(job.id); } }
 }
 struct Job { id: u64, kind: String, generation: Value }
-pub(super) struct Volumes {
+pub(super) struct FilesEffects {
     inner: Box<dyn NativeApp>,
     backend: Box<dyn Backend>,
     jobs: Vec<Job>,
 }
-impl Volumes {
+impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
         Self { inner, backend: Box::new(System), jobs: Vec::new() }
     }
@@ -52,6 +52,10 @@ impl Volumes {
             handled += 1;
             if handled > 64 { kept.push(effect); kept.extend(pending); break; }
             let kind = effect["kind"].as_str().unwrap_or("");
+            if kind == "clipboardText" {
+                if let Some(text) = effect["text"].as_str() { crate::clipboard::copy_session_text(text); }
+                continue;
+            }
             let action = match kind { "diskMount" => "mount", "diskRelease" => "release", _ => { kept.push(effect); continue; } };
             let result = self.backend.start(action, effect["device"].as_str().unwrap_or(""));
             if let Some(id) = result["job"].as_u64() {
@@ -100,7 +104,7 @@ impl Volumes {
         if self.jobs.is_empty() || self.backend.wake_available() { inner } else { Some(inner.unwrap_or(80.).min(80.)) }
     }
 }
-impl NativeApp for Volumes {
+impl NativeApp for FilesEffects {
     fn capture_protected(&self) -> bool { self.inner.capture_protected() }
     fn uses_native_appearance(&self) -> bool { self.inner.uses_native_appearance() }
     fn uses_shell_appearance(&self) -> bool { self.inner.uses_shell_appearance() }
@@ -166,7 +170,7 @@ mod tests {
     #[test]
     fn native_volume_jobs_keep_other_effects_and_return_results_to_the_same_view() {
         let state = Rc::new(RefCell::new(State::default()));
-        let mut view = Volumes { inner:Box::new(FakeView(state.clone())), backend:Box::new(FakeBackend(state.clone())), jobs:Vec::new() };
+        let mut view = FilesEffects { inner:Box::new(FakeView(state.clone())), backend:Box::new(FakeBackend(state.clone())), jobs:Vec::new() };
         let started = view.request(&json!({"cmd":"start"}));
         assert_eq!(started["effects"], json!([{"kind":"before"},{"kind":"after"}]));
         assert_eq!(state.borrow().calls, vec![json!(["mount","usb"]),json!(["release","bad"])]);
@@ -202,7 +206,7 @@ mod tests {
             fn wake_available(&self) -> bool { true }
         }
         let state = Rc::new(RefCell::new(State::default()));
-        let mut view = Volumes { inner:Box::new(FakeView(state.clone())), backend:Box::new(Failure), jobs:Vec::new() };
+        let mut view = FilesEffects { inner:Box::new(FakeView(state.clone())), backend:Box::new(Failure), jobs:Vec::new() };
         view.effects(json!({"effects":[{"kind":"diskRelease","device":"sdb","generation":5}]}));
         view.request(&json!({"cmd":"sync"}));
         assert_eq!(state.borrow().replies, vec![json!({"kind":"diskRelease","generation":5,"error":"files.deviceBusy"})]);
@@ -219,7 +223,7 @@ mod tests {
             fn wake_available(&self) -> bool { false }
         }
         let state = Rc::new(RefCell::new(State::default()));
-        let mut view = Volumes { inner:Box::new(FakeView(state)), backend:Box::new(NoWake), jobs:Vec::new() };
+        let mut view = FilesEffects { inner:Box::new(FakeView(state)), backend:Box::new(NoWake), jobs:Vec::new() };
         view.effects(json!({"effects":[{"kind":"diskMount","device":"sdb1"}]}));
         assert_eq!(view.refresh_ms(), Some(80.));
         assert_eq!(view.background_refresh_ms(), Some(80.));

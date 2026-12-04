@@ -1,6 +1,9 @@
 //! Session history model and worker. No UI, Wayland protocol or renderer ownership.
 mod store;
 mod native;
+pub(crate) use native::copy_session_text;
+#[cfg(test)]
+pub(crate) use native::{axia_native_origin, axia_native_reset, axia_native_sensitive, axia_native_text, axia_native_text_gen};
 mod ui;
 #[cfg(test)]
 mod tests;

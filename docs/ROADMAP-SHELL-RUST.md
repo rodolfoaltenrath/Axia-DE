@@ -834,6 +834,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       legadas. A regressão headless usa um dispositivo inexistente, verifica a
       exibição do erro e exige zero chamadas JavaScript de volume; não testa
       montagem ou ejeção de dispositivos físicos.
+      A ação de copiar o caminho selecionado também escreve diretamente na área
+      de transferência Rust da sessão, com origem e marcação de privacidade
+      equivalentes às da shell; montagens legadas continuam enviando o efeito ao
+      adaptador. Os demais efeitos do Arquivos ainda precisam migrar.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).

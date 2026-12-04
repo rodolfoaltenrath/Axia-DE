@@ -49,7 +49,7 @@ fn powerbox_mount_delivers_cancel_from_real_files_view_only_in_the_shell_session
 }
 #[test]
 fn native_files_views_mount_a_simulated_volume_without_a_javascript_effect() {
-    use super::files_volumes::{Backend, Volumes};
+    use super::files_effects::{Backend, FilesEffects};
     struct Volume { path: std::path::PathBuf, action: String, calls: std::rc::Rc<std::cell::RefCell<Vec<String>>> }
     impl Backend for Volume {
         fn start(&mut self, action: &str, device: &str) -> Value {
@@ -67,7 +67,7 @@ fn native_files_views_mount_a_simulated_volume_without_a_javascript_effect() {
     let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     for dialog in [false, true] {
         let volume = Volume { path:home.path("usb"), action:String::new(), calls:calls.clone() };
-        let files = Volumes::with_backend(Box::new(FilesView::default()), Box::new(volume));
+        let files = FilesEffects::with_backend(Box::new(FilesView::default()), Box::new(volume));
         let app: Box<dyn super::NativeApp> = if dialog { Box::new(super::modal_files::ModalFiles::new(Box::new(files))) } else { Box::new(files) };
         let node = scene::create(scene::VIEW);
         let mut host = Host::new(node, app, "", None);
@@ -106,6 +106,45 @@ fn browser_volume_effect_is_owned_by_the_session_but_remains_available_to_legacy
         scene::destroy(node);
         assert_eq!(effects.as_array().unwrap().iter().any(|effect| effect["kind"] == "diskMount"), !native, "native={native}, effects={effects}");
     }
+}
+#[test]
+fn browser_copies_selected_path_directly_to_the_session_clipboard() {
+    let home = Home::new();
+    home.file("selected.txt", "fixture");
+    super::install_services();
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    super::with(|registry| { registry.assets = assets.to_string_lossy().into_owned(); registry.home = Some(home.root.to_string_lossy().into_owned()); });
+    let session = crate::winmodel::Session::default();
+    let facts = std::ffi::CString::new(json!({"focused":true,"args":{"mode":"browser","path":home.path("")},"context":{"width":1000,"height":700}}).to_string()).unwrap();
+    for native in [false, true] {
+        crate::clipboard::axia_native_reset();
+        let node = scene::create(scene::VIEW);
+        let handle = unsafe {
+            if native { super::axia_view_mount_session(node, c"files".as_ptr(), facts.as_ptr(), &session) }
+            else { super::axia_view_mount_windows(node, c"files".as_ptr(), facts.as_ptr(), &session) }
+        };
+        assert_ne!(handle, 0);
+        super::with_host(handle, |host| { wait_for(host, "selected.txt"); host.take(); host.action(&json!({"action":["select",0]})); host.action(&json!({"action":["copyPath"]})); });
+        let effects = super::with_host(handle, |host| host.take()).flatten().unwrap_or(json!([]));
+        let clipboard = unsafe { std::ffi::CStr::from_ptr(crate::clipboard::axia_native_text()) }.to_string_lossy().into_owned();
+        let origin = unsafe { std::ffi::CStr::from_ptr(crate::clipboard::axia_native_origin()) }.to_string_lossy().into_owned();
+        let generation = crate::clipboard::axia_native_text_gen();
+        let sensitive = crate::clipboard::axia_native_sensitive();
+        super::axia_view_unmount(handle);
+        scene::destroy(node);
+        let legacy = effects.as_array().unwrap().iter().find(|effect| effect["kind"] == "clipboardText");
+        if native {
+            assert!(legacy.is_none());
+            assert_eq!(clipboard, home.path("selected.txt").to_string_lossy());
+            assert_eq!(origin, "lordos");
+            assert_eq!(generation, 1);
+            assert!(!sensitive);
+        } else {
+            assert_eq!(legacy.unwrap()["text"], json!(home.path("selected.txt")));
+            assert_eq!(generation, 0);
+        }
+    }
+    crate::clipboard::axia_native_reset();
 }
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 struct Home {

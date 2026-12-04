@@ -19,7 +19,7 @@ mod menubar;
 mod desktop_hud;
 mod display_identify;
 mod modal_files;
-mod files_volumes;
+mod files_effects;
 mod display_confirm_view;
 mod notifications;
 mod clock;
@@ -285,7 +285,7 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
     }
     let app = if id == "files" && facts["args"]["dialog"]["nativeFrame"] == true {
         let files: Box<dyn NativeApp> = if native_locale && owner.is_some() {
-            Box::new(files_volumes::Volumes::new(Box::new(crate::files::FilesView::default())))
+            Box::new(files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default())))
         } else { Box::new(crate::files::FilesView::default()) };
         let mut dialog = modal_files::ModalFiles::new(files);
         if native_locale && owner.is_some() {
@@ -295,7 +295,7 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
         }
         Some(Box::new(dialog) as Box<dyn NativeApp>)
     } else if id == "files" && native_locale && owner.is_some() && facts["icon"].is_null() {
-        Some(Box::new(files_volumes::Volumes::new(Box::new(crate::files::FilesView::default()))) as Box<dyn NativeApp>)
+        Some(Box::new(files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default()))) as Box<dyn NativeApp>)
     } else if id == "shell:titlebar" {
         owner.clone().map(|session| Box::new(if native_locale {
             titlebar::TitleBar::with_session(session)

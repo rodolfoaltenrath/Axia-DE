@@ -300,6 +300,17 @@ pub extern "C" fn axia_native_text() -> *const c_char {
 pub extern "C" fn axia_native_text_gen() -> u32 {
     NATIVE.with(|n| n.borrow().text_gen)
 }
+/// Copy session-owned text with the same size and origin as the shell clipboard API.
+pub(crate) fn copy_session_text(text: &str) -> bool {
+    let bytes = &text.as_bytes()[..text.len().min(LIMIT)];
+    let Some(bytes) = Bytes::copy(bytes) else { return false; };
+    NATIVE.with(|n| {
+        let mut n = n.borrow_mut();
+        if !n.text(bytes, b"lordos", false, false) { return false; }
+        n.invalidate(false);
+        true
+    })
+}
 #[no_mangle]
 pub unsafe extern "C" fn axia_native_set_text(text: *const u8, len: usize) -> bool {
     if text.is_null() || len > LIMIT {
