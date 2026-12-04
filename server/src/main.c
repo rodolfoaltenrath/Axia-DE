@@ -2558,7 +2558,7 @@ int main(int argc, char **argv) {
         if (abase >= 0 && pfd[abase].revents) admin_dispatch(js_admin_event);
         if (wbase >= 0 && pfd[wbase].revents) wl_dispatch();
         if (nbase >= 0 && pfd[nbase].revents) net_dispatch(js_net_event);
-        if (dkbase >= 0 && pfd[dkbase].revents && disk_watch_dispatch()) js_disk_event("change");
+        if (dkbase >= 0 && pfd[dkbase].revents && disk_watch_dispatch() && disk_watch_legacy()) js_disk_event("change");
         if (sbase >= 0 && pfd[sbase].revents) snd_dispatch();
         if (pbase >= 0 && pfd[pbase].revents) portal_dispatch();
         if (bkbase >= 0 && pfd[bkbase].revents) backup_dispatch(js_backup_event);

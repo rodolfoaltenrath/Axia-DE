@@ -853,6 +853,13 @@ Fatias de interface (cada uma completa, com seus chamadores):
       e montagens legadas conservam o adaptador JS. Testes Rust cobrem múltiplas
       views, gerações antigas, prazo, contingência e entrega à view real com
       backend simulado; não foi executada uma varredura de rede real.
+      A lista de volumes da janela e dos seletores da sessão agora é lida e
+      atualizada no host Rust, sem assinatura JavaScript por view. O observador
+      de udev e mountinfo é compartilhado com os consumidores legados e só fecha
+      após a última assinatura; se não puder abrir, a view tenta novamente a
+      cada dois segundos. Testes Rust cobrem assinaturas simultâneas, revisões,
+      falhas e atualização de uma view com discos simulados. A integração
+      headless verifica ausência da assinatura JS; não comprova hotplug físico.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).

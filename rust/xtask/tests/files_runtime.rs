@@ -85,6 +85,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "pickerSave",
                     "pickerFolder",
                     "hotplug",
+                    "nativeDiskWatch",
                     "mountRejected",
                     "menusPublished",
                     "menusStable",
@@ -131,7 +132,7 @@ import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const home=lord.fs.home(),base=home+'/files-integration',devicePath=home+'/files-device';
-let handle=0,iconHandle=0,transferId=0,transferWindow=null,setTransfer,show,facts=[],legacyCreates=0,menuUpdates=0,setPicker,pickerId=0,reactDialogs=0,clipboardCalls=0;const results=[],volumeCalls=[],choices=[];
+let handle=0,iconHandle=0,transferId=0,transferWindow=null,setTransfer,show,facts=[],legacyCreates=0,menuUpdates=0,setPicker,pickerId=0,reactDialogs=0,clipboardCalls=0,diskWatchCalls=0;const results=[],volumeCalls=[],choices=[];
 const mount=lord.nativeViews.mount,unmount=lord.nativeViews.unmount,result=lord.nativeViews.result,request=lord.files.request,setMenus=wm.setMenus;
 const setClipboard=lord.clipboard.set;lord.clipboard.set=(...args)=>{clipboardCalls++;return setClipboard(...args);};
 // the browser, its icon, the dialogs and the transfer window are all native Files views, told apart by their arguments
@@ -144,6 +145,7 @@ lord.files.request=raw=>{const input=JSON.parse(raw);if(input.op==='create'){if(
  if(input.op==='volumeStart'){volumeCalls.push(input.action);return{error:'files.deviceUnavailable'};}
  return request(raw);};
 lord.disks.list=()=>facts;
+const diskWatch=lord.disks.watch;lord.disks.watch=(...args)=>{diskWatchCalls++;return diskWatch(...args);};
 wm.setMenus=(...args)=>{menuUpdates++;return setMenus(...args);};
 const open=wm.open;wm.open=(id,options)=>{const win=open.call(wm,id,options);if(options?.args?.transferOwner)transferWindow={id:win,args:options.args};return win;};
 const fakeDisk='axia-test-'+('x'.repeat(100));
@@ -245,11 +247,11 @@ async function run(){
   for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x+w/2,y+height/2),x+w/2,y+height/2,0);__lordEvent(type,target,x+w/2,y+height/2,0);globalThis.__lordNativeView();}
   transferDismissed=await until(()=>transferText().includes(t('files.transfer.empty')));}
  setTransfer(null);await until(()=>!transferId);act(['back']);await until(()=>visible('renamed.txt'));
- facts=disk(false);globalThis.__lordDisks('change');const hotplug=await until(()=>text().includes('USB integration'));
+ facts=disk(false);lord.nativeViews.action(handle,{action:['disks'],extra:{disks:facts}});const hotplug=await until(()=>text().includes('USB integration'));const nativeDiskWatch=diskWatchCalls===0;
  const failed=()=>['The drive is no longer available.', 'Could not complete the drive operation.', 'Access to the drive was not authorized.'].some(message=>text().includes(message));
  act(['volumeOpen',fakeDisk]);const mountRejected=await until(failed);
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;

@@ -48,6 +48,7 @@ char *disk_tools_json(void);
  * the main loop. disk_watch(1) opens it, disk_watch(0) closes it; -1 when not open. */
 int  disk_watch(int on);
 int  disk_watch_fd(void);
+int  disk_watch_legacy(void);            /* JS still has a subscriber */
 /* Reads what arrived; 1 if disks or mounts changed (JS must be told). */
 int  disk_watch_dispatch(void);
 

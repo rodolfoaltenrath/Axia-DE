@@ -20,6 +20,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::Mutex;
 
 const PATH_MAX: usize = 4096;
 /// Size of the `fgets` buffers of the C code.
@@ -759,6 +760,30 @@ static EP: AtomicI32 = AtomicI32::new(-1);
 static MFD: AtomicI32 = AtomicI32::new(-1);
 static UFD: AtomicI32 = AtomicI32::new(-1);
 static LAST_MOUNTS: AtomicU64 = AtomicU64::new(0);
+static WATCH_REVISION: AtomicU64 = AtomicU64::new(0);
+#[derive(Default)]
+struct WatchUsers { legacy: bool, native: usize }
+static WATCH_USERS: Mutex<WatchUsers> = Mutex::new(WatchUsers { legacy:false, native:0 });
+
+/// A native subscriber shares the kernel watch with legacy JavaScript users.
+pub struct DiskWatchLease { _private: () }
+impl DiskWatchLease {
+    pub fn acquire() -> Option<Self> {
+        let mut users = WATCH_USERS.lock().unwrap_or_else(|e| e.into_inner());
+        if users.native == usize::MAX { return None; }
+        if unsafe { watch_open() } != 0 { return None; }
+        users.native += 1;
+        Some(Self { _private: () })
+    }
+    pub fn revision(&self) -> u64 { WATCH_REVISION.load(Relaxed) }
+}
+impl Drop for DiskWatchLease {
+    fn drop(&mut self) {
+        let mut users = WATCH_USERS.lock().unwrap_or_else(|e| e.into_inner());
+        users.native -= 1;
+        if users.native == 0 && !users.legacy { unsafe { watch_close(); } }
+    }
+}
 
 /// Fingerprint of mountinfo (FNV-1a). Polling /proc/self/mountinfo "consumes" the event: the
 /// main loop's poll on the epoll already uses it up and epoll_wait then doesn't report it. So
@@ -778,9 +803,9 @@ fn mounts_hash(fs: &Fs) -> u64 {
     h
 }
 
-unsafe fn epoll_add(ep: c_int, fd: c_int, events: u32) {
+unsafe fn epoll_add(ep: c_int, fd: c_int, events: u32) -> bool {
     let mut ev = libc::epoll_event { events, u64: fd as u64 };
-    libc::epoll_ctl(ep, libc::EPOLL_CTL_ADD, fd, &mut ev);
+    libc::epoll_ctl(ep, libc::EPOLL_CTL_ADD, fd, &mut ev) == 0
 }
 
 /// Snapshot of the same disks exposed by the legacy list API.
@@ -877,18 +902,31 @@ pub unsafe extern "C" fn disk_tools_json() -> *mut c_char {
 pub extern "C" fn disk_watch_fd() -> c_int {
     EP.load(Relaxed)
 }
+#[no_mangle]
+pub extern "C" fn disk_watch_legacy() -> c_int {
+    WATCH_USERS.lock().unwrap_or_else(|e| e.into_inner()).legacy as c_int
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn disk_watch(on: c_int) -> c_int {
+    let mut users = WATCH_USERS.lock().unwrap_or_else(|e| e.into_inner());
     if on == 0 {
-        for a in [&EP, &MFD, &UFD] {
-            let fd = a.swap(-1, Relaxed);
-            if fd >= 0 {
-                libc::close(fd);
-            }
-        }
+        users.legacy = false;
+        if users.native == 0 { watch_close(); }
         return 0;
     }
+    if watch_open() != 0 { return -1; }
+    users.legacy = true;
+    0
+}
+
+unsafe fn watch_close() {
+    for a in [&EP, &MFD, &UFD] {
+        let fd = a.swap(-1, Relaxed);
+        if fd >= 0 { libc::close(fd); }
+    }
+}
+unsafe fn watch_open() -> c_int {
     if EP.load(Relaxed) >= 0 {
         return 0;
     }
@@ -902,12 +940,11 @@ pub unsafe extern "C" fn disk_watch(on: c_int) -> c_int {
     let mp = fs.path(&[b"/proc/self/mountinfo"]);
     let mfd = std::ffi::CString::new(mp.as_os_str().as_bytes()).map_or(-1, |c| libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC));
     MFD.store(mfd, Relaxed);
-    if mfd >= 0 {
-        epoll_add(ep, mfd, (libc::EPOLLPRI | libc::EPOLLERR) as u32);
-    }
+    let mounts_watched = mfd >= 0 && epoll_add(ep, mfd, (libc::EPOLLPRI | libc::EPOLLERR) as u32);
     // events udevd sends after processing the device (its database is already up to date)
     let ufd = libc::socket(libc::AF_NETLINK, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, libc::NETLINK_KOBJECT_UEVENT);
     UFD.store(ufd, Relaxed);
+    let mut udev_watched = false;
     if ufd >= 0 {
         let mut sa: libc::sockaddr_nl = std::mem::zeroed();
         sa.nl_family = libc::AF_NETLINK as u16;
@@ -916,15 +953,17 @@ pub unsafe extern "C" fn disk_watch(on: c_int) -> c_int {
             libc::close(ufd);
             UFD.store(-1, Relaxed);
         } else {
-            epoll_add(ep, ufd, libc::EPOLLIN as u32);
+            udev_watched = epoll_add(ep, ufd, libc::EPOLLIN as u32);
         }
     }
+    if !mounts_watched && !udev_watched { watch_close(); return -1; }
     0
 }
 
 /// Reads what arrived; 1 if disks or mounts changed (JS must be told).
 #[no_mangle]
 pub unsafe extern "C" fn disk_watch_dispatch() -> c_int {
+    let _users = WATCH_USERS.lock().unwrap_or_else(|e| e.into_inner());
     let ep = EP.load(Relaxed);
     if ep < 0 {
         return 0;
@@ -954,6 +993,7 @@ pub unsafe extern "C" fn disk_watch_dispatch() -> c_int {
         LAST_MOUNTS.store(h, Relaxed);
         changed = true;
     }
+    if changed { WATCH_REVISION.fetch_add(1, Relaxed); }
     changed as c_int
 }
 
@@ -1372,6 +1412,22 @@ mod tests {
             assert_eq!(disk_watch(0), 0);
             assert_eq!(disk_watch_fd(), -1);
             assert_eq!(disk_watch(0), 0, "closing twice is fine");
+            let first = DiskWatchLease::acquire().unwrap();
+            let second = DiskWatchLease::acquire().unwrap();
+            let fd = disk_watch_fd();
+            assert!(fd >= 0);
+            assert_eq!(disk_watch(1), 0);
+            drop(first);
+            assert_eq!(disk_watch(0), 0, "legacy unsubscribe cannot close a native watch");
+            assert_eq!(disk_watch_fd(), fd);
+            drop(second);
+            assert_eq!(disk_watch_fd(), -1, "the last native subscriber releases the watch");
+            assert_eq!(disk_watch(1), 0);
+            let lease = DiskWatchLease::acquire().unwrap();
+            drop(lease);
+            assert!(disk_watch_fd() >= 0, "a native unsubscribe cannot close a legacy watch");
+            assert_eq!(disk_watch(0), 0);
+            assert_eq!(disk_watch_fd(), -1);
         }
     }
 

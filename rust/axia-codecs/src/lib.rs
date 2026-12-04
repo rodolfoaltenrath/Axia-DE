@@ -47,6 +47,8 @@ mod disk;
 #[cfg(not(feature = "secure-memory"))]
 pub use disk::list_snapshot_json as disk_list_snapshot_json;
 #[cfg(not(feature = "secure-memory"))]
+pub use disk::DiskWatchLease;
+#[cfg(not(feature = "secure-memory"))]
 mod smbios;
 #[cfg(not(feature = "secure-memory"))]
 pub mod ids;

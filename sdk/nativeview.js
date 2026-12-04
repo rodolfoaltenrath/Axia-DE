@@ -286,7 +286,7 @@ const NativeBridge = memo(function NativeBridge({ manifest, args, style, protect
     if (!m.handle) return undefined;
     runners.set(m.handle, runner(m.handle, manifest, winId, () => ref.current?.id || 0, effect => effectHandler.current?.(effect)));
     const sendDisks = () => lord.nativeViews.action(m.handle, { action: ['disks'], extra: { disks: disks.list() } });
-    const stopDisks = manifest.id === 'files' ? disks.watch(sendDisks) : null;
+    const stopDisks = manifest.id === 'files' && (appHost || !source) ? disks.watch(sendDisks) : null;
     if (stopDisks) sendDisks();
     const syncFocus = () => lord.nativeViews.focus(m.handle, !!ownsKeyboard());
     const stopText = onTextField(syncFocus), stopShell = onShellKeyboard(syncFocus);

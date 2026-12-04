@@ -33,18 +33,26 @@ pub(super) struct FilesEffects {
     backend: Box<dyn Backend>,
     jobs: Vec<Job>,
     network: super::files_network::Network,
+    disks: Option<super::files_disks::Disks>,
+    disk_source: bool,
 }
 impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
-        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new() }
+        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true }
     }
     #[cfg(test)]
     pub(super) fn with_backend(inner: Box<dyn NativeApp>, backend: Box<dyn Backend>) -> Self {
-        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new() }
+        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false }
     }
     #[cfg(test)]
     pub(super) fn with_network_backend(mut self, backend: Box<dyn super::files_network::Backend>) -> Self {
         self.network = super::files_network::Network::with_backend(backend);
+        self
+    }
+    #[cfg(test)]
+    pub(super) fn with_disk_backend(mut self, backend: Box<dyn super::files_disks::Backend>) -> Self {
+        self.disks = Some(super::files_disks::Disks::with(backend));
+        self.disk_source = false;
         self
     }
     /// Preserve unrelated effects for their existing host, while consuming
@@ -105,14 +113,24 @@ impl FilesEffects {
         effects
     }
     fn sync(&mut self, input: &Value, preferences: Option<&Value>) -> Value {
+        if let Some(disks) = &mut self.disks { disks.clear_render(); }
         let completed = self.completed();
         let reply = match preferences {
             Some(preferences) => self.inner.sync_with_preferences(input, preferences),
             None => self.inner.request(input),
         };
         let mut reply = self.effects(reply);
-        if !completed.is_empty() {
-            let mut all = completed;
+        if self.disk_source && self.disks.is_none() && input["args"]["transferOwner"].is_null() {
+            self.disks = Some(super::files_disks::Disks::new());
+        }
+        let snapshot = self.disks.as_mut().and_then(|disks|disks.snapshot(std::time::Instant::now()));
+        let mut all = completed;
+        if let Some(disks) = snapshot {
+            let next = self.inner.request(&json!({"cmd":"disks","disks":disks}));
+            let next = self.effects(next);
+            all.extend(next["effects"].as_array().into_iter().flatten().cloned());
+        }
+        if !all.is_empty() {
             all.extend(reply["effects"].as_array().into_iter().flatten().cloned());
             reply["effects"] = Value::Array(all);
         }
@@ -120,7 +138,8 @@ impl FilesEffects {
     }
     fn interval(&self, inner: Option<f64>) -> Option<f64> {
         let volume = if self.jobs.is_empty() || self.backend.wake_available() { None } else { Some(80.) };
-        [inner, volume, self.network.interval(std::time::Instant::now())].into_iter().flatten().reduce(f64::min)
+        let now = std::time::Instant::now();
+        [inner, volume, self.network.interval(now), self.disks.as_ref().and_then(|disks|disks.interval(now))].into_iter().flatten().reduce(f64::min)
     }
 }
 impl NativeApp for FilesEffects {
@@ -130,7 +149,7 @@ impl NativeApp for FilesEffects {
     fn set_native_appearance(&mut self, theme: Rc<Value>) { self.inner.set_native_appearance(theme); }
     fn set_native_appearance_catalogs(&mut self, wallpapers: &'static Value, accents: &'static Value) { self.inner.set_native_appearance_catalogs(wallpapers, accents); }
     fn resources(&mut self, assets: &str, home: Option<&str>) { self.inner.resources(assets, home); }
-    fn invalidated(&self) -> bool { self.inner.invalidated() || self.jobs.iter().any(|job| self.backend.ready(job.id)) || self.network.invalidated(std::time::Instant::now()) }
+    fn invalidated(&self) -> bool { let now = std::time::Instant::now(); self.inner.invalidated() || self.jobs.iter().any(|job| self.backend.ready(job.id)) || self.network.invalidated(now) || self.disks.as_ref().is_some_and(|disks|disks.invalidated(now)) }
     fn retained_tree(&self, key: &str) -> Option<&Value> { self.inner.retained_tree(key) }
     fn text_input(&self) -> bool { self.inner.text_input() }
     fn paste(&mut self, text: &str) -> Option<Value> { let reply = self.inner.paste(text)?; Some(self.effects(reply)) }

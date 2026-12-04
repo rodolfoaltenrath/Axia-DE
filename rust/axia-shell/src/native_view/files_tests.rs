@@ -171,6 +171,36 @@ fn files_network_results_reach_the_native_browser_without_javascript_polling() {
     drop(host);
     scene::destroy(node);
 }
+#[test]
+fn files_browser_receives_disk_changes_without_a_javascript_action() {
+    struct State { revision:u64, present:bool, dropped:bool }
+    struct Disks(std::rc::Rc<std::cell::RefCell<State>>);
+    impl Drop for Disks { fn drop(&mut self) { self.0.borrow_mut().dropped = true; } }
+    impl super::files_disks::Backend for Disks {
+        fn start(&mut self) -> bool { true }
+        fn revision(&self) -> u64 { self.0.borrow().revision }
+        fn snapshot(&mut self) -> Value {
+            if self.0.borrow().present { json!([{"name":"fixtureDisk","removable":true,"partitions":[{"name":"fixturePart","fstype":"exfat","label":"Native USB","mountpoint":""}]}]) } else { json!([]) }
+        }
+    }
+    let home = Home::new();
+    let state = std::rc::Rc::new(std::cell::RefCell::new(State { revision:0, present:false, dropped:false }));
+    let app = super::files_effects::FilesEffects::new(Box::new(FilesView::default()))
+        .with_disk_backend(Box::new(Disks(state.clone())));
+    let node = scene::create(scene::VIEW);
+    let mut host = Host::new(node, Box::new(app), "", None);
+    host.facts(facts(&home.path("")));
+    host.tick(1e18);
+    assert!(!host.text().contains("Native USB"));
+    { let mut state = state.borrow_mut(); state.present = true; state.revision += 1; }
+    wait_for(&mut host, "Native USB");
+    { let mut state = state.borrow_mut(); state.present = false; state.revision += 1; }
+    for _ in 0..10 { host.tick(1e18); }
+    assert!(!host.text().contains("Native USB"));
+    drop(host);
+    scene::destroy(node);
+    assert!(state.borrow().dropped);
+}
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 struct Home {
     root: std::path::PathBuf,
