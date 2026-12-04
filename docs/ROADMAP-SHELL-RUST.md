@@ -823,10 +823,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       compatibilidade para montagens que não pertencem à sessão.
       Uma recusa da fila encerra o pedido imediatamente. A compatibilidade do
       seletor ainda existe no SDK, e um adaptador JS executa efeitos do Arquivos
-      ainda não migrados, como criação de arquivos compactados.
-      A listagem e extração de compactados das views da sessão já usam o helper
-      confinado diretamente em Rust, com uma sessão por pedido. Extrações em
-      andamento continuam ao fechar a view; seu resultado é descartado ao terminar.
+      ainda não migrados, como abertura e prévia de itens de compactados.
+      A listagem, extração e criação de compactados das views da sessão já usam
+      o helper confinado diretamente em Rust, com uma sessão por pedido. Criações
+      e extrações continuam ao fechar a view; o resultado é descartado ao terminar.
       Nos seletores e na janela principal da sessão, montagem e ejeção de volumes já são iniciadas e
       acompanhadas em Rust; o estado da operação retorna à view com os discos
       atualizados. Montagens isoladas ainda utilizam a ponte JS. Operações em andamento conservam seu limite de concorrência ao

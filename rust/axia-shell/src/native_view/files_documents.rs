@@ -12,6 +12,8 @@ const PDF_THUMB: u32 = 22;
 const ARC_LIST: u32 = 30;
 #[cfg(not(test))]
 const ARC_EXTRACT: u32 = 31;
+#[cfg(not(test))]
+const ARC_CREATE: u32 = 32;
 const FONT_RENDER: u32 = 51;
 struct Wake(i32);
 impl Wake {
@@ -132,9 +134,10 @@ fn open_file(path:&str, font:bool, assets:&str)->Result<std::fs::File,&'static s
     Ok(file)
 }
 /// Start a PDF thumbnail or preview, or a font preview; result is owned by the caller.
-pub(super) fn start(kind:&str, format:&str, path:&str, destination:&str, assets:&str)->Result<u64,&'static str> {
+pub(super) fn start(kind:&str, format:&str, path:&str, paths:&Value, destination:&str, assets:&str)->Result<u64,&'static str> {
     if kind=="archiveList" { return start_archive_list(path,assets); }
     if kind=="archiveExtract" { return start_archive_extract(path,destination,assets); }
+    if kind=="archiveCreate" { return start_archive_create(paths,destination,assets); }
     let (op,args,timeout,font)=match (kind,format) {
         ("pdfThumbnail",_) => (PDF_THUMB,json!({"width":128,"height":176,"invert":false}),20000,false),
         ("documentPreview","pdf") => (PDF_THUMB,json!({"width":600,"height":500,"invert":false}),20000,false),
@@ -160,6 +163,43 @@ pub(super) fn start(kind:&str, format:&str, path:&str, destination:&str, assets:
         let token=manager.next;
         let sid=manager.sid;
         manager.pending.insert((sid,req),Some(token));
+        Ok(token)
+    })
+}
+fn start_archive_create(paths:&Value,destination:&str,assets:&str)->Result<u64,&'static str> {
+    let paths=paths.as_array().filter(|paths|!paths.is_empty() && paths.len()<=255).ok_or("doc.itemCount")?;
+    let mut files=Vec::with_capacity(paths.len()+1);
+    let mut items=Vec::with_capacity(paths.len());
+    let mut roles=Vec::with_capacity(paths.len()+1);
+    for path in paths {
+        let real=allowed_path(path.as_str().ok_or("sys.badArgument")?,false,assets)?;
+        let file=OpenOptions::new().read(true).custom_flags(libc::O_CLOEXEC|libc::O_NONBLOCK|libc::O_NOCTTY).open(&real).map_err(|_|"fs.openFailed")?;
+        let meta=file.metadata().map_err(|_|"fs.openFailed")?;
+        if !meta.is_file() && !meta.is_dir() { return Err("fs.openFailed"); }
+        roles.push(if meta.is_dir() {"ro"} else {"file"});
+        items.push(json!({"slot":files.len(),"name":real.file_name().and_then(|name|name.to_str()).unwrap_or("x")}));
+        files.push(file);
+    }
+    let policy=crate::files::policy::current();
+    let target=policy.target(Path::new(destination),false).map_err(|_|"fs.outsideHome")?;
+    let out=OpenOptions::new().write(true).create_new(true).mode(0o644).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC).open(target)
+        .map_err(|error|if error.kind()==std::io::ErrorKind::AlreadyExists {"fs.exists"} else {"fs.outsideHome"})?;
+    let args=json!({"out":files.len(),"format":"zip","items":items});
+    files.push(out); roles.push("out");
+    WAKE.get_or_init(Wake::new);
+    #[cfg(test)] { let _=(files,roles,args); Err("doc.noHelper") }
+    #[cfg(not(test))]
+    MANAGER.with(|manager| {
+        let mut init:Vec<_>=files.into_iter().zip(roles).map(|(file,role)|InitFd {fd:file.into_raw_fd(),role:match role {"ro"=>c"ro".as_ptr(),"file"=>c"file".as_ptr(),_=>c"out".as_ptr()}}).collect();
+        let sid=unsafe { doc_native_session(c"arc".as_ptr(),init.as_mut_ptr().cast(),init.len() as i32) };
+        if sid<=0 { return Err("doc.noHelper"); }
+        let payload=CString::new(args.to_string()).map_err(|_|"sys.badArgument")?;
+        let req=unsafe { doc_request(sid,ARC_CREATE,payload.as_ptr(),payload.as_bytes().len(),std::ptr::null_mut(),0,0,0) };
+        if req<=0 { close_session(sid); return Err("doc.noHelper"); }
+        let mut manager=manager.borrow_mut();
+        manager.next=manager.next.checked_add(1).expect("document token exhausted");
+        let token=manager.next;
+        manager.pending.insert((sid,req),Some(token)); manager.archives.insert(sid); manager.background.insert(sid);
         Ok(token)
     })
 }
@@ -237,14 +277,14 @@ pub(super) fn fallback() -> Option<f64> {
 }
 
 pub(super) trait Backend {
-    fn start(&mut self, kind:&str, format:&str, path:&str, destination:&str, assets:&str)->Result<u64,&'static str>;
+    fn start(&mut self, kind:&str, format:&str, path:&str, paths:&Value, destination:&str, assets:&str)->Result<u64,&'static str>;
     fn ready(&self, token:u64)->bool;
     fn take(&mut self, token:u64)->Option<Value>;
     fn abandon(&mut self, token:u64);
 }
 pub(super) struct System;
 impl Backend for System {
-    fn start(&mut self,kind:&str,format:&str,path:&str,destination:&str,assets:&str)->Result<u64,&'static str> { start(kind,format,path,destination,assets) }
+    fn start(&mut self,kind:&str,format:&str,path:&str,paths:&Value,destination:&str,assets:&str)->Result<u64,&'static str> { start(kind,format,path,paths,destination,assets) }
     fn ready(&self,token:u64)->bool { ready(token) }
     fn take(&mut self,token:u64)->Option<Value> { take(token) }
     fn abandon(&mut self,token:u64) { abandon(token); }
@@ -303,6 +343,12 @@ mod tests {
         assert_eq!(raw_name("/x/Music.tar.gz"),None);
         assert_eq!(raw_name("/x/Music.zip"),None);
         assert_eq!(raw_name("/x/a.tar.foo.gz"),Some("a.tar.foo"));
+    }
+    #[test]
+    fn archive_creation_rejects_invalid_item_counts_before_opening_output() {
+        assert_eq!(start_archive_create(&json!([]),"/unused/output.zip",""),Err("doc.itemCount"));
+        assert_eq!(start_archive_create(&json!(vec!["x";256]),"/unused/output.zip",""),Err("doc.itemCount"));
+        assert_eq!(start_archive_create(&json!([null]),"/unused/output.zip",""),Err("sys.badArgument"));
     }
     #[test]
     fn eventfd_wakes_and_acknowledges_coalesced_results() {
