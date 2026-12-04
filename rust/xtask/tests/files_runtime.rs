@@ -72,6 +72,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "pdfPreview",
                     "nativeDocuments",
                     "nativeArchiveList",
+                    "nativeArchiveExtract",
                     "previewClosed",
                     "zoomCached",
                     "preferencesMigrated",
@@ -205,7 +206,8 @@ async function run(){
  lord.fs.mkdir('files-integration');lord.fs.mkdir('files-integration/Folder');lord.fs.write('files-integration/Folder/inner.txt','inner bytes');
  lord.fs.write('files-integration/report.txt','preserved report bytes');lord.fs.mkdir('files-device');lord.fs.write('files-device/note.txt','Private simulated USB contents');
  await archive.create([base+'/Folder/inner.txt'],base+'/sample.zip');
- const arcList=lord.doc.arcList;let archiveCalls=0;lord.doc.arcList=(...args)=>{archiveCalls++;return arcList(...args);};
+ const arcList=lord.doc.arcList,arcExtract=lord.doc.arcExtract;let archiveCalls=0,extractCalls=0;
+ lord.doc.arcList=(...args)=>{archiveCalls++;return arcList(...args);};lord.doc.arcExtract=(...args)=>{extractCalls++;return arcExtract(...args);};
  // A known visible mark proves that the document pixels reached the scene.
  // This fixture needs neither fonts nor a second PDF generation service.
  const stream='0.85 0.1 0.1 rg 50 150 300 300 re f\n0.1 0.2 0.85 rg 150 540 100 40 re f\n0.1 0.8 0.2 rg 150 20 100 40 re f\n';
@@ -215,6 +217,8 @@ async function run(){
  show(true);await until(()=>visible('report.txt'));await sleep(100);
  const nativeBrowser=!!handle,noReactBrowser=legacyCreates===0,iconNative=!!iconHandle,listed=visible('report.txt')&&visible('Folder');
  const fileRect=lord.getLayout(find('report.txt'));
+ click('sample.zip');act(['extract']);
+ const nativeArchiveExtract=await until(()=>{try{return lord.fs.read('files-integration/sample/inner.txt')==='inner bytes';}catch{return false;}})&&extractCalls===0&&!results.some(value=>value.kind==='archiveExtract');
  click('sample.zip');await sleep(40);click('sample.zip');
  const nativeArchiveList=await until(()=>visible('inner.txt')&&!visible('report.txt'))&&archiveCalls===0&&!results.some(value=>value.kind==='archiveList');
  act(['back']);await until(()=>visible('report.txt'));
@@ -261,7 +265,7 @@ async function run(){
  const failed=()=>['The drive is no longer available.', 'Could not complete the drive operation.', 'Access to the drive was not authorized.'].some(message=>text().includes(message));
  act(['volumeOpen',fakeDisk]);const mountRejected=await until(failed);
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,nativeArchiveExtract,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;

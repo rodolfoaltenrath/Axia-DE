@@ -84,8 +84,8 @@ impl FilesEffects {
                 }
                 continue;
             }
-            if matches!(kind,"pdfThumbnail"|"documentPreview"|"archiveList") {
-                match self.document_backend.start(kind,effect["format"].as_str().unwrap_or(""),effect["path"].as_str().unwrap_or(""),&self.assets) {
+            if matches!(kind,"pdfThumbnail"|"documentPreview"|"archiveList"|"archiveExtract") {
+                match self.document_backend.start(kind,effect["format"].as_str().unwrap_or(""),effect["path"].as_str().unwrap_or(""),effect["destination"].as_str().unwrap_or(""),&self.assets) {
                     Ok(id) => self.documents.push(Job { id,kind:kind.into(),generation:effect["generation"].clone() }),
                     Err(error) => {
                         let next = self.inner.request(&json!({"cmd":"next","result":{"kind":kind,"generation":effect["generation"],"error":error}}));
@@ -341,7 +341,7 @@ mod tests {
         #[derive(Default)] struct Docs { next:u64,ready:bool,abandoned:Vec<u64>, calls:Vec<String> }
         struct BackendDocs(Rc<RefCell<Docs>>);
         impl super::super::files_documents::Backend for BackendDocs {
-            fn start(&mut self,kind:&str,_:&str,path:&str,_:&str)->Result<u64,&'static str> {
+            fn start(&mut self,kind:&str,_:&str,path:&str,_:&str,_:&str)->Result<u64,&'static str> {
                 let mut state=self.0.borrow_mut(); state.next+=1;state.calls.push(format!("{kind}:{path}"));Ok(state.next)
             }
             fn ready(&self,_:u64)->bool { self.0.borrow().ready }

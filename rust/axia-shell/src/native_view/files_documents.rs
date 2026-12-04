@@ -3,13 +3,15 @@
 //! have a separate completion queue from requests made by the JS SDK.
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::{HashMap, HashSet}, fs::{self, OpenOptions},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt}, path::{Path, PathBuf}, sync::OnceLock};
+    os::{fd::AsRawFd, unix::fs::{DirBuilderExt, OpenOptionsExt}}, path::{Path, PathBuf}, sync::OnceLock};
 #[cfg(not(test))]
 use std::{ffi::{c_char,CStr,CString},os::fd::IntoRawFd};
 
 const PDF_THUMB: u32 = 22;
 #[cfg(not(test))]
 const ARC_LIST: u32 = 30;
+#[cfg(not(test))]
+const ARC_EXTRACT: u32 = 31;
 const FONT_RENDER: u32 = 51;
 struct Wake(i32);
 impl Wake {
@@ -64,6 +66,7 @@ struct Manager {
     pending:HashMap<(i32,i32),Option<u64>>,
     complete:HashMap<u64,Value>,
     archives:HashSet<i32>,
+    background:HashSet<i32>,
 }
 impl Manager {
     fn event(&mut self, event:&Value) {
@@ -72,6 +75,7 @@ impl Manager {
         let kind=event["type"].as_str().unwrap_or("");
         if matches!(kind,"prog"|"part") { return; }
         let token=self.pending.remove(&(sid,req)).flatten();
+        self.background.remove(&sid);
         if self.archives.remove(&sid) { close_session(sid); }
         let Some(token)=token else { release(event); return; };
         let reply=if kind=="img" && id(&event["image"]).is_some() {
@@ -90,6 +94,7 @@ impl Manager {
         }
         if let Some((&(sid,req),value))=self.pending.iter_mut().find(|(_,value)|**value==Some(token)) {
             *value=None;
+            if self.background.contains(&sid) { return; }
             if self.archives.remove(&sid) {
                 self.pending.remove(&(sid,req));
                 close_session(sid);
@@ -127,8 +132,9 @@ fn open_file(path:&str, font:bool, assets:&str)->Result<std::fs::File,&'static s
     Ok(file)
 }
 /// Start a PDF thumbnail or preview, or a font preview; result is owned by the caller.
-pub(super) fn start(kind:&str, format:&str, path:&str, assets:&str)->Result<u64,&'static str> {
+pub(super) fn start(kind:&str, format:&str, path:&str, destination:&str, assets:&str)->Result<u64,&'static str> {
     if kind=="archiveList" { return start_archive_list(path,assets); }
+    if kind=="archiveExtract" { return start_archive_extract(path,destination,assets); }
     let (op,args,timeout,font)=match (kind,format) {
         ("pdfThumbnail",_) => (PDF_THUMB,json!({"width":128,"height":176,"invert":false}),20000,false),
         ("documentPreview","pdf") => (PDF_THUMB,json!({"width":600,"height":500,"invert":false}),20000,false),
@@ -154,6 +160,38 @@ pub(super) fn start(kind:&str, format:&str, path:&str, assets:&str)->Result<u64,
         let token=manager.next;
         let sid=manager.sid;
         manager.pending.insert((sid,req),Some(token));
+        Ok(token)
+    })
+}
+fn raw_name(path:&str)->Option<&str> {
+    let name=Path::new(path).file_name()?.to_str()?;
+    let lower=name.to_ascii_lowercase();
+    [".gz",".xz",".zst",".bz2"].iter().find_map(|ext|lower.strip_suffix(ext).filter(|stem|!stem.ends_with(".tar")).map(|stem|&name[..stem.len()]))
+}
+fn start_archive_extract(path:&str,destination:&str,assets:&str)->Result<u64,&'static str> {
+    let file=open_file(path,false,assets)?;
+    let policy=crate::files::policy::current();
+    let target=policy.target(Path::new(destination),false).map_err(|_|"fs.outsideHome")?;
+    fs::DirBuilder::new().mode(0o755).create(&target).map_err(|error|if error.kind()==std::io::ErrorKind::AlreadyExists {"fs.exists"} else {"sys.errno"})?;
+    let dir=OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY|libc::O_NOFOLLOW|libc::O_CLOEXEC).open(&target).map_err(|_|"sys.errno")?;
+    let mut args=json!({"slot":0,"dir":1});
+    if let Some(name)=raw_name(path) { args["rawname"]=json!(name); }
+    WAKE.get_or_init(Wake::new);
+    #[cfg(test)] { let _=(file,dir,args); Err("doc.noHelper") }
+    #[cfg(not(test))]
+    MANAGER.with(|manager| {
+        let mut init=[InitFd {fd:file.into_raw_fd(),role:c"file".as_ptr()},InitFd {fd:dir.into_raw_fd(),role:c"rw".as_ptr()}];
+        let sid=unsafe { doc_native_session(c"arc".as_ptr(),init.as_mut_ptr().cast(),2) };
+        if sid<=0 { return Err("doc.noHelper"); }
+        let payload=CString::new(args.to_string()).map_err(|_|"sys.badArgument")?;
+        let req=unsafe { doc_request(sid,ARC_EXTRACT,payload.as_ptr(),payload.as_bytes().len(),std::ptr::null_mut(),0,0,0) };
+        if req<=0 { close_session(sid); return Err("doc.noHelper"); }
+        let mut manager=manager.borrow_mut();
+        manager.next=manager.next.checked_add(1).expect("document token exhausted");
+        let token=manager.next;
+        manager.pending.insert((sid,req),Some(token));
+        manager.archives.insert(sid);
+        manager.background.insert(sid);
         Ok(token)
     })
 }
@@ -199,14 +237,14 @@ pub(super) fn fallback() -> Option<f64> {
 }
 
 pub(super) trait Backend {
-    fn start(&mut self, kind:&str, format:&str, path:&str, assets:&str)->Result<u64,&'static str>;
+    fn start(&mut self, kind:&str, format:&str, path:&str, destination:&str, assets:&str)->Result<u64,&'static str>;
     fn ready(&self, token:u64)->bool;
     fn take(&mut self, token:u64)->Option<Value>;
     fn abandon(&mut self, token:u64);
 }
 pub(super) struct System;
 impl Backend for System {
-    fn start(&mut self,kind:&str,format:&str,path:&str,assets:&str)->Result<u64,&'static str> { start(kind,format,path,assets) }
+    fn start(&mut self,kind:&str,format:&str,path:&str,destination:&str,assets:&str)->Result<u64,&'static str> { start(kind,format,path,destination,assets) }
     fn ready(&self,token:u64)->bool { ready(token) }
     fn take(&mut self,token:u64)->Option<Value> { take(token) }
     fn abandon(&mut self,token:u64) { abandon(token); }
@@ -248,6 +286,23 @@ mod tests {
         assert!(manager.pending.is_empty()); assert!(manager.archives.is_empty());
         manager.event(&json!({"sid":11,"req":12,"type":"err","data":{"error":"cancelled"}}));
         assert!(!manager.complete.contains_key(&2));
+    }
+    #[test]
+    fn extraction_keeps_running_after_its_view_closes() {
+        let mut manager=Manager::default();
+        manager.pending.insert((9,10),Some(1)); manager.archives.insert(9); manager.background.insert(9);
+        manager.abandon(1);
+        assert_eq!(manager.pending[&(9,10)],None);
+        manager.event(&json!({"sid":9,"req":10,"type":"done","data":{"files":1}}));
+        assert!(manager.pending.is_empty()); assert!(manager.archives.is_empty()); assert!(manager.background.is_empty());
+        assert!(manager.complete.is_empty());
+    }
+    #[test]
+    fn compressed_single_file_uses_original_basename() {
+        assert_eq!(raw_name("/x/Music.GZ"),Some("Music"));
+        assert_eq!(raw_name("/x/Music.tar.gz"),None);
+        assert_eq!(raw_name("/x/Music.zip"),None);
+        assert_eq!(raw_name("/x/a.tar.foo.gz"),Some("a.tar.foo"));
     }
     #[test]
     fn eventfd_wakes_and_acknowledges_coalesced_results() {
