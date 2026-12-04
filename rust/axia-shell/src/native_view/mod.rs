@@ -202,7 +202,7 @@ fn with_host<T>(handle: u32, f: impl FnOnce(&mut Host) -> T) -> Option<T> {
         return None;
     }
     let out = f(&mut host);
-    host.flush_session_clipboard();
+    host.flush_session_ops();
     let owner = with(|r| r.owned.get(&handle).and_then(crate::winmodel::WeakSession::upgrade));
     if let Some(owner) = owner {
         if let Some(Value::Array(effects)) = host.take() { owner.queue_service_effects(effects); }

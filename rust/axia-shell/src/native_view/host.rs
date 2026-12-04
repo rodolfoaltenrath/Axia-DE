@@ -224,7 +224,19 @@ fn offset_origin(style: Value, dx: f64, dy: f64) -> Value {
         other => other,
     }
 }
-enum ClipboardOp { Copy(String), Paste }
+enum SessionOp { Copy(String), Paste, DragEnd }
+#[cfg(test)]
+thread_local! { static TEST_FILE_DRAG:std::cell::Cell<Option<bool>>=const { std::cell::Cell::new(None) }; }
+#[cfg(test)]
+pub(super) fn test_file_drag(result:Option<bool>) { TEST_FILE_DRAG.with(|state|state.set(result)); }
+fn start_file_drag(paths:&Value,origin:i32,internal_move:bool)->bool {
+    let Some(paths)=paths.as_array().filter(|paths|!paths.is_empty()) else { return false; };
+    let Ok(json)=serde_json::to_vec(paths) else { return false; };
+    if json.len()>1024*1024 { return false; }
+    let Ok(json)=std::ffi::CString::new(json) else { return false; };
+    #[cfg(test)] if let Some(result)=TEST_FILE_DRAG.with(|state|state.get()) { return result; }
+    unsafe { crate::wayland::dnd_protocol::dnd_start_files(json.as_ptr(),origin,i32::from(internal_move))!=0 }
+}
 pub struct Host {
     mount: i32,
     mount_generation: Option<u64>,
@@ -269,7 +281,7 @@ pub struct Host {
     pending_focus: Option<i32>,
     effects: VecDeque<Value>,
     native_clipboard: bool,
-    clipboard_ops: VecDeque<ClipboardOp>,
+    session_ops: VecDeque<SessionOp>,
     title: String,
     window_focused: bool,
     window_source: Option<(axia_state::Reader<crate::winmodel::WindowState>, axia_state::Subscription)>,
@@ -348,7 +360,7 @@ impl Host {
             pending_focus: None,
             effects: VecDeque::new(),
             native_clipboard: false,
-            clipboard_ops: VecDeque::new(),
+            session_ops: VecDeque::new(),
             title: String::new(),
             window_focused: true,
             window_source: None,
@@ -377,29 +389,36 @@ impl Host {
         let effects = std::mem::take(&mut self.effects);
         for effect in effects { self.enqueue_effect(&effect); }
     }
-    pub(super) fn flush_session_clipboard(&mut self) {
-        // App callbacks may themselves request another paste. Bound the work
+    pub(super) fn flush_session_ops(&mut self) {
+        // App callbacks may themselves request more work. Bound it
         // before returning to the compositor, even for a misbehaving view.
         let mut remaining = 64;
-        while let Some(op) = self.clipboard_ops.pop_front() {
+        while let Some(op) = self.session_ops.pop_front() {
             if remaining == 0 { break; }
             remaining -= 1;
             match op {
-                ClipboardOp::Copy(text) => { crate::clipboard::copy_session_text(&text); },
-                ClipboardOp::Paste => { let text = crate::clipboard::session_text(); self.paste_text(&text); },
+                SessionOp::Copy(text) => { crate::clipboard::copy_session_text(&text); },
+                SessionOp::Paste => { let text = crate::clipboard::session_text(); self.paste_text(&text); },
+                SessionOp::DragEnd => self.dispatch(&json!(["dragEnd"]),Map::new()),
             }
         }
-        self.clipboard_ops.clear();
+        self.session_ops.clear();
     }
     fn enqueue_effect(&mut self, effect: &Value) {
+        if self.native_clipboard && effect["kind"]=="dragFiles" {
+            if self.mount_alive() && self.session_ops.len()<64 && start_file_drag(&effect["paths"],self.mount,effect["copy"]!=true) {
+                self.session_ops.push_back(SessionOp::DragEnd);
+            }
+            return;
+        }
         if self.native_clipboard && effect["host"] == true {
             match effect["kind"].as_str() {
                 Some("copy") => {
-                    if self.clipboard_ops.len() < 64 { self.clipboard_ops.push_back(ClipboardOp::Copy(effect["text"].as_str().unwrap_or("").to_owned())); }
+                    if self.session_ops.len() < 64 { self.session_ops.push_back(SessionOp::Copy(effect["text"].as_str().unwrap_or("").to_owned())); }
                     return;
                 },
                 Some("paste") => {
-                    if self.clipboard_ops.len() < 64 { self.clipboard_ops.push_back(ClipboardOp::Paste); }
+                    if self.session_ops.len() < 64 { self.session_ops.push_back(SessionOp::Paste); }
                     return;
                 },
                 _ => {},

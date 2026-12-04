@@ -9,6 +9,41 @@ use crate::runtime::native::{self as scene, Prop};
 use serde_json::{json, Map, Value};
 use std::{cell::RefCell, rc::Rc};
 
+#[test]
+fn session_file_drag_starts_natively_and_ends_the_model_drag() {
+    struct Drag(Rc<RefCell<Vec<String>>>);
+    impl NativeApp for Drag {
+        fn request(&mut self,input:&Value)->Value {
+            let cmd=input["cmd"].as_str().unwrap_or("");
+            self.0.borrow_mut().push(cmd.into());
+            match cmd {
+                "begin"=>json!({"capture":true,"effects":[{"kind":"dragFiles","paths":["/tmp/file.txt"],"copy":false}]}),
+                "dragEnd"=>json!({"capture":false}),
+                _=>json!({}),
+            }
+        }
+    }
+    let calls=Rc::new(RefCell::new(Vec::new()));
+    let mount=scene::create(scene::VIEW);
+    let mut host=Host::new(mount,Box::new(Drag(calls.clone())),"",None);
+    host.bind_session_clipboard();
+    super::host::test_file_drag(Some(true));
+    host.action(&json!({"action":["begin"]}));
+    assert!(!host.pending());
+    host.flush_session_ops();
+    assert_eq!(calls.borrow().iter().filter(|cmd|*cmd=="dragEnd").count(),1);
+    super::host::test_file_drag(Some(false));
+    host.action(&json!({"action":["begin"]})); host.flush_session_ops();
+    assert_eq!(calls.borrow().iter().filter(|cmd|*cmd=="dragEnd").count(),1);
+    super::host::test_file_drag(None);
+    drop(host);scene::destroy(mount);
+    let mount=scene::create(scene::VIEW);
+    let mut isolated=Host::new(mount,Box::new(Drag(calls.clone())),"",None);
+    isolated.action(&json!({"action":["begin"]}));
+    assert_eq!(isolated.take().unwrap()[0]["kind"],"dragFiles");
+    drop(isolated);scene::destroy(mount);
+}
+
 #[path = "../../../../apps/pdf/native_tests.rs"]
 mod pdf_sidebar;
 
