@@ -1,8 +1,6 @@
 // Broker permissions/descriptor transport. All picker UI/state belongs to Rust.
 import { createElement as h, Component } from 'react';
 import { useStore } from './store.js';
-import { useLocale, appName } from './i18n.js';
-import { getApp } from './windows.js';
 import { RustFileDialog } from './rustfiles.js';
 import { visiblePowerbox, powerboxRequest } from './nativepowerbox.js';
 function finish(item, effect) {
@@ -18,13 +16,10 @@ class DialogGuard extends Component {
 }
 export function Powerbox() {
   const item = useStore(visiblePowerbox);
-  const { t } = useLocale();
   if (!item) return null;
   const answer = { onNativeEffect: (effect) => finish(item, effect) };
   // only the pattern's text goes on to Rust, which built it: no JavaScript RegExp in between
-  const title = item.external ? item.native.title
-    : t(item.save ? 'powerbox.saveTitle' : 'powerbox.openTitle', { app: appName(getApp(item.app)) || item.app });
-  const dialog = h(RustFileDialog, { ...item.native, title,
+  const dialog = h(RustFileDialog, { ...item.native,
     filter: item.native.filter ? { source: item.native.filter } : null, ...answer });
   return h(DialogGuard, { key: item.key, onFail: () => finish(item, { kind: 'cancel' }) }, dialog);
 }

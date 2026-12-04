@@ -804,15 +804,17 @@ Fatias de interface (cada uma completa, com seus chamadores):
       Os pedidos do broker de aplicativos isolados e da câmera também entram
       diretamente na mesma fila Rust, sem o evento JavaScript `__lordBrokerPick`.
       O modo de abertura/salvamento e o nome sugerido do broker são preparados
-      na fila Rust, assim como os parâmetros dos pedidos do portal; o adaptador
-      ainda traduz o título dos pedidos de aplicativos isolados.
+      na fila Rust, assim como os parâmetros dos pedidos do portal. O título dos
+      aplicativos isolados também é preparado em Rust, com o catálogo e idioma
+      da sessão; títulos fornecidos pelo portal são preservados.
       A interpretação das respostas de escolha, cancelamento e fechamento é
       feita em Rust, incluindo seleção múltipla e descarte de respostas antigas;
       o adaptador encaminha os efeitos enquanto a montagem visual não migra.
       Uma recusa da fila encerra o pedido imediatamente; a montagem e os
       callbacks do seletor continuam pendentes de migração.
       O teste de restrições do broker passou (59/59); no Fedora 44 passaram os
-      sete testes Rust da fila e 809 testes da shell (nove ignorados).
+      nove testes Rust da fila e 810 testes da shell (nove ignorados; a suíte
+      completa foi executada antes do último teste adicional da fila).
       O compositor CPU compilou e a integração headless abriu e salvou pelo
       portal com `zenity`; o seletor compartilhado também passou em oito
       cenários de aparência, tema e tamanho.

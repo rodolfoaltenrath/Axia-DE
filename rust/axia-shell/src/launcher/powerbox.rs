@@ -1,5 +1,7 @@
 //! Queue ownership for file chooser requests from isolated apps and the portal.
 use serde_json::{json, Value};
+use axia_native::i18n::I18n;
+use axia_state::Reader;
 use std::collections::VecDeque;
 use std::{cell::{Cell, RefCell}, ffi::{c_char, CStr}};
 
@@ -13,10 +15,18 @@ pub(crate) fn reset() {
     QUEUE.with(|queue| *queue.borrow_mut() = Queue::default());
     DIRTY.with(|dirty| dirty.set(false));
 }
+/// The chooser uses the same profile and application metadata as the session.
+pub(crate) fn bind(catalog: Reader<Value>, home: &str, assets: &str) {
+    let home = crate::settings::profile(home);
+    let locale = crate::locale::reader(&home, assets);
+    QUEUE.with(|queue| queue.borrow_mut().presentation = Some(Presentation {
+        catalog, locale, i18n: I18n::new(assets, Some(&home)), revision: None,
+    }));
+}
 pub(super) fn request(args: &Value) -> Result<Value, &'static str> {
     if args["cmd"] == "drain" {
         return Ok(if DIRTY.with(|dirty| dirty.replace(false)) {
-            QUEUE.with(|queue| json!({"changed":true,"head":queue.borrow().head()}))
+            QUEUE.with(|queue| json!({"changed":true,"head":queue.borrow_mut().head()}))
         } else { json!({"changed":false}) });
     }
     let reply = QUEUE.with(|queue| queue.borrow_mut().request(args))?;
@@ -109,11 +119,49 @@ fn send(result: Delivery) { SENT.with(|sent| sent.borrow_mut().push(result)); }
 pub(super) struct Queue {
     items: VecDeque<Value>,
     next: u64,
+    presentation: Option<Presentation>,
+}
+
+struct Presentation {
+    catalog: Reader<Value>,
+    locale: Reader<crate::locale::State>,
+    i18n: I18n,
+    revision: Option<u64>,
+}
+impl Presentation {
+    fn title(&mut self, item: &Value) -> String {
+        let locale = self.locale.read();
+        if self.revision != Some(locale.revision) {
+            self.i18n.invalidate();
+            self.revision = Some(locale.revision);
+        }
+        self.i18n.lang = locale.lang.clone();
+        drop(locale);
+        let app = item["app"].as_str().unwrap_or("");
+        let id = app.split('#').next().unwrap_or("");
+        let catalog = self.catalog.read();
+        let entry = catalog["registry"].as_array().and_then(|apps| apps.iter().find(|a| a["id"] == id));
+        let name = if let Some(entry) = entry {
+            let lang = self.i18n.lang.clone();
+            self.i18n.entry(&lang, "apps", id).or_else(|| self.i18n.entry("en", "apps", id))
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .or_else(|| entry["name"].as_str().map(str::to_owned))
+                .filter(|name| !name.is_empty()).unwrap_or_else(|| app.to_owned())
+        } else { app.to_owned() };
+        let key = if item["save"] == true { "powerbox.saveTitle" } else { "powerbox.openTitle" };
+        self.i18n.t(key, &[("app".into(), Value::String(name))].into_iter().collect())
+    }
 }
 
 impl Queue {
-    fn head(&self) -> Value {
-        self.items.front().cloned().unwrap_or(Value::Null)
+    fn head(&mut self) -> Value {
+        let mut item = self.items.front().cloned().unwrap_or(Value::Null);
+        if !item.is_null() && item["external"] != true {
+            if let Some(presentation) = &mut self.presentation {
+                item["native"]["title"] = json!(presentation.title(&item));
+            }
+        }
+        item
     }
 
     pub(super) fn request(&mut self, args: &Value) -> Result<Value, &'static str> {
@@ -184,6 +232,48 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bound_session_prepares_broker_title_on_the_native_entry_point() {
+        let home = std::env::temp_dir().join(format!("axia-powerbox-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let home = crate::settings::profile(home.to_str().unwrap());
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        crate::settings::with(&home, |settings| { settings.command(&json!({"cmd":"initialize"})); settings.set("language", &json!("en")); });
+        let catalog = axia_state::Store::new(json!({"registry":[{"id":"clock","name":"Wrong"}]}));
+        reset();
+        bind(catalog.reader(), &home, assets.to_str().unwrap());
+        unsafe { assert_eq!(axia_powerbox_broker_open(11, c"clock".as_ptr(), 0, c"".as_ptr()), 1); }
+        let head = request(&json!({"cmd":"drain"})).unwrap()["head"].clone();
+        assert_eq!(head["native"]["title"], "“Clock” wants to open a file");
+        reset();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn broker_titles_use_current_native_locale_and_catalog_without_changing_portal_titles() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let catalog = axia_state::Store::new(json!({"registry":[
+            {"id":"clock","name":"Manifest clock"}, {"id":"custom","name":"Custom app"}
+        ]}));
+        let locale = axia_state::Store::new(crate::locale::State { lang:"en".into(), ..Default::default() });
+        let mut queue = Queue { presentation: Some(Presentation {
+            catalog: catalog.reader(), locale: locale.reader(),
+            i18n: I18n::new(assets.to_str().unwrap(), None), revision: None,
+        }), ..Default::default() };
+        let first = queue.request(&json!({"cmd":"enqueue","item":{"reqid":1,"app":"clock#1"}})).unwrap();
+        assert_eq!(first["head"]["native"]["title"], "“Clock” wants to open a file");
+        locale.update(|s| { s.lang = "pt".into(); s.revision += 1; ((), true) });
+        assert_eq!(queue.head()["native"]["title"], "“Relógio” quer abrir um arquivo");
+        let next = queue.request(&json!({"cmd":"enqueue","item":{"reqid":2,"app":"custom","save":true}})).unwrap();
+        let next = queue.request(&json!({"cmd":"finish","key":next["head"]["key"]})).unwrap();
+        assert_eq!(next["head"]["native"]["title"], "“Custom app” quer salvar um arquivo");
+        let next = queue.request(&json!({"cmd":"enqueue","item":{"reqid":3,"app":"unknown"}})).unwrap();
+        let next = queue.request(&json!({"cmd":"finish","key":next["head"]["key"]})).unwrap();
+        assert_eq!(next["head"]["native"]["title"], "“unknown” quer abrir um arquivo");
+        let next = queue.request(&json!({"cmd":"enqueue","item":{"external":true,"request":{"id":4,"mode":"open","title":"Portal supplied"}}})).unwrap();
+        let next = queue.request(&json!({"cmd":"finish","key":next["head"]["key"]})).unwrap();
+        assert_eq!(next["head"]["native"]["title"], "Portal supplied");
+        SENT.with(|sent| sent.borrow_mut().clear());
+    }
     #[test]
     fn native_broker_requests_share_fifo_and_reject_invalid_input() {
         reset();
