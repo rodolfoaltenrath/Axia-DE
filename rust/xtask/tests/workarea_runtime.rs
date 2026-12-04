@@ -19,14 +19,14 @@ import {workAreaFor} from '@ROOT@/themes/default/workarea.js';
 import {dockPrefs} from '@ROOT@/sdk/dock.js';
 render(h(View,{style:{width:640,height:700,backgroundColor:'#eeeeee'}}));
 async function run(){
- const appearance=lord.appearance.request;let prefsCalls=0,bounded=true;
- lord.appearance.request=raw=>{const input=JSON.parse(raw);if(input.op==='dockPrefs'){prefsCalls++;bounded&&=raw.length<256&&!raw.includes('unrelated');}return appearance(raw);};
+ const launcher=lord.launcher.request;let prefsCalls=0,bounded=true;
+ lord.launcher.request=raw=>{const input=JSON.parse(raw);if(input.op==='dockPrefs'){prefsCalls++;bounded&&=raw.length<256&&!raw.includes('unrelated');}return launcher.call(lord.launcher,raw);};
  const source={dockPosition:'left',dockSize:'79.8',dockMagnifySize:12,unrelated:new Array(10000).fill('unused')};
  const first=dockPrefs(source);first.dockSize=1;
  for(let i=0;i<1000;i++)dockPrefs({...source,unrelated:i});
  const changed=dockPrefs({...source,dockPosition:'right'});
  const nativeDockPrefs=bounded&&prefsCalls===2&&changed.dockPosition==='right'&&changed.dockSize===80&&changed.dockMagnifySize===80;
- lord.appearance.request=appearance;
+ lord.launcher.request=launcher;
  const policy=lord.wm.policy;let calls=0;lord.wm.policy=raw=>{calls++;return policy(raw);};
  const p={dockSize:54,dockPosition:'bottom',dockAutohide:false},d={id:'main',x:0,y:0,w:640,h:700,main:true};
  const a=workAreaFor(p,d,false);a.x=999;

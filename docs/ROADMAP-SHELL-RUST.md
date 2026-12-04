@@ -368,6 +368,7 @@ views nativas lerem direto, sem JSON.
       está em Rust; o adaptador mantém um cache por geometria e preferências.
       Os padrões e a normalização das preferências do Dock também são Rust,
       com transporte limitado aos campos usados e cache para leituras repetidas.
+      O mesmo cálculo usa o serviço puro já disponível aos hosts isolados.
 - [ ] Lista de janelas: trocar o espelho em JS (`sdk/windows.js`) e o ciclo
       `JSON.stringify` / `JSON.parse` por revisões numéricas (o campo `rev` já
       existe) lidas pelo Rust.

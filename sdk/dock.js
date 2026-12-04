@@ -106,7 +106,7 @@ export const dock = {
 // ---- Dock preferences (Settings → Desktop & Dock) ----
 // Stored in settings.json. Left and right are physical sides of the screen, even with a
 // right-to-left language.
-export const DOCK_DEFAULTS = lord.appearance.request('{"op":"dockPrefs"}');
+export const DOCK_DEFAULTS = lord.launcher.request('{"op":"dockPrefs"}');
 const dockPreferenceKeys = Object.keys(DOCK_DEFAULTS);
 let cachedDockInputs, cachedDockPrefs;
 export function dockPrefs(s = settings.get()) {
@@ -114,7 +114,7 @@ export function dockPrefs(s = settings.get()) {
   if (!cachedDockInputs || values.some((value, index) => value !== cachedDockInputs[index])) {
     const input = { op: 'dockPrefs' };
     dockPreferenceKeys.forEach((key, index) => { input[key] = values[index]; });
-    cachedDockPrefs = lord.appearance.request(JSON.stringify(input));
+    cachedDockPrefs = lord.launcher.request(JSON.stringify(input));
     cachedDockInputs = values;
   }
   return { ...cachedDockPrefs };

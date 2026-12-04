@@ -3,6 +3,13 @@ use super::*;
 fn app(name: &str, categories: &str) -> Value {
     json!({"id":name,"name":name,"categories":categories,"kind":"lordos"})
 }
+#[test]
+fn dock_preferences_are_available_without_session_capabilities() {
+    let mut isolated=AxiaLauncher::default();
+    let prefs=isolated.request(&json!({"op":"dockPrefs","dockSize":100,"dockPosition":"left"})).unwrap();
+    assert_eq!(prefs["dockSize"],80.);
+    assert_eq!(prefs["dockPosition"],"left");
+}
 fn model(items: Vec<Value>) -> AxiaLauncher {
     let mut state = AxiaLauncher::default();
     state.replace(&json!(items)).unwrap();

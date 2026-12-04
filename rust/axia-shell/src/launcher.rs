@@ -300,6 +300,7 @@ impl AxiaLauncher {
 
     pub(crate) fn request(&mut self, args: &Value) -> Result<Value, &'static str> {
         match args["op"].as_str().unwrap_or("") {
+            "dockPrefs" => Ok(crate::dock_layout::preferences(args)),
             "dock" => dock_model::request(args),
             "osk" => osk_model::request(args),
             "smart" => smart_model::request(args),
