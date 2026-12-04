@@ -224,6 +224,7 @@ fn offset_origin(style: Value, dx: f64, dy: f64) -> Value {
         other => other,
     }
 }
+enum ClipboardOp { Copy(String), Paste }
 pub struct Host {
     mount: i32,
     mount_generation: Option<u64>,
@@ -267,6 +268,8 @@ pub struct Host {
     /// A field that asked for the focus (autoFocus) when it was mounted.
     pending_focus: Option<i32>,
     effects: VecDeque<Value>,
+    native_clipboard: bool,
+    clipboard_ops: VecDeque<ClipboardOp>,
     title: String,
     window_focused: bool,
     window_source: Option<(axia_state::Reader<crate::winmodel::WindowState>, axia_state::Subscription)>,
@@ -344,6 +347,8 @@ impl Host {
             caret_value: String::new(),
             pending_focus: None,
             effects: VecDeque::new(),
+            native_clipboard: false,
+            clipboard_ops: VecDeque::new(),
             title: String::new(),
             window_focused: true,
             window_source: None,
@@ -364,6 +369,43 @@ impl Host {
     }
     pub(super) fn mount_alive(&self) -> bool {
         scene::alive() && self.mount_generation.is_some() && scene::generation(self.mount) == self.mount_generation
+    }
+    /// Only session-owned views may bypass the isolated-app clipboard broker.
+    pub(super) fn bind_session_clipboard(&mut self) {
+        if self.native_clipboard { return; }
+        self.native_clipboard = true;
+        let effects = std::mem::take(&mut self.effects);
+        for effect in effects { self.enqueue_effect(&effect); }
+    }
+    pub(super) fn flush_session_clipboard(&mut self) {
+        // App callbacks may themselves request another paste. Bound the work
+        // before returning to the compositor, even for a misbehaving view.
+        let mut remaining = 64;
+        while let Some(op) = self.clipboard_ops.pop_front() {
+            if remaining == 0 { break; }
+            remaining -= 1;
+            match op {
+                ClipboardOp::Copy(text) => { crate::clipboard::copy_session_text(&text); },
+                ClipboardOp::Paste => { let text = crate::clipboard::session_text(); self.paste_text(&text); },
+            }
+        }
+        self.clipboard_ops.clear();
+    }
+    fn enqueue_effect(&mut self, effect: &Value) {
+        if self.native_clipboard && effect["host"] == true {
+            match effect["kind"].as_str() {
+                Some("copy") => {
+                    if self.clipboard_ops.len() < 64 { self.clipboard_ops.push_back(ClipboardOp::Copy(effect["text"].as_str().unwrap_or("").to_owned())); }
+                    return;
+                },
+                Some("paste") => {
+                    if self.clipboard_ops.len() < 64 { self.clipboard_ops.push_back(ClipboardOp::Paste); }
+                    return;
+                },
+                _ => {},
+            }
+        }
+        self.effects.push_back(effect.clone());
     }
     fn theme(&self, key: &str, fallback: &str) -> Value {
         let v = &self.theme_values()[key];
@@ -553,7 +595,7 @@ impl Host {
     }
     fn queue(&mut self, reply: &Value) {
         if !reply["effect"].is_null() {
-            self.effects.push_back(reply["effect"].clone());
+            self.enqueue_effect(&reply["effect"]);
         }
         for effect in reply["effects"].as_array().into_iter().flatten() {
             if effect["kind"] == "scrollTo" && effect["host"] == true {
@@ -572,7 +614,7 @@ impl Host {
                     }
                 }
             } else {
-                self.effects.push_back(effect.clone());
+                self.enqueue_effect(effect);
             }
         }
         // "capture": the app follows the pointer wherever it goes (a drag): pointerMove on each move and
@@ -1905,11 +1947,11 @@ impl Host {
             return false;
         }
         if out.paste {
-            self.effects.push_back(json!({"kind":"paste","host":true}));
+            self.enqueue_effect(&json!({"kind":"paste","host":true}));
             return true;
         }
         if let Some(text) = out.copy {
-            self.effects.push_back(json!({"kind":"copy","text":text,"host":true}));
+            self.enqueue_effect(&json!({"kind":"copy","text":text,"host":true}));
         }
         if out.cancel {
             let cancel = find(&mut self.root, self.field).map(|m| m.spec["cancel"].clone()).filter(Value::is_array);

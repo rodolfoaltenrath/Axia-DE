@@ -199,6 +199,7 @@ fn with_host<T>(handle: u32, f: impl FnOnce(&mut Host) -> T) -> Option<T> {
         return None;
     }
     let out = f(&mut host);
+    host.flush_session_clipboard();
     let owner = with(|r| r.owned.get(&handle).and_then(crate::winmodel::WeakSession::upgrade));
     if let Some(owner) = owner {
         if let Some(Value::Array(effects)) = host.take() { owner.queue_service_effects(effects); }
@@ -206,7 +207,8 @@ fn with_host<T>(handle: u32, f: impl FnOnce(&mut Host) -> T) -> Option<T> {
     with(|r| r.hosts.insert(handle, host));
     Some(out)
 }
-fn register_host(host: Host, owner: Option<crate::winmodel::WeakSession>) -> u32 {
+fn register_host(mut host: Host, owner: Option<crate::winmodel::WeakSession>) -> u32 {
+    if owner.is_some() { host.bind_session_clipboard(); }
     let handle = with(|r| {
         r.next = r.next.checked_add(1).expect("native view handle exhausted");
         let handle = r.next;
@@ -342,6 +344,7 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
         return 0;
     }
     let mut host = Host::new(node, app, &assets, home.as_deref());
+    if native_locale && owner.is_some() { host.bind_session_clipboard(); }
     if native_locale && id == "settings" && facts["icon"].is_null() {
         if let Some(owner) = owner.as_ref() { host.bind_display_identify(owner); host.bind_display_apply(owner); host.bind_night_action(owner); }
     }

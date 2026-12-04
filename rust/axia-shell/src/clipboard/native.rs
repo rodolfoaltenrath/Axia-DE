@@ -311,6 +311,15 @@ pub(crate) fn copy_session_text(text: &str) -> bool {
         true
     })
 }
+/// Read the same NUL-terminated text exposed by the session clipboard ABI.
+pub(crate) fn session_text() -> String {
+    NATIVE.with(|native| {
+        let native = native.borrow();
+        native.text.as_ref().map_or_else(String::new, |text| {
+            String::from_utf8_lossy(&text.bytes.data[..text.len]).into_owned()
+        })
+    })
+}
 #[no_mangle]
 pub unsafe extern "C" fn axia_native_set_text(text: *const u8, len: usize) -> bool {
     if text.is_null() || len > LIMIT {

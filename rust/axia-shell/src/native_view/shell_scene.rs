@@ -130,6 +130,7 @@ impl Service {
         let files = super::files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default()));
         let dialog = super::modal_files::ModalFiles::new(Box::new(files)).with_powerbox(key);
         let mut host = Host::new(id,Box::new(dialog),&assets,home.as_deref());
+        host.bind_session_clipboard();
         host.bind_locale(home.as_deref().unwrap_or(""),&assets);
         let mut dialog = item["native"].clone();
         dialog["nativeFrame"] = json!(true);

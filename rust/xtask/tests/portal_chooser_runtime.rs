@@ -140,11 +140,11 @@ fn a_gtk_application_with_a_huge_filter_list_opens_and_saves_files() {
     for width in [640, 1000] {
         let mut processes = Processes::default();
         let report = ui::run_ui_with_home(repo, "portal_chooser", DRIVER, "light", width, "chooser.png", |home| start(home, &mut processes));
-        for flag in ["openShown", "openListed", "thumbnailDelivered", "openAnswered", "saveShown", "saveAnswered", "nativeAnswers", "nativeMounts", "keyboardHeld", "keyboardReleased"] {
+        for flag in ["openShown", "openListed", "thumbnailDelivered", "openAnswered", "saveShown", "saveAnswered", "nativeAnswers", "nativeMounts", "keyboardHeld", "keyboardReleased", "clipboardNative"] {
             assert_eq!(report[flag], true, "{width}/{flag}: {report}");
         }
         assert_eq!(report["opened"].as_str().map(|s| s.trim().ends_with("/Documentos/foto.png")), Some(true), "{width}: {report}");
-        assert_eq!(report["saved"].as_str().map(|s| s.trim().ends_with("/Documentos/novo.pcraft")), Some(true), "{width}: {report}");
+        assert_eq!(report["saved"].as_str().map(|s| s.trim().ends_with("/Documentos/colar.pcraft")), Some(true), "{width}: {report}");
     }
 }
 
@@ -161,6 +161,9 @@ lord.nativeViews.mount=(node,id,raw,...sources)=>{const handle=mount(node,id,raw
  if(id==='files'&&args?.dialog)reactMounts.push(handle);return handle;};
 const results=[];const nativeResult=lord.nativeViews.result;
 lord.nativeViews.result=(handle,value)=>{results.push({handle,value});return nativeResult(handle,value);};
+let copyBridge=0,pasteBridge=0;const clipboardSet=lord.clipboard.set,nativePaste=lord.nativeViews.paste;
+lord.clipboard.set=(...args)=>{copyBridge++;return clipboardSet(...args);};
+lord.nativeViews.paste=(...args)=>{pasteBridge++;return nativePaste(...args);};
 const observe=()=>{const status=lord.nativeApps.request('{"cmd":"powerboxStatus"}');
  if(status?.handle&&!dialogs.some(d=>d.handle===status.handle))dialogs.push({handle:status.handle,key:status.key});};
 const shows=(index,text)=>(lord.nativeViews.text(dialogs[index].handle)||'').includes(text);
@@ -172,6 +175,7 @@ async function run(){
  const report={};
  const read=name=>{try{return lord.fs.read(name);}catch{return'';}};
  const key=name=>{__lordKey(0,1,name,'',name,0);__lordKey(0,0,name,'',name,0);};
+ const ctrl=name=>{__lordKey(0,1,name,name,name,2);__lordKey(0,0,name,'',name,2);};
  // what went wrong is reported as soon as a step fails: the session has little time left then
  const capture=async()=>{const source=lord.media.screenshot('screenshots');await media.saveImage(source,@IMAGE@);media.close(source);};
  const give=async()=>{for(const [name,file] of [['openError','open'],['saveError','save']])report[name]=read(file+'.status')+read(file+'.err').slice(-1500);
@@ -188,6 +192,8 @@ async function run(){
  report.saveShown=await until(()=>(observe(),dialogs.length===2));
  await sleep(500);
  await capture();
+ clipboardSet('sentinel');ctrl('c');const copied=lord.clipboard.get()==='novo.pcraft';
+ clipboardSet('colar.pcraft');ctrl('v');report.clipboardNative=copied&&copyBridge===0&&pasteBridge===0;
  key('Enter');
  report.saveAnswered=await until(()=>read('save.status').trim()==='0');
  report.saved=read('save.out');report.saveError=read('save.status')+read('save.err').slice(0,400);

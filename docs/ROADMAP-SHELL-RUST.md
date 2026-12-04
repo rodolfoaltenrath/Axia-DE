@@ -848,6 +848,12 @@ Fatias de interface (cada uma completa, com seus chamadores):
       de transferência Rust da sessão, com origem e marcação de privacidade
       equivalentes às da shell; montagens legadas continuam enviando o efeito ao
       adaptador. Os demais efeitos do Arquivos ainda precisam migrar.
+      O host das views da sessão também copia e cola campos e efeitos de apps
+      diretamente na área de transferência Rust, sem a ponte JS; aplicativos
+      isolados mantêm o broker e suas permissões. A fila preserva a ordem e
+      limita sequências recursivas. Testes cobrem seleção, senha, ordenação e
+      isolamento; o portal real valida copiar e colar no campo de salvamento,
+      e quatro cenários do Editor verificam o caminho de seu editor nativo.
       A espera pela descoberta de rede da sessão agora pertence ao host Rust:
       resultado em cache é imediato, conclusão acorda por `eventfd` e o prazo
       continua limitado a 30 segundos. Se o descritor falhar, há consulta a cada

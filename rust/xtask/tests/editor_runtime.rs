@@ -24,7 +24,7 @@ fn editor_edits_saves_selects_searches_and_guards_closing() {
                     std::fs::copy(path, out.join("editor.png")).unwrap();
                 }
             });
-            for flag in ["compiled", "opened", "tree", "typed", "saved", "pointer", "found", "jumped", "guarded", "closed"] {
+            for flag in ["compiled", "opened", "tree", "typed", "saved", "pointer", "nativeClipboard", "found", "jumped", "guarded", "closed"] {
                 assert_eq!(report[flag], true, "{mode}/{width}/{flag}: {report}");
             }
         }
@@ -42,8 +42,11 @@ import {settings} from '@ROOT@/sdk/settings.js';
 import {locale} from '@ROOT@/sdk/i18n.js';
 import {media} from '@ROOT@/sdk/media.js';
 const kind='editor',sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let handle=0,window,stage='bootstrap';
+let handle=0,window,stage='bootstrap',copyBridge=0,pasteBridge=0;
 const report={};
+const setClipboard=lord.clipboard.set,nativePaste=lord.nativeViews.paste;
+lord.clipboard.set=(...args)=>{copyBridge++;return setClipboard(...args);};
+lord.nativeViews.paste=(...args)=>{pasteBridge++;return nativePaste(...args);};
 locale.set({...locale.get(),lang:'en'});settings.set({language:'en',mode:'@MODE@',effects:false});
 const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,raw,...rest)=>{const result=mount(node,id,raw,...rest);if(id==='editor'&&!JSON.parse(raw).icon)handle=result;return result;};
 const home=lord.fs.home();try{lord.fs.mkdir(home+'/Code');}catch(_){}
@@ -71,6 +74,9 @@ async function run(){
  await sleep(300);
  click('main');click('main');
  report.pointer=await until(()=>text().includes('4 characters selected')&&text().includes('Line 2'),'double click selects the word');
+ setClipboard('sentinel');key('c','c',2);const copied=lord.clipboard.get()==='main';key('v','v',2);
+ report.nativeClipboard=copied&&copyBridge===0&&pasteBridge===0&&!text().includes('4 characters selected');
+ await sleep(500);click('main');click('main');await until(()=>text().includes('4 characters selected'),'select again after paste');
  key('f','f',2);await until(()=>text().includes('1 of 1'),'find opens with the selection');
  for(let i=0;i<4;i++)key('Backspace');type('total');
  report.found=await until(()=>/1 of 1/.test(text()),'search from the field');
