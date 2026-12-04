@@ -2,7 +2,7 @@
 use super::Result;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{c_char, c_void, CStr, CString},
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -312,6 +312,20 @@ fn execute(plan: &Plan, backend: &mut impl Backend) -> Result<Option<String>> {
 struct Jobs {
     sequence: u64,
     items: HashMap<u64, (Instant, Option<Result<Option<String>>>)>,
+    abandoned: HashSet<u64>,
+}
+impl Jobs {
+    fn complete(&mut self, id: u64, result: Result<Option<String>>) {
+        if self.abandoned.remove(&id) { self.items.remove(&id); }
+        else if let Some((_, value)) = self.items.get_mut(&id) { *value = Some(result); }
+    }
+    fn abandon(&mut self, id: u64) {
+        match self.items.get(&id) {
+            Some((_, None)) => { self.abandoned.insert(id); },
+            Some(_) => { self.items.remove(&id); },
+            None => {},
+        }
+    }
 }
 fn state() -> &'static Mutex<Jobs> {
     static JOBS: OnceLock<Mutex<Jobs>> = OnceLock::new();
@@ -346,14 +360,7 @@ pub fn start(plan: Plan) -> Result<u64> {
         .name("axia-volume".into())
         .spawn(move || {
             let result = Bus::open().and_then(|mut bus| execute(&plan, &mut bus));
-            if let Some((_, value)) = state()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .items
-                .get_mut(&id)
-            {
-                *value = Some(result);
-            }
+            state().lock().unwrap_or_else(|e| e.into_inner()).complete(id, result);
         });
     if thread.is_err() {
         state()
@@ -379,9 +386,29 @@ pub fn poll(id: u64) -> Value {
     }
     json!({"done":true,"failure":"files.deviceUnavailable"})
 }
+/// A closed view no longer needs the answer; an in-flight operation still
+/// counts against the worker limit until its thread has actually finished.
+pub fn abandon(id: u64) {
+    state().lock().unwrap_or_else(|e| e.into_inner()).abandon(id);
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn abandoned_jobs_keep_the_worker_slot_until_completion() {
+        let mut jobs = Jobs::default();
+        jobs.items.insert(1, (Instant::now(), None));
+        jobs.abandon(1);
+        assert!(jobs.items.contains_key(&1));
+        jobs.complete(1, Ok(Some("/media/test".into())));
+        assert!(!jobs.items.contains_key(&1));
+        assert!(!jobs.abandoned.contains(&1));
+        jobs.items.insert(2, (Instant::now(), Some(Ok(None))));
+        jobs.abandon(2);
+        assert!(!jobs.items.contains_key(&2));
+        jobs.abandon(99);
+        assert!(jobs.abandoned.is_empty());
+    }
     #[derive(Default)]
     struct Fake {
         calls: Vec<String>,

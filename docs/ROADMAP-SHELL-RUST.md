@@ -814,8 +814,17 @@ Fatias de interface (cada uma completa, com seus chamadores):
       compatibilidade para montagens que não pertencem à sessão.
       Uma recusa da fila encerra o pedido imediatamente; a montagem visual e
       os demais efeitos do Arquivos ainda precisam migrar para a sessão nativa.
+      Nos seletores da sessão, montagem e ejeção de volumes já são iniciadas e
+      acompanhadas em Rust; o estado da operação retorna à view com os discos
+      atualizados. A janela principal e as montagens isoladas ainda utilizam a
+      ponte JS. Operações em andamento conservam seu limite de concorrência ao
+      fechar o seletor e descartam o resultado após terminar. Enquanto uma
+      operação está ativa, o host consulta seu resultado a cada 80 ms; não há
+      esse timer em JavaScript para os seletores migrados.
       O teste de restrições do broker passou (59/59); no Fedora 44 passaram os
-      nove testes Rust da fila e 813 testes da shell (nove ignorados).
+      nove testes Rust da fila e 816 testes da shell (nove ignorados); a suíte
+      do Arquivos passou com 131 testes e três ignorados. Um teste nativo usa
+      um volume simulado e confirma navegação sem efeito de montagem no JS.
       O compositor CPU compilou e a integração headless abriu e salvou pelo
       portal com `zenity`, sem encaminhar as escolhas por JavaScript; o seletor compartilhado também passou em oito
       cenários de aparência, tema e tamanho.

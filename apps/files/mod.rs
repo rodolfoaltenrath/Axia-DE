@@ -26,6 +26,15 @@ pub use external::{prepare as prepare_external_dialog, uris as external_dialog_u
 pub use model::natural_cmp;
 pub use native_resources::discard_result as discard_native_result;
 
+/// Start and collect volume jobs without the shell's JavaScript transport.
+pub fn start_volume(action: &str, device: &str) -> serde_json::Value {
+    ffi::request(&serde_json::json!({"op":"volumeStart","action":action,"device":device}))
+}
+pub fn poll_volume(job: u64) -> serde_json::Value {
+    ffi::request(&serde_json::json!({"op":"volumePoll","job":job}))
+}
+pub fn abandon_volume(job: u64) { udisks::abandon(job); }
+
 pub use axia_fs::{io_error, Result};
 
 mod network;

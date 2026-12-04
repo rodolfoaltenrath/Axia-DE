@@ -47,6 +47,36 @@ fn powerbox_mount_delivers_cancel_from_real_files_view_only_in_the_shell_session
     scene::destroy(node);
     powerbox::reset();
 }
+#[test]
+fn native_dialog_mounts_a_simulated_volume_without_a_javascript_effect() {
+    use super::files_volumes::{Backend, Volumes};
+    struct Volume { path: std::path::PathBuf, calls: std::rc::Rc<std::cell::RefCell<Vec<String>>> }
+    impl Backend for Volume {
+        fn start(&mut self, action: &str, device: &str) -> Value {
+            self.calls.borrow_mut().push(format!("{action}:{device}")); json!({"job":1})
+        }
+        fn poll(&mut self, _: u64) -> Value { json!({"done":true,"result":self.path}) }
+        fn disks(&mut self) -> Value { json!([{"name":"sdb","removable":true,"partitions":[{"name":"sdb1","fstype":"exfat","label":"USB fixture","mountpoint":self.path}]}]) }
+        fn abandon(&mut self, _: u64) { panic!("finished jobs are not abandoned"); }
+    }
+    let home = Home::new();
+    std::fs::create_dir(home.path("usb")).unwrap();
+    home.file("usb/note.txt", "fixture");
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let volume = Volume { path:home.path("usb"), calls:calls.clone() };
+    let files = Volumes::with_backend(Box::new(FilesView::default()), Box::new(volume));
+    let dialog = super::modal_files::ModalFiles::new(Box::new(files));
+    let node = scene::create(scene::VIEW);
+    let mut host = Host::new(node, Box::new(dialog), "", None);
+    host.facts(json!({"focused":true,"lang":"en","args":{"mode":"open","dialog":{"start":home.path("")}},"context":{"width":1000,"height":700}}));
+    host.action(&json!({"action":["disks"],"extra":{"disks":[{"name":"sdb","removable":true,"partitions":[{"name":"sdb1","fstype":"exfat","label":"USB fixture","mountpoint":""}]}]}}));
+    host.action(&json!({"action":["volumeOpen","sdb1"]}));
+    assert_eq!(*calls.borrow(), vec!["mount:sdb1"]);
+    wait_for(&mut host, "note.txt");
+    assert!(host.take().unwrap_or(json!([])).as_array().unwrap().iter().all(|effect|effect["kind"] != "diskMount"));
+    drop(host);
+    scene::destroy(node);
+}
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 struct Home {
     root: std::path::PathBuf,

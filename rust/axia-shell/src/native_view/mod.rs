@@ -19,6 +19,7 @@ mod menubar;
 mod desktop_hud;
 mod display_identify;
 mod modal_files;
+mod files_volumes;
 mod display_confirm_view;
 mod notifications;
 mod clock;
@@ -283,7 +284,10 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
         }
     }
     let app = if id == "files" && facts["args"]["dialog"]["nativeFrame"] == true {
-        let mut dialog = modal_files::ModalFiles::new(Box::new(crate::files::FilesView::default()));
+        let files: Box<dyn NativeApp> = if native_locale && owner.is_some() {
+            Box::new(files_volumes::Volumes::new(Box::new(crate::files::FilesView::default())))
+        } else { Box::new(crate::files::FilesView::default()) };
+        let mut dialog = modal_files::ModalFiles::new(files);
         if native_locale && owner.is_some() {
             if let Some(key) = facts["args"]["dialog"]["powerboxKey"].as_u64().filter(|key|crate::launcher::powerbox::is_visible(*key)) {
                 dialog = dialog.with_powerbox(key);
