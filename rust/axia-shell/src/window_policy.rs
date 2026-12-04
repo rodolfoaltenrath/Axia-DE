@@ -123,6 +123,14 @@ pub fn request(input: &Value) -> Value {
     }
 }
 
+pub(crate) fn assigned_display(value:&Value,displays:&[Value])->Option<usize> {
+    if !crate::winmodel::truthy(value) { return None; }
+    if let Some(index)=displays.iter().position(|display|crate::winmodel::truthy(&display["connector"]) && display["connector"]==*value) { return Some(index); }
+    let mut matches=displays.iter().enumerate().filter(|(_,display)|display["name"]==*value).map(|(index,_)|index);
+    let first=matches.next()?;
+    if matches.next().is_some() { None } else { Some(first) }
+}
+
 /// lord.wm.policy(json) → json (server/src/ui/js_wm.c). The reply is freed with axia_window_policy_free.
 #[no_mangle]
 pub unsafe extern "C" fn axia_window_policy(input: *const c_char) -> *mut c_char {
@@ -161,6 +169,15 @@ mod tests {
         let mut secondary=display;secondary["main"]=json!(false);
         assert_eq!(area("left",false,secondary.clone(),false),json!({"x":100.,"y":20.,"w":1920.,"h":1080.}));
         assert_eq!(area("left",false,secondary,true),json!({"x":100.,"y":48.,"w":1920.,"h":1052.}));
+    }
+    #[test]
+    fn assigned_display_prefers_connector_and_rejects_ambiguous_names() {
+        let displays=vec![json!({"connector":"DP-1","name":"Panel"}),json!({"connector":"HDMI-1","name":"Panel"}),json!({"connector":"DP-2","name":"DP-1"}),json!({"connector":"","name":"Projector"})];
+        assert_eq!(assigned_display(&json!("DP-1"),&displays),Some(0));
+        assert_eq!(assigned_display(&json!("Panel"),&displays),None);
+        assert_eq!(assigned_display(&json!("Projector"),&displays),Some(3));
+        assert_eq!(assigned_display(&json!("missing"),&displays),None);
+        assert_eq!(assigned_display(&json!(""),&displays),None);
     }
 
     #[test]

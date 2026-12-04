@@ -441,13 +441,23 @@ const loginApps = () => (Array.isArray(settings.get().loginApps) ? settings.get(
 // An assignment is the display's connector ("HDMI-A-1"); one saved before by name still works while
 // that name belongs to a single display.
 const displayKey = (d) => d.connector || d.name;
-function assignedDisplay(v) {
-  if (!v) return null;
-  const byConn = screen.displays.find((x) => x.connector && x.connector === v);
-  if (byConn) return byConn;
-  const byName = screen.displays.filter((x) => x.name === v);
-  return byName.length === 1 ? byName[0] : null;
+let assignedSnapshot = [], assignedCache = new Map();
+export function assignedDisplayIn(displays, value) {
+  if (!value) return null;
+  if (assignedSnapshot.length !== displays.length || displays.some((display, index) =>
+    display.connector !== assignedSnapshot[index].connector || display.name !== assignedSnapshot[index].name)) {
+    assignedSnapshot = displays.map(({ connector, name }) => ({ connector, name }));
+    assignedCache.clear();
+  }
+  if (!assignedCache.has(value)) {
+    const index = lord.launcher.request(JSON.stringify({ op: 'assignedDisplay', value, displays: assignedSnapshot })).index;
+    if (assignedCache.size >= 128) assignedCache.clear();
+    assignedCache.set(value, index);
+  }
+  const index = assignedCache.get(value);
+  return Number.isInteger(index) ? displays[index] || null : null;
 }
+const assignedDisplay = (value) => assignedDisplayIn(screen.displays, value);
 setDisplayAssignment((key) => {
   const d = assignedDisplay((settings.get().appDisplays || {})[key]);
   return d ? d.id : null;

@@ -369,6 +369,8 @@ views nativas lerem direto, sem JSON.
       Os padrões e a normalização das preferências do Dock também são Rust,
       com transporte limitado aos campos usados e cache para leituras repetidas.
       O mesmo cálculo usa o serviço puro já disponível aos hosts isolados.
+      A resolução do monitor atribuído ao app também é Rust, com prioridade ao
+      conector, recusa de nomes ambíguos e cache invalidado ao mudar as telas.
 - [ ] Lista de janelas: trocar o espelho em JS (`sdk/windows.js`) e o ciclo
       `JSON.stringify` / `JSON.parse` por revisões numéricas (o campo `rev` já
       existe) lidas pelo Rust.

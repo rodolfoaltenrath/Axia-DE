@@ -7,7 +7,7 @@
 fn theme_work_areas_use_cached_rust_geometry() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let report=ui::run_ui(repo,"workarea",DRIVER,"light",640,"workarea.png");
-    for flag in ["geometry","cached","invalidation","defensiveCopy","nativeDockPrefs","saved"] {
+    for flag in ["geometry","cached","invalidation","defensiveCopy","nativeDockPrefs","assignedDisplays","saved"] {
         assert_eq!(report[flag],true,"{flag}: {report}");
     }
 }
@@ -16,7 +16,7 @@ import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';
 import {media} from '@ROOT@/sdk/media.js';
 import {workAreaFor} from '@ROOT@/themes/default/workarea.js';
-import {dockPrefs} from '@ROOT@/sdk/dock.js';
+import {dockPrefs,assignedDisplayIn} from '@ROOT@/sdk/dock.js';
 render(h(View,{style:{width:640,height:700,backgroundColor:'#eeeeee'}}));
 async function run(){
  const launcher=lord.launcher.request;let prefsCalls=0,bounded=true;
@@ -26,6 +26,13 @@ async function run(){
  for(let i=0;i<1000;i++)dockPrefs({...source,unrelated:i});
  const changed=dockPrefs({...source,dockPosition:'right'});
  const nativeDockPrefs=bounded&&prefsCalls===2&&changed.dockPosition==='right'&&changed.dockSize===80&&changed.dockMagnifySize===80;
+ lord.launcher.request=launcher;
+ let assignments=0;lord.launcher.request=raw=>{if(JSON.parse(raw).op==='assignedDisplay')assignments++;return launcher.call(lord.launcher,raw);};
+ const displays=[{connector:'DP-1',name:'Panel'},{connector:'HDMI-1',name:'Panel'},{connector:'DP-2',name:'Projector'}];
+ let assignedDisplays=assignedDisplayIn(displays,'DP-1')===displays[0]&&assignedDisplayIn(displays,'Panel')===null
+  &&assignedDisplayIn(displays,'Projector')===displays[2]&&assignedDisplayIn(displays,'missing')===null;
+ for(let i=0;i<1000;i++)assignedDisplayIn(displays,'DP-1');
+ displays[0].connector='DP-3';assignedDisplays&&=assignments===4&&assignedDisplayIn(displays,'DP-1')===null&&assignments===5;
  lord.launcher.request=launcher;
  const policy=lord.wm.policy;let calls=0;lord.wm.policy=raw=>{calls++;return policy(raw);};
  const p={dockSize:54,dockPosition:'bottom',dockAutohide:false},d={id:'main',x:0,y:0,w:640,h:700,main:true};
@@ -39,7 +46,7 @@ async function run(){
  const invalidation=calls===4;
  lord.wm.policy=policy;
  const id=lord.media.screenshot('screenshots'),saved=await media.saveImage(id,@IMAGE@);media.close(id);
- console.log('workarea-observation '+JSON.stringify({geometry,cached,invalidation,defensiveCopy,nativeDockPrefs,saved:!!saved?.ok}));
+ console.log('workarea-observation '+JSON.stringify({geometry,cached,invalidation,defensiveCopy,nativeDockPrefs,assignedDisplays,saved:!!saved?.ok}));
 }
 run().catch(e=>console.error('workarea: '+e.message));
 "#;
