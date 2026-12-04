@@ -283,7 +283,13 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
         }
     }
     let app = if id == "files" && facts["args"]["dialog"]["nativeFrame"] == true {
-        Some(Box::new(modal_files::ModalFiles::new(Box::new(crate::files::FilesView::default()))) as Box<dyn NativeApp>)
+        let mut dialog = modal_files::ModalFiles::new(Box::new(crate::files::FilesView::default()));
+        if native_locale && owner.is_some() {
+            if let Some(key) = facts["args"]["dialog"]["powerboxKey"].as_u64().filter(|key|crate::launcher::powerbox::is_visible(*key)) {
+                dialog = dialog.with_powerbox(key);
+            }
+        }
+        Some(Box::new(dialog) as Box<dyn NativeApp>)
     } else if id == "shell:titlebar" {
         owner.clone().map(|session| Box::new(if native_locale {
             titlebar::TitleBar::with_session(session)

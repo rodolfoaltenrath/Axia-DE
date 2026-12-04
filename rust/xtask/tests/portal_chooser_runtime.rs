@@ -127,7 +127,7 @@ fn a_gtk_application_with_a_huge_filter_list_opens_and_saves_files() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let mut processes = Processes::default();
     let report = ui::run_ui_with_home(repo, "portal_chooser", DRIVER, "light", 1000, "chooser.png", |home| start(home, &mut processes));
-    for flag in ["openShown", "openListed", "openAnswered", "saveShown", "saveAnswered"] {
+    for flag in ["openShown", "openListed", "openAnswered", "saveShown", "saveAnswered", "nativeAnswers"] {
         assert_eq!(report[flag], true, "{flag}: {report}");
     }
     assert_eq!(report["opened"].as_str().map(|s| s.trim().ends_with("/Documentos/foto.png")), Some(true), "{report}");
@@ -137,6 +137,9 @@ fn a_gtk_application_with_a_huge_filter_list_opens_and_saves_files() {
 const DRIVER: &str = r#"
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,steps=300){for(let i=0;i<steps&&!fn();i++)await sleep(20);return!!fn();}
+let jsAnswers=0;
+const launcherRequest=lord.launcher.request;
+lord.launcher.request=raw=>{const input=JSON.parse(raw);if(input.op==='powerbox'&&input.cmd==='effect')jsAnswers++;return launcherRequest.call(lord.launcher,raw);};
 // the dialogs the shell mounts: native Files views with the portal's request in their arguments
 const dialogs=[];
 const mount=lord.nativeViews.mount;
@@ -170,6 +173,7 @@ async function run(){
  key('Enter');
  report.saveAnswered=await until(()=>read('save.status').trim()==='0');
  report.saved=read('save.out');report.saveError=read('save.status')+read('save.err').slice(0,400);
+ report.nativeAnswers=jsAnswers===0;
  console.log('portal_chooser-observation '+JSON.stringify(report));
 }
 setTimeout(()=>run().catch(error=>console.error('portal_chooser driver: '+(error.stack||error))),20);

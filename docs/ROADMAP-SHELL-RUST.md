@@ -807,16 +807,17 @@ Fatias de interface (cada uma completa, com seus chamadores):
       na fila Rust, assim como os parâmetros dos pedidos do portal. O título dos
       aplicativos isolados também é preparado em Rust, com o catálogo e idioma
       da sessão; títulos fornecidos pelo portal são preservados.
-      A interpretação das respostas de escolha, cancelamento e fechamento é
-      feita em Rust, incluindo seleção múltipla e descarte de respostas antigas;
-      o adaptador encaminha os efeitos enquanto a montagem visual não migra.
-      Uma recusa da fila encerra o pedido imediatamente; a montagem e os
-      callbacks do seletor continuam pendentes de migração.
+      A interpretação e entrega das respostas de escolha, cancelamento e
+      fechamento ocorrem diretamente entre o host do seletor e a fila Rust,
+      incluindo seleção múltipla e descarte de respostas antigas. Montagens
+      isoladas não podem tomar posse da fila; o callback JS permanece como
+      compatibilidade para montagens que não pertencem à sessão.
+      Uma recusa da fila encerra o pedido imediatamente; a montagem visual e
+      os demais efeitos do Arquivos ainda precisam migrar para a sessão nativa.
       O teste de restrições do broker passou (59/59); no Fedora 44 passaram os
-      nove testes Rust da fila e 810 testes da shell (nove ignorados; a suíte
-      completa foi executada antes do último teste adicional da fila).
+      nove testes Rust da fila e 813 testes da shell (nove ignorados).
       O compositor CPU compilou e a integração headless abriu e salvou pelo
-      portal com `zenity`; o seletor compartilhado também passou em oito
+      portal com `zenity`, sem encaminhar as escolhas por JavaScript; o seletor compartilhado também passou em oito
       cenários de aparência, tema e tamanho.
 - [ ] Teclado virtual (`osk.jsx`).
 - [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,

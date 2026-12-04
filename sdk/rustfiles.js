@@ -10,7 +10,7 @@ const appHost = typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__;
 
 // A file dialog is the native Files window (apps/files/native_app.rs) in a modal frame: this places
 // it and hands its answer back. Listing, keyboard, disks and previews are the view's own.
-function FileDialogBody({ mode = 'open', args = {}, title = '', start = '', filter = null, multiple = false, name = '', onPick, onClose, onNativeEffect }) {
+function FileDialogBody({ mode = 'open', args = {}, title = '', start = '', filter = null, multiple = false, name = '', powerboxKey, onPick, onClose, onNativeEffect }) {
   const win = useAppWindow();
   const answer = useRef(null);
   answer.current = { multiple, onPick, onClose, onNativeEffect };
@@ -18,7 +18,7 @@ function FileDialogBody({ mode = 'open', args = {}, title = '', start = '', filt
   const [opened] = useState(() => ({
     // a dialog of no window (the portal's, an app's) is the shell's own: it has the keyboard
     manifest: { ...NATIVE_FILES, defaultArgs: undefined, shell: !win?.id },
-    args: { mode, dialog: { args, title, start, name, multiple: !!multiple, filter: filter?.source || '', ignoreCase: !!filter?.ignoreCase, nativeFrame: true } },
+    args: { mode, dialog: { args, title, start, name, multiple: !!multiple, filter: filter?.source || '', ignoreCase: !!filter?.ignoreCase, nativeFrame: true, powerboxKey } },
   }));
   const onEffect = useRef((effect) => {
     const { multiple: several, onPick: pick, onClose: close, onNativeEffect: nativeEffect } = answer.current;

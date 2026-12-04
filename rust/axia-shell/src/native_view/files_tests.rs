@@ -14,6 +14,39 @@ fn late_preview_results_release_resources_without_a_live_window() {
     }
     super::RELEASED_PREVIEWS.with(|r| assert_eq!(&*r.borrow(), &[(true, 78), (false, 90)]));
 }
+#[test]
+fn powerbox_mount_delivers_cancel_from_real_files_view_only_in_the_shell_session() {
+    use crate::launcher::powerbox;
+    let home = Home::new();
+    super::install_services();
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    super::with(|registry| { registry.assets = assets.to_string_lossy().into_owned(); registry.home = Some(home.root.to_string_lossy().into_owned()); });
+    powerbox::reset();
+    unsafe { assert_eq!(powerbox::axia_powerbox_broker_open(51, c"demo".as_ptr(), 0, c"".as_ptr()), 1); }
+    let key = powerbox::request(&json!({"cmd":"drain"})).unwrap()["head"]["key"].as_u64().unwrap();
+    let session = crate::winmodel::Session::default();
+    let facts = std::ffi::CString::new(json!({"focused":true,"args":{"mode":"open","dialog":{
+        "nativeFrame":true,"powerboxKey":key,"start":home.path("")}}}).to_string()).unwrap();
+    let node = scene::create(scene::VIEW);
+    // An isolated/legacy mount cannot acquire the session chooser even if it supplies the key.
+    let isolated = unsafe { super::axia_view_mount_windows(node, c"files".as_ptr(), facts.as_ptr(), &session) };
+    assert_ne!(isolated, 0);
+    super::with_host(isolated, |host| host.action(&json!({"action":["cancel"]})));
+    let effects = super::with_host(isolated, |host| host.take()).flatten().unwrap();
+    assert!(effects.as_array().unwrap().iter().any(|effect| effect["kind"] == "cancel"));
+    assert!(!powerbox::pending());
+    super::axia_view_unmount(isolated);
+    let handle = unsafe { super::axia_view_mount_session(node, c"files".as_ptr(), facts.as_ptr(), &session) };
+    assert_ne!(handle, 0);
+    super::with_host(handle, |host| host.action(&json!({"action":["cancel"]})));
+    let effects = super::with_host(handle, |host| host.take()).flatten().unwrap_or(json!([]));
+    assert!(effects.as_array().unwrap().iter().all(|effect| effect["kind"] != "cancel"));
+    assert!(powerbox::pending());
+    assert!(powerbox::request(&json!({"cmd":"drain"})).unwrap()["head"].is_null());
+    super::axia_view_unmount(handle);
+    scene::destroy(node);
+    powerbox::reset();
+}
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 struct Home {
     root: std::path::PathBuf,

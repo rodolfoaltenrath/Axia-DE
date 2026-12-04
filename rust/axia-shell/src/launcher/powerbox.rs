@@ -23,7 +23,7 @@ pub(crate) fn bind(catalog: Reader<Value>, home: &str, assets: &str) {
         catalog, locale, i18n: I18n::new(assets, Some(&home)), revision: None,
     }));
 }
-pub(super) fn request(args: &Value) -> Result<Value, &'static str> {
+pub(crate) fn request(args: &Value) -> Result<Value, &'static str> {
     if args["cmd"] == "drain" {
         return Ok(if DIRTY.with(|dirty| dirty.replace(false)) {
             QUEUE.with(|queue| json!({"changed":true,"head":queue.borrow_mut().head()}))
@@ -32,6 +32,15 @@ pub(super) fn request(args: &Value) -> Result<Value, &'static str> {
     let reply = QUEUE.with(|queue| queue.borrow_mut().request(args))?;
     DIRTY.with(|dirty| dirty.set(false));
     Ok(reply)
+}
+/// Only a session-owned mount of the current chooser may deliver its effects.
+pub(crate) fn is_visible(key: u64) -> bool {
+    QUEUE.with(|queue| queue.borrow().items.front().is_some_and(|item| item["key"] == key))
+}
+pub(crate) fn answer(key: u64, effect: &Value) -> bool {
+    let accepted = QUEUE.with(|queue| queue.borrow_mut().request(&json!({"cmd":"effect","key":key,"effect":effect})).is_ok());
+    if accepted { DIRTY.with(|dirty| dirty.set(true)); }
+    accepted
 }
 
 /// Queue a picker from the isolated-app broker without a JavaScript event.

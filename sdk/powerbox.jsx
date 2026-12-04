@@ -19,7 +19,7 @@ export function Powerbox() {
   if (!item) return null;
   const answer = { onNativeEffect: (effect) => finish(item, effect) };
   // only the pattern's text goes on to Rust, which built it: no JavaScript RegExp in between
-  const dialog = h(RustFileDialog, { ...item.native,
+  const dialog = h(RustFileDialog, { ...item.native, powerboxKey: item.key,
     filter: item.native.filter ? { source: item.native.filter } : null, ...answer });
   return h(DialogGuard, { key: item.key, onFail: () => finish(item, { kind: 'cancel' }) }, dialog);
 }
