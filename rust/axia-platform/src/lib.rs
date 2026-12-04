@@ -1,5 +1,6 @@
 //! Standalone sessions delegate administration to the host distribution.
 //! Preserve the unavailable-helper ABI while the remaining C consumers migrate.
+mod homedirs;
 use std::ffi::{c_char, c_int, c_void};
 
 #[no_mangle]

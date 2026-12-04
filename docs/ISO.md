@@ -889,8 +889,9 @@ It boots from the CD first.
   The network belongs to the system (`lord-netd`, started by `lord-sessiond` at boot; see `NETWORK.md`)
   and the installer creates Desktop, Documents, Downloads, Music, Pictures and Videos in the chosen
   language (in Spanish: Escritorio, Documentos, Descargas, Música, Imágenes, Videos), with
-  `~/.config/user-dirs.dirs` (`server/src/users/homedirs.c`, the same list as Settings → Users and
-  `lordos-live-prep`). Still to be repeated with a new ISO installed to disk.
+  `~/.config/user-dirs.dirs`. The historical home-directory helper is now in
+  `rust/axia-platform/src/homedirs.rs`; it has no current server consumer. The list matches
+  `lordos-live-prep`. Still to be repeated with a new ISO installed to disk.
 - **First mouse movement after unlocking:** on VM 117, the first absolute QMP event after ❖L/Enter
   left the cursor at the top (y≈8). The following ones worked fine. Not investigated.
 

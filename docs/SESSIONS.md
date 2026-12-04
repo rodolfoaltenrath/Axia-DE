@@ -494,8 +494,9 @@ session. Everything that changes something goes through closed `admin.c` actions
   - it is created with the common folders in the system language (Escritorio, Documentos,
     Descargas, Música, Imágenes and Videos; in English or Portuguese if that is the language), its
     `~/.config/user-dirs.dirs` and `user-dirs.locale` (xdg-user-dirs), plus `settings.json` and
-    `locale.conf`. The list lives in one place, `server/src/users/homedirs.c`, which the installer
-    uses too; it matches `lordos-live-prep`. Test: `build/homedirs-test`;
+    `locale.conf`. The historical helper now lives in `rust/axia-platform/src/homedirs.rs`
+    and matches `lordos-live-prep`; no current server consumer calls it.
+    Test: `make -C server test-homedirs`;
     ![new user ana, created with her folders](system-new-user.png)
   - the username is suggested from the full name;
   - it joins `pipewire` and `plugdev`, and `audio`, `video` and `render` when those groups exist:
@@ -531,7 +532,7 @@ session. Everything that changes something goes through closed `admin.c` actions
 | `server/src/remote/mirror.c`           | session side: viewers, lent monitor, size, requests       |
 | `server/src/remote/proto.h`            | the local protocol                                        |
 | `server/src/users/users_admin.c`       | `user-*` actions (deleted, no helper in the standalone desktop) |
-| `server/src/users/homedirs.c`          | common folders and `user-dirs.dirs` (Users and the installer) |
+| `rust/axia-platform/src/homedirs.rs`  | common folders and `user-dirs.dirs` (historical ABI; no current server consumer) |
 | `server/src/remote/netsup.c`           | starts, supervises and adopts `lord-netd` (NETWORK.md)       |
 | `/run/lordos/netd.sock`, `netd.pid`, `netd.enabled` | the system network (NETWORK.md)                 |
 | `server/src/sec/cgroup.c`              | per-session cgroup subtree and per-app scopes (`Delegate=yes`) |

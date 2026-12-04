@@ -381,7 +381,8 @@ with screenshots (`backup-*`, `disks-*`, `logs-*`, `clock-*`, `help-*` `.png` fi
   through a pidfd).
 - [x] **User folders:** the installer and Settings → Users create Escritorio, Documentos,
   Descargas, Música, Imágenes and Videos in the user's language plus `user-dirs.dirs`
-  (`users/homedirs.c`, with `build/homedirs-test`).
+  (historical implementation now in `rust/axia-platform/src/homedirs.rs`, tested with
+  `make -C server test-homedirs`; no current server consumer).
 - [x] **Disks** (`apps/disks`): disks and partitions with usage, our own SMART reader (ATA over
   `SG_IO`, NVMe health log; `make -C server test-smart`), mount/unmount/eject, format FAT32/exFAT/ext4/NTFS,
   rename, erase, bootable USB from an ISO/IMG verified with SHA-256; closed `disk-*` actions that

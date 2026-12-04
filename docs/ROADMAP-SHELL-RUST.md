@@ -61,6 +61,14 @@ privilegiado histórico também permanece fora dessa migração parcial. A compi
 gráfica completa não foi executada por falta dos pacotes de desenvolvimento
 neste ambiente. Nenhuma fase inteira foi concluída.
 
+As rotinas de pastas padrão e arquivos `xdg-user-dirs` passaram de C para
+`axia-platform`, preservando a ABI, os idiomas, a propriedade, a criação sem
+sobrescrita e a proteção contra links simbólicos. Os testes agora são Rust;
+o teste C anterior também foi executado temporariamente contra a ABI Rust.
+Nenhum consumidor atual do servidor chama essa ABI; a migração não ativa uma
+nova criação de pastas. A inicialização do sistema e outros trechos em C
+continuam pendentes.
+
 Este roadmap acompanha **uma migração específica**: tirar React e JavaScript da
 sessão da Axia (`sdk/`, `runtime/` e `themes/`, 16.368 linhas em 2026-11-18)
 e substituí-los por Rust. Ele complementa:
