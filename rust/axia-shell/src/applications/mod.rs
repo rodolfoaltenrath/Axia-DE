@@ -45,6 +45,11 @@ pub fn desktop_facts() -> Vec<DesktopFacts> {
 pub fn desktop_generation() -> u64 {
     desktop::generation(&desktop::language())
 }
+/// Open a network address with an installed application that declares its scheme.
+pub fn launch_uri(id:&str,uri:&str)->bool {
+    let (Ok(id),Ok(uri))=(CString::new(id),CString::new(uri)) else { return false; };
+    unsafe { launch::apps_launch_uri(id.as_ptr(),uri.as_ptr())==0 }
+}
 unsafe fn path<'a>(p: *const c_char) -> &'a Path {
     Path::new(OsStr::from_bytes(bytes(p)))
 }

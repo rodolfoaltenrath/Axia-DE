@@ -12,6 +12,11 @@ pub(super) trait Backend {
     fn disks(&mut self) -> Value;
     fn abandon(&mut self, job: u64);
 }
+trait UriBackend { fn launch(&mut self,app:&str,uri:&str); }
+struct SystemUri;
+impl UriBackend for SystemUri {
+    fn launch(&mut self,app:&str,uri:&str) { crate::applications::launch_uri(app,uri); }
+}
 struct System;
 impl Backend for System {
     fn start(&mut self, action: &str, device: &str) -> Value { crate::files::start_volume(action, device) }
@@ -41,6 +46,7 @@ pub(super) struct FilesEffects {
     disk_source: bool,
     document_backend: Box<dyn super::files_documents::Backend>,
     playback_backend: Box<dyn super::files_playback::Backend>,
+    uri_backend: Box<dyn UriBackend>,
     documents: Vec<Job>,
     thumbnails: Vec<Job>,
     assets: String,
@@ -48,11 +54,11 @@ pub(super) struct FilesEffects {
 }
 impl FilesEffects {
     pub fn new(inner: Box<dyn NativeApp>) -> Self {
-        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend: Box::new(System), jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:true, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), uri_backend:Box::new(SystemUri), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_backend(inner: Box<dyn NativeApp>, backend: Box<dyn Backend>) -> Self {
-        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
+        Self { inner, backend, jobs: Vec::new(), network:super::files_network::Network::new(), disks:None, disk_source:false, document_backend:Box::new(super::files_documents::System), playback_backend:Box::new(super::files_playback::System), uri_backend:Box::new(SystemUri), documents:Vec::new(), thumbnails:Vec::new(), assets:String::new(),document_i18n:None }
     }
     #[cfg(test)]
     pub(super) fn with_network_backend(mut self, backend: Box<dyn super::files_network::Backend>) -> Self {
@@ -78,6 +84,10 @@ impl FilesEffects {
             let kind = effect["kind"].as_str().unwrap_or("");
             if kind == "clipboardText" {
                 if let Some(text) = effect["text"].as_str() { crate::clipboard::copy_session_text(text); }
+                continue;
+            }
+            if kind == "openUri" {
+                self.uri_backend.launch(effect["app"].as_str().unwrap_or(""),effect["uri"].as_str().unwrap_or(""));
                 continue;
             }
             if kind == "networkScan" {
@@ -414,5 +424,17 @@ mod tests {
         let reply=view.effects(json!({"effects":[{"kind":"mediaPreview","path":"ok.mp4","generation":7},{"kind":"mediaPreview","path":"bad.mp4","generation":8}]}));
         assert!(reply["effects"].is_null());
         assert_eq!(state.borrow().replies,vec![json!({"kind":"mediaPreview","generation":7,"result":42}),json!({"kind":"mediaPreview","generation":8,"error":"media.noHelper"})]);
+    }
+    #[test]
+    fn network_address_is_dispatched_to_the_native_application_launcher() {
+        struct Uri(Rc<RefCell<Vec<(String,String)>>>);
+        impl UriBackend for Uri { fn launch(&mut self,app:&str,uri:&str) { self.0.borrow_mut().push((app.into(),uri.into())); } }
+        let state=Rc::new(RefCell::new(State::default()));
+        let calls=Rc::new(RefCell::new(Vec::new()));
+        let mut view=FilesEffects::with_backend(Box::new(FakeView(state)),Box::new(FakeBackend(Rc::new(RefCell::new(State::default())))));
+        view.uri_backend=Box::new(Uri(calls.clone()));
+        let reply=view.effects(json!({"effects":[{"kind":"before"},{"kind":"openUri","app":"browser","uri":"https://example.test"},{"kind":"after"}]}));
+        assert_eq!(reply["effects"],json!([{"kind":"before"},{"kind":"after"}]));
+        assert_eq!(*calls.borrow(),vec![("browser".into(),"https://example.test".into())]);
     }
 }

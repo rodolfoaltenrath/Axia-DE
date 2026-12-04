@@ -831,6 +831,8 @@ Fatias de interface (cada uma completa, com seus chamadores):
       transporte de mídia ainda é C e notifica diretamente a view ao terminar.
       A reprodução de prévias de áudio e vídeo também é iniciada em Rust,
       com os recursos de reprodução liberados ao fechar a prévia ou a view.
+      Endereços de rede abertos pelo Arquivos são enviados diretamente ao
+      lançador Rust, que valida o esquema e a associação do aplicativo.
       Nos seletores e na janela principal da sessão, montagem e ejeção de volumes já são iniciadas e
       acompanhadas em Rust; o estado da operação retorna à view com os discos
       atualizados. Montagens isoladas ainda utilizam a ponte JS. Operações em andamento conservam seu limite de concorrência ao
