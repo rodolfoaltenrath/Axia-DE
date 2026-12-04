@@ -69,23 +69,24 @@ fn category_mimes(mime:&str)->Option<&'static [&'static str]> {
         match family { "audio"=>Some(MUSIC_MIMES),"video"=>Some(VIDEO_MIMES),"image"=>Some(IMAGE_MIMES),"text"=>Some(TEXT_MIMES),_=>None }
     })
 }
-/// Return an explicit, system or category default for a path. Native and
-/// declared-only handlers continue through the session's window adapter.
+/// Resolve a path when no native-app registry lookup is needed.
 pub fn file_default(path:&str)->Option<String> {
     let path=CString::new(path).ok()?;
     let mut mime=[0 as c_char;128];
     if unsafe { defaults::defaults_guess(path.as_ptr(),mime.as_mut_ptr(),mime.len()) }!=0 { return None; }
     let mime=unsafe { CStr::from_ptr(mime.as_ptr()) }.to_str().ok()?;
-    if let Some((source,id))=launch::default_for(mime.as_bytes()) {
-        if source!=3 { return String::from_utf8(id).ok(); }
-    }
-    for mime in category_mimes(mime)? {
+    let resolved=launch::default_for(mime.as_bytes());
+    if let Some((source,id))=&resolved { if *source!=3 { return String::from_utf8(id.clone()).ok(); } }
+    let Some(category)=category_mimes(mime) else { return resolved.and_then(|(_,id)|String::from_utf8(id).ok()); };
+    for mime in category {
         let mime=CString::new(*mime).ok()?; let mut id=[0 as c_char;160];
         if unsafe { defaults::defaults_lookup(mime.as_ptr(),id.as_mut_ptr(),id.len()) }==0 {
             return unsafe { CStr::from_ptr(id.as_ptr()) }.to_str().ok().map(str::to_owned);
         }
     }
-    None
+    // The browser category has no built-in fallback; other categories first
+    // ask the session registry whether their native handler is installed.
+    if category==BROWSER_MIMES { resolved.and_then(|(_,id)|String::from_utf8(id).ok()) } else { None }
 }
 unsafe fn path<'a>(p: *const c_char) -> &'a Path {
     Path::new(OsStr::from_bytes(bytes(p)))

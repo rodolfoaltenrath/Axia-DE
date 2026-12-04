@@ -318,7 +318,7 @@ fn environment_contract_child() {
             c"axia-test".as_ptr(),
         );
     }
-    write(&system.join("beta.desktop"),b"[Desktop Entry]\nType=Application\nName=Beta\nExec=/usr/bin/touch %f\nMimeType=text/plain;\nActions=new;\n[Desktop Action new]\nName=New\nExec=/usr/bin/touch action-marker\n");
+    write(&system.join("beta.desktop"),b"[Desktop Entry]\nType=Application\nName=Beta\nExec=/usr/bin/touch %f\nMimeType=text/plain;application/x-axia-test;\nActions=new;\n[Desktop Action new]\nName=New\nExec=/usr/bin/touch action-marker\n");
     write(&system.join("zeta.desktop"),b"[Desktop Entry]\nType=Application\nName=Zeta\nExec=/usr/bin/true %f\nMimeType=text/plain;\n");
     write(&system.join("hidden.desktop"),b"[Desktop Entry]\nType=Application\nName=Hidden\nExec=/usr/bin/true %f\nMimeType=text/plain;\n");
     write(
@@ -445,13 +445,15 @@ fn environment_contract_child() {
     std::fs::remove_file(config.join("mimeapps.list")).unwrap();
     write(
         &root.join("usr/share/mime/globs2"),
-        b"50:text/plain:*.txt\n50:text/x-log:*.log\n",
+        b"50:text/plain:*.txt\n50:text/x-log:*.log\n50:application/x-axia-test:*.axiatest\n",
     );
+    write(&system.join("mimeinfo.cache"),b"[MIME Cache]\ntext/plain=zeta.desktop;beta.desktop;\napplication/x-axia-test=beta.desktop;\n");
     let file = home.join("a ;$(touch injected).txt");
     write(&file, b"hello");
     assert_eq!(file_default(file.to_str().unwrap()).as_deref(),Some("beta.desktop"));
     // Category lookup preserves the first configured id, even if it is missing.
     assert_eq!(file_default(home.join("report.log").to_str().unwrap()).as_deref(),Some("missing.desktop"));
+    assert_eq!(file_default(home.join("sample.axiatest").to_str().unwrap()).as_deref(),Some("beta.desktop"));
     unsafe {
         assert_eq!(
             launch::apps_launch_with(c"".as_ptr(), cstring(file.as_os_str().as_bytes()).as_ptr()),
