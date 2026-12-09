@@ -100,7 +100,7 @@ impl Controller {
                     if !windows.resident() { return json!({"shown":false}); }
                     return json!({"shown":windows.shell_scene().borrow_mut().identify_displays(windows,&input["ids"])});
                 },
-                "shellKeyboard" => { let scene = windows.shell_scene(); let scene = scene.borrow(); return json!({"busy":windows.display_confirm_open() || windows.switcher_reader().read().is_some() || scene.power_opened() || scene.powerbox_opened()}); },
+                "shellKeyboard" => { let scene = windows.shell_scene(); let scene = scene.borrow(); return json!({"busy":windows.display_confirm_open() || windows.switcher_reader().read().is_some() || scene.power_opened() || scene.powerbox_opened() || scene.panel_keyboard()}); },
                 "shellRoot" => {
                     let Some(node) = input["node"].as_i64().and_then(|id|i32::try_from(id).ok()).filter(|_|windows.resident()) else {
                         return json!({"error":"app.invalidRequest"});

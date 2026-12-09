@@ -832,8 +832,15 @@ Fatias de interface (cada uma completa, com seus chamadores):
       entrada de `nowPlaying` é repassada ao painel e as teclas de mídia, Ajustes e Sair
       voltam como efeitos. 13 testes novos (11 da view, 2 da cena) e o teste de execução
       `control_center_runtime.rs`. `BrightnessControl` e `NowPlayingTile` seguem
-      exportados só para os `.lpk`; o tema não os usa mais. Falta a bandeja
-      (`tray.jsx`, `network.jsx`, `netstatus.jsx`).
+      exportados só para os `.lpk`; o tema não os usa mais.
+      **Painel de rede feito (2026-12-09):** o popover do ícone de rede (`NetworkPopover`) é a view
+      de cena `native_view/network_panel.rs`, montada pela sessão sob o ícone no mesmo slot da Central
+      de Controle (um painel da barra por vez; `sdk/controlcenter.js` guarda qual em `barPanel`).
+      A lógica continua em `network.rs`; `panel_nodes.rs` converte a árvore que ele descreve
+      para os nós do host nativo, sem o `PanelWidget` e sem o temporizador de 500 ms do JS. Com o
+      painel aberto, o teclado é da shell (campo de senha). 8 testes novos (4 da view, 3 do
+      conversor, 1 da cena) e o teste de execução `network_panel_runtime.rs`. Faltam a bandeja
+      (`tray.jsx`), o ícone de rede da barra e `netstatus.jsx`.
 - [ ] Diálogos de energia, confirmação e `powerbox` (`power.jsx`,
       `powerbox.jsx`).
       **Energia feita (2026-11-30):** a cena residente Rust possui montagem,

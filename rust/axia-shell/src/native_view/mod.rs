@@ -28,6 +28,8 @@ mod files_network;
 mod display_confirm_view;
 mod control_center;
 mod control_center_live;
+mod network_panel;
+mod panel_nodes;
 mod notifications;
 mod clock;
 mod window_menu;

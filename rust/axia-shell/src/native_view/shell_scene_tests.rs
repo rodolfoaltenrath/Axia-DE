@@ -402,3 +402,34 @@ fn the_control_center_closes_with_its_display_and_with_the_root() {
     scene::destroy(root);tick(&mut session);
     assert_eq!(control_effects(&session),vec![false],"a new root starts without the old panel");
 }
+
+fn panel_effects(session: &Session) -> Vec<(String,bool)> {
+    session.take_service_effects().and_then(|effects| effects.as_array().cloned()).unwrap_or_default().iter()
+        .filter(|effect| effect["action"] == "state")
+        .map(|effect| (effect["panel"].as_str().unwrap_or("control").to_owned(),effect["open"].as_bool().unwrap())).collect()
+}
+fn open_network(control: &mut Controller) -> Value {
+    control.request(&json!({"cmd":"controlCenter","action":"open","panel":"network","anchor":600,"top":28,"area":{"x":0,"y":0,"w":640,"h":700}}))
+}
+
+#[test]
+fn the_network_panel_replaces_the_control_center_and_takes_the_keyboard_while_it_is_open() {
+    let (mut session,mut control,root)=fixture();
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],false);
+    assert_eq!(open_control(&mut control)["open"],true);
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],false,"the Control Center has nothing to type into");
+    assert_eq!(panel_effects(&session),vec![("control".to_owned(),true)]);
+    assert_eq!(open_network(&mut control)["open"],true);
+    assert_eq!(panel_effects(&session),vec![("control".to_owned(),false),("network".to_owned(),true)],"one panel at a time");
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],true,"the password field is typed into");
+    let status=control.request(&json!({"cmd":"controlCenter","action":"status"}));
+    tick(&mut session);
+    assert_eq!(scene::parent(status["node"].as_i64().unwrap() as i32),control.request(&json!({"cmd":"shellLayer","z":50}))["node"].as_i64().unwrap() as i32);
+    assert_eq!(session.physical_key(1,1,"Escape",0,true),1,"Escape closes it");
+    assert_eq!(panel_effects(&session),vec![("network".to_owned(),false)]);
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],false);
+    assert_eq!(open_network(&mut control)["open"],true);
+    panel_effects(&session);
+    scene::destroy(root);tick(&mut session);
+    assert_eq!(panel_effects(&session),vec![("network".to_owned(),false)],"a new root starts without the old panel");
+}

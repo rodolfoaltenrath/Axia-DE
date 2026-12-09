@@ -25,9 +25,17 @@ impl Drop for Mount {
         if scene::alive() && self.node.live() { scene::destroy(self.node.0); }
     }
 }
-/// The Control Center: its mount, whether it is still open (the view clears it) and the display
+/// The panels that hang from the menu bar. Only one is open at a time.
+#[derive(Clone,Copy,PartialEq)]
+enum Panel { Control, Network }
+impl Panel {
+    fn name(self) -> &'static str { match self { Panel::Control => "control", Panel::Network => "network" } }
+    /// The panel with a field to type into takes the keyboard from the application underneath.
+    fn types(self) -> bool { self == Panel::Network }
+}
+/// The open bar panel: its mount, whether it is still open (the view clears it) and the display
 /// rectangle it was opened on (it closes when that display goes away).
-struct Control { mount: Mount, open: std::rc::Rc<std::cell::Cell<bool>>, area: [f64; 4] }
+struct Control { which: Panel, mount: Mount, open: std::rc::Rc<std::cell::Cell<bool>>, area: [f64; 4] }
 pub(crate) struct Service {
     owner: WeakSession,
     root: Option<Node>,
@@ -186,8 +194,9 @@ impl Service {
             _ => json!({"error":"app.invalidRequest"}),
         }
     }
-    /// The Control Center commands of the menu bar: `open` (with the display rectangle and the bar
-    /// height), `close`, `status` and `playing` (what the playing app published; null withdraws it).
+    /// The commands of the menu bar's panels: `open` (with the display rectangle, the bar height and,
+    /// for the network panel, the right edge of its icon), `close`, `status` and `playing` (what the
+    /// playing app published for the Control Center; null withdraws it).
     pub(crate) fn control_command(&mut self, owner: &mut Session, input: &Value) -> Value {
         match input["action"].as_str() {
             Some("status") => {
@@ -204,7 +213,9 @@ impl Service {
                 let top = input["top"].as_f64().filter(|n| n.is_finite() && (0. ..=200.).contains(n));
                 let (Some(top), [Some(x),Some(y),Some(w),Some(h)]) = (top, rect) else { return json!({"error":"app.invalidRequest"}); };
                 if w < 1. || h <= top { return json!({"error":"app.invalidRequest"}); }
-                json!({"open":self.open_control(owner,[x,y,w,h],top)})
+                let which = if input["panel"] == "network" { Panel::Network } else { Panel::Control };
+                let anchor = input["anchor"].as_f64().filter(|n| n.is_finite()).unwrap_or(x + w);
+                json!({"open":self.open_control(owner,which,[x,y,w,h],top,anchor - x)})
             },
             _ => json!({"error":"app.invalidRequest"}),
         }
@@ -212,7 +223,10 @@ impl Service {
     fn control_open(&self) -> bool {
         self.root_live() && self.control.as_ref().is_some_and(|control| control.open.get() && control.mount.node.live())
     }
-    fn open_control(&mut self, owner: &mut Session, area: [f64; 4], top: f64) -> bool {
+    pub(crate) fn panel_keyboard(&self) -> bool {
+        self.control_open() && self.control.as_ref().is_some_and(|control| control.which.types())
+    }
+    fn open_control(&mut self, owner: &mut Session, which: Panel, area: [f64; 4], top: f64, anchor: f64) -> bool {
         if !self.root_live() { return false; }
         self.close_control(owner);
         let Some(layer) = self.layer(50) else { return false; };
@@ -226,20 +240,38 @@ impl Service {
         if !scene::insert(layer,id,0) { scene::destroy(id); return false; }
         let (assets,home) = super::resource_roots();
         let open = std::rc::Rc::new(std::cell::Cell::new(true));
-        let sources = super::control_center_live::Live::new(home.as_deref().unwrap_or(""),self.playing.clone(),owner.downgrade());
-        let view = super::control_center::View::new(Box::new(sources),area[2],area[3] - top,open.clone());
-        let mut host = Host::new(id,Box::new(view),&assets,home.as_deref());
+        let mut host = match which {
+            Panel::Control => {
+                let sources = super::control_center_live::Live::new(home.as_deref().unwrap_or(""),self.playing.clone(),owner.downgrade());
+                Host::new(id,Box::new(super::control_center::View::new(Box::new(sources),area[2],area[3] - top,open.clone())),&assets,home.as_deref())
+            },
+            Panel::Network => {
+                let live = super::network_panel::Live::new(owner.downgrade());
+                Host::new(id,Box::new(super::network_panel::View::new(Box::new(live),area[2],anchor,area[3] - top,open.clone())),&assets,home.as_deref())
+            },
+        };
         host.bind_locale(home.as_deref().unwrap_or(""),&assets);
         host.facts(json!({"focused":true}));
         let handle = super::register_host(host,Some(owner.downgrade()));
-        self.control = Some(Control { mount: Mount { nonce:0,handle,node }, open, area });
-        owner.queue_service_effects(vec![json!({"kind":"controlCenter","action":"state","open":true})]);
+        self.control = Some(Control { which, mount: Mount { nonce:0,handle,node }, open, area });
+        let mut effects = vec![Self::announce(which,true)];
+        if which.types() { effects.push(json!({"kind":"shellKeyboard"})); }
+        owner.queue_service_effects(effects);
         true
+    }
+    /// What the bar hears when a panel opens or closes.
+    fn announce(which: Panel, open: bool) -> Value {
+        match which {
+            Panel::Control => json!({"kind":"controlCenter","action":"state","open":open}),
+            Panel::Network => json!({"kind":"barPanel","panel":which.name(),"action":"state","open":open}),
+        }
     }
     /// Takes the panel down; the bar button hears about it through the `state` effect.
     fn close_control(&mut self, owner: &Session) {
-        if self.control.take().is_some() {
-            owner.queue_service_effects(vec![json!({"kind":"controlCenter","action":"state","open":false})]);
+        if let Some(control) = self.control.take() {
+            let mut effects = vec![Self::announce(control.which,false)];
+            if control.which.types() { effects.push(json!({"kind":"shellKeyboard"})); }
+            owner.queue_service_effects(effects);
         }
     }
     fn sync_control(&mut self, owner: &Session) {

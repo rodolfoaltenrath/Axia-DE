@@ -75,7 +75,7 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'sessionRestore') restoreBridge.perform?.(effect);
           else if (effect.kind === 'clockReply') clockBridge.perform?.(effect);
           else if (effect.kind === 'trashState') trashBridge.perform?.(effect);
-          else if (effect.kind === 'controlCenter') controlBridge.perform?.(effect);
+          else if (effect.kind === 'controlCenter' || effect.kind === 'barPanel') controlBridge.perform?.(effect);
           else if (effect.kind === 'powerSend') powerBridge.perform?.(effect);
           else if (effect.kind === 'displayConfirmState') displayConfirmBridge.perform?.(effect);
           else if (effect.kind === 'diskHealthNative') publishDiskHealth(effect);

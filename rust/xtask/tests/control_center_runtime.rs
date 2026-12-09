@@ -9,7 +9,7 @@ import {render,View,mainDisplay} from '@lordos/runtime';
 import {media} from '@ROOT@/sdk/media.js';
 import {nowPlaying} from '@ROOT@/sdk/media.js';
 import {settings} from '@ROOT@/sdk/settings.js';
-import {toggleControlCenter,controlOpen} from '@ROOT@/sdk/controlcenter.js';
+import {toggleControlCenter,barPanel} from '@ROOT@/sdk/controlcenter.js';
 import '@ROOT@/sdk/nativeview.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const request=v=>lord.nativeApps.request(JSON.stringify(v));
@@ -23,7 +23,7 @@ async function run(){
  let toggled=0;
  nowPlaying.set({title:'Some Song',artist:'Some Band',playing:true,pos:10,duration:100,toggle(){toggled++;},next(){},prev(){}});
  toggleControlCenter(mainDisplay(),28);
- const opened=controlOpen.get()&&await until(()=>status().handle>0);
+ const opened=(barPanel.get()==='control')&&await until(()=>status().handle>0);
  const handle=status().handle;
  const text=()=>lord.nativeViews.text(handle)||'';
  const drawn=await until(()=>['Dark Mode','Transparency','Accent Color','Settings','Log Out','Some Song'].every(s=>text().includes(s)));
@@ -43,10 +43,10 @@ async function run(){
  const [kx,ky,kw,kh]=key?lord.getLayout(key):[0,0,0,0];
  click(kx+kw/2,ky+kh/2);
  const keyed=await until(()=>toggled===1);
- const stillOpen=status().open===true&&controlOpen.get();
+ const stillOpen=status().open===true&&(barPanel.get()==='control');
  // a click on the display, away from the panel, closes it
  click(20,600);
- const closed=await until(()=>status().handle===0&&!controlOpen.get());
+ const closed=await until(()=>status().handle===0&&!(barPanel.get()==='control'));
  console.log('control_center-observation '+JSON.stringify({opened,drawn,noBacklight,saved:!!saved?.ok,hit:!!hit,flipped,followed,keyed,stillOpen,closed}));
 }
 setTimeout(()=>run().catch(e=>console.error('control_center driver: '+(e.stack||e))),50);
