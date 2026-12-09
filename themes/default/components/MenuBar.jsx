@@ -1,6 +1,6 @@
 // Top menu bar: the L menu, the active app and its menus, Window and Help (drawn in Rust by the native
 // view host, sdk/nativemenubar.js), the keyboard layout, status items, network, Control Center and clock.
-import { View, BackgroundApps, NetworkConnectionIcon, useNetworkPanel, toggleNetworkPanel, closeBarPanel, useClock, wm, getApp, session, useAppMenus, t as tr, appName, keyboard, useSettings, screen, windowAppName, spotlight, PrivacyIndicators, StatusItems, help, menuClock, appMenuItems, recentItems, storeUpdates, NativeView, NATIVE_MENUBAR, barBridge, NATIVE_TREE, treeOwners } from '@lordos/sdk';
+import { View, useNetworkPanel, toggleNetworkPanel, useTrayPanel, toggleTrayPanel, closeBarPanel, useClock, wm, getApp, session, useAppMenus, t as tr, appName, keyboard, useSettings, screen, windowAppName, spotlight, PrivacyIndicators, StatusItems, help, menuClock, appMenuItems, recentItems, storeUpdates, NativeView, NATIVE_MENUBAR, barBridge, NATIVE_TREE, treeOwners } from '@lordos/sdk';
 import { useEffect, useRef, useState } from 'react';
 
 // Date and time with the region's format (sdk/i18n.js),
@@ -71,10 +71,10 @@ const controlGlyph = (t) => {
   return { kind: 'view', key: 'cc', style: { width: 16, height: 14 }, children: [bar('a', 0, 9), bar('b', 8, 2)] };
 };
 // A group of items of the bar drawn by Rust: what a click does is `onAction(name)`.
-function NativeBarGroup({ owner, tree, onAction }) {
+function NativeBarGroup({ owner, tree, onAction, mountRef }) {
   treeOwners.set(owner, ({ action }) => onAction(action[0]));
   useEffect(() => () => treeOwners.delete(owner), [owner]);
-  return <NativeView manifest={NATIVE_TREE} args={{ tree, owner }} style={{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto' }} />;
+  return <NativeView manifest={NATIVE_TREE} args={{ tree, owner }} mountRef={mountRef} style={{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto' }} />;
 }
 // The keyboard layout, the search and the control and clock items: no service of theirs is React
 function NativeBarTail({ t, controlCenter, onControlCenter }) {
@@ -89,12 +89,16 @@ function NativeBarTail({ t, controlCenter, onControlCenter }) {
 function NativeMenuBar({ t, height, focused, onLaunchpad, onControlCenter, controlCenter, area }) {
   useSettings();         // the active keyboard layout lives in the settings
   const network = useNetworkPanel();       // the panel is a Rust scene view of the session
-  const networkRef = useRef(null);
+  const tray = useTrayPanel();
+  const networkRef = useRef(null), trayRef = useRef(null);
   const app = focused ? getApp(focused) : null;
   const extra = useAppMenus(focused) || [];
   barBridge.menus = barMenus({ app, focused, extra, onLaunchpad });
   barBridge.prepare = () => { closeBarPanel(); spotlight.close(); };
-  const openNetwork = () => { spotlight.close(); const r = lord.getLayout(networkRef.current.id); toggleNetworkPanel(area, height, r[0] + r[2]); };
+  // the panels hang from the right edge of the item that opens them
+  const right = (ref) => { const r = lord.getLayout(ref.current.id); return r[0] + r[2]; };
+  const openNetwork = () => { spotlight.close(); toggleNetworkPanel(area, height, right(networkRef)); };
+  const openTray = () => { spotlight.close(); toggleTrayPanel(area, height, right(trayRef)); };
   const items = [
     { id: 'logo', glyph: 'logo' },
     { id: 'app', bold: true, label: app ? (app.builtin ? windowAppName(wm.get(focused)) : appName(app)) : 'Axia DE' },
@@ -112,11 +116,14 @@ function NativeMenuBar({ t, height, focused, onLaunchpad, onControlCenter, contr
         <NativeBarGroup owner="bar-keyboard" onAction={() => keyboard.next()}
           tree={barNode('kb', t, [barLabel(t, keyboard.label(keyboard.active()))], { action: 'kb' })} />
         <StatusItems color={t.menuText} />
-        <BackgroundApps color={t.menuText} onOpen={() => { closeBarPanel(); spotlight.close(); }} />
+        {/* shown only while an application has a tray icon (native_view/tree.rs: "when": "tray") */}
+        <NativeBarGroup owner="bar-tray" onAction={openTray} mountRef={trayRef}
+          tree={{ ...barNode("tray", t, [{ kind: "trayButton", color: t.menuText }], { active: tray, action: "tray" }), when: "tray" }} />
         <PrivacyIndicators />
         <NativeBarGroup owner="bar-search" onAction={() => { closeBarPanel(); spotlight.toggle(); }}
           tree={barNode('search', t, [{ kind: 'searchGlyph', size: 18, color: t.menuText }], { action: 'search' })} />
-        <BarItem t={t} active={network} anchorRef={networkRef} onClick={openNetwork}><NetworkConnectionIcon color={t.menuText} /></BarItem>
+        <NativeBarGroup owner="bar-network" onAction={openNetwork} mountRef={networkRef}
+          tree={barNode("network", t, [{ kind: "networkIcon", color: t.menuText }], { active: network, action: "network" })} />
         <NativeBarTail t={t} controlCenter={controlCenter} onControlCenter={onControlCenter} />
       </View>
     </View>

@@ -1513,6 +1513,10 @@ impl Host {
         let mut input = Map::new();
         input.insert("cmd".into(), action[0].clone());
         input.insert("key".into(), action[1].clone());
+        // what an action says after its command and key (a menu row: ["menuEvent", item, id])
+        if let Some(rest) = action.as_array().filter(|a| a.len() > 2) {
+            input.insert("rest".into(), Value::Array(rest[2..].to_vec()));
+        }
         input.extend(extra);
         if let Some(info) = &self.pointer_info {
             for (k, v) in info {

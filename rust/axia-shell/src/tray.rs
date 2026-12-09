@@ -905,7 +905,11 @@ fn panel_tree(panel: &mut Panel, s: &State, t: &Value, color: Option<&str>) -> V
     };
     json!({"button":button,"panel":popup,"open":panel.open,"context":panel.menu_key.is_some()})
 }
-fn request(v: Value) -> Result<Value> {
+/// How many applications have a tray icon.
+pub(crate) fn count() -> usize {
+    service().out.lock().map(|s| s.items.len()).unwrap_or(0)
+}
+pub(crate) fn request(v: Value) -> Result<Value> {
     let s = service().out.lock().map_err(|_| "unavailable")?.clone();
     let op = v["op"].as_str().unwrap_or("");
     if op == "status" {

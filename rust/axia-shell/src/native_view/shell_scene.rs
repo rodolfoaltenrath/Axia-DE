@@ -27,9 +27,9 @@ impl Drop for Mount {
 }
 /// The panels that hang from the menu bar. Only one is open at a time.
 #[derive(Clone,Copy,PartialEq)]
-enum Panel { Control, Network }
+enum Panel { Control, Network, Tray }
 impl Panel {
-    fn name(self) -> &'static str { match self { Panel::Control => "control", Panel::Network => "network" } }
+    fn name(self) -> &'static str { match self { Panel::Control => "control", Panel::Network => "network", Panel::Tray => "tray" } }
     /// The panel with a field to type into takes the keyboard from the application underneath.
     fn types(self) -> bool { self == Panel::Network }
 }
@@ -213,7 +213,7 @@ impl Service {
                 let top = input["top"].as_f64().filter(|n| n.is_finite() && (0. ..=200.).contains(n));
                 let (Some(top), [Some(x),Some(y),Some(w),Some(h)]) = (top, rect) else { return json!({"error":"app.invalidRequest"}); };
                 if w < 1. || h <= top { return json!({"error":"app.invalidRequest"}); }
-                let which = if input["panel"] == "network" { Panel::Network } else { Panel::Control };
+                let which = match input["panel"].as_str() { Some("network") => Panel::Network, Some("tray") => Panel::Tray, _ => Panel::Control };
                 let anchor = input["anchor"].as_f64().filter(|n| n.is_finite()).unwrap_or(x + w);
                 json!({"open":self.open_control(owner,which,[x,y,w,h],top,anchor - x)})
             },
@@ -245,13 +245,22 @@ impl Service {
                 let sources = super::control_center_live::Live::new(home.as_deref().unwrap_or(""),self.playing.clone(),owner.downgrade());
                 Host::new(id,Box::new(super::control_center::View::new(Box::new(sources),area[2],area[3] - top,open.clone())),&assets,home.as_deref())
             },
+            Panel::Tray => {
+                let view = super::tray_panel::View::new(Box::new(super::tray_panel::Live),area[2],anchor,(area[0],area[1] + top),open.clone());
+                Host::new(id,Box::new(view),&assets,home.as_deref())
+            },
             Panel::Network => {
                 let live = super::network_panel::Live::new(owner.downgrade());
                 Host::new(id,Box::new(super::network_panel::View::new(Box::new(live),area[2],anchor,area[3] - top,open.clone())),&assets,home.as_deref())
             },
         };
         host.bind_locale(home.as_deref().unwrap_or(""),&assets);
-        host.facts(json!({"focused":true}));
+        // the tray has menus and names that show beside an icon: they go in the layers above the panel
+        let tooltip = if which == Panel::Tray { self.layer(80) } else { None };
+        match tooltip {
+            Some(tooltip) => host.facts(json!({"focused":true,"layers":{"popover":layer,"tooltip":tooltip}})),
+            None => host.facts(json!({"focused":true})),
+        }
         let handle = super::register_host(host,Some(owner.downgrade()));
         self.control = Some(Control { which, mount: Mount { nonce:0,handle,node }, open, area });
         let mut effects = vec![Self::announce(which,true)];
@@ -263,7 +272,7 @@ impl Service {
     fn announce(which: Panel, open: bool) -> Value {
         match which {
             Panel::Control => json!({"kind":"controlCenter","action":"state","open":open}),
-            Panel::Network => json!({"kind":"barPanel","panel":which.name(),"action":"state","open":open}),
+            Panel::Network | Panel::Tray => json!({"kind":"barPanel","panel":which.name(),"action":"state","open":open}),
         }
     }
     /// Takes the panel down; the bar button hears about it through the `state` effect.

@@ -356,8 +356,8 @@ correspondentes, remover a chave.
 em React já são Rust (janelas, Dock, configurações, notificações, relógio, energia, SMART,
 Luz Noturna, lixeira). O que sobra nesta fase é estado lido por componentes React: `windows.js`
 é importado por 50 arquivos de `sdk/` e do tema, `i18n.js` por 51, `settings.js` por 36 e
-`notify.js` por 15, e os temporizadores restantes de 2 s ou menos (`tray.jsx`, `network.jsx`,
-`brightness.jsx`, `netstatus.jsx`, `cooling.jsx`) são consultas dessas telas ao Rust. Esses
+`notify.js` por 15, e os temporizadores restantes de 2 s ou menos (`brightness.jsx`,
+`netstatus.jsx`, `cooling.jsx`; `tray.jsx` e `network.jsx` saíram em 2026-12-09) são consultas dessas telas ao Rust. Esses
 itens só terminam junto com a interface que os consome e, por isso, passam a ser critério de
 saída das Fases 3 e 6: cada fatia da Fase 3 apaga o espelho e o temporizador que ela deixa sem
 uso. Os itens abaixo continuam abertos por esse motivo, não por falta de modelo em Rust.
@@ -795,8 +795,7 @@ views nativas lerem direto, sem JSON.
       Feito: a lixeira da Dock (stat a cada 2 s no JS) virou o serviço residente
       `session_trash.rs`, que publica `trashState` só quando muda; o intervalo JS
       saiu e a Dock só lê o estado. Três testes do serviço, um de `trash::any` e
-      873 da shell passaram. Restam: `network.jsx` (500 ms/1 s), `tray.jsx` (500 ms),
-      `brightness.jsx` (1 s), `netstatus.jsx` (1 s), `system.js`, `cooling.jsx` (2 s) e
+      873 da shell passaram. Restam: `brightness.jsx` (1 s), `netstatus.jsx` (1 s), `system.js`, `cooling.jsx` (2 s) e
       os bombeadores de `mail.js`/`vault.js`/`print.js`/`doc.js`.
 
 **Saída:** nenhum estado de janelas atravessa JSON; os serviços têm só um
@@ -841,6 +840,13 @@ Fatias de interface (cada uma completa, com seus chamadores):
       painel aberto, o teclado é da shell (campo de senha). 8 testes novos (4 da view, 3 do
       conversor, 1 da cena) e o teste de execução `network_panel_runtime.rs`. Faltam a bandeja
       (`tray.jsx`), o ícone de rede da barra e `netstatus.jsx`.
+      **Bandeja e ícones da barra feitos (2026-12-09):** o painel da bandeja é a view de cena
+      `native_view/tray_panel.rs` (mesmo slot dos outros painéis; ícones, nomes completos e
+      menus dos aplicativos, com o clique-direito e a linha de menu testados num host real). O botão
+      da bandeja e o ícone de rede da barra são nós de `native_view/tree.rs` (`trayButton`,
+      `networkIcon`, `"when": "tray"`) que o Rust preenche e revisa a cada segundo, sem
+      temporizador JS. `tray.jsx`, `network.jsx` e `panelwidgets.js` foram removidos. As ações do host
+      agora levam o resto do vetor em `rest`. Falta `netstatus.jsx`.
 - [ ] Diálogos de energia, confirmação e `powerbox` (`power.jsx`,
       `powerbox.jsx`).
       **Energia feita (2026-11-30):** a cena residente Rust possui montagem,
@@ -953,7 +959,7 @@ Fatias de interface (cada uma completa, com seus chamadores):
       SDK; o aplicativo PDF também passou pela regressão com o helper real.
       O transporte do helper e os demais efeitos ainda precisam migrar.
 - [ ] Teclado virtual (`osk.jsx`).
-- [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`,
+- [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx` — feito,
       `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).
       Identificação de monitores agora monta números e escurecimento na camada
       nativa da sessão, com prazo de dois segundos em Rust. O comando aceita IDs,
@@ -986,7 +992,7 @@ Fatias de interface (cada uma completa, com seus chamadores):
       iniciou a cópia, só cancela ou dispensa trabalhos, sobrevive ao navegador
       e fecha se a sessão sumir. Com isso saíram os widgets React de Arquivos e
       o envio incremental da árvore. O que a rede e a bandeja usavam virou
-      `sdk/panelwidgets.js`, a migrar com esses painéis.
+      `sdk/panelwidgets.js`, que saiu com esses painéis (2026-12-09).
 - [x] Aviso de restauração de sessão: interface e teclado nativos, com serviço
       persistente no contexto e bloqueio de entrada somente enquanto visível.
 - [ ] Emoji e pré-visualizações da Dock.

@@ -51,9 +51,11 @@ The implementation never kills, restarts, or closes an application on its own.
 workflow, panel descriptions and vector status icons. `network_bus.rs` provides
 typed GIO D-Bus transport. `tray.rs` owns the watcher, app state, menus, actions,
 icon decoding and tray layout. The C functions in `ui/js_net.c` pass bounded
-JSON requests into Rust; `sdk/network.jsx` and `sdk/tray.jsx` bind Rust-owned
-widget descriptions to the existing renderer. No business logic is duplicated
-in a new JavaScript/C network implementation.
+JSON requests into Rust. The panels that hang from the menu bar are scene views of the
+session (`native_view/network_panel.rs`, `native_view/tray_panel.rs`) that draw the widget
+descriptions of `network.rs` and `tray.rs` with the native view host (`panel_nodes.rs` converts
+them); the bar's tray button and network icon are nodes of `native_view/tree.rs` that Rust fills
+in each second. No business logic is duplicated in a new JavaScript/C network implementation.
 
 Each service has one worker and a bounded command queue. All D-Bus calls have
 deadlines and run outside the compositor thread. Signals mark cached state

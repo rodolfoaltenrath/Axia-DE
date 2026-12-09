@@ -279,7 +279,7 @@ fn texts(host: &Host) -> String {
     host.text()
 }
 /// The deepest node under `ancestor` whose own text is `label`.
-fn node_with_text(root: i32, label: &str) -> i32 {
+pub(super) fn node_with_text(root: i32, label: &str) -> i32 {
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         if scene::gather_text(n) == label && n != root {

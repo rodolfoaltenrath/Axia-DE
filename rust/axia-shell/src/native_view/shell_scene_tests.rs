@@ -433,3 +433,16 @@ fn the_network_panel_replaces_the_control_center_and_takes_the_keyboard_while_it
     scene::destroy(root);tick(&mut session);
     assert_eq!(panel_effects(&session),vec![("network".to_owned(),false)],"a new root starts without the old panel");
 }
+
+#[test]
+fn the_tray_panel_is_a_bar_panel_that_closes_when_the_tray_has_nothing_to_show() {
+    let (mut session,mut control,root)=fixture();
+    assert_eq!(control.request(&json!({"cmd":"controlCenter","action":"open","panel":"tray","anchor":600,"top":28,"area":{"x":0,"y":0,"w":640,"h":700}}))["open"],true);
+    assert_eq!(panel_effects(&session),vec![("tray".to_owned(),true)]);
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],false,"the tray has nothing to type into");
+    // no application has an icon here: the service closes its panel and the view follows
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"controlCenter","action":"status"}))["open"],false);
+    assert_eq!(panel_effects(&session),vec![("tray".to_owned(),false)]);
+    scene::destroy(root);tick(&mut session);
+}

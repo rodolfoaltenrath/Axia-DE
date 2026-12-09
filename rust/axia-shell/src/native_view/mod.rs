@@ -30,6 +30,7 @@ mod control_center;
 mod control_center_live;
 mod network_panel;
 mod panel_nodes;
+mod tray_panel;
 mod notifications;
 mod clock;
 mod window_menu;

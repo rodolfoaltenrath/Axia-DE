@@ -24,10 +24,14 @@ pub struct Tree {
     row: i64,
     sub: i64,
     sub_row: i64,
+    /// The tree has nodes the session fills in from live state (see `live`): it is looked at again
+    /// every second, and what it last drew is kept to tell whether anything changed.
+    live: bool,
+    last: Value,
 }
 impl Default for Tree {
     fn default() -> Self {
-        Self { source: Value::Null, menu_state: None, owner: Value::Null, items: Vec::new(), row: -1, sub: -1, sub_row: -1 }
+        Self { source: Value::Null, menu_state: None, owner: Value::Null, items: Vec::new(), row: -1, sub: -1, sub_row: -1, live: false, last: Value::Null }
     }
 }
 
@@ -50,7 +54,29 @@ fn magnifier(size: f64, color: &Value) -> Value {
             "backgroundColor":color,"transform":"rotate(45deg)","transformOrigin":"left top"}))]})
 }
 
+/// Nodes that Rust fills in from what it knows now: the tray button (`trayButton`), the network icon
+/// (`networkIcon`) and anything marked `"when": "tray"`, which shows only while some application has a
+/// tray icon. A tree with any of them is drawn again every second.
+fn live(node: &Value) -> bool {
+    matches!(node["kind"].as_str(), Some("trayButton" | "networkIcon")) || node["when"].is_string()
+        || node["children"].as_array().is_some_and(|c| c.iter().any(live))
+}
+/// The six dots of the tray and how many applications are in it.
+fn tray_button(count: usize, color: &Value) -> Value {
+    let color = color.as_str().unwrap_or("#fff");
+    let dots: Vec<Value> = (0..6)
+        .map(|i| json!({"kind":"view","style":{"position":"absolute","left":(i % 3) * 5,"top":(i / 3) * 5,"width":3,"height":3,"borderRadius":1,"backgroundColor":color}}))
+        .collect();
+    json!({"kind":"view","style":{"flexDirection":"row","alignItems":"center","gap":5},"children":[
+        {"kind":"view","style":{"width":13,"height":8},"children":dots},
+        {"kind":"text","label":count.to_string(),"style":{"fontSize":10,"color":color}}]})
+}
+
 fn convert(node: &Value, menu: (i64, i64, i64)) -> Value {
+    if node["when"] == "tray" && crate::tray::count() == 0 {
+        // nothing to show: an empty box, because a tree that is null leaves what was drawn
+        return json!({"kind":"view","style":{"width":0,"height":0}});
+    }
     match node["kind"].as_str().unwrap_or("") {
         "icon" => json!({"kind":"appIcon","app":node["app"],"size":node["size"]}),
         // an icon that a JS source draws with a component: not something Rust can see
@@ -58,6 +84,8 @@ fn convert(node: &Value, menu: (i64, i64, i64)) -> Value {
             let size = node["size"].as_f64().unwrap_or(22.);
             json!({"kind":"view","style":{"width":size,"height":size,"borderRadius":size*0.225,"backgroundColor":"rgba(128,128,128,0.35)"}})
         }
+        "trayButton" => tray_button(crate::tray::count(), &node["color"]),
+        "networkIcon" => super::panel_nodes::convert(&crate::network::request(json!({"op":"icon","color":node["color"]})).unwrap_or(Value::Null)),
         "searchGlyph" => magnifier(node["size"].as_f64().unwrap_or(24.), &node["color"]),
         "input" => {
             let mut out = node.clone();
@@ -101,12 +129,16 @@ fn menu_items(node: &Value) -> Option<Vec<Value>> {
 }
 
 impl NativeApp for Tree {
+    fn refresh_ms(&self) -> Option<f64> {
+        self.live.then_some(1000.)
+    }
     fn request(&mut self, input: &Value) -> Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
                 self.owner = input["args"]["owner"].clone();
                 let state = (self.row, self.sub, self.sub_row);
-                if self.menu_state == Some(state) && input["args"]["tree"] == self.source {
+                let live = live(&input["args"]["tree"]);
+                if !live && self.menu_state == Some(state) && input["args"]["tree"] == self.source {
                     return json!({"same":true});
                 }
                 let items = menu_items(&input["args"]["tree"]).unwrap_or_default();
@@ -117,6 +149,15 @@ impl NativeApp for Tree {
                 let tree = if input["args"]["tree"].is_object() { convert(&input["args"]["tree"], (self.row, self.sub, self.sub_row)) } else { Value::Null };
                 self.source = input["args"]["tree"].clone();
                 self.menu_state = Some((self.row, self.sub, self.sub_row));
+                self.live = live;
+                if live {
+                    if tree == self.last {
+                        return json!({"same":true});
+                    }
+                    self.last = tree.clone();
+                } else {
+                    self.last = Value::Null;
+                }
                 json!({"tree":tree})
             }
             "menuHover" => {
@@ -199,6 +240,30 @@ impl NativeApp for Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tray_button_counts_the_applications_and_the_network_icon_is_drawn_by_rust() {
+        let button = tray_button(3, &json!("#fff"));
+        assert_eq!(button["children"][0]["children"].as_array().unwrap().len(), 6, "two rows of three dots");
+        assert_eq!(button["children"][1]["label"], "3");
+        let mut app = Tree::default();
+        let tree = sync(&mut app, json!({"kind":"view","children":[{"kind":"networkIcon","color":"#fff"}]}))["tree"].clone();
+        let icon = tree["children"][0].to_string();
+        assert!(!icon.contains("networkIcon") && !icon.contains("\"type\""), "a native glyph: {icon}");
+        assert!(icon.contains("\"kind\":\"view\""));
+    }
+    #[test]
+    fn a_tray_item_without_applications_is_an_empty_box_and_the_tree_is_looked_at_again() {
+        let mut app = Tree::default();
+        assert_eq!(app.refresh_ms(), None, "a plain tree changes only when its owner says so");
+        let tree = sync(&mut app, json!({"kind":"view","when":"tray","children":[{"kind":"trayButton","color":"#fff"}]}))["tree"].clone();
+        assert_eq!(tree, json!({"kind":"view","style":{"width":0,"height":0}}), "this machine has no tray");
+        assert_eq!(app.refresh_ms(), Some(1000.));
+        let again = app.request(&json!({"cmd":"sync","args":{"tree":{"kind":"view","when":"tray"},"owner":"bar"}}));
+        assert_eq!(again["same"], true, "nothing changed since the last look");
+        sync(&mut app, json!({"kind":"view"}));
+        assert_eq!(app.refresh_ms(), None, "a tree without live nodes stops being looked at");
+    }
 
     fn spotlight_like() -> Value {
         json!({"kind":"view","events":{"onClick":["close"]},"children":[

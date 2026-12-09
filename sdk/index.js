@@ -70,7 +70,7 @@ export {
   launchDockItem, dockPrefs, DOCK_DEFAULTS, quitApp, DOCK_LAUNCHER, useTrash, trashState, refreshTrash, openTrash, emptyTrash, trashMenu,
   dockDrag, dockPoof, beginDockDrag, registerDockTarget, dockDragJustEnded,
 } from './dock.js';
-export { barPanel, useControlCenter, useNetworkPanel, toggleControlCenter, toggleNetworkPanel, closeBarPanel, closeControlCenter } from './controlcenter.js';
+export { barPanel, useControlCenter, useNetworkPanel, useTrayPanel, toggleControlCenter, toggleNetworkPanel, toggleTrayPanel, closeBarPanel, closeControlCenter } from './controlcenter.js';
 export { sound, useSound, useSoundPeak, soundState, defaultSink, defaultSource, microphones } from './sound.js';
 export { firewall, firewallState } from './firewall.js';
 export * as netModel from './netmodel.js';        // (0.8.5) Monitor → Network: search tokens, filters, the tree
@@ -272,8 +272,6 @@ export { lordosWallpapers, wallpaperSrc, wallpaperThumb, findWallpaper, DEFAULT_
 export { appGroup, appMenuItems, runningApps, forceQuit, recentItems, storeUpdates, hideApp, hideOthers, toggleShowDesktop, appSettingsItem } from './appcontrol.js';
 export { windowMenuItems, moveResizeItems } from './windowmenu.js';
 
-export { RustNetworkPanel, NetworkConnectionIcon } from './network.jsx';
-export { BackgroundApps } from './tray.jsx';
 
 export { useDockPreviews } from './dockpreviews.jsx';
 
