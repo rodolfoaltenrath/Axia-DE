@@ -83,6 +83,7 @@ pub(super) fn install_services() {
         app, manifests: crate::native_apps::manifests, measure_text,
         desktop_facts: crate::applications::desktop_facts,
         desktop_generation: crate::applications::desktop_generation,
+        disk_health: axia_app_monitor::publish_disk_health,
     });
 }
 #[cfg(not(test))]
