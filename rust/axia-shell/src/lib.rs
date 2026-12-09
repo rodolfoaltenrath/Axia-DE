@@ -44,6 +44,7 @@ mod window_memory;
 mod session_restore;
 mod desktop_session;
 mod desktop_animation;
+mod window_frame;
 mod notifications;
 mod smart_udisks;
 mod smart_worker;

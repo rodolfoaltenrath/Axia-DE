@@ -1423,6 +1423,7 @@ impl Window<'_> {
     pub fn minimized(&self) -> bool { self.0.on("minimized") }
     pub fn pip(&self) -> bool { self.0.on("pip") }
     pub fn maximized(&self) -> bool { self.0.on("maximized") }
+    pub fn fullscreen(&self) -> bool { self.0.on("fullscreen") }
     pub fn snapped(&self) -> Option<&str> { self.0.data.get("snapped").and_then(Value::as_str) }
     pub fn revision(&self) -> u64 { self.0.rev }
     pub fn args(&self) -> &Value { self.0.data.get("args").unwrap_or(&Value::Null) }

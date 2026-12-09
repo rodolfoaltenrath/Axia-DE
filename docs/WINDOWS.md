@@ -278,6 +278,12 @@ zones. They are 6 px outside the frame and 3 px inside. The sides carry
 also for Linux apps with their own frame (CSD): their resize edge is in the shadow, which LordOS
 crops.
 
+The default theme does not compute the frame's look in React any more: it passes
+`frame={{ own, transparent }}` and the session paints the border, radius, shadow and background on
+the window's node (`rust/axia-shell/src/window_frame.rs`), again whenever the window, the focus or the
+profile changes. A theme that passes only `style` (as below) keeps working as before; `frameStyle` is
+the fallback for a host with no session (the app host).
+
 ```jsx
 <WindowShell win={w} onMouseDown={() => wm.focus(w.id)} style={{ borderRadius: 12, overflow: 'hidden', boxShadow }}>
   <View onMouseDown={() => wm.beginMove(w.id)}>…title bar…</View>

@@ -1,0 +1,173 @@
+//! What a window's frame looks like: its border, radius, shadow and background. The theme used to
+//! compute this in React (`themes/default/components/Window.jsx`) and hand it to `<WindowShell>`; now
+//! the session paints it on the window's node, the one `bindFx` already gives it, and again whenever the
+//! window or the profile changes. The look is the same, rule for rule:
+//!   - a window drawn by the theme: its radius (the native style's, 12 if it has none), the palette's
+//!     background and border, and a shadow that is deeper while the window has the focus;
+//!   - an application that is transparent (the Terminal): nothing behind its border, so the border is
+//!     laid over the title bar's colour and drawn opaque;
+//!   - a client that draws its own frame (`args.csd`) has only the shadow, and one that the theme
+//!     frames itself (`ownFrame`) also gets the radius and the clipping;
+//!   - a maximized window that is not fullscreen has square top corners and a 12 px bottom ones.
+use crate::{native_view::style, runtime::native as scene, winmodel::WindowState};
+use axia_state::Reader;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+/// How the theme frames this window, told once when its node is bound.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Plan {
+    /// The application draws no frame of its own that the theme should leave alone: the theme frames it.
+    pub own: bool,
+    /// The application's background is transparent.
+    pub transparent: bool,
+}
+
+/// A colour laid over an opaque one, as one opaque colour (`solidOver` of sdk/theme.js).
+pub(crate) fn solid_over(rgba: &str, hex: &str) -> String {
+    let inner = rgba.trim().strip_prefix("rgba(").or_else(|| rgba.trim().strip_prefix("rgb(")).and_then(|s| s.strip_suffix(')'));
+    let parts: Option<Vec<f64>> = inner.map(|s| s.split(',').map(|p| p.trim().parse::<f64>()).collect::<Result<_, _>>().ok()).unwrap_or(None);
+    let hex = hex.strip_prefix('#').filter(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()));
+    let (Some(parts), Some(hex)) = (parts, hex) else { return rgba.to_owned() };
+    if parts.len() < 3 || parts.len() > 4 {
+        return rgba.to_owned();
+    }
+    let alpha = parts.get(3).copied().unwrap_or(1.);
+    let channel = |i: usize| {
+        let under = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap_or(0) as f64;
+        (parts[i] * alpha + under * (1. - alpha)).round()
+    };
+    format!("rgb({}, {}, {})", channel(0), channel(1), channel(2))
+}
+
+/// The frame's style, from the window's state and the palettes: `shell` is the theme's, `app` the native
+/// application style's (its `nativeStyle` says whether the profile uses it).
+pub(crate) fn style_of(plan: Plan, csd: bool, focused: bool, maximized: bool, fullscreen: bool, shell: &Value, app: &Value, files_chrome: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    let shadow = |deep: &str, shallow: &str| if focused { deep.to_owned() } else { shallow.to_owned() };
+    if csd || plan.own {
+        out.insert("boxShadow".into(), json!(shadow("0 24px 56px rgba(0,0,0,0.5)", "0 10px 28px rgba(0,0,0,0.3)")));
+        if plan.own {
+            out.insert("borderRadius".into(), json!(if maximized { 0 } else { 12 }));
+            out.insert("overflow".into(), json!("hidden"));
+        }
+    } else {
+        // the frame the native style asks for: a files dialog brings its own, otherwise the profile's
+        let (chrome, tokens) = if files_chrome["schema"] == 1 && files_chrome["buttons"].is_array() {
+            (Some(files_chrome.clone()), files_chrome["tokens"].is_object().then(|| &files_chrome["tokens"]))
+        } else if app["nativeStyle"] == "adwaita" {
+            (Some(crate::native_style::frame_layout(app)), Some(app))
+        } else {
+            (None, None)
+        };
+        let chrome = chrome.filter(|c| c["schema"] == 1 && c["buttons"].is_array());
+        // the palette: the shell's, over which the native style's own colours go
+        let colour = |key: &str| tokens.and_then(|t| t[key].as_str()).or_else(|| shell[key].as_str()).unwrap_or("").to_owned();
+        let border = colour("windowBorder");
+        let radius = if maximized { json!(0) } else { chrome.as_ref().map_or(json!(12), |c| if c["radius"].is_null() { json!(12) } else { c["radius"].clone() }) };
+        let deep = chrome.as_ref().and_then(|c| c["shadowFocused"].as_str().filter(|s| !s.is_empty())).unwrap_or("0 24px 56px rgba(0,0,0,0.55)");
+        let shallow = chrome.as_ref().and_then(|c| c["shadowInactive"].as_str().filter(|s| !s.is_empty())).unwrap_or("0 10px 28px rgba(0,0,0,0.32)");
+        out.insert("borderRadius".into(), radius);
+        out.insert("backgroundColor".into(), json!(if plan.transparent { "transparent".to_owned() } else { colour("windowBg") }));
+        out.insert("overflow".into(), json!("hidden"));
+        out.insert("border".into(), json!(format!("1px solid {}", if plan.transparent { solid_over(&border, &colour("titleBg")) } else { border })));
+        out.insert("boxShadow".into(), json!(shadow(deep, shallow)));
+    }
+    if maximized && !fullscreen {
+        for (key, value) in [("borderRadius", 0), ("borderTopLeftRadius", 0), ("borderTopRightRadius", 0), ("borderBottomLeftRadius", 12), ("borderBottomRightRadius", 12)] {
+            out.insert(key.into(), json!(value));
+        }
+        out.insert("overflow".into(), json!("hidden"));
+    }
+    Value::Object(out)
+}
+
+#[derive(Clone, Copy)]
+struct Binding {
+    node: i32,
+    generation: u64,
+}
+struct Frame {
+    binding: Binding,
+    plan: Plan,
+    applied: style::Props,
+}
+
+/// The window nodes whose frame the session paints.
+pub struct Frames {
+    windows: Reader<WindowState>,
+    shell: crate::native_style::appearance::Source,
+    app: crate::native_style::appearance::Source,
+    frames: BTreeMap<String, Frame>,
+    /// What changed since the frames were last painted: a window, the focus, the profile.
+    dirty: bool,
+}
+
+impl Frames {
+    pub fn new(windows: Reader<WindowState>, home: &str) -> Self {
+        Self {
+            windows,
+            shell: crate::native_style::appearance::Source::new_shell(home),
+            app: crate::native_style::appearance::Source::new(home),
+            frames: BTreeMap::new(),
+            dirty: true,
+        }
+    }
+    fn valid(binding: Binding) -> bool {
+        scene::generation(binding.node) == Some(binding.generation)
+    }
+    /// Binds a window's node (0 unbinds it) and paints it.
+    pub fn bind(&mut self, id: &str, node: i32, plan: Plan) -> bool {
+        self.frames.remove(id);
+        if node == 0 {
+            return true;
+        }
+        let Some(generation) = scene::generation(node) else { return false };
+        if !self.windows.read().windows().any(|w| w.id() == id) {
+            return false;
+        }
+        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, applied: style::Props::new() });
+        self.dirty = true;
+        self.paint();
+        true
+    }
+    /// Paints again what changed since the last time.
+    pub fn paint(&mut self) {
+        let (shell_changed, app_changed) = (self.shell.pending(), self.app.pending());
+        self.dirty |= shell_changed || app_changed;
+        if !self.dirty || self.frames.is_empty() {
+            return;
+        }
+        self.dirty = false;
+        let (shell, app) = (self.shell.current(), self.app.current());
+        let state = self.windows.read();
+        let focused = state.focused_window().map(str::to_owned);
+        self.frames.retain(|id, frame| Self::valid(frame.binding) && state.windows().any(|w| w.id() == id));
+        for (id, frame) in &mut self.frames {
+            let Some(window) = state.window(id) else { continue };
+            let args = window.args();
+            let files_chrome = if window.app() == "files" { &args["nativeChrome"] } else { &Value::Null };
+            let next = style::normalize(&style_of(frame.plan, truthy(&args["csd"]), focused.as_deref() == Some(id.as_str()),
+                window.maximized(), window.fullscreen(), &shell, &app, files_chrome));
+            let changes = style::diff(&frame.applied, &next);
+            scene::set_style(frame.binding.node, &changes);
+            frame.applied = next;
+        }
+    }
+    /// Whether the windows or the profile moved since the frames were painted.
+    pub fn pending(&self) -> bool {
+        !self.frames.is_empty() && (self.dirty || self.shell.pending() || self.app.pending())
+    }
+    /// A window or the focus changed.
+    pub fn touch(&mut self) {
+        self.dirty = true;
+    }
+}
+
+fn truthy(value: &Value) -> bool {
+    crate::native_style::shell_theme::truthy(value)
+}
+
+#[cfg(test)]
+#[path = "window_frame_tests.rs"]
+mod tests;

@@ -816,6 +816,14 @@ Antes, completar os widgets de `native_view/`. Lacunas conhecidas:
 Fatias de interface (cada uma completa, com seus chamadores):
 
 - [ ] Moldura de janela (`windowshell.jsx`, `Window.jsx`).
+      Primeira fase feita: borda, raio, sombra e fundo da moldura do tema são
+      pintados pela sessão (`window_frame.rs`) no nó que `bindFx` já entrega,
+      a partir do estado da janela e da paleta; o `Window.jsx` só informa o
+      plano (`frame={{ own, transparent }}`) e o estilo antigo ficou como
+      reserva para o app host e para temas de terceiros. Capturas das duas
+      aparências e dos dois modos idênticas byte a byte antes e depois
+      (`window_frame_runtime`). Pendentes: áreas de redimensionamento, `display`,
+      transformação do Overview e a retirada do `WindowShell`.
 - [ ] Overview e alternador de apps (`overview.jsx`, `appswitcher.jsx`).
       Alternador nativo implementado, sem a antiga faixa React; abertura,
       atalhos e aplicação do foco ainda têm adaptador JS. Overview e a retirada

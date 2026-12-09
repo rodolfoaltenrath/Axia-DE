@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 pub struct Service {
     pub(crate) animation: crate::desktop_animation::Animation,
+    /// The window nodes whose frame the session paints (window_frame.rs); once the profile is known.
+    pub(crate) frames: Option<crate::window_frame::Frames>,
     settings: Option<(String, Reader<Value>, Subscription)>,
     locale: Option<(Reader<crate::locale::State>, Subscription)>,
     windows: Reader<WindowState>,
@@ -27,6 +29,7 @@ impl Service {
     pub fn new(windows: Reader<WindowState>) -> Self {
         Self {
             animation: crate::desktop_animation::Animation::new(windows.clone()),
+            frames: None,
             changes: windows.subscribe(),
             settings: None,
             locale: None,
@@ -45,6 +48,7 @@ impl Service {
         let locale = crate::locale::reader(&home, &crate::native_view::resource_roots().0);
         let locale_changes = locale.subscribe();
         self.locale = Some((locale, locale_changes));
+        self.frames = Some(crate::window_frame::Frames::new(self.windows.clone(), &home));
         self.settings = Some((home, reader, changes));
     }
     fn persist(&self, key: &str, value: &Value) -> Vec<Value> {
@@ -56,7 +60,7 @@ impl Service {
         } else { vec![json!({"kind":"settings","patch":{key:value}})] }
     }
     pub fn invalidated(&self) -> bool {
-        self.changes.pending() || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
+        self.changes.pending() || self.frames.as_ref().is_some_and(|frames| frames.pending()) || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
             || self.locale.as_ref().is_some_and(|(_, changes)| changes.pending())
     }
     fn index(&self, id: Option<i64>) -> usize {
@@ -68,13 +72,16 @@ impl Service {
             .unwrap_or(0)
     }
     pub fn effects(&mut self) -> Vec<Value> {
-        self.changes.take();
+        if self.changes.take().is_some() {
+            if let Some(frames) = &mut self.frames { frames.touch(); }
+        }
         if let Some((reader, changes)) = &self.locale { changes.take(); self.rtl = reader.read().dir == "rtl"; }
         if let Some((_, reader, changes)) = &self.settings {
             changes.take();
             self.animation.configure(reader.read()["reduceMotion"]==true, self.rtl);
         }
         self.animation.sync(crate::native_view::now_ms());
+        if let Some(frames) = &mut self.frames { frames.paint(); }
         if !self.started {
             return Vec::new();
         }

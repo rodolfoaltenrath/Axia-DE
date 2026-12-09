@@ -218,6 +218,9 @@ A session starts on an empty desktop: a theme opens no window of its own at star
 Build every frame on **`<WindowShell win={w} style={…} onMouseDown={() => wm.focus(w.id)}>`**
 (`sdk/windowshell.jsx`). It positions the window, marks the node for the C side (`wm.frameRef`), and
 adds invisible resize edges on 4 sides and 4 corners (6 px outside, 3 px inside) with their cursors.
+The default theme passes `frame={{ own, transparent }}` instead of the look and lets the session paint
+the border, radius, shadow and background (`window_frame.rs`); a theme that gives `style` as above is
+still honoured.
 Inside it:
 
 - a title bar whose `onMouseDown` calls **`wm.beginMove(w.id)`**. Moving and resizing are then done
