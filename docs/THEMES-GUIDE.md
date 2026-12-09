@@ -298,8 +298,9 @@ There are no ready-made panels in the SDK: each theme draws its own from SDK sto
 - **Control Center / quick settings:** `Toggle`, `Slider`, `Segmented`; `useSound`, `sound`,
   `defaultSink`; `useBluetooth`; `useBattery`, `BatteryGlyph`; `nightActive`, `setNightManual`;
   `notifyPrefs`, `dndActive` (Do Not Disturb); `NowPlayingTile`; `useCpuUsage`, `useSystemInfo`;
-  `keyboard.label(keyboard.active())`, `keyboard.next()`. See
-  `themes/default/components/ControlCenter.jsx`.
+  `keyboard.label(keyboard.active())`, `keyboard.next()`. The default theme's Control Center is
+  not React: the session draws it (`rust/axia-shell/src/native_view/control_center.rs`) and the
+  theme only calls `toggleControlCenter(display, barHeight)` from its menu bar button.
 - **Status area:** `<StatusItems color={…} />` (items apps register with `registerStatusItem`, such
   as the network item) and `<PrivacyIndicators />` (camera, microphone, screen in use).
 - **Notifications:** banners are drawn by the SDK (`NotificationBanner`, placed by `startShell`);

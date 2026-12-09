@@ -54,7 +54,7 @@ session (`lord-sessiond`, see `SESSIONS.md`), above all of this. Menus of Waylan
 import { Layer, Overlay, LAYERS } from '@lordos/sdk';
 
 // a shell surface (themes): drawn in its layer wherever it is rendered from
-<Layer name="popover"><ControlCenter … /></Layer>
+<Layer name="popover"><MyPopover … /></Layer>
 
 // a list, popover or menu opened from a control (apps and the SDK)
 <Overlay anchor={buttonRef} onClose={() => setOpen(false)}>

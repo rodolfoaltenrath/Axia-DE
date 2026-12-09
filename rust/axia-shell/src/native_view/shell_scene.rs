@@ -244,8 +244,10 @@ impl Service {
     }
     fn sync_control(&mut self, owner: &Session) {
         let Some(control) = &self.control else { return; };
-        let on_display = self.displays.read().iter().any(|d| ["x","y","w","h"].iter().zip(control.area)
-            .all(|(key,n)| d[*key].as_f64().is_some_and(|v| (v - n).abs() < 1.)));
+        // a session that has not been told about its displays has the one the bar was drawn on
+        let on_display = { let known = self.displays.read();
+            known.is_empty() || known.iter().any(|d| ["x","y","w","h"].iter().zip(control.area)
+                .all(|(key,n)| d[*key].as_f64().is_some_and(|v| (v - n).abs() < 1.))) };
         let stale = !control.open.get() || !control.mount.node.live() || !on_display
             || !super::with(|registry|registry.hosts.contains_key(&control.mount.handle));
         if stale { self.close_control(owner); return; }

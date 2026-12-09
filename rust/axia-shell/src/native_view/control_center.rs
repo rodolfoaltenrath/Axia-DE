@@ -113,15 +113,13 @@ impl View {
         }
 
         let accent_name = settings["accent"].as_str().unwrap_or("azul");
-        let swatches: Vec<Value> = theme["accents"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|pair| Some((pair[0].as_str()?, pair[1].as_str()?)))
+        // the palette is fixed: the host keeps it out of the theme tokens
+        let swatches: Vec<Value> = shell_theme::ACCENTS
+            .iter()
             .map(|(name, color)| {
                 json!({"kind":"view","key":format!("accent:{name}"),"events":{"onClick":["accent", name]},
                     "style":{"width":22,"height":22,"borderRadius":11,"backgroundColor":color,
-                        "border":if accent_name == name { format!("2px solid {}", text_color.as_str().unwrap_or("#fff")) } else { "0 solid transparent".into() }}})
+                        "border":if accent_name == *name { format!("2px solid {}", text_color.as_str().unwrap_or("#fff")) } else { "0 solid transparent".into() }}})
             })
             .collect();
         tiles.push(tile("accent", json!({"gap":10}), vec![caption(json!({"key":"shell.cc.accent"})),

@@ -8,7 +8,7 @@ import {
   DesktopWidgets, registerGestureActions, screenDisplays, mainDisplay, settings, Layer,
   findWallpaper, wallpaperSrc, useShortcuts, hideApp, hideOthers,
   toggleShowDesktop, appSettingsItem, flowDesktopKeys, flowGrabs, desktopSwipe, OverviewBackdrop, OverviewChrome,
-  openOverview, closeOverview, toggleOverview, whenAnimDone, nativeAnim, snapPreview,
+  openOverview, closeOverview, toggleOverview, whenAnimDone, nativeAnim, snapPreview, useControlCenter, toggleControlCenter, closeControlCenter,
 } from '@lordos/sdk';
 import { apps } from '@lordos/apps';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -16,7 +16,6 @@ import { makeTheme } from './tokens.js';
 import { MenuBar } from './components/MenuBar.jsx';
 import { Dock, LaunchpadIcon } from './components/Dock.jsx';
 import { Window } from './components/Window.jsx';
-import { ControlCenter } from './components/ControlCenter.jsx';
 import { workAreaFor } from './workarea.js';
 import { Menu } from '../../sdk/menu.jsx';
 
@@ -97,7 +96,7 @@ function App() {
   const { windows, mounted, focused } = useWindows();
   const preview = useStore(snapPreview);
   const [launchpad, setLaunchpad] = useState(false);
-  const [control, setControl] = useState(null);         // the display whose menu bar opened it
+  const control = useControlCenter();                   // the panel is a Rust scene view of the session
   const [context, setContext] = useState(null);
   const [dockCtx, setDockCtx] = useState(null);
   const [trashCtx, setTrashCtx] = useState(null);         // where the Trash's menu opens
@@ -115,7 +114,7 @@ function App() {
   // F4 opens the app launcher; ❖ too, but only if released without being used in a shortcut.
   const toggleLauncher = () => { closeOverview(); setLaunchpad((v) => !v); };
   useShortcuts({ grabs: flowGrabs(), table: flowTable(toggleLauncher), onSuperTap: toggleLauncher, appsPaste: true });
-  useEffect(() => addListener('keydown', (e) => { if (e.key === 'Escape') { setControl(null); setContext(null); } }), []);
+  useEffect(() => addListener('keydown', (e) => { if (e.key === 'Escape') { closeControlCenter(); setContext(null); } }), []);
 
   // Trackpad: a 3-finger swipe up opens the app launcher (4 fingers: the overview) and down closes
   // them; left/right switch desktops, or windows with only one desktop. See docs/TRACKPAD.md.
@@ -156,8 +155,8 @@ function App() {
             by themselves (sdk/menu.jsx). */}
         <Layer name="menubar">
           {bars.map((d) => (
-            <MenuBar key={d.id + ':' + d.x} t={t} height={MENU_H} focused={focused} controlCenter={!!control} area={d}
-              onLaunchpad={() => setLaunchpad(true)} onControlCenter={() => setControl((v) => (v ? null : d))} />
+            <MenuBar key={d.id + ':' + d.x} t={t} height={MENU_H} focused={focused} controlCenter={control} area={d}
+              onLaunchpad={() => setLaunchpad(true)} onControlCenter={() => toggleControlCenter(d, MENU_H)} />
           ))}
         </Layer>
         <Layer name="dock">
@@ -178,7 +177,6 @@ function App() {
           </Layer>
         )}
         <OverviewChrome />
-        {control && <Layer name="popover"><ControlCenter t={t} top={MENU_H} area={control} onClose={() => setControl(null)} /></Layer>}
         {context && (
           <Menu x={context.x} y={context.y} onClose={() => setContext(null)} items={[
             { label: tr('shell.desktop.wallpaper'), onClick: () => wm.open('settings', { args: { section: 'wallpaper' } }) },

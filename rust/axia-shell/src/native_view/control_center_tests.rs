@@ -42,8 +42,7 @@ impl Sources for Shared {
 
 fn theme() -> Rc<Value> {
     Rc::new(json!({"mode":"dark","effects":true,"text":"#fff","textDim":"#999","control":"#333","accent":"#0a84ff","hover":"#111",
-        "separator":"#222","dockBg":"#101010","dockBorder":"#202020","blur":24,
-        "accents":[["azul","#0a84ff"],["rosa","#ff375f"]]}))
+        "separator":"#222","dockBg":"#101010","dockBorder":"#202020","blur":24,}))
 }
 fn fixture() -> (View, Rc<Fake>, Rc<Cell<bool>>) {
     let fake = Rc::new(Fake::default());
@@ -117,6 +116,9 @@ fn the_selected_accent_has_a_ring_and_the_others_none() {
     let t = tree(&mut view);
     assert_eq!(find(&t, "accent:azul").unwrap()["style"]["border"], "2px solid #fff");
     assert_eq!(find(&t, "accent:rosa").unwrap()["style"]["border"], "0 solid transparent");
+    for (name, color) in shell_theme::ACCENTS {
+        assert_eq!(find(&t, &format!("accent:{name}")).unwrap()["style"]["backgroundColor"], color, "every accent of the palette has a swatch");
+    }
 }
 
 #[test]

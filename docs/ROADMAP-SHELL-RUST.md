@@ -822,6 +822,18 @@ Fatias de interface (cada uma completa, com seus chamadores):
       atalhos e aplicação do foco ainda têm adaptador JS. Overview e a retirada
       desses adaptadores permanecem pendentes; esta caixa não está concluída.
 - [ ] Central de Controle e bandeja (`ControlCenter.jsx`, `tray.jsx`).
+      **Central de Controle feita (2026-12-09):** `ControlCenter.jsx` foi removido. O painel
+      (modo escuro, transparência, brilho, som, "tocando agora", cor de destaque,
+      Ajustes e Sair) é a view de cena `native_view/control_center.rs`, montada pela
+      sessão abaixo da barra (`shell_scene.rs`, camada 50). Som pelo cliente de áudio
+      da sessão, brilho por `brightness::request`, ajustes pelo perfil; Esc, clique fora,
+      troca de monitor e troca de raiz fecham o painel. O JS ficou com `sdk/controlcenter.js`:
+      o botão da barra pede abrir/fechar, o estado volta como efeito `controlCenter`, a
+      entrada de `nowPlaying` é repassada ao painel e as teclas de mídia, Ajustes e Sair
+      voltam como efeitos. 13 testes novos (11 da view, 2 da cena) e o teste de execução
+      `control_center_runtime.rs`. `BrightnessControl` e `NowPlayingTile` seguem
+      exportados só para os `.lpk`; o tema não os usa mais. Falta a bandeja
+      (`tray.jsx`, `network.jsx`, `netstatus.jsx`).
 - [ ] Diálogos de energia, confirmação e `powerbox` (`power.jsx`,
       `powerbox.jsx`).
       **Energia feita (2026-11-30):** a cena residente Rust possui montagem,
