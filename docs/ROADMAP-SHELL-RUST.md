@@ -824,6 +824,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       aparências e dos dois modos idênticas byte a byte antes e depois
       (`window_frame_runtime`). Pendentes: áreas de redimensionamento, `display`,
       transformação do Overview e a retirada do `WindowShell`.
+      Antes das próximas fases, o comportamento atual está travado por testes de
+      execução que pressionam o ponteiro na cena real: `window_grips_runtime` (as 8
+      áreas pedem a aresta certa, o miolo e a janela maximizada não pedem nada) e
+      `overview_runtime` (grade, clique, setas/Enter, Esc e arrastar para um desktop novo).
 - [ ] Overview e alternador de apps (`overview.jsx`, `appswitcher.jsx`).
       Alternador nativo implementado, sem a antiga faixa React; abertura,
       atalhos e aplicação do foco ainda têm adaptador JS. Overview e a retirada
