@@ -15,7 +15,7 @@ import { createElement as h, useRef } from 'react';
 import { View } from '@lordos/runtime';
 import { useStore } from './store.js';
 import { wm, fxNodes, windowViews } from './windows.js';
-import { OverviewCover, OverviewPlaceholder, useOverviewPlace } from './overview.jsx';
+import { OverviewPlaceholder, useOverviewPlace } from './overview.jsx';
 
 export const WINDOW_EDGE = 6;     // px of border outside the frame
 const INSIDE = 3;                 // and inside
@@ -67,7 +67,6 @@ export function WindowShell({ win, style, frame = null, frameStyle = null, child
       <View ref={inner.current} style={{ position: 'absolute', left: m, top: m, right: m, bottom: m, ...(painted ? null : frameStyle), ...style, ...(!painted && win.maximized && !win.fullscreen ? MAXIMIZED_CORNERS : null), ...place }}>
         {tv ? h(OverviewPlaceholder, { win, scale: tv.scale }) : null}
         {children}
-        {tv ? h(OverviewCover, { id: win.id, scale: tv.scale, radius: win.maximized ? 0 : 8 }) : null}
       </View>
       {m > 0 && GRIPS.map(([edges, cursor, at]) => (
         <View key={edges} style={{ position: 'absolute', cursor, ...at(m + INSIDE) }}

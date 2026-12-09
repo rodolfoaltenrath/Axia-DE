@@ -829,6 +829,14 @@ Fatias de interface (cada uma completa, com seus chamadores):
       áreas pedem a aresta certa, o miolo e a janela maximizada não pedem nada) e
       `overview_runtime` (grade, clique, setas/Enter, Esc e arrastar para um desktop novo).
 - [ ] Overview e alternador de apps (`overview.jsx`, `appswitcher.jsx`).
+      **Chrome do Overview feito (2026-12-09):** a faixa de desktops (miniaturas, papel de parede,
+      remover, adicionar), o título de cada janela com o botão de fechar, o contorno da janela sob o
+      ponteiro ou as teclas e o que é arrastado são a view nativa `native_view/overview.rs`
+      (`shell:overview`), sobre a tela inteira; ela recebe o ponteiro e devolve o que foi escolhido
+      (`pick`, `drop`, `card`, `add`, `remove`, `close`, `backdrop`, `hover`). Saíram do `overview.jsx`
+      `Labels`, `Card`, `Strip`, `Ghost`, a cobertura de cada janela e os ouvintes de ponteiro. 14 testes da
+      view e `overview_runtime.rs` (que já travava o comportamento antes). Faltam o estado e o cálculo
+      (`compute`, Snap Assist, teclas), a transformação das janelas e o fundo no Rust.
       Alternador nativo implementado, sem a antiga faixa React; abertura,
       atalhos e aplicação do foco ainda têm adaptador JS. Overview e a retirada
       desses adaptadores permanecem pendentes; esta caixa não está concluída.

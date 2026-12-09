@@ -1,0 +1,259 @@
+//! The Overview's chrome: the strip of desktops along the top, the title above each window, the outline
+//! of the window under the pointer or the keys, and what is dragged. The shell mounts it (`shell:overview`,
+//! sdk/overview.jsx) over a full-screen node above the windows, which the Overview has drawn smaller:
+//! JS says where each one goes (`args`), this draws that and answers the pointer, and tells JS what the
+//! user chose (`{"kind":"overview","op":…}` effects): go to a window, drop a window on a desktop, go to
+//! a desktop, add or remove one, close a window or the Overview, or which window is under the pointer.
+//!
+//! `args`: `windows: [{id, title, icon, x, y, w, h, ly, lh, maximized}]` (the places, in view
+//! coordinates), `strip: {cards: [{id, x, y, w, h, name, active, windows: [{x, y, w, h, icon}]}],
+//! add: {x, y, w, h}|null, canRemove, wallpaper}|null`, `focus`: the window the keys are on.
+use super::NativeApp;
+use serde_json::{json, Value};
+use std::rc::Rc;
+
+/// The pointer has to travel this far from where it went down before the press is a drag.
+const DRAG_START: f64 = 6.;
+
+#[derive(Clone, PartialEq, Debug)]
+enum Over {
+    Desktop(i64),
+    Add,
+}
+
+struct Drag {
+    id: String,
+    x: f64,
+    y: f64,
+    over: Option<Over>,
+}
+
+#[derive(Default)]
+pub(super) struct Overview {
+    appearance: Option<Rc<Value>>,
+    args: Value,
+    /// The window under the pointer, and the card whose remove button shows.
+    hover: Option<String>,
+    card: Option<i64>,
+    /// What the keys were last on: a change takes the highlight back from the pointer.
+    focus: Option<String>,
+    press: Option<(String, f64, f64)>,
+    drag: Option<Drag>,
+    tree: Value,
+}
+
+fn hit(r: &Value, x: f64, y: f64) -> bool {
+    let (rx, ry, rw, rh) = (r["x"].as_f64().unwrap_or(0.), r["y"].as_f64().unwrap_or(0.), r["w"].as_f64().unwrap_or(0.), r["h"].as_f64().unwrap_or(0.));
+    x >= rx && x < rx + rw && y >= ry && y < ry + rh
+}
+
+fn effect(op: &str, extra: Value) -> Value {
+    let mut out = json!({"kind":"overview","op":op});
+    if let (Some(out), Some(extra)) = (out.as_object_mut(), extra.as_object()) {
+        out.extend(extra.clone());
+    }
+    out
+}
+
+impl Overview {
+    fn theme(&self, input: &Value) -> Value {
+        self.appearance.as_deref().cloned().unwrap_or_else(|| input["context"]["theme"].clone())
+    }
+    /// What the pointer is over while a window is dragged: a desktop, or the add button.
+    fn over(&self, x: f64, y: f64) -> Option<Over> {
+        let strip = &self.args["strip"];
+        if hit(&strip["add"], x, y) {
+            return Some(Over::Add);
+        }
+        strip["cards"].as_array()?.iter().find(|c| hit(c, x, y)).and_then(|c| c["id"].as_i64()).map(Over::Desktop)
+    }
+    /// The window the outline is on: the pointer's, or else the keys'.
+    fn lit(&self) -> Option<&str> {
+        self.hover.as_deref().or(self.focus.as_deref())
+    }
+    fn render(&self, theme: &Value) -> Value {
+        let (bg, line, accent, text) = (&theme["windowBg"], &theme["separator"], &theme["accent"], &theme["text"]);
+        let mut children = vec![
+            // under everything: a click on nothing closes the Overview
+            json!({"kind":"view","key":"backdrop","events":{"onClick":["backdrop"]},
+                "style":{"position":"absolute","left":0,"top":0,"right":0,"bottom":0}}),
+        ];
+        if let Some(strip) = self.args["strip"].as_object() {
+            let can_remove = strip.get("canRemove") == Some(&json!(true));
+            for card in strip.get("cards").and_then(Value::as_array).into_iter().flatten() {
+                children.push(self.card(card, strip.get("wallpaper"), can_remove, theme));
+            }
+            if let Some(add) = strip.get("add").filter(|a| a.is_object()) {
+                let over = self.drag.as_ref().is_some_and(|d| d.over == Some(Over::Add));
+                children.push(json!({"kind":"view","key":"add","events":{"onClick":["add"]},
+                    "style":{"position":"absolute","left":add["x"],"top":add["y"],"width":add["w"],"height":add["h"],"borderRadius":8,
+                        "alignItems":"center","justifyContent":"center","backgroundColor":if over {accent.clone()} else {json!("rgba(255,255,255,0.14)")},
+                        "border":"1px solid rgba(255,255,255,0.25)"},
+                    "children":[{"kind":"text","label":"+","style":{"fontSize":22,"color":"#ffffff"}}]}));
+            }
+        }
+        let windows: Vec<&Value> = self.args["windows"].as_array().into_iter().flatten().collect();
+        for w in &windows {
+            let id = w["id"].as_str().unwrap_or("");
+            let on = self.lit() == Some(id);
+            let mut row = vec![
+                super::icons::from_descriptor(&w["icon"], 16., w["title"].as_str().unwrap_or("")),
+                json!({"kind":"text","label":w["title"],"style":{"flex":1,"fontSize":12,"color":if on {text.clone()} else {json!("#ffffff")},
+                    "whiteSpace":"nowrap","textOverflow":"ellipsis","textAlign":"start"}})];
+            if on {
+                row.push(json!({"kind":"view","key":"close","events":{"onClick":["close", id]},
+                    "style":{"width":22,"height":22,"borderRadius":4,"alignItems":"center","justifyContent":"center","backgroundColor":"rgba(196,43,28,0.9)"},
+                    "children":[{"kind":"text","label":"×","style":{"fontSize":13,"color":"#ffffff","lineHeight":22}}]}));
+            }
+            children.push(json!({"kind":"view","key":format!("label:{id}"),"events":{"onMouseMove":["hover", id]},
+                "style":{"position":"absolute","left":w["x"],"top":w["ly"],"width":w["w"],"height":w["lh"],"flexDirection":"row","alignItems":"center",
+                    "gap":8,"paddingHorizontal":6,"borderRadius":6,"backgroundColor":if on {bg.clone()} else {json!("transparent")}},
+                "children":row}));
+        }
+        for w in &windows {
+            let id = w["id"].as_str().unwrap_or("");
+            children.push(json!({"kind":"view","key":format!("cover:{id}"),"events":{"onMouseDown":["press", id],"onMouseMove":["hover", id]},
+                "style":{"position":"absolute","left":w["x"],"top":w["y"],"width":w["w"],"height":w["h"],"borderRadius":if w["maximized"] == true {0} else {8}}}));
+        }
+        if let Some(w) = windows.iter().find(|w| self.lit() == w["id"].as_str()) {
+            children.push(json!({"kind":"view","key":"outline",
+                "style":{"position":"absolute","left":w["x"],"top":w["y"],"width":w["w"],"height":w["h"],"borderRadius":if w["maximized"] == true {0} else {8},
+                    "border":format!("3px solid {}", accent.as_str().unwrap_or("#3584e4")),"pointerEvents":"none"}}));
+        }
+        if let Some(d) = &self.drag {
+            if let Some(w) = windows.iter().find(|w| w["id"] == d.id.as_str()) {
+                children.push(json!({"kind":"view","key":"ghost",
+                    "style":{"position":"absolute","left":d.x + 10.,"top":d.y + 10.,"maxWidth":260,"flexDirection":"row","alignItems":"center","gap":8,
+                        "paddingHorizontal":10,"height":34,"borderRadius":8,"pointerEvents":"none","backgroundColor":bg,
+                        "border":format!("1px solid {}", line.as_str().unwrap_or("transparent")),"boxShadow":"0 10px 28px rgba(0,0,0,0.4)"},
+                    "children":[
+                        super::icons::from_descriptor(&w["icon"], 18., w["title"].as_str().unwrap_or("")),
+                        {"kind":"text","label":w["title"],"style":{"fontSize":12,"color":text,"whiteSpace":"nowrap","textOverflow":"ellipsis"}}]}));
+            }
+        }
+        json!({"kind":"view","key":"overview","events":{"onMouseMove":["hover", Value::Null]},
+            "style":{"position":"absolute","left":0,"top":0,"right":0,"bottom":0},"children":children})
+    }
+    /// A desktop of the strip: a miniature of its windows over the wallpaper, and its name.
+    fn card(&self, card: &Value, wallpaper: Option<&Value>, can_remove: bool, theme: &Value) -> Value {
+        let (bg, line, accent) = (&theme["windowBg"], &theme["separator"], &theme["accent"]);
+        let id = card["id"].as_i64().unwrap_or(0);
+        let over = self.drag.as_ref().is_some_and(|d| d.over == Some(Over::Desktop(id)));
+        let active = card["active"] == true;
+        let border = if over { accent.as_str().unwrap_or("#3584e4") } else if active { "#ffffff" } else { "rgba(255,255,255,0.25)" };
+        let mut inner = Vec::new();
+        if let Some(src) = wallpaper.filter(|w| w.as_str().is_some_and(|s| !s.is_empty())) {
+            inner.push(json!({"kind":"image","key":"wallpaper","src":src,"style":{"position":"absolute","left":0,"top":0,"right":0,"bottom":0,"objectFit":"cover"}}));
+        }
+        for (i, w) in card["windows"].as_array().into_iter().flatten().enumerate() {
+            let (mw, mh) = (w["w"].as_f64().unwrap_or(0.), w["h"].as_f64().unwrap_or(0.));
+            let icon = if mw >= 22. && mh >= 22. { vec![super::icons::from_descriptor(&w["icon"], (mh - 6.).min(20.), "")] } else { Vec::new() };
+            inner.push(json!({"kind":"view","key":format!("mini:{i}"),
+                "style":{"position":"absolute","left":w["x"],"top":w["y"],"width":mw,"height":mh,"borderRadius":3,"alignItems":"center","justifyContent":"center",
+                    "backgroundColor":bg,"border":format!("1px solid {}", line.as_str().unwrap_or("transparent"))},"children":icon}));
+        }
+        let mut children = vec![
+            json!({"kind":"view","key":"thumb","style":{"width":card["w"],"height":card["h"],"borderRadius":8,"overflow":"hidden","backgroundColor":bg,
+                "border":format!("2px solid {border}")},"children":inner}),
+            json!({"kind":"text","key":"name","label":card["name"],"style":{"marginTop":4,"fontSize":12,"fontWeight":if active {600} else {400},"color":"#ffffff","whiteSpace":"nowrap"}}),
+        ];
+        if can_remove && self.card == Some(id) {
+            children.push(json!({"kind":"view","key":"remove","events":{"onClick":["remove", id]},
+                "style":{"position":"absolute","top":4,"right":4,"width":20,"height":20,"borderRadius":10,"alignItems":"center","justifyContent":"center","backgroundColor":"rgba(0,0,0,0.65)"},
+                "children":[{"kind":"text","label":"×","style":{"fontSize":13,"color":"#ffffff","lineHeight":20}}]}));
+        }
+        json!({"kind":"view","key":format!("card:{id}"),"events":{"onClick":["card", id],"onMouseMove":["cardHover", id]},
+            "style":{"position":"absolute","left":card["x"],"top":card["y"],"width":card["w"],"height":card["h"].as_f64().unwrap_or(0.) + 24.,"alignItems":"center"},"children":children})
+    }
+}
+
+impl NativeApp for Overview {
+    fn uses_native_appearance(&self) -> bool {
+        true
+    }
+    fn uses_shell_appearance(&self) -> bool {
+        true
+    }
+    fn set_native_appearance(&mut self, theme: Rc<Value>) {
+        self.appearance = Some(theme);
+    }
+    fn request(&mut self, input: &Value) -> Value {
+        let theme = self.theme(input);
+        match input["cmd"].as_str() {
+            Some("sync") => {
+                if input["args"].is_object() {
+                    self.args = input["args"].clone();
+                }
+                // the keys moved: the highlight is theirs again
+                let focus = self.args["focus"].as_str().map(str::to_owned);
+                if focus != self.focus {
+                    self.hover = None;
+                    self.focus = focus;
+                }
+                let tree = self.render(&theme);
+                if tree == self.tree {
+                    json!({"same":true})
+                } else {
+                    self.tree = tree.clone();
+                    json!({"tree":tree})
+                }
+            }
+            Some("hover") => {
+                let next = input["key"].as_str().map(str::to_owned);
+                let card = self.card.take();
+                let changed = next != self.hover || card.is_some();
+                self.hover = next.clone();
+                if changed && self.drag.is_none() {
+                    json!({"effects":[effect("hover", json!({"id":next}))]})
+                } else {
+                    json!({})
+                }
+            }
+            Some("cardHover") => {
+                self.hover = None;
+                self.card = input["key"].as_i64();
+                json!({})
+            }
+            Some("press") => {
+                if let (Some(id), Some(x), Some(y)) = (input["key"].as_str(), input["x"].as_f64(), input["y"].as_f64()) {
+                    self.press = Some((id.to_owned(), x, y));
+                }
+                json!({"capture":self.press.is_some()})
+            }
+            Some("pointerMove") => {
+                let (Some(x), Some(y)) = (input["x"].as_f64(), input["y"].as_f64()) else { return json!({"capture":true}) };
+                if let Some((id, px, py)) = self.press.clone() {
+                    if self.drag.is_some() || (x - px).abs() + (y - py).abs() >= DRAG_START {
+                        let over = self.over(x, y);
+                        self.drag = Some(Drag { id, x, y, over });
+                    }
+                }
+                json!({"capture":true})
+            }
+            Some("dragEnd") => {
+                let press = self.press.take();
+                let drag = self.drag.take();
+                let reply = match (drag, press) {
+                    (Some(d), _) => match d.over {
+                        Some(Over::Add) => Some(effect("drop", json!({"id":d.id,"over":"add"}))),
+                        Some(Over::Desktop(desk)) => Some(effect("drop", json!({"id":d.id,"over":desk}))),
+                        None => Some(effect("drop", json!({"id":d.id,"over":null}))),
+                    },
+                    (None, Some((id, _, _))) => Some(effect("pick", json!({"id":id}))),
+                    _ => None,
+                };
+                json!({"capture":false,"effects":reply.into_iter().collect::<Vec<_>>()})
+            }
+            Some("card") => json!({"effects":[effect("card", json!({"id":input["key"]}))]}),
+            Some("close") => json!({"effects":[effect("close", json!({"id":input["key"]}))]}),
+            Some("remove") => json!({"effects":[effect("remove", json!({"id":input["key"]}))]}),
+            Some("add") => json!({"effects":[effect("add", json!({}))]}),
+            Some("backdrop") => json!({"effects":[effect("backdrop", json!({}))]}),
+            _ => json!({}),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "overview_tests.rs"]
+mod tests;

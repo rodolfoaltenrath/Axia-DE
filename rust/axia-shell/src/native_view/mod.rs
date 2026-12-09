@@ -29,6 +29,7 @@ mod display_confirm_view;
 mod control_center;
 mod control_center_live;
 mod network_panel;
+mod overview;
 mod panel_nodes;
 mod tray_panel;
 mod notifications;
@@ -148,6 +149,7 @@ pub(crate) fn app(id: &str) -> Option<Box<dyn NativeApp>> {
         crate::native_apps::editor::ID => Some(Box::new(crate::editor_app::App::default())),
         crate::native_apps::mail::ID => Some(Box::new(crate::mail_app::App::default())),
         "shell:tree" => Some(Box::new(tree::Tree::default())),
+        "shell:overview" => Some(Box::new(overview::Overview::default())),
         "shell:launcher" => Some(Box::new(launcher::LauncherView::default())),
         "shell:titlebar" => Some(Box::new(titlebar::TitleBar::default())),
         "shell:menubar" => Some(Box::new(menubar::MenuBar::default())),

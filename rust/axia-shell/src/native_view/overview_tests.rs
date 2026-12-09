@@ -1,0 +1,176 @@
+use super::*;
+
+fn theme() -> Rc<Value> {
+    Rc::new(json!({"windowBg":"#202020","separator":"#303030","accent":"#0a84ff","text":"#eeeeee"}))
+}
+fn icon() -> Value {
+    json!({"kind":"app","id":"notes","name":"Notes"})
+}
+fn args() -> Value {
+    json!({
+        "windows":[
+            {"id":"a","title":"Alpha","icon":icon(),"x":100,"y":200,"w":300,"h":200,"ly":172,"lh":24,"maximized":false},
+            {"id":"b","title":"Beta","icon":icon(),"x":500,"y":200,"w":300,"h":200,"ly":172,"lh":24,"maximized":true}],
+        "strip":{"cards":[
+            {"id":1,"x":10,"y":10,"w":160,"h":90,"name":"Desktop 1","active":true,"windows":[{"x":10,"y":10,"w":40,"h":30,"icon":icon()}]},
+            {"id":2,"x":190,"y":10,"w":160,"h":90,"name":"Desktop 2","active":false,"windows":[]}],
+            "add":{"x":370,"y":10,"w":50,"h":90},"canRemove":true,"wallpaper":"wall.png"},
+        "focus":null})
+}
+fn view() -> Overview {
+    let mut view = Overview::default();
+    view.set_native_appearance(theme());
+    view.request(&json!({"cmd":"sync","args":args()}));
+    view
+}
+fn find<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+    if tree["key"] == key {
+        return Some(tree);
+    }
+    tree["children"].as_array()?.iter().find_map(|c| find(c, key))
+}
+fn effects(reply: &Value) -> Vec<Value> {
+    reply["effects"].as_array().cloned().unwrap_or_default()
+}
+fn pointer(x: f64, y: f64) -> Value {
+    json!({"x":x,"y":y})
+}
+fn call(view: &mut Overview, cmd: &str, key: Value, at: Value) -> Value {
+    let mut input = json!({"cmd":cmd,"key":key});
+    for (k, v) in at.as_object().into_iter().flatten() {
+        input[k] = v.clone();
+    }
+    view.request(&input)
+}
+
+#[test]
+fn the_strip_draws_a_card_per_desktop_and_marks_the_active_one() {
+    let view = view();
+    let one = find(&view.tree, "card:1").unwrap();
+    let two = find(&view.tree, "card:2").unwrap();
+    assert_eq!(one["style"]["left"], 10);
+    assert_eq!(find(one, "thumb").unwrap()["style"]["border"], "2px solid #ffffff");
+    assert_eq!(find(two, "thumb").unwrap()["style"]["border"], "2px solid rgba(255,255,255,0.25)");
+    assert_eq!(find(one, "name").unwrap()["style"]["fontWeight"], 600);
+    assert!(find(one, "wallpaper").is_some());
+    assert!(find(one, "mini:0").is_some());
+    assert!(find(&view.tree, "add").is_some());
+}
+
+#[test]
+fn a_window_has_a_title_a_hit_area_and_square_corners_only_when_maximized() {
+    let view = view();
+    assert_eq!(find(&view.tree, "label:a").unwrap()["children"][1]["label"], "Alpha");
+    assert_eq!(find(&view.tree, "cover:a").unwrap()["style"]["borderRadius"], 8);
+    assert_eq!(find(&view.tree, "cover:b").unwrap()["style"]["borderRadius"], 0);
+    assert_eq!(find(&view.tree, "cover:a").unwrap()["events"]["onMouseDown"], json!(["press", "a"]));
+}
+
+#[test]
+fn the_pointer_outlines_a_window_and_tells_the_shell() {
+    let mut view = view();
+    let reply = call(&mut view, "hover", json!("a"), json!({}));
+    assert_eq!(effects(&reply), vec![json!({"kind":"overview","op":"hover","id":"a"})]);
+    view.request(&json!({"cmd":"sync"}));
+    assert_eq!(find(&view.tree, "outline").unwrap()["style"]["left"], 100);
+    // the same window again says nothing; leaving it does
+    assert!(effects(&call(&mut view, "hover", json!("a"), json!({}))).is_empty());
+    let reply = call(&mut view, "hover", Value::Null, json!({}));
+    assert_eq!(effects(&reply)[0]["id"], Value::Null);
+    view.request(&json!({"cmd":"sync"}));
+    assert!(find(&view.tree, "outline").is_none());
+}
+
+#[test]
+fn the_keys_move_the_outline_and_take_it_back_from_the_pointer() {
+    let mut view = view();
+    call(&mut view, "hover", json!("a"), json!({}));
+    let mut next = args();
+    next["focus"] = json!("b");
+    view.request(&json!({"cmd":"sync","args":next}));
+    assert_eq!(find(&view.tree, "outline").unwrap()["style"]["left"], 500);
+}
+
+#[test]
+fn a_press_that_does_not_travel_picks_the_window() {
+    let mut view = view();
+    let reply = call(&mut view, "press", json!("a"), pointer(150., 250.));
+    assert_eq!(reply["capture"], true);
+    assert_eq!(call(&mut view, "pointerMove", Value::Null, pointer(152., 251.))["capture"], true);
+    assert!(view.drag.is_none(), "a few pixels are not a drag");
+    let reply = call(&mut view, "dragEnd", Value::Null, pointer(152., 251.));
+    assert_eq!(reply["capture"], false);
+    assert_eq!(effects(&reply), vec![json!({"kind":"overview","op":"pick","id":"a"})]);
+}
+
+#[test]
+fn a_dragged_window_shows_its_ghost_and_drops_on_the_desktop_under_the_pointer() {
+    let mut view = view();
+    call(&mut view, "press", json!("a"), pointer(150., 250.));
+    call(&mut view, "pointerMove", Value::Null, pointer(200., 60.));
+    view.request(&json!({"cmd":"sync"}));
+    let ghost = find(&view.tree, "ghost").unwrap();
+    assert_eq!(ghost["style"]["left"], 210.);
+    assert_eq!(find(&view.tree, "card:2").and_then(|c| find(c, "thumb")).unwrap()["style"]["border"], "2px solid #0a84ff", "the card under it lights up");
+    let reply = call(&mut view, "dragEnd", Value::Null, pointer(200., 60.));
+    assert_eq!(effects(&reply), vec![json!({"kind":"overview","op":"drop","id":"a","over":2})]);
+    view.request(&json!({"cmd":"sync"}));
+    assert!(find(&view.tree, "ghost").is_none());
+}
+
+#[test]
+fn dropping_on_the_add_button_or_on_nothing() {
+    let mut view = view();
+    call(&mut view, "press", json!("a"), pointer(150., 250.));
+    call(&mut view, "pointerMove", Value::Null, pointer(390., 50.));
+    assert_eq!(effects(&call(&mut view, "dragEnd", Value::Null, pointer(390., 50.))), vec![json!({"kind":"overview","op":"drop","id":"a","over":"add"})]);
+    call(&mut view, "press", json!("a"), pointer(150., 250.));
+    call(&mut view, "pointerMove", Value::Null, pointer(600., 600.));
+    assert_eq!(effects(&call(&mut view, "dragEnd", Value::Null, pointer(600., 600.))), vec![json!({"kind":"overview","op":"drop","id":"a","over":null})]);
+}
+
+#[test]
+fn the_cards_the_button_and_the_backdrop_report_their_clicks() {
+    let mut view = view();
+    assert_eq!(effects(&call(&mut view, "card", json!(2), json!({}))), vec![json!({"kind":"overview","op":"card","id":2})]);
+    assert_eq!(effects(&call(&mut view, "remove", json!(2), json!({}))), vec![json!({"kind":"overview","op":"remove","id":2})]);
+    assert_eq!(effects(&call(&mut view, "add", Value::Null, json!({})))[0]["op"], "add");
+    assert_eq!(effects(&call(&mut view, "backdrop", Value::Null, json!({})))[0]["op"], "backdrop");
+}
+
+#[test]
+fn only_the_card_under_the_pointer_shows_its_remove_button_and_only_with_more_than_one_desktop() {
+    let mut view = view();
+    assert!(find(&view.tree, "remove").is_none());
+    call(&mut view, "cardHover", json!(1), json!({}));
+    view.request(&json!({"cmd":"sync"}));
+    assert!(find(find(&view.tree, "card:1").unwrap(), "remove").is_some());
+    assert!(find(find(&view.tree, "card:2").unwrap(), "remove").is_none());
+    let mut alone = args();
+    alone["strip"]["canRemove"] = json!(false);
+    view.request(&json!({"cmd":"sync","args":alone}));
+    assert!(find(&view.tree, "remove").is_none());
+}
+
+#[test]
+fn without_a_strip_only_the_windows_are_drawn() {
+    let mut view = Overview::default();
+    view.set_native_appearance(theme());
+    let mut only = args();
+    only["strip"] = Value::Null;
+    view.request(&json!({"cmd":"sync","args":only}));
+    assert!(find(&view.tree, "card:1").is_none());
+    assert!(find(&view.tree, "add").is_none());
+    assert!(find(&view.tree, "cover:a").is_some());
+}
+
+#[test]
+fn a_lit_window_title_row_has_a_close_button_that_asks_to_close_the_window() {
+    let mut view = view();
+    assert!(find(find(&view.tree, "label:a").unwrap(), "close").is_none());
+    call(&mut view, "hover", json!("a"), json!({}));
+    view.request(&json!({"cmd":"sync"}));
+    let button = find(find(&view.tree, "label:a").unwrap(), "close").unwrap();
+    assert_eq!(button["events"]["onClick"], json!(["close", "a"]));
+    assert_eq!(effects(&call(&mut view, "close", json!("a"), json!({}))), vec![json!({"kind":"overview","op":"close","id":"a"})]);
+}

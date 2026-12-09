@@ -12,7 +12,12 @@ use std::path::Path;
 fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     for mode in ["light", "dark"] {
-        let report = ui::run_ui(repo, "overview", DRIVER, mode, 1000, "overview.png");
+        let report = ui::run_ui_with_capture(repo, "overview", DRIVER, mode, 1000, "overview.png", |path| {
+            // AXIA_CAPTURE_DIR keeps the capture, to look at or to compare two builds
+            if let Some(dir) = std::env::var_os("AXIA_CAPTURE_DIR") {
+                std::fs::copy(path, Path::new(&dir).join(format!("overview-{mode}.png"))).unwrap();
+            }
+        });
         for flag in [
             "drawn", "opened", "placed", "smaller", "inside", "strip", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
             "dragMoves", "newDesktop", "saved",

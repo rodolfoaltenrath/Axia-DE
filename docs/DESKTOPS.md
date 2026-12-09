@@ -67,6 +67,12 @@ minimized ones too: a minimized Linux window that has nothing to draw, such as a
 icon and title (`OverviewPlaceholder`, behind the body, so a last buffer covers it; a LordOS app gets none, its body is translucent). Along the top, a strip with every desktop: a miniature of its windows' frames and icons
 over the wallpaper, since the other desktops' windows aren't drawn. There is no capture of those.
 
+The strip, the title above each window, the outline of the one under the pointer or the keys, and what is
+dragged are one native view (`rust/axia-shell/src/native_view/overview.rs`, `shell:overview`) over the whole
+screen: it takes the pointer, so the windows need no handlers of their own, and it sends back what was
+chosen (`{"kind":"overview","op":…}`: pick, drop, card, add, remove, close, backdrop, hover). `sdk/overview.jsx`
+keeps the state, the keys and the actions.
+
 - Click a window to go to it; Esc, a click on the wallpaper or the same key closes. Tab, the arrows and Enter work.
 - Click a desktop to show it there; click the one in view to leave. The button at the end adds one; × on a
   hovered desktop closes it.
