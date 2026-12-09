@@ -31,7 +31,7 @@ import { quitAppGroup } from './appcontrol.js';
 import { restoredIds } from './sessionrestore.jsx';
 import * as fs from './fs.js';
 import {
-  parseDockId, toTypedId, normalizePinned, ensureItems, moveItem, pinItem, unpinItem, isLocked, isMovable, cleanActions, orderEntries, recentApps,
+  parseDockId, toTypedId, normalizePinned, ensureItems, moveItem, pinItem, unpinItem, isLocked, isMovable, cleanActions, orderEntries, recentApps, dragState as rustDragState, dropAction,
   LAUNCHER, LOCKED, FIRST,
 } from './dockmodel.js';
 
@@ -362,7 +362,7 @@ export function trashMenu({ onEmpty }) {
 // and near(x, y) → is the pointer still close to the bar. A Dock item taken more than about 60 px
 // away and held there for REMOVE_HOLD ms shows the remove cue; releasing it then unpins it (a
 // locked item springs back). dockDrag holds what is happening, for the theme to draw.
-const DRAG_START = 6, REMOVE_HOLD = 350;
+const DRAG_START = 6;
 export const dockDrag = createStore(null);   // { id, Icon, x, y, source, over, out, removing, removable }
 export const dockPoof = createStore(null);   // { x, y, Icon, t0 }: the removal animation, drawn by the theme
 let target = null, press = null, holdTimer = 0, endedAt = 0;
@@ -377,15 +377,15 @@ export function beginDockDrag({ id, Icon, x, y, source = 'dock', onStart }) {
 }
 function dragState(x, y) {
   const over = target ? target.hit(x, y) : null;
-  const removable = press.source === 'dock' && dock.isPinned(press.id) && !isLocked(press.id);
-  const out = press.source === 'dock' && !over && !(target && target.near(x, y));
-  if (out && !press.outSince) {
-    press.outSince = Date.now();
+  // the rules (when the remove cue shows) are Rust's; the target and the timer are the theme's and ours
+  const st = rustDragState({ source: press.source, pinned: dock.isPinned(press.id), locked: isLocked(press.id), over, near: !!(target && target.near(x, y)),
+    outSince: press.outSince, now: Date.now() });
+  press.outSince = st.outSince;
+  if (st.armMs != null) {
     clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => { if (press?.started) dockDrag.set(dragState(press.lx, press.ly)); }, REMOVE_HOLD + 10);
-  } else if (!out) press.outSince = 0;
-  const removing = removable && out && Date.now() - press.outSince >= REMOVE_HOLD;
-  return { id: press.id, Icon: press.Icon, x, y, source: press.source, over, out, removing, removable, movable: isMovable(press.id) };
+    holdTimer = setTimeout(() => { if (press?.started) dockDrag.set(dragState(press.lx, press.ly)); }, st.armMs);
+  }
+  return { id: press.id, Icon: press.Icon, x, y, source: press.source, over, out: st.out, removing: st.removing, removable: st.removable, movable: isMovable(press.id) };
 }
 addListener('pointermove', (e) => {
   if (!press) return;
@@ -406,15 +406,10 @@ addListener('pointerup', (e) => {
   const over = target ? target.hit(e.x, e.y) : null;
   const st = dockDrag.get();
   dockDrag.set(null);
-  if (over && over.trash) {
-    if (p.source === 'dock' && dock.unpin(p.id)) dockPoof.set({ x: e.x, y: e.y, Icon: p.Icon, t0: Date.now() });
-    return;
-  }
-  if (over && over.index != null) {
-    if (p.source === 'dock' && dock.isPinned(p.id)) dock.move(p.id, over.index); else dock.pin(p.id, over.index);
-    return;
-  }
-  if (p.source === 'dock' && st?.removing && dock.unpin(p.id)) dockPoof.set({ x: e.x, y: e.y, Icon: p.Icon, t0: Date.now() });
+  const drop = dropAction({ source: p.source, pinned: dock.isPinned(p.id), removing: st?.removing, over });
+  if (drop.action === 'unpin') { if (dock.unpin(p.id)) dockPoof.set({ x: e.x, y: e.y, Icon: p.Icon, t0: Date.now() }); }
+  else if (drop.action === 'move') dock.move(p.id, drop.index);
+  else if (drop.action === 'pin') dock.pin(p.id, drop.index);
 });
 // Escape cancels a drag.
 addListener('keydown', (e) => {

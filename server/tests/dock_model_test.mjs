@@ -173,5 +173,21 @@ eq('recent: at most eight, and a Linux window without a .desktop is skipped', re
   current: ['o0', 'o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7'] }).recents, ['new', 'o0', 'o1', 'o2', 'o3', 'o4', 'o5', 'o6']);
 eq('recent: nothing new changes nothing', recentApps({ now: ['a'], previous: ['a', 'b'], current: ['x'] }).changed, false);
 
+// ---- dragging ----
+const { dragState, dropAction } = M;
+const drag = (o) => dragState({ source: 'dock', pinned: true, locked: false, over: null, near: false, outSince: 0, now: 1000, ...o });
+eq('drag: leaving the bar starts the hold and arms the timer', drag({}), { armMs: 360, out: true, outSince: 1000, removable: true, removing: false });
+eq('drag: held 350 ms shows the remove cue', drag({ outSince: 1000, now: 1350 }).removing, true);
+eq('drag: coming back resets the hold', drag({ outSince: 1000, near: true }), { armMs: null, out: false, outSince: 0, removable: true, removing: false });
+eq('drag: a locked item cannot be removed', drag({ locked: true, outSince: 1, now: 5000 }).removing, false);
+eq('drag: an app from the launcher never shows the cue', drag({ source: 'launcher', outSince: 1, now: 5000 }).out, false);
+eq('drag: a drop target under the pointer is not "out"', drag({ over: { index: 1 } }).out, false);
+const drop = (o) => dropAction({ source: 'dock', pinned: true, removing: false, over: null, ...o });
+eq('drop: on the Trash unpins', drop({ over: { trash: true } }), { action: 'unpin', index: null });
+eq('drop: on a slot moves a pinned item', drop({ over: { index: 0 } }), { action: 'move', index: 0 });
+eq('drop: on a slot pins an app from the launcher', drop({ source: 'launcher', over: { index: 2 } }), { action: 'pin', index: 2 });
+eq('drop: held away unpins', drop({ removing: true }), { action: 'unpin', index: null });
+eq('drop: nowhere does nothing', drop({}), { action: 'none', index: null });
+
 console.log(bad ? `dock-model: ${bad} of ${n} failed` : `dock-model: ${n}/${n} ok`);
 process.exit(bad ? 1 : 0);

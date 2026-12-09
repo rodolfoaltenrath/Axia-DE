@@ -187,6 +187,57 @@ fn order(input: &Value) -> Value {
     })
 }
 
+/// How long a Dock item held far from the bar shows the remove cue, in ms.
+const REMOVE_HOLD: f64 = 350.;
+
+/// What a Dock drag is doing at one pointer position.
+///
+/// A Dock item taken away from the bar (not over a drop target, and not near it)
+/// and held there for `REMOVE_HOLD` ms is being removed; releasing it then
+/// unpins it, if it can be. Input: `source` (`"dock"` for an item taken from
+/// the Dock), `pinned`, `locked`, `over` (is there a drop target under the
+/// pointer), `near` (is the pointer still close to the bar), `outSince` (when
+/// it left, 0 if it has not) and `now`. Output: `out`, `removable`, `removing`,
+/// `outSince` for the next call, and `armMs`: when set, call again after that
+/// many ms, because the hold ends without the pointer moving.
+fn drag_state(input: &Value) -> Value {
+    let from_dock = input["source"] == "dock";
+    let flag = |name: &str| input[name] == true;
+    let removable = from_dock && flag("pinned") && !flag("locked");
+    let out = from_dock && !flag("over") && !flag("near");
+    let now = input["now"].as_f64().unwrap_or(0.);
+    let since = input["outSince"].as_f64().unwrap_or(0.);
+    let (since, arm) = match (out, since != 0.) {
+        (true, false) => (now, Some(REMOVE_HOLD + 10.)),
+        (true, true) => (since, None),
+        (false, _) => (0., None),
+    };
+    json!({"out": out, "removable": removable,
+        "removing": removable && out && now - since >= REMOVE_HOLD,
+        "outSince": since, "armMs": arm})
+}
+
+/// What releasing a dragged Dock item does: `unpin` (dropped on the Trash, or
+/// held away from the bar), `move` (an item of the Dock dropped on a slot),
+/// `pin` (an app from outside dropped on a slot) or `none`. `index` is the slot.
+/// Input: `source`, `pinned`, `removing` (the state at the last move) and
+/// `over` (null, or `{trash}` / `{index}`).
+fn drop_action(input: &Value) -> Value {
+    let from_dock = input["source"] == "dock";
+    let over = &input["over"];
+    let (action, index) = if over["trash"] == true {
+        (if from_dock { "unpin" } else { "none" }, Value::Null)
+    } else if over["index"].is_number() {
+        let action = if from_dock && input["pinned"] == true { "move" } else { "pin" };
+        (action, over["index"].clone())
+    } else if from_dock && input["removing"] == true {
+        ("unpin", Value::Null)
+    } else {
+        ("none", Value::Null)
+    };
+    json!({"action": action, "index": index})
+}
+
 const RECENT_KEPT: usize = 8;
 
 /// The «Show recent apps» list: an app that opens a window moves to the front.
@@ -303,6 +354,8 @@ pub(super) fn request(input: &Value) -> Result<Value, &'static str> {
         }
         "order" => Ok(order(input)),
         "recent" => Ok(recent_apps(input)),
+        "dragState" => Ok(drag_state(input)),
+        "drop" => Ok(drop_action(input)),
         "actions" => {
             let mut identities = Vec::new();
             let mut selected = Vec::new();
@@ -452,6 +505,49 @@ mod tests {
         assert_eq!((r["changed"].clone(), r["recents"].clone()), (json!(false), json!(["x", "y"])));
         let again = recent_apps(&json!({"now":["x"],"previous":[],"current":["x","y"]}));
         assert_eq!(again["changed"], false, "already in front");
+    }
+    fn drag(extra: Value) -> Value {
+        let mut input = json!({"source":"dock","pinned":true,"locked":false,"over":false,"near":false,"outSince":0,"now":1000});
+        input.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        drag_state(&input)
+    }
+    #[test]
+    fn an_item_held_away_from_the_bar_shows_the_remove_cue_after_the_hold() {
+        let left = drag(json!({}));
+        assert_eq!((&left["out"], &left["removing"], &left["outSince"]), (&json!(true), &json!(false), &json!(1000.)));
+        assert_eq!(left["armMs"], 360., "the hold ends without the pointer moving");
+        let held = drag(json!({"outSince":1000,"now":1349}));
+        assert_eq!((&held["removing"], &held["armMs"]), (&json!(false), &Value::Null));
+        assert_eq!(drag(json!({"outSince":1000,"now":1350}))["removing"], true);
+        let back = drag(json!({"outSince":1000,"near":true}));
+        assert_eq!((&back["out"], &back["outSince"]), (&json!(false), &json!(0.)));
+    }
+    #[test]
+    fn locked_items_and_items_from_outside_never_show_the_remove_cue() {
+        let locked = drag(json!({"locked":true,"outSince":1,"now":5000}));
+        assert_eq!((&locked["out"], &locked["removable"], &locked["removing"]), (&json!(true), &json!(false), &json!(false)));
+        let unpinned = drag(json!({"pinned":false,"outSince":1,"now":5000}));
+        assert_eq!(unpinned["removing"], false);
+        let outside = drag(json!({"source":"launcher","outSince":1,"now":5000}));
+        assert_eq!((&outside["out"], &outside["removing"], &outside["armMs"]), (&json!(false), &json!(false), &Value::Null));
+        assert_eq!(drag(json!({"over":true}))["out"], false);
+    }
+    #[test]
+    fn releasing_a_dragged_item_unpins_moves_or_pins_it() {
+        let drop = |extra: Value| {
+            let mut input = json!({"source":"dock","pinned":true,"removing":false,"over":null});
+            input.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let r = drop_action(&input);
+            (r["action"].as_str().unwrap().to_string(), r["index"].clone())
+        };
+        assert_eq!(drop(json!({"over":{"trash":true}})), ("unpin".into(), Value::Null));
+        assert_eq!(drop(json!({"over":{"trash":true},"source":"launcher"})), ("none".into(), Value::Null));
+        assert_eq!(drop(json!({"over":{"index":0}})), ("move".into(), json!(0)));
+        assert_eq!(drop(json!({"over":{"index":2},"source":"launcher"})), ("pin".into(), json!(2)));
+        assert_eq!(drop(json!({"over":{"index":2},"pinned":false})), ("pin".into(), json!(2)));
+        assert_eq!(drop(json!({"removing":true})), ("unpin".into(), Value::Null));
+        assert_eq!(drop(json!({"removing":true,"source":"launcher"})), ("none".into(), Value::Null));
+        assert_eq!(drop(json!({})), ("none".into(), Value::Null));
     }
     #[test]
     fn malformed_ordering_input_is_ignored() {
