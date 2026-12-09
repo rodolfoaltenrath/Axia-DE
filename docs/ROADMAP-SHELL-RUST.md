@@ -356,8 +356,8 @@ correspondentes, remover a chave.
 em React já são Rust (janelas, Dock, configurações, notificações, relógio, energia, SMART,
 Luz Noturna, lixeira). O que sobra nesta fase é estado lido por componentes React: `windows.js`
 é importado por 50 arquivos de `sdk/` e do tema, `i18n.js` por 51, `settings.js` por 36 e
-`notify.js` por 15, e os temporizadores restantes de 2 s ou menos (`brightness.jsx`,
-`netstatus.jsx`, `cooling.jsx`; `tray.jsx` e `network.jsx` saíram em 2026-12-09) são consultas dessas telas ao Rust. Esses
+`notify.js` por 15, e os temporizadores restantes de 2 s ou menos (`netstatus.jsx`;
+`tray.jsx`, `network.jsx`, `brightness.jsx` e `cooling.jsx` saíram em 2026-12-09) são consultas dessas telas ao Rust. Esses
 itens só terminam junto com a interface que os consome e, por isso, passam a ser critério de
 saída das Fases 3 e 6: cada fatia da Fase 3 apaga o espelho e o temporizador que ela deixa sem
 uso. Os itens abaixo continuam abertos por esse motivo, não por falta de modelo em Rust.
@@ -795,7 +795,7 @@ views nativas lerem direto, sem JSON.
       Feito: a lixeira da Dock (stat a cada 2 s no JS) virou o serviço residente
       `session_trash.rs`, que publica `trashState` só quando muda; o intervalo JS
       saiu e a Dock só lê o estado. Três testes do serviço, um de `trash::any` e
-      873 da shell passaram. Restam: `brightness.jsx` (1 s), `netstatus.jsx` (1 s), `system.js`, `cooling.jsx` (2 s) e
+      873 da shell passaram. Restam: `netstatus.jsx` (1 s), `system.js` e
       os bombeadores de `mail.js`/`vault.js`/`print.js`/`doc.js`.
 
 **Saída:** nenhum estado de janelas atravessa JSON; os serviços têm só um
@@ -959,8 +959,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       SDK; o aplicativo PDF também passou pela regressão com o helper real.
       O transporte do helper e os demais efeitos ainda precisam migrar.
 - [ ] Teclado virtual (`osk.jsx`).
-- [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx` — feito,
-      `hardware.jsx`, `cooling.jsx`, `displaysui.js`, `brightness.jsx`).
+- [ ] Painéis de rede, hardware, refrigeração e telas (`network.jsx`, `cooling.jsx` e
+      `brightness.jsx` — feitos e removidos em 2026-12-09, sem consumidor depois da Central de
+      Controle e de Configurações em Rust; restam `hardware.jsx` e `displaysui.js`).
       Identificação de monitores agora monta números e escurecimento na camada
       nativa da sessão, com prazo de dois segundos em Rust. O comando aceita IDs,
       enumera o principal primeiro, recusa espelhamento e acompanha mudanças da

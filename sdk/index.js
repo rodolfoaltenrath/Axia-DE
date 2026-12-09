@@ -148,8 +148,6 @@ import { BluetoothPrompt, startHardware } from './hardware.jsx';
 // Settings → Displays: numbering, Identify (a big number on each real display) and magnetic arrangement
 export { identifyDisplays, identifying as identifyingDisplays, IDENTIFY_MS } from './displaysui.js';
 export { displayNumbers, snapDisplay, resolveDrop, placementOk as displayPlacementOk, SNAP_PREVIEW_PX } from './winmodel.js';
-// Fans and cooling (axia-fand, docs/FANS.md): Settings → Cooling and Monitor → Cooling
-export { useFan, fanStatus, fanHistory, fanCase, fanControl, refreshFan, coolingVariant, heatColor, CoolingArt, FanCurveChart, formatTemp, FAN_HISTORY } from './cooling.jsx';
 export { DEFAULT_CATEGORIES, defaultFor, defaultInfo, setDefaultFor, resetDefaultFor, candidatesFor, defaultOpenerId, nativeOf, screenshotLauncher } from './defaults.js';
 export { notifyPrefs, appNotifyPrefs, setAppNotifyPrefs, dndActive, NOTIFY_DEFAULTS } from './notify.js';
 
@@ -277,4 +275,3 @@ export { useDockPreviews } from './dockpreviews.jsx';
 
 export { SearchGlyph } from './searchglyph.jsx';
 
-export { BrightnessControl } from './brightness.jsx';

@@ -45,7 +45,7 @@ pairing, Sound with a Bluetooth headset, a Linux app's notification and Files' "
 | Date & Time | with Language & Region | `apps/settings/hardware.rs`, `hw/hw.c` (timedated) |
 | Default Apps | with Keyboard and Trackpad | `apps/settings/privacy.rs`, `sdk/defaults.js`, `hw/defaults.c`, `hw/mimeapps.c` |
 | Energy (Battery) | with Privacy | `apps/settings/hardware.rs`, `rust/axia-hw/src/power.rs`, `hw/ppd.c` |
-| Cooling | after Energy | `apps/settings/cooling.rs`, `sdk/cooling.jsx`, `ui/js_fan.c` → `axia-fand` (`server/src/fan/`); see `FANS.md` |
+| Cooling | after Energy | `apps/settings/cooling.rs`, `ui/js_fan.c` → `axia-fand` (`server/src/fan/`); see `FANS.md` |
 | Board firmware | after Cooling, only on a Raspberry Pi 5 (BCM2712: Pi 5, Pi 500, CM5) | `apps/settings/system.rs`, `hw/hw_admin.c` (`rpi-eeprom-status`, `rpi-eeprom-update`) |
 
 Shared pieces: `apps/settings/ui.rs` (a row with a hint, a pop-up button, the page header),

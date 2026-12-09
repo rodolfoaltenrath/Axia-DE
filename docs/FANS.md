@@ -13,7 +13,6 @@ hardware live, with the curve and a temperature/fan history.
 | Curves, presets, `fan.json`, socket requests | `rust/axia-fan/src/curve.rs` (pure, tested) |
 | Temperature and fan discovery, duty writes, giving control back | `rust/axia-fan/src/hw.rs` |
 | Session API `lord.fan` | `server/src/ui/js_fan.c` (registered from `js_hw.c`) |
-| Shared UI: status store, illustrations, curve chart | `sdk/cooling.jsx` |
 | Settings → Cooling | `apps/settings/cooling.rs` |
 | Monitor → Cooling | `apps/monitor/ui.rs` |
 | Case accessories (Raspberry Pi 5) | admin action `rpi-case` in `server/src/hw/hw_admin.c` |
@@ -141,8 +140,7 @@ translates them. A client that does not finish its line in one second is dropped
 a time.
 
 On the session side `lord.fan` (`js_fan.c`) validates everything again before sending, never waits
-more than 300 ms for an answer, and `sdk/cooling.jsx` only polls (every 2 s) while a Cooling view
-is on screen.
+more than 300 ms for an answer. The Cooling views are Rust and only ask while they are on screen.
 
 ## The service
 

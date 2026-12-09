@@ -373,7 +373,7 @@ Linux apps. A slow theme makes the whole desktop slow.
 - **No React render per frame.** Moving and resizing windows is already in C. To animate, change one
   style with **`lord.setStyle(ref.current.id, 'opacity' | 'rotate' | 'scaleX' | …, value)`** from a timer or
   `requestAnimationFrame` (the `ScrollView` thumb fade in `sdk/components.jsx`, the fans in
-  `sdk/cooling.jsx`); stop the loop when the animation ends or the surface is hidden, and don't start
+  `apps/sysinfo/scene.jsx`); stop the loop when the animation ends or the surface is hidden, and don't start
   it with reduce motion. `lord.setStyle` takes the engine's own keys (`rotate` in degrees, `scaleX`,
   `scaleY`), not a CSS `transform` string: an unknown key changes nothing and is logged once.
 - **`transform` scale and rotate are cheap**: the subtree is painted once into a cached raster and
