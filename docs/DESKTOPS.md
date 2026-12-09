@@ -71,7 +71,9 @@ The strip, the title above each window, the outline of the one under the pointer
 dragged are one native view (`rust/axia-shell/src/native_view/overview.rs`, `shell:overview`) over the whole
 screen: it takes the pointer, so the windows need no handlers of their own, and it sends back what was
 chosen (`{"kind":"overview","op":…}`: pick, drop, card, add, remove, close, backdrop, hover). `sdk/overview.jsx`
-keeps the state, the keys and the actions.
+keeps the state, the keys and the actions. It doesn't style the windows drawn smaller either: it tells
+the session where each one goes (`setOverviewPlaces`) and the session paints the transform on the window's
+node (`window_frame.rs`).
 
 - Click a window to go to it; Esc, a click on the wallpaper or the same key closes. Tab, the arrows and Enter work.
 - Click a desktop to show it there; click the one in view to leave. The button at the end adds one; × on a

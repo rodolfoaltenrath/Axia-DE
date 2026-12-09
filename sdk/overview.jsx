@@ -24,7 +24,7 @@ import { t, direction } from './i18n.js';
 import { useTheme } from './theme.js';
 import { Layer } from './layers.js';
 import { settings } from './settings.js';
-import { windows, wm, getApp, workAreaOf, windowTitle, activeDesktop, desktopList, onActiveDesktop, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, snappedOn, setSnapAssistHook } from './windows.js';
+import { windows, wm, getApp, workAreaOf, windowTitle, activeDesktop, desktopList, onActiveDesktop, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, snappedOn, setSnapAssistHook, setOverviewPlaces } from './windows.js';
 import { MAX_DESKTOPS } from './desktopmodel.js';
 import { gridLayout, stripLayout } from './winmodel.js';
 import { launcherIdOf } from './dock.js';
@@ -78,6 +78,18 @@ const refresh = () => {
   const next = assistState(o.assist);
   if (next) overview.set(next); else closeOverview();
 };
+// the session draws the windows smaller: it only needs where
+overview.subscribe(() => {
+  const o = overview.get();
+  const places = {};
+  for (const [id, p] of o?.places || []) {
+    const w = wm.get(id);
+    if (!w) continue;
+    const geo = wm.frame(w);
+    places[id] = { dx: p.x - geo.x, dy: p.y - geo.y, scale: p.scale };
+  }
+  setOverviewPlaces(places);
+});
 windows.subscribe(refresh);
 activeDesktop.subscribe(refresh);
 desktopList.subscribe(refresh);

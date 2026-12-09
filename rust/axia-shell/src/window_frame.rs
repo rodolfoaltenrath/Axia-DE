@@ -147,8 +147,14 @@ impl Frames {
             let Some(window) = state.window(id) else { continue };
             let args = window.args();
             let files_chrome = if window.app() == "files" { &args["nativeChrome"] } else { &Value::Null };
-            let next = style::normalize(&style_of(frame.plan, truthy(&args["csd"]), focused.as_deref() == Some(id.as_str()),
-                window.maximized(), window.fullscreen(), &shell, &app, files_chrome));
+            let mut look = style_of(frame.plan, truthy(&args["csd"]), focused.as_deref() == Some(id.as_str()),
+                window.maximized(), window.fullscreen(), &shell, &app, files_chrome);
+            // the Overview draws the window smaller, from its top left corner
+            if let Some(place) = state.overview_place(id) {
+                look["transform"] = json!(format!("translate({}px, {}px) scale({})", place.dx, place.dy, place.scale));
+                look["transformOrigin"] = json!("left top");
+            }
+            let next = style::normalize(&look);
             let changes = style::diff(&frame.applied, &next);
             scene::set_style(frame.binding.node, &changes);
             frame.applied = next;

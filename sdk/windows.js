@@ -94,6 +94,8 @@ export const desktopList = readOnly(listStore, 'desktopList', 'createDesktop/clo
 // The overview shows this desktop's minimized windows too (sdk/overview.jsx turns it on).
 export const overviewShowing = { get: () => overviewOn.get(), subscribe: (fn) => overviewOn.subscribe(fn), set: (on) => { run('setOverview', !!on); } };
 const overviewOn = createStore(false);
+// Where the Overview draws each window smaller, { id: { dx, dy, scale } }: the session paints the transform.
+export const setOverviewPlaces = (places) => { run('setPlaces', places || {}); };
 // What the theme draws, from Rust: { visible, mounted, front, top, hidden, parked, placeholder, desk }
 // (ids; desk: desktop → the ids on it, picture-in-picture on all of them).
 const NO_VIEWS = { visible: [], mounted: [], front: null, top: null, hidden: [], parked: [], placeholder: [], desk: {} };

@@ -12,11 +12,13 @@ use std::path::Path;
 fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     for mode in ["light", "dark"] {
-        let report = ui::run_ui_with_capture(repo, "overview", DRIVER, mode, 1000, "overview.png", |path| {
+        let mut full = None;
+        let report = ui::run_ui_with_capture(repo, "overview", &DRIVER.replace("@SHOT@", "full"), mode, 1000, "overview.png", |path| {
             // AXIA_CAPTURE_DIR keeps the capture, to look at or to compare two builds
             if let Some(dir) = std::env::var_os("AXIA_CAPTURE_DIR") {
                 std::fs::copy(path, Path::new(&dir).join(format!("overview-{mode}.png"))).unwrap();
             }
+            full = Some(image::open(path).unwrap().into_rgb8());
         });
         for flag in [
             "drawn", "opened", "placed", "smaller", "inside", "strip", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
@@ -24,6 +26,18 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
         }
+        // the Overview drew the windows smaller; closing it gives them back exactly as they were
+        let mut shots = Vec::new();
+        for variant in ["never", "closed"] {
+            let mut shot = None;
+            let report = ui::run_ui_with_capture(repo, "overview", &DRIVER.replace("@SHOT@", variant), mode, 1000, "overview.png", |path| {
+                shot = Some(image::open(path).unwrap().into_rgb8());
+            });
+            assert_eq!(report["saved"], true, "{mode}/{variant}: {report}");
+            shots.push(shot.unwrap());
+        }
+        assert!(shots[0] == shots[1], "{mode}: the windows look different after the Overview closed");
+        assert!(full.unwrap() != shots[0], "{mode}: the Overview must change the picture");
     }
 }
 
@@ -55,6 +69,13 @@ const centre=(p,id)=>{const f=wm.frame(wm.get(id));return[p.x+f.w*p.scale/2,p.y+
 async function run(){
  const drawn=await until(()=>ids.every(id=>wm.get(id)));await sleep(400);
  wm.focus(ids[0]);await sleep(100);
+ if("@SHOT@"!=="full"){
+  // the windows with no Overview, or after one was opened and closed: they must look the same
+  if("@SHOT@"==="closed"){openOverview();await until(()=>!!overview.get());await sleep(400);closeOverview();await sleep(500);}
+  const image=lord.media.screenshot("screenshots"),saved=await media.saveImage(image,@IMAGE@);media.close(image);
+  console.log("overview-observation "+JSON.stringify({drawn,saved:!!saved?.ok}));
+  return;
+ }
  openOverview();const opened=await until(()=>!!overview.get());await sleep(500);
  const o=overview.get();
  const placed=o.list.length===3&&ids.every(id=>o.places.has(id));

@@ -168,12 +168,22 @@ impl Facts {
     }
 }
 
+/// A window drawn smaller in the Overview: (dx, dy) moves its frame there and scale shrinks it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    pub dx: f64,
+    pub dy: f64,
+    pub scale: f64,
+}
+
 #[derive(Debug)]
 pub struct WindowState {
     wins: Vec<Win>,
     desktops: Vec<i64>,
     active: i64,
     overview: bool,
+    /// Where the Overview draws each window smaller: the translation from its frame and the scale.
+    places: std::collections::BTreeMap<String, Place>,
     seq: u64,
     clock: u64,
     sent: u64,
@@ -183,7 +193,7 @@ pub struct WindowState {
 
 impl Default for WindowState {
     fn default() -> Self {
-        WindowState { wins: Vec::new(), desktops: vec![FIRST_DESKTOP], active: FIRST_DESKTOP, overview: false, seq: 2, clock: 0, sent: 0, recent: Vec::new(), hidden_by_desktop: Default::default() }
+        WindowState { wins: Vec::new(), desktops: vec![FIRST_DESKTOP], active: FIRST_DESKTOP, overview: false, places: Default::default(), seq: 2, clock: 0, sent: 0, recent: Vec::new(), hidden_by_desktop: Default::default() }
     }
 }
 
@@ -661,6 +671,7 @@ impl WindowState {
         let a = |i: usize| args.get(i + 1).unwrap_or(&Value::Null);
         let before = self.wins.clone();
         let (desktops, active, overview) = (self.desktops.clone(), self.active, self.overview);
+        let places = self.places.clone();
         let win = |s: &Self| a(0).as_str().and_then(|id| s.find(id));
         let mut result = Value::Null;
         match op {
@@ -838,13 +849,20 @@ impl WindowState {
                 }
             }
             "setOverview" => self.overview = truthy(a(0)),
+            // { id: { dx, dy, scale } }: the whole set, so an empty one clears it
+            "setPlaces" => {
+                self.places = a(0).as_object().into_iter().flatten().filter_map(|(id, p)| {
+                    let (dx, dy, scale) = (p["dx"].as_f64()?, p["dy"].as_f64()?, p["scale"].as_f64()?);
+                    (dx.is_finite() && dy.is_finite() && scale.is_finite() && scale > 0.).then(|| (id.clone(), Place { dx, dy, scale }))
+                }).collect();
+            }
             _ => return Err(format!("unknown window op '{op}'")),
         }
         self.stamp(&before);
         self.hidden_by_desktop.retain(|desktop, _| self.desktops.contains(desktop));
         let changed = self.wins.len() != before.len()
             || self.wins.iter().zip(&before).any(|(w, b)| w.id() != b.id() || w.rev != b.rev)
-            || self.desktops != desktops || self.active != active || self.overview != overview;
+            || self.desktops != desktops || self.active != active || self.overview != overview || self.places != places;
         // Keep MRU in the owner, including focus changes caused by minimizing,
         // closing or moving between desktops. No JS window subscription is needed.
         if changed {
@@ -1462,6 +1480,8 @@ impl WindowState {
     pub fn desktops(&self) -> &[i64] { &self.desktops }
     pub fn active_desktop(&self) -> i64 { self.active }
     pub fn overview(&self) -> bool { self.overview }
+    /// Where the Overview draws a window, while it does.
+    pub fn overview_place(&self, id: &str) -> Option<Place> { self.places.get(id).copied() }
 }
 
 fn get_value(w: &Win, k: &str) -> Value {

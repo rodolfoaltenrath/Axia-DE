@@ -836,7 +836,12 @@ Fatias de interface (cada uma completa, com seus chamadores):
       (`pick`, `drop`, `card`, `add`, `remove`, `close`, `backdrop`, `hover`). Saíram do `overview.jsx`
       `Labels`, `Card`, `Strip`, `Ghost`, a cobertura de cada janela e os ouvintes de ponteiro. 14 testes da
       view e `overview_runtime.rs` (que já travava o comportamento antes). Faltam o estado e o cálculo
-      (`compute`, Snap Assist, teclas), a transformação das janelas e o fundo no Rust.
+      (`compute`, Snap Assist, teclas) e o fundo no Rust.
+      **Transformação das janelas feita:** o JS só diz onde cada janela vai (`setOverviewPlaces`, operação
+      `setPlaces` do modelo de janelas: `dx`, `dy` e `scale`) e a sessão pinta a transformação no nó da
+      janela (`window_frame.rs`). As capturas do Overview ficaram idênticas byte a byte, e o
+      `overview_runtime` agora confere que, depois de abrir e fechar o Overview, as janelas voltam
+      exatamente como estavam.
       Alternador nativo implementado, sem a antiga faixa React; abertura,
       atalhos e aplicação do foco ainda têm adaptador JS. Overview e a retirada
       desses adaptadores permanecem pendentes; esta caixa não está concluída.
