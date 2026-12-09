@@ -17,6 +17,7 @@ import { launcherBridge } from './nativelauncher.js';
 import { treeOwners } from './nativetree.js';
 import { notificationBridge } from './nativenotifications.js';
 import { clockBridge } from './nativeclock.js';
+import { trashBridge } from './nativetrash.js';
 import { captureBridge } from './nativecapture.js';
 import { settingsBridge } from './nativesettings.js';
 import { localeBridge } from './nativelocale.js';
@@ -72,6 +73,7 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'localeState') localeBridge.perform?.(effect);
           else if (effect.kind === 'sessionRestore') restoreBridge.perform?.(effect);
           else if (effect.kind === 'clockReply') clockBridge.perform?.(effect);
+          else if (effect.kind === 'trashState') trashBridge.perform?.(effect);
           else if (effect.kind === 'powerSend') powerBridge.perform?.(effect);
           else if (effect.kind === 'displayConfirmState') displayConfirmBridge.perform?.(effect);
           else if (effect.kind === 'diskHealthNative') publishDiskHealth(effect);

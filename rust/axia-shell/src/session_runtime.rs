@@ -20,6 +20,9 @@ pub(crate) mod disk_policy;
 #[path = "session_disk_watch.rs"]
 pub(crate) mod disk_watch;
 
+#[path = "session_trash.rs"]
+pub(crate) mod trash;
+
 thread_local! {
     static CONTEXTS: RefCell<Vec<WeakSession>> = const { RefCell::new(Vec::new()) };
     // A display transaction must survive the JS controller and native views.

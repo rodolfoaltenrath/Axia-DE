@@ -30,6 +30,7 @@ import { t, locale } from './i18n.js';
 import { quitAppGroup } from './appcontrol.js';
 import { restoredIds } from './sessionrestore.jsx';
 import * as fs from './fs.js';
+import { trashBridge } from './nativetrash.js';
 import {
   parseDockId, toTypedId, normalizePinned, ensureItems, moveItem, pinItem, unpinItem, isLocked, isMovable, cleanActions, orderEntries, recentApps, dragState as rustDragState, dropAction,
   LAUNCHER, LOCKED, FIRST,
@@ -322,30 +323,19 @@ export function dockMenu(e, opts = {}) {
 }
 
 // ---- the Trash (always the last Dock item) ----
-// Full or empty, from ~/.local/share/Trash/files: a stat every 2 s while some Dock shows it (its
-// mtime changes when something goes in or out), and the whole list (disks' trashes too) only when
-// it changed or every 30 s. Never a busy loop.
+// Full or empty. The session's Rust watcher (rust/axia-shell/src/session_trash.rs) checks it and publishes
+// a change; no timer runs here. After a drop or emptying, trashCheck(): the answer at once, without waiting.
 export const trashState = createStore({ full: false });
-let trashSubs = 0, trashTimer = 0, trashMtime = null, trashTicks = 0;
-function trashCheck(force) {
-  let m = 0;
-  try { m = fs.stat(`${fs.home()}/.local/share/Trash/files`).mtime || 0; } catch (err) { m = 0; }
-  if (!force && m === trashMtime && trashTicks++ % 15) return;
-  trashMtime = m;
+trashBridge.perform = (effect) => { if (effect.kind === 'trashState' && effect.full !== trashState.get().full) trashState.set({ full: !!effect.full }); };
+function trashCheck() {
   let full = false;
   try { full = fs.trashList().length > 0; } catch (err) { full = false; }
   if (full !== trashState.get().full) trashState.set({ full });
 }
-export function useTrash() {
-  useEffect(() => {
-    if (!trashSubs++) { trashCheck(true); trashTimer = setInterval(() => trashCheck(false), 2000); }
-    return () => { if (!--trashSubs) clearInterval(trashTimer); };
-  }, []);
-  return useStore(trashState);
-}
-export const refreshTrash = () => trashCheck(true);
+export const useTrash = () => useStore(trashState);
+export const refreshTrash = () => trashCheck();
 export const openTrash = () => wm.open('files', { args: { place: 'trash' } });
-export function emptyTrash() { try { fs.emptyTrash(); } finally { trashCheck(true); } }
+export function emptyTrash() { try { fs.emptyTrash(); } finally { trashCheck(); } }
 // Right-click on the Trash. onEmpty: the theme asks first (an in-app confirmation), then calls emptyTrash().
 export function trashMenu({ onEmpty }) {
   return [

@@ -677,6 +677,16 @@ fn trash_empty_removes_orphans_without_metadata() {
     assert!(!h.path(".local/share/Trash/files/orphan.bin").exists());
 }
 #[test]
+fn the_trash_reports_whether_anything_is_in_it_without_listing_it() {
+    let h = Home::new();
+    assert!(!trash::any());
+    h.file(".local/share/Trash/files/orphan.bin", "old");
+    assert!(trash::any());
+    assert_eq!(trash::list().is_empty(), !trash::any());
+    trash::empty().unwrap();
+    assert!(!trash::any());
+}
+#[test]
 fn native_chooser_never_exposes_the_system_directory() {
     let h = Home::new();
     let (mut s, mut shared) = h.session(json!({"mode":"open"}));

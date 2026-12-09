@@ -782,6 +782,12 @@ views nativas lerem direto, sem JSON.
       (parte está indisponível no Fedora).
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,
       outros adaptadores restantes): trocar por eventos empurrados do Rust.
+      Feito: a lixeira da Dock (stat a cada 2 s no JS) virou o serviço residente
+      `session_trash.rs`, que publica `trashState` só quando muda; o intervalo JS
+      saiu e a Dock só lê o estado. Três testes do serviço, um de `trash::any` e
+      873 da shell passaram. Restam: `network.jsx` (500 ms/1 s), `tray.jsx` (500 ms),
+      `brightness.jsx` (1 s), `netstatus.jsx` (1 s), `system.js`, `cooling.jsx` (2 s) e
+      os bombeadores de `mail.js`/`vault.js`/`print.js`/`doc.js`.
 
 **Saída:** nenhum estado de janelas atravessa JSON; os serviços têm só um
 adaptador fino para os `.lpk`; os despertares ociosos caem na tabela da Fase 0.

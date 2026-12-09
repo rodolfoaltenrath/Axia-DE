@@ -909,6 +909,7 @@ struct SessionCore {
     night_profile: std::cell::RefCell<Option<String>>,
     memory: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<crate::window_memory::Memory>>>>,
     clock: std::cell::RefCell<Option<crate::native_view::services::clock::Scheduler>>,
+    trash: std::cell::RefCell<Option<crate::native_view::services::trash::Watcher>>,
     resident: std::cell::Cell<bool>,
     effects: std::cell::RefCell<Vec<Value>>,
 }
@@ -1021,6 +1022,10 @@ impl Session {
         self.core.clock.borrow_mut().get_or_insert_with(||
             crate::native_view::services::clock::Scheduler::new(self.notification_service()));
     }
+    /// Starts watching the Trash for the Dock's icon (the compositor's session, not the model tests).
+    pub(crate) fn activate_trash(&self) {
+        self.core.trash.borrow_mut().get_or_insert_with(Default::default);
+    }
     pub(crate) fn bind_preference_publications(&self, home: &str, assets: &str) {
         *self.core.night_profile.borrow_mut() = Some(crate::settings::profile(home));
         let mut service = self.core.preference_publications.borrow_mut();
@@ -1113,6 +1118,11 @@ impl Session {
                 self.queue_service_effects(clock.tick_at(axia_clock::now(), now));
             }
         }
+        if let Some(trash) = self.core.trash.borrow_mut().as_mut() {
+            if trash.wait_ms(now).is_some_and(|wait| wait <= 0.) {
+                self.queue_service_effects(trash.tick(now));
+            }
+        }
         let mut notifications = self.core.notifications.borrow_mut();
         if notifications.background_wait(now).is_some_and(|wait| wait <= 0.) {
             self.queue_service_effects(notifications.background_tick(now));
@@ -1176,6 +1186,7 @@ impl Session {
          self.core.display_confirm.borrow().wait_ms(now),
          self.core.restore.borrow().as_ref().and_then(|service| service.borrow().background_wait(now)),
          self.core.clock.borrow().as_ref().and_then(|clock| clock.wait_ms(now)),
+         self.core.trash.borrow().as_ref().and_then(|trash| trash.wait_ms(now)),
          self.core.disk_watch.borrow().as_ref().and_then(|service| service.wait(now)),
          self.core.notifications.borrow().background_wait(now),
          self.core.memory.borrow().as_ref().and_then(|memory| memory.borrow().wait_ms(now))]

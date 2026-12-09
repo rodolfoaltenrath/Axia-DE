@@ -83,6 +83,7 @@ pub unsafe extern "C" fn axia_native_app_new_windows(
     crate::native_view::services::night::bind(home.as_deref().unwrap_or(""));
     (*windows).activate_services();
     (*windows).activate_clock_and_notifications();
+    (*windows).activate_trash();
     Box::into_raw(Box::new(NativeApp::Control(control)))
 }
 #[no_mangle]
