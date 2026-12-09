@@ -352,6 +352,16 @@ correspondentes, remover a chave.
 
 ## Fase 2: estado e serviços, sem interface
 
+**Reorganização (2026-12-09).** Os modelos, agendadores e vigilâncias que não têm consumidor
+em React já são Rust (janelas, Dock, configurações, notificações, relógio, energia, SMART,
+Luz Noturna, lixeira). O que sobra nesta fase é estado lido por componentes React: `windows.js`
+é importado por 50 arquivos de `sdk/` e do tema, `i18n.js` por 51, `settings.js` por 36 e
+`notify.js` por 15, e os temporizadores restantes de 2 s ou menos (`tray.jsx`, `network.jsx`,
+`brightness.jsx`, `netstatus.jsx`, `cooling.jsx`) são consultas dessas telas ao Rust. Esses
+itens só terminam junto com a interface que os consome e, por isso, passam a ser critério de
+saída das Fases 3 e 6: cada fatia da Fase 3 apaga o espelho e o temporizador que ela deixa sem
+uso. Os itens abaixo continuam abertos por esse motivo, não por falta de modelo em Rust.
+
 Os módulos de lógica de `sdk/` (54 na captura da Fase 0). O trabalho central é um **mecanismo de
 estado em Rust** que substitua `createStore` e `useSyncExternalStore`, para as
 views nativas lerem direto, sem JSON.
