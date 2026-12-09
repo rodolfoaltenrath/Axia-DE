@@ -25,6 +25,9 @@ impl Drop for Mount {
         if scene::alive() && self.node.live() { scene::destroy(self.node.0); }
     }
 }
+/// The Control Center: its mount, whether it is still open (the view clears it) and the display
+/// rectangle it was opened on (it closes when that display goes away).
+struct Control { mount: Mount, open: std::rc::Rc<std::cell::Cell<bool>>, area: [f64; 4] }
 pub(crate) struct Service {
     owner: WeakSession,
     root: Option<Node>,
@@ -35,6 +38,8 @@ pub(crate) struct Service {
     hud: Option<Mount>,
     identify: Option<(Mount, std::rc::Rc<std::cell::Cell<bool>>)>,
     display_confirm: Option<Mount>,
+    control: Option<Control>,
+    playing: super::control_center_live::Playing,
     powerbox: Option<Mount>,
     displays: Reader<Vec<Value>>,
     display_changes: Subscription,
@@ -53,7 +58,7 @@ impl Service {
         let displays = super::services::displays::reader();
         let display_changes = displays.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
-            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
+            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
             commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
     fn root_live(&self) -> bool {
@@ -68,6 +73,7 @@ impl Service {
         self.hud = None;
         self.identify = None;
         self.display_confirm = None;
+        self.close_control(owner);
         self.display_keys.clear();
         self.swipe.reset();
         self.layers.clear();
@@ -179,6 +185,71 @@ impl Service {
             },
             _ => json!({"error":"app.invalidRequest"}),
         }
+    }
+    /// The Control Center commands of the menu bar: `open` (with the display rectangle and the bar
+    /// height), `close`, `status` and `playing` (what the playing app published; null withdraws it).
+    pub(crate) fn control_command(&mut self, owner: &mut Session, input: &Value) -> Value {
+        match input["action"].as_str() {
+            Some("status") => {
+                let mount = self.control.as_ref().filter(|_| self.control_open()).map(|control| &control.mount);
+                json!({"open":mount.is_some(),"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0)})
+            },
+            Some("playing") => {
+                *self.playing.borrow_mut() = if input["info"].is_object() { input["info"].clone() } else { Value::Null };
+                json!({})
+            },
+            Some("close") => { self.close_control(owner); json!({"open":false}) },
+            Some("open") => {
+                let rect = ["x","y","w","h"].map(|key| input["area"][key].as_f64().filter(|n| n.is_finite()));
+                let top = input["top"].as_f64().filter(|n| n.is_finite() && (0. ..=200.).contains(n));
+                let (Some(top), [Some(x),Some(y),Some(w),Some(h)]) = (top, rect) else { return json!({"error":"app.invalidRequest"}); };
+                if w < 1. || h <= top { return json!({"error":"app.invalidRequest"}); }
+                json!({"open":self.open_control(owner,[x,y,w,h],top)})
+            },
+            _ => json!({"error":"app.invalidRequest"}),
+        }
+    }
+    fn control_open(&self) -> bool {
+        self.root_live() && self.control.as_ref().is_some_and(|control| control.open.get() && control.mount.node.live())
+    }
+    fn open_control(&mut self, owner: &mut Session, area: [f64; 4], top: f64) -> bool {
+        if !self.root_live() { return false; }
+        self.close_control(owner);
+        let Some(layer) = self.layer(50) else { return false; };
+        let id = scene::create(scene::VIEW);
+        let Some(node) = Node::bind(id) else { scene::destroy(id); return false; };
+        use scene::Prop::{Num,Str};
+        // below the bar: a click on the part of the display it leaves free closes the panel
+        let props = [("position",Str("absolute".into())),("left",Num(area[0])),("top",Num(area[1] + top)),
+            ("width",Num(area[2])),("height",Num(area[3] - top))];
+        scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+        if !scene::insert(layer,id,0) { scene::destroy(id); return false; }
+        let (assets,home) = super::resource_roots();
+        let open = std::rc::Rc::new(std::cell::Cell::new(true));
+        let sources = super::control_center_live::Live::new(home.as_deref().unwrap_or(""),self.playing.clone(),owner.downgrade());
+        let view = super::control_center::View::new(Box::new(sources),area[2],area[3] - top,open.clone());
+        let mut host = Host::new(id,Box::new(view),&assets,home.as_deref());
+        host.bind_locale(home.as_deref().unwrap_or(""),&assets);
+        host.facts(json!({"focused":true}));
+        let handle = super::register_host(host,Some(owner.downgrade()));
+        self.control = Some(Control { mount: Mount { nonce:0,handle,node }, open, area });
+        owner.queue_service_effects(vec![json!({"kind":"controlCenter","action":"state","open":true})]);
+        true
+    }
+    /// Takes the panel down; the bar button hears about it through the `state` effect.
+    fn close_control(&mut self, owner: &Session) {
+        if self.control.take().is_some() {
+            owner.queue_service_effects(vec![json!({"kind":"controlCenter","action":"state","open":false})]);
+        }
+    }
+    fn sync_control(&mut self, owner: &Session) {
+        let Some(control) = &self.control else { return; };
+        let on_display = self.displays.read().iter().any(|d| ["x","y","w","h"].iter().zip(control.area)
+            .all(|(key,n)| d[*key].as_f64().is_some_and(|v| (v - n).abs() < 1.)));
+        let stale = !control.open.get() || !control.mount.node.live() || !on_display
+            || !super::with(|registry|registry.hosts.contains_key(&control.mount.handle));
+        if stale { self.close_control(owner); return; }
+        super::with_host(control.mount.handle,|host|host.tick(super::now_ms()));
     }
     pub(crate) fn hud_status(&self) -> Value {
         let mount = self.hud.as_ref().filter(|mount|self.root_live() && mount.node.live());
@@ -313,6 +384,7 @@ impl Service {
             return 1 | if super::shell_input::Input::modifier(code) {2} else {0};
         }
         if self.powerbox_opened() { return 0; }
+        if value == 1 && key == "Escape" && self.control_open() { self.close_control(owner); return 1; }
         self.sync_input(owner);
         let nonce = self.opening.read().as_ref().map(|opening|opening.nonce);
         use super::shell_input::{Claim,Input};
@@ -364,6 +436,7 @@ impl Service {
             self.hud = None;
             self.identify = None;
             self.display_confirm = None;
+            self.close_control(owner);
             self.clear_powerbox(owner);
             if let Some(root) = self.root { crate::launcher::powerbox::native_unmount((root.0,root.1)); }
             self.display_keys.clear();
@@ -373,6 +446,7 @@ impl Service {
             return;
         }
         self.sync_display_confirm(owner);
+        self.sync_control(owner);
         self.sync_powerbox(owner);
         let power_layer = if self.power.opened() { self.layer(60) } else { None };
         self.power.tick(owner,power_layer,self.root.unwrap().1);
@@ -419,6 +493,8 @@ impl Service {
             || self.display_confirm.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
         let powerbox_pending = crate::launcher::powerbox::native_key() != self.powerbox.as_ref().map(|mount|mount.nonce)
             || self.powerbox.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
-        self.root.is_some() && (powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
+        let control_pending = self.control.as_ref().is_some_and(|control|!control.open.get() || !control.mount.node.live()
+            || !super::with(|registry|registry.hosts.contains_key(&control.mount.handle)));
+        self.root.is_some() && (control_pending || powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
     }
 }

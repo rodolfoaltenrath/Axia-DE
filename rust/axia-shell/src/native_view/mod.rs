@@ -26,6 +26,8 @@ mod files_thumbnails;
 mod files_playback;
 mod files_network;
 mod display_confirm_view;
+mod control_center;
+mod control_center_live;
 mod notifications;
 mod clock;
 mod window_menu;

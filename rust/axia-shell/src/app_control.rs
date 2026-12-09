@@ -77,6 +77,12 @@ impl Controller {
             let Some(windows) = &self.windows else { return json!({"available":false}); };
             return windows.night_command(input);
         }
+        if input["cmd"] == "controlCenter" {
+            let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
+            if !windows.resident() { return json!({"open":false}); }
+            let scene = windows.shell_scene();
+            return scene.borrow_mut().control_command(windows,input);
+        }
         if input["cmd"] == "powerCommand" {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             let scene = windows.shell_scene();

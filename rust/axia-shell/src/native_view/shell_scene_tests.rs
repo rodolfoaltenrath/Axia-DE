@@ -353,3 +353,52 @@ fn display_confirmation_mounts_natively_survives_root_change_and_claims_keys() {
     scene::destroy(root); scene::destroy(next);
     crate::display_confirm::test_platform(false);
 }
+
+fn control_effects(session: &Session) -> Vec<bool> {
+    session.take_service_effects().and_then(|effects| effects.as_array().cloned()).unwrap_or_default().iter()
+        .filter(|effect| effect["kind"] == "controlCenter" && effect["action"] == "state")
+        .map(|effect| effect["open"].as_bool().unwrap()).collect()
+}
+fn open_control(control: &mut Controller) -> Value {
+    control.request(&json!({"cmd":"controlCenter","action":"open","top":28,"area":{"x":0,"y":0,"w":640,"h":700}}))
+}
+
+#[test]
+fn the_control_center_is_a_session_mount_below_the_bar_that_the_session_closes() {
+    let (mut session,mut control,root)=fixture();
+    assert_eq!(control.request(&json!({"cmd":"controlCenter","action":"open","area":{"x":0,"y":0,"w":640,"h":700}}))["error"],"app.invalidRequest","the bar height is required");
+    assert_eq!(control.request(&json!({"cmd":"controlCenter","action":"open","top":900,"area":{"x":0,"y":0,"w":640,"h":700}}))["error"],"app.invalidRequest","the bar cannot be taller than the display");
+    assert_eq!(open_control(&mut control)["open"],true);
+    assert_eq!(control_effects(&session),vec![true]);
+    let status=control.request(&json!({"cmd":"controlCenter","action":"status"}));
+    let node=status["node"].as_i64().unwrap() as i32;
+    tick(&mut session);
+    assert_eq!(scene::parent(node),control.request(&json!({"cmd":"shellLayer","z":50}))["node"].as_i64().unwrap() as i32);
+    let first=status["handle"].as_u64().unwrap() as u32;
+    assert_eq!(open_control(&mut control)["open"],true,"opening again replaces the panel");
+    assert!(super::super::with_host(first,|_|()).is_none());
+    assert_eq!(control_effects(&session),vec![false,true]);
+    // what the playing app published reaches the panel, and a null withdraws it
+    control.request(&json!({"cmd":"controlCenter","action":"playing","info":{"title":"Song"}}));
+    assert_eq!(session.physical_key(1,1,"Escape",0,true),1,"Escape closes the panel");
+    assert_eq!(control_effects(&session),vec![false]);
+    assert_eq!(control.request(&json!({"cmd":"controlCenter","action":"status"}))["open"],false);
+    assert_eq!(session.physical_key(1,1,"Escape",0,true),0,"and only while it is open");
+    scene::destroy(root);tick(&mut session);
+}
+
+#[test]
+fn the_control_center_closes_with_its_display_and_with_the_root() {
+    let (mut session,mut control,root)=fixture();
+    open_control(&mut control);control_effects(&session);
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"controlCenter","action":"status"}))["open"],true,"a tick keeps a healthy panel");
+    super::super::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":800,"h":600,"main":true}]})).unwrap();
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"controlCenter","action":"status"}))["open"],false,"its display changed");
+    assert_eq!(control_effects(&session),vec![false]);
+    super::super::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":640,"h":700,"main":true}]})).unwrap();
+    open_control(&mut control);control_effects(&session);
+    scene::destroy(root);tick(&mut session);
+    assert_eq!(control_effects(&session),vec![false],"a new root starts without the old panel");
+}
