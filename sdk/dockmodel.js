@@ -58,6 +58,13 @@ export const isMovable = id => request('movable', { id: typeof id === 'string' ?
 export const unpinItem = (list, id, locked = LOCKED) => keepIdentity(list, request('unpin', { list, id, locked }));
 export const ensureItems = (list, required = LOCKED, defaults = []) => keepIdentity(list, request('ensure', { list, required, defaults }));
 
+// Which Dock items are shown and in what order: the pinned ones, then the running ones that are not
+// pinned (in the order they opened: `opened` is what the last call returned) and the recent apps.
+// `available` are the ids the Dock can resolve to an app; `groups` the ids with windows, in window order.
+// → { entries: [{ id, state: 'pinned' | 'opened' | 'recent' }], opened }
+export const orderEntries = ({ pinned, available, launcher = false, groups, opened, recent = [], recents = 0 }) =>
+  request('order', { pinned, available, launcher: !!launcher, groups, opened, recent, recents });
+
 // JSON drops undefined/functions and turns NaN/Infinity into null. Send explicit
 // invalid markers for unsupported values; retain accepted original values in JS.
 function actionArgs(value) {

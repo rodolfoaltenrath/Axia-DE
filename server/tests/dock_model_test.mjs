@@ -150,5 +150,20 @@ eq('accepted nonfinite action values survive transport', [Number.isNaN(numericAr
 const protoArgs = cleanActions([{ id: 'proto', label: 'proto', args: Object.fromEntries([['__proto__', null], ['section', 'network']]) }])[0].args;
 eq('plain args preserves legacy prototype assignment', [Object.getPrototypeOf(protoArgs), Object.keys(protoArgs)], [null, ['section']]);
 
+// ---- the order of the shown items ----
+const { orderEntries } = M;
+const order = (o) => { const r = orderEntries({ pinned: [], available: [], groups: [], opened: [], ...o }); return [r.entries.map((e) => `${e.state}:${e.id}`), r.opened]; };
+eq('order: pinned first, an uninstalled one hidden', order({ pinned: ['app:files', 'lpk:gone', 'app:a'], available: ['app:files', 'app:a'] })[0], ['pinned:app:files', 'pinned:app:a']);
+eq('order: the launcher only when the theme draws it', [order({ pinned: ['app:files', 'shell:launcher'], available: ['app:files'] })[0], order({ pinned: ['app:files', 'shell:launcher'], available: ['app:files'], launcher: true })[0]],
+  [['pinned:app:files'], ['pinned:app:files', 'pinned:shell:launcher']]);
+const first = order({ pinned: ['app:files'], available: ['app:files'], groups: ['app:b', 'app:files', 'app:a'] });
+eq('order: running apps in the order they opened', first, [['pinned:app:files', 'opened:app:b', 'opened:app:a'], ['app:b', 'app:files', 'app:a']]);
+eq('order: a raise does not reshuffle them', order({ pinned: ['app:files'], available: ['app:files'], groups: ['app:a', 'app:files', 'app:b', 'app:c'], opened: first[1] }),
+  [['pinned:app:files', 'opened:app:b', 'opened:app:a', 'opened:app:c'], ['app:b', 'app:files', 'app:a', 'app:c']]);
+eq('order: an app that closed is forgotten', order({ pinned: [], groups: ['app:a'], opened: ['app:b', 'app:a'] })[1], ['app:a']);
+eq('order: recents are not pinned, not running and limited', order({ pinned: ['app:files'], available: ['app:files', 'app:a', 'app:b', 'app:c'], groups: ['app:a'],
+  recent: ['app:a', 'app:files', 'app:gone', 'app:b', 'app:c'], recents: 1 })[0], ['pinned:app:files', 'opened:app:a', 'recent:app:b']);
+eq('order: no recents unless asked', order({ pinned: [], available: ['app:a'], recent: ['app:a'] })[0], []);
+
 console.log(bad ? `dock-model: ${bad} of ${n} failed` : `dock-model: ${n}/${n} ok`);
 process.exit(bad ? 1 : 0);

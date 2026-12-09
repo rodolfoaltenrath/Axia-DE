@@ -31,7 +31,7 @@ import { quitAppGroup } from './appcontrol.js';
 import { restoredIds } from './sessionrestore.jsx';
 import * as fs from './fs.js';
 import {
-  parseDockId, toTypedId, normalizePinned, ensureItems, moveItem, pinItem, unpinItem, isLocked, isMovable, cleanActions,
+  parseDockId, toTypedId, normalizePinned, ensureItems, moveItem, pinItem, unpinItem, isLocked, isMovable, cleanActions, orderEntries,
   LAUNCHER, LOCKED, FIRST,
 } from './dockmodel.js';
 
@@ -65,7 +65,7 @@ const launcherKey = (id) => {
 // ---- pinned (in ~/.config/axia/settings.json → dockPinned) ----
 
 let themeDefaults = [FIRST, LAUNCHER];
-const dockOpened = new Map();         // running unpinned and pinned groups, in the order they opened
+let dockOpened = [];                 // running unpinned and pinned groups, in the order they opened
 let shownFn = () => true;            // which pinned ids the Dock shows (installed), from the last render
 const fromSettings = () => {
   const raw = settings.get().dockPinned;
@@ -187,27 +187,18 @@ export function useDockEntries(defaults = [], opts = {}) {
     windows: ws, pinned: pinned.includes(id), running: ws.length > 0, focused: ws.some((w) => w.id === focused), app: a,
     locked: isLocked(id), movable: isMovable(id),
   });
-  const out = [];
-  for (const id of pinned) {
-    if (id === LAUNCHER) {
-      if (opts.launcher) out.push({ id, kind: 'shell', launcher: true, name: t('shell.menu.apps'), Icon: opts.launcher.Icon, windows: [],
-        pinned: true, running: false, focused: false, locked: true, movable: true, onOpen: opts.launcher.onOpen });
-      continue;
-    }
-    const a = appFor(id);
-    if (!a) continue;                          // pinned but uninstalled: hidden, keeps its place
-    out.push(entry(id, a, groups.get(id) || []));
-  }
-  // an unpinned app keeps its place in the order it opened: wins is the stacking order, which every raise changes
-  for (const id of dockOpened.keys()) if (!groups.has(id)) dockOpened.delete(id);
-  for (const id of groups.keys()) if (!dockOpened.has(id)) dockOpened.set(id, true);
-  for (const id of dockOpened.keys()) if (!pinned.includes(id)) out.push(entry(id, appFor(id), groups.get(id)));
-  if (opts.recents) {
-    const have = new Set(out.map((e) => e.id));
-    const rec = (s.dockRecentApps || []).map((x) => dockIdOf(x)).filter((x) => x && !have.has(x) && appFor(x)).slice(0, opts.recents);
-    for (const id of rec) out.push({ ...entry(id, appFor(id), []), recent: true });
-  }
-  return out;
+  // The order (pinned, running, recent) is Rust's; an unpinned app keeps its place in the order it opened
+  // (wins is the stacking order, which every raise changes).
+  const recent = opts.recents ? (s.dockRecentApps || []).map((x) => dockIdOf(x)).filter(Boolean) : [];
+  const available = [...new Set([...pinned, ...recent])].filter((id) => id !== LAUNCHER && appFor(id));
+  const order = orderEntries({ pinned, available, launcher: !!opts.launcher, groups: [...groups.keys()], opened: dockOpened, recent, recents: opts.recents || 0 });
+  dockOpened = order.opened;
+  return order.entries.map(({ id, state }) => {
+    if (id === LAUNCHER) return { id, kind: 'shell', launcher: true, name: t('shell.menu.apps'), Icon: opts.launcher.Icon, windows: [],
+      pinned: true, running: false, focused: false, locked: true, movable: true, onOpen: opts.launcher.onOpen };
+    const e = entry(id, appFor(id), groups.get(id) || []);
+    return state === 'recent' ? { ...e, recent: true } : e;
+  });
 }
 
 // Opens a Dock item through the existing safe paths only: wm.open / launchPackage(id) /
