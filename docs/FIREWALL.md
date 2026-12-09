@@ -815,8 +815,6 @@ it gives up) instead of a reset. All 11 programs pass the verifier on 6.12 (VM 1
 
 `netperm_integration.sh` (19/19) and `make -C server test` (0 warnings) pass as before.
 
-![Monitor after blocking Chromium while it played a video](firewall-cut-monitor.png)
-![Chromium's details: no connections left, Rule "Deny"](firewall-cut-detail.png)
 
 On a kernel with `SOCK_DESTROY` the sockets usually go before more packets arrive, so "Blocked
 traffic" stays small (often 0); it grows on a kernel without it, or for a socket the sweep
@@ -1056,7 +1054,6 @@ unaffected. Cross-user: a restricted app for `bob` (uid 1001) blocks `bob`'s `sy
 escape while `lord` (uid 1000, no restricted app) keeps full access — the union is per
 `user@<uid>`, never leaking between users. The screenshot shows the four attempts blocked:
 
-![systemd-run escape blocked](firewall-escape-blocked.png)
 
 ### Measurements (VM 122, 4 vCPU Xeon Silver 4108, kernel 6.12)
 
@@ -1236,14 +1233,10 @@ gave the same numbers as this one, so the difference is not the port parsing its
 ### Screenshots (VM 122)
 
 - The denied app: `curl` and bash get "Operation not permitted".
-  ![denied app](firewall-app-denied.png)
 - Monitor → Network, with the app's switch on deny and the counters:
-  ![monitor](firewall-monitor-denied.png)
 - Monitor → Network with the app selected (rule and allowed and denied connections):
-  ![detail](firewall-monitor-detail.png)
 - Settings → Privacy → App network: mode, Trusted apps and Restricted apps:
-  ![settings](firewall-settings.png)
-- "LAN only" from Settings: no internet, the gateway yes. ![LAN only](firewall-lan-only.png)
+- "LAN only" from Settings: no internet, the gateway yes. 
 
 
 ## Blocklists (0.8.5)
@@ -1405,16 +1398,10 @@ Settings says this in a footer under the rules, in the user's language.
 ### Screenshots (VM 122)
 
 - Settings → Privacy → Network rules by app, rules in precedence order with their last match:
-  ![settings light](firewall-domain-rules-settings-light.png)
-  ![settings dark](firewall-domain-rules-settings-dark.png)
 - The sheet: in the Monitor, "Block this address" changed to `*.example.com` (light); in Settings,
   a network with a host bit outside the prefix (dark):
-  ![sheet light](firewall-domain-rules-sheet-light.png)
-  ![sheet dark](firewall-domain-rules-sheet-dark.png)
 - Monitor → Network with the rule on: the app's recent destinations, "recently denied", and the
   actions on the selected one:
-  ![monitor light](firewall-domain-rules-monitor-light.png)
-  ![monitor dark](firewall-domain-rules-monitor-dark.png)
 
 ## How the next steps plug in
 

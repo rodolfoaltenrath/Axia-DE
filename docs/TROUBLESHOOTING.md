@@ -175,10 +175,10 @@ From the release notes (`CHANGELOG.md`, 0.8.5-beta, "Known issues and limitation
   painted black, until the kernel starts: a few seconds on BIOS, barely visible on UEFI. Harmless; 0.8.4's
   ISO does the same.
 - **Remote desktop: black corners on a window being dragged.** Only in the frames sent to the browser;
-  the monitor shows them right. Being looked at ([REMOTE.md](REMOTE.md)).
+  the monitor shows them right. Being looked at (REMOTE.md).
 - **llama.cpp on a GPU** is not tested on real hardware yet; without a Vulkan device it runs on the CPU.
 - **Searching "displays"** lists the Help article on touchpads and touch screens before Settings →
   Displays; **Settings → Displays** cuts the name of a small display in the arrangement without an
   ellipsis.
 - **Steam** isn't in the Store: it needs i386 multiarch, which LordOS's package engine doesn't do yet
-  ([ROADMAP.md](ROADMAP.md)).
+  (ROADMAP.md).

@@ -850,7 +850,6 @@ The same Full run from System Information in VM 116's isolated headless session 
 its home is on tmpfs, so the storage test measured memory and says so, ×24 the reference's virtio disk; this
 screenshot predates the video and desktop parts):
 
-![System Information → Performance](sysinfo-performance.png)
 
 **`axia-sysreport bench [--quick | --full] [--json]`** (`sysreport/cli.c`): LordBench from a terminal, over SSH or
 in CI, through axia-server's own code (`bench/run.rs`, the same guards, helpers and result file as the app, which
@@ -1008,13 +1007,9 @@ composed per frame, what slows V3D under an all-core load, optionally a 1000 Hz 
     empty) the launcher, which can't place the app in its own scope outside a real session, refuses to start it
     (fail closed, as designed: `apps.log` said "could not place the app in its own scope: not launched").
 
-![The page opened in the browser by Share on GitHub](hwreport-browser.png)
 
-![Compatibility with community data](hwreport-compat.png)
 
-![Share on GitHub](hwreport-share.png)
 
-![The whole page (rendered outside the session, before the boot medium row)](hwreport-page.png)
 
 ### Newer snapshots between releases (implemented, option B)
 
@@ -1081,7 +1076,7 @@ are per LordOS version and it shows only its own.
   release notes' downloads table carry `lordos-hwdata_<date>_all.deb`.
 - **The steps:** a release adds the package to its folder and to `apt-repo.sh build`; a snapshot alone between
   releases is `sign-hwsnapshot.sh`, `mkdeb-hwdata.sh`, `apt-repo.sh build|publish|verify staging`, then `live`
-  ([RELEASING.md](RELEASING.md), "A newer hardware snapshot between releases"; [UPDATES.md](UPDATES.md), "The
+  ([RELEASING.md](RELEASING.md), "A newer hardware snapshot between releases"; UPDATES.md, "The
   tested-hardware snapshot").
 - **On the system:** nothing changed in C or JS. `lord.sysinfo.community()` already read the files on every call,
   so a newer package shows in the panel without a restart, and a missing package (or folder) is `state: "missing"`
@@ -1090,7 +1085,6 @@ are per LordOS version and it shows only its own.
   On screen it is *Tested hardware list* with the snapshot's date in the user's region, in the list and in the *Update
   all* plan (below, in a test copy of the theme with `lord.pkg`'s answers faked, so nothing was installed):
 
-  ![Store → Updates with a faked snapshot update](hwreport-store-updates.png)
 - **Tests:** `build/pkg-test` (8 new checks, 112 in all): updating a 0.8.5 system's `lordos` to one that depends on
   `lordos-hwdata` brings it in at its newest version, with *Update* (`pkg-install lordos`) and *Update all*
   (`pkg-upgrade`); on a 0.8.7 system a newer snapshot alone is one upgrade and nothing else; the date versions sort
@@ -1150,9 +1144,7 @@ that whole word in `/proc/cmdline` (`sysreport_cmdline_has`; nothing else of the
 `sdk/livestart.js` then opens System Information with `args: { tab: 'perf' }` instead of the installer, which stays in
 the launcher. The app takes only that one value and starts no measurement. No root work, no new power, no path from JS.
 
-![The boot menu with the new entry](hwreport-boot-menu.png)
 
-![A real live boot with lordos.check=1](hwreport-boot-check.png)
 
 **Checked on VM 116, in QEMU with KVM, legacy BIOS:**
 
@@ -1208,18 +1200,14 @@ fixed code, the renderer, render node, dmabuf import and direct scanouts since s
 the Compatibility panel are worked out in `apps/sysinfo/model.rs` (`server/tests/sysinfo_model_test.mjs`).
 Checked on VM 116 in an isolated headless session (own home, runtime folder and bus):
 
-![Overview](sysinfo-overview.png)
 
-![Graphics as separate layers](sysinfo-graphics.png)
 
-![Compatibility](sysinfo-compatibility.png)
 
 **Report tab (2026-10-26):** the exact text that would be saved, as Markdown (`lord.sysinfo.markdown()`:
 `axia-sysreport`'s text plus a "This session" section) or JSON (the report as `lord.sysinfo.report()`
 gives it); **Copy** and **Save to Documents** (`lordos-report-<date>.md|json`, `-2`, `-3`… never over an
 existing file), with **Show in Files**. Nothing is sent anywhere: publishing is Share on GitHub (0.8.7), and the user does it.
 
-![The Report tab](sysinfo-report.png)
 
 **Memory modules (2026-10-26):** Hardware → Memory → **Read modules** runs the read-only admin action
 `hw-memory-modules` (the SMBIOS type 17 entries only root can read, parsed in `rust/axia-codecs/src/smbios.rs`:
@@ -1228,7 +1216,6 @@ parser read `mem 4096|RAM|0|0|DIMM 0||QEMU` from QEMU's real tables (the SMBIOS 
 root); the button itself was not exercised on screen (the isolated test session has no admin helper,
 so it shows disabled):
 
-![Hardware → Memory](sysinfo-memory.png)
 
 **Checks, part 1 (2026-10-26):** what `axia-server` can see itself, evaluated in `apps/sysinfo/checks.rs`
 (the thresholds are constants there, so they are signed with the theme bundle instead of a separate
@@ -1243,7 +1230,6 @@ listens on port 5673 in `/proc/net/tcp{,6}`): display server without root (§2.2
 there (the unit doesn't exist), and the first run refused a stale `app-host.bundle.js` in the test
 tree. Part 2 is below.
 
-![Checks, part 1](sysinfo-checks.png)
 
 **Checks, part 2: the Sandbox Probe (2026-10-26, approved by the maintainer).** A system package,
 `sysprobe` (`apps/sysprobe`, built into `assets/sysapps/sysprobe` like Passwords, hidden from the launcher
@@ -1272,7 +1258,6 @@ isn't in a LordOS session tree (lord-sessiond refused the scope, as it must). It
 mistake in the probe itself: stacking the helpers' profile inside the app's sandbox is refused by the
 app's seccomp (rightly), so the helper child now starts before it.
 
-![The Sandbox Probe](sysinfo-probe.png)
 
 Not yet: a connection refused by the per-app firewall (it needs an app with network access and a
 temporary rule), video decode and encode and Vulkan (shown as *Not checked*).

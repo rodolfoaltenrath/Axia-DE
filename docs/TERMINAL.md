@@ -35,23 +35,14 @@ that changed) is repainted.
 
 | | |
 |---|---|
-| ![panes](terminal-split-panes.png) | ![schemes](terminal-color-schemes.png) |
 | Split panes, `top` on the alternate screen | Preferences → Colors |
-| ![transparency](terminal-transparency.png) | ![dropdown](terminal-drop-down.png) |
 | Dracula with transparency and blur | Dropdown window (F12), toolbelt, timestamps |
-| ![imgcat](terminal-inline-images.png) | ![sixel](terminal-sixel.png) |
 | `imgcat` and badge | Sixel |
-| ![regex](terminal-regex-search.png) | ![replay](terminal-session-replay.png) |
 | Regular-expression search | Instant Replay |
-| ![colors](terminal-true-color.png) | ![theme](terminal-theme-switch.png) |
 | SGR: bold, italic, underline, strikethrough, direct color | The same shell (PID 4126) is still alive after switching to the Lord Classic theme |
-| ![ligatures](terminal-ligatures.png) | ![emoji](terminal-emoji.png) |
 | Profile imported from another terminal emulator: Fira Code with ligatures, Dracula, a trigger that highlights "ERROR" | Ligatures, combining marks and color emoji; below, with mode 2027 (👍🏽 🇦🇷 👨‍👩‍👧 as one glyph) |
-| ![import](terminal-import-color-scheme.png) | ![keys](terminal-key-bindings.png) |
 | Importing a binary preferences plist | Per-profile and global keys, editable shortcuts |
-| ![recovered](terminal-session-restored.png) | ![tmux](terminal-tmux.png) |
 | After restarting axia-server: same tabs and panes, the counter kept running | `tmux -CC`: tmux windows as tabs, with 3 native panes |
-| ![fish](terminal-fish-shell.png) | ![host](terminal-host-profile.png) |
 | fish integration (red/blue marks, directory) | Automatic profile switch (rule `~/prod/*` → Production profile, badge PROD) |
 
 ## Performance (development VM, 1280×800, CPU)

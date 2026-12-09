@@ -175,11 +175,9 @@ over `remote.sock`, with a small Wayland client that logs keys, focus and `confi
 - A Help search and tour step survived switching away and back, with no keys reaching the hidden field.
 - Dock click and app switcher jumping desktops, Move to Desktop, session restore after a stop, a live theme switch.
 
-![Lord Flow](desktops-overview-flow.png)
 
 The Overview in Lord Flow.
 
-![Move to Desktop](desktops-move-menu.png)
 
 **Not checked yet:** X11 windows (VM 116 has no Xwayland), a real monitor or GPU (these sessions compose on the CPU in
 memory), the animation's look (the capture only delivers still frames), a right-to-left language on screen, real trackpad swipes,

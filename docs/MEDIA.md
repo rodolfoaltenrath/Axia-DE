@@ -19,36 +19,23 @@ We took the way the apps of popular desktop systems work, never their logos or t
 
 | | |
 |---|---|
-| ![photo library](photos-library.png) | ![avif](photos-avif.png) |
 | Photo library: thumbnails made by axia-media (PNG, JPEG, WebP, BMP, HEIC, AVIF and GIF) | Viewer with an AVIF |
-| ![zoom](photos-zoom.png) | ![edit](photos-edit.png) |
 | Rotated 90° and at 150 % | Editing: crop, brightness and contrast live; "Save as copy" |
-| ![albums](music-albums.png) | ![playing](music-now-playing.png) |
 | Music library by album, with covers from the tags | Playing: queue, shuffle and repeat |
-| ![control center](media-control-center.png) | ![video](video-subtitles.png) |
 | The Control Center with what's playing | A 1080p video with `.srt` subtitles |
-| ![mkv](video-subtitles-mkv.png) | ![full screen](video-fullscreen.png) |
 | Subtitles from an MKV's track | Full screen |
-| ![picture in picture](video-picture-in-picture.png) | ![open with](media-open-with.png) |
 | Picture in picture over Files | Files: video thumbnails and "Open with → Player" |
-| ![panel](screenshots-panel.png) | ![permission](screenshots-permission.png) |
 | The Screenshots panel (❖⇧5) | The system asks for the screen permission the first time |
-| ![area](screenshots-area.png) | ![annotate](screenshots-annotate.png) |
 | Capturing an area over the frozen screen | Editor: arrow, box, blur and text, at full resolution |
-| ![recording](screen-recording-in-progress.png) | ![frame](screen-recording-frame.png) |
 | Recording the screen (orange microphone indicator) | A frame of the recorded MP4: protected Notes comes out black |
-| ![camera](camera.png) | ![recorder](recorder-recording.png) |
 | Camera (v4l2loopback test pattern; see "Tests"), with mirror and the green dot | Recorder: live level |
-| ![waveform](recorder.png) | ![trim](recorder-trim.png) |
 | The recording with its waveform | Trim and export |
-| ![rtl](media-rtl.png) | |
 | The Player in Arabic (right to left) | |
 
 ### Protected windows
 
 | On screen | In the screenshot |
 |---|---|
-| ![screen](protected-window-screen.png) | ![screenshot](protected-window-capture.png) |
 | Protected Notes looks normal on the local screen | The saved PNG: the Notes content is black |
 
 ## Architecture
@@ -77,7 +64,7 @@ We took the way the apps of popular desktop systems work, never their logos or t
   the background; images, edits and exports in the foreground). Workers exit on their own after
   20 s without work. A one-shot `MK_HWPROBE` helper lists, once per boot, which codecs VA-API
   decodes on the render nodes it gets (`lm_hwprobe.c`, for "Video in the browser": see
-  [VIDEO.md](VIDEO.md)). A one-shot `MK_VBENCH` helper (0.8.6, LordBench) gets no fds at all: it makes
+  VIDEO.md). A one-shot `MK_VBENCH` helper (0.8.6, LordBench) gets no fds at all: it makes
   its test clips in memory and answers only fixed `MM_BENCH` records (`lm_vbench.c`, axia-server's side in
   `bench/lbvideo.c`; see [BENCHMARK.md](BENCHMARK.md)).
 - **It never receives a path.** axia-server validates each path with the same rules as `lord.fs`

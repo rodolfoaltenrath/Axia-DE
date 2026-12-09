@@ -15,11 +15,8 @@ and its buffers and the apps' dmabufs become framebuffers with `DRM_IOCTL_MODE_A
 
 | | |
 |---|---|
-| ![ui](gpu-ui.png) | ![gtk](gpu-gtk.png) |
 | The LordOS UI composited by EGL/GLES2 | GTK Demo (shm) under the Dock: the stacking order between app windows and LordOS windows is respected |
-| ![menu](gpu-menu.png) | ![dmabuf](gpu-dmabuf.png) |
 | GTK menu (xdg_popup) on the top layer | `dmabuf-client`: an app's dmabuf buffers (udmabuf, linear) at 72 FPS, 400/400 presented |
-| ![fs](gpu-fullscreen.png) | |
 | Fullscreen: the compositor presents it on top of everything | |
 
 ## How the path is chosen
@@ -567,7 +564,6 @@ re-import of an EGL-imported buffer was checked by reading the code path, not on
 
 | | |
 |---|---|
-| ![before](gpu-relogin-before.png) | ![after](gpu-relogin-after.png) |
 | Before: Chromium black after the session came back to the monitor | After: still drawing after 10 off/on-monitor cycles |
 
 ## New protocols

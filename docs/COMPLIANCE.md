@@ -18,7 +18,7 @@ materials (SBOM) published with each release. The website summary is at
   their license is `usr/share/doc/lordos/OFL-Noto.txt`.
 - Debian packages keep their own `/usr/share/doc/<package>/copyright` on the installed system.
 - **Raspberry Pi packages mirrored in the LordOS APT repository** (arm64, since 0.8.4.1;
-  `tools/release/rpi-mirror.list`, [UPDATES.md](UPDATES.md), "Raspberry Pi firmware packages") are
+  `tools/release/rpi-mirror.list`, UPDATES.md, "Raspberry Pi firmware packages") are
   copied byte for byte, each with its own `copyright` inside: `rpi-eeprom` (scripts BSD-3-Clause;
   bootloader images under Raspberry Pi's binary licence, which allows redistribution of unmodified
   binaries for use with Raspberry Pi devices with the notice), `raspi-utils` and its parts
@@ -28,12 +28,12 @@ materials (SBOM) published with each release. The website summary is at
   `source`, verified against Raspberry Pi's signed `Sources` index, kept in the append-only pool);
   upstream is `https://github.com/tomba/kmsxx`. A new pinned kms++ version needs its `source` line too.
 - **Raspberry Pi's FFmpeg (0.8.7, Pi 5 image and updates on a Pi):** `ffmpeg` and its libraries come from Raspberry Pi's
-  archive, the only build that drives the Pi 5's HEVC decoder ([WALLPAPERS.md](WALLPAPERS.md)), with their own `copyright`
+  archive, the only build that drives the Pi 5's HEVC decoder (WALLPAPERS.md), with their own `copyright`
   inside. Because the image carries the binaries, the source package of the same version is published at
   https://lordos.org/apt/pool/rpi/source/f/ffmpeg/, pinned in `rpi-mirror.list` the same way. An image built with a newer
   FFmpeg needs its new `source` line too.
 - **The app catalog (0.8.5, Store → Artificial Intelligence and Commercial;** `apt/catalog.json`,
-  `apt/README.md`, [UPDATES.md](UPDATES.md), "Mirrored apps (catalog)") records each app's licence.
+  `apt/README.md`, UPDATES.md, "Mirrored apps (catalog)") records each app's licence.
   Apps delivered `direct` (Claude Code, Claude Desktop, Visual Studio Code, Cursor, Google Chrome,
   Microsoft Edge, Spotify, all proprietary) are not redistributed by LordOS: the Store adds the
   vendor's own signed APT repository with a pinned key, and the package comes from there under the

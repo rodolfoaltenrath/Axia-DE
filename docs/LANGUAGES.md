@@ -23,13 +23,9 @@ Everything is managed from **Settings → Language & Region** and **Settings →
 
 | | |
 |---|---|
-| ![pt](terminal-portuguese-locale.png) | ![shell](language-region-portuguese-shell.png) |
 | Terminal in Portuguese (menus adjust to the text length) | With `pt_BR.UTF-8`: `date`, `ls` and `printf` respond as in Brazil |
-| ![en](language-region-english.png) | ![terminal-en](terminal-english-locale.png) |
 | English interface with pt_BR region: English names, Brazilian numbers and date | Terminal preferences in English |
-| ![packages](language-pack-install.png) | ![xkb](keyboard-layouts.png) |
 | Installing the Debian packages for pt_BR (live apt output) | Brazilian layout (XKB): ´+a = á, ç, ~+a = ã |
-| ![fr](language-pack-french.png) | |
 | A new language pack (French) built with `i18n-pack` and added from Settings | |
 
 ## Interface text
@@ -204,7 +200,6 @@ Arabic) and invisibles (ZWJ, direction marks) are hidden.
 
 | | |
 |---|---|
-| ![files](files-use-scripts.png) | ![terminal](terminal-use-scripts.png) |
 | In the interface (file names in Files): Sinhala, Tibetan, Myanmar, Khmer, Mongolian, Tai Tham, Sundanese, Balinese and Javanese | In the Terminal, with Thai at the end (`docs/packs/escrituras-m5b.txt`) |
 
 For the remaining scripts of South and Southeast Asia, LordOS follows HarfBuzz's other three
@@ -360,19 +355,12 @@ can drop).
 
 | | |
 |---|---|
-| ![scripts](files-world-scripts.png) | ![arabic](ui-arabic.png) |
 | Names in Arabic, Hebrew, Chinese, Japanese, Korean and mixed (bidi), with emoji | Arabic interface: bar, window, sidebar, columns and Dock mirrored |
-| ![menu](menu-arabic.png) | |
 | Menu in Arabic: opens to the left, shortcut on the other side | |
-| ![japanese](ime-japanese.png) | ![pinyin](ime-pinyin.png) |
 | Japanese in the Terminal: にほんご → 日本語 / にほんご / ニホンゴ | Pinyin: zhongguo → 中国, 中古, 中… (page 1 of 7) |
-| ![hangul](ime-hangul.png) | ![result](ime-terminal.png) |
 | Korean: 한 committed, 국 in composition | `echo 日本語中国 한국` with the three methods |
-| ![field](ime-text-field.png) | ![settings](settings-input-methods.png) |
 | In a text field: 東京 in composition, candidates over the cursor | Settings → Keyboard with the input sources |
-| ![indic](files-indic-scripts.png) | ![terminal](terminal-world-scripts.png) |
 | Hindi, Bengali, Tamil, Malayalam, Thai and Urdu in Files | The terminal with Indic, Thai, Urdu, Arabic and Hebrew shaped and in visual order |
-| ![phrase](ime-japanese-phrase.png) | |
 | Phrase conversion: 私は日本語を勉強しています, with the 私は segment focused | |
 
 The Arabic pack in the screenshots is a test pack (`docs/packs/lordos-lang-ar.json`): it

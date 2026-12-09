@@ -3,7 +3,7 @@
 The Axia Store (`apps/store/*.rs`, app id `store`) is where people discover, open
 and manage apps. It replaces the former React Store (`apps/store/index.jsx`), whose
 Debian package pages had stopped working once the distribution's package engine
-was removed (see [PACKAGES.md](PACKAGES.md) for that history). Its name is "Axia
+was removed (see PACKAGES.md for that history). Its name is "Axia
 Store", not "App Store", which is a trademark of Apple.
 
 ## Language boundary

@@ -9,11 +9,8 @@ save themselves in the home folder.
 
 | | |
 |---|---|
-| ![editing](notes-editing.png) | ![reading](notes-reading.png) |
 | Editing: markdown with the headings highlighted; lists and checkboxes continue on their own with Enter | Reading: headings, bold, italic, code, checkboxes ticked with a click, numbered list, quote, table and table of contents |
-| ![outline](notes-index-image.png) | ![emoji](notes-emoji.png) |
 | The table of contents jumps to the heading; the image is part of the note | Emoji picker with search in Spanish or English (also `:name` while typing) |
-| ![desktop](notes-desktop-image.png) | ![pinned](notes-pinned.png) |
 | A note on the desktop, with an attachment, checkboxes and an image | Pinned to the front: it stays above the windows |
 
 ## Native implementation
@@ -103,7 +100,7 @@ Each note marked «On the desktop» is a sticky note between the wallpaper and t
 | Shortcut | What it does |
 |---|---|
 | ❖B / ❖I | **bold** / *italic* (on the selection, or leaves the marks ready) |
-| ❖K | link `[text](url)` |
+| ❖K | link `text` |
 | ❖1 / ❖2 / ❖3 | heading level 1, 2 or 3 (again removes it) |
 | ❖⇧7 / ❖⇧8 / ❖⇧9 | numbered list / bullets / checkboxes `- [ ]` |
 | ❖⇧C | code block |
@@ -126,7 +123,7 @@ Notes resolves local image paths and owns outline jumps and checkbox updates.
   checkboxes (`- [ ]` / `- [x]`, ticked with a click, which changes the `.md`), code blocks,
   tables with alignment, and separators.
 - **Inline:** bold, italic, strikethrough, `code`, links, bare URLs, local images
-  `![](image.png)` (relative to the note's folder, at their real size up to the available
+  `` (relative to the note's folder, at their real size up to the available
   width) and `:emoji:`.
 - **How mixed-style text is built.** The LordOS engine has no runs with different styles inside
   a single `<Text>`. So a paragraph is a row with `flexWrap: 'wrap'` and one `<Text>` per word

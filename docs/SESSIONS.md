@@ -34,9 +34,8 @@ LordOS has its own session manager, `lord-sessiond`. It does the same as GDM or 
 - it verifies passwords;
 - it opens one session per user;
 - it lets several sessions live at the same time (fast user switching);
-- it also serves the remote desktop on the LAN (see [REMOTE.md](REMOTE.md)).
+- it also serves the remote desktop on the LAN (see REMOTE.md).
 
-![Login screen](login-screen.png)
 
 ## Pieces
 
@@ -280,7 +279,6 @@ after the screen went dark`.
 - **Switch User…**: `{"a":"switch"}`. Shows the login screen with another user selected. The
   previous session stays alive in the background and you return to it by logging in again.
 
-  ![Switch user](login-switch-user.png)
 - **Log out:** ends that user's `axia-server` and the monitor goes back to the login screen.
 - **Restarting `lord-sessiond`:**
   - sessions stay alive (`KillMode=process`), and on return you get back in through the login
@@ -311,8 +309,6 @@ card lent to a session has not been tested on real hardware yet.
 
 | | |
 |---|---|
-| ![crown menu](session-power-menu-light.png) | ![crown menu, dark](session-power-menu-dark.png) |
-| ![restart confirmation](session-power-restart-light.png) | ![restart confirmation, dark](session-power-restart-dark.png) |
 
 - **The confirmation** is a native view (`rust/axia-shell/src/power_dialog.rs`), mounted by the
   resident Rust scene (`native_view/shell_power.rs`) in the shared modal layer. It owns its identity,
@@ -464,7 +460,6 @@ screen.
 
 ## Settings → Users
 
-![Users](login-settings-users.png)
 
 The list comes from `lord.users.list()`, read-only: accounts with uid 1000–59999 and a real
 shell. It shows the avatar, whether the user is an administrator and whether they have an open
@@ -497,7 +492,6 @@ session. Everything that changes something goes through closed `admin.c` actions
     `locale.conf`. The historical helper now lives in `rust/axia-platform/src/homedirs.rs`
     and matches `lordos-live-prep`; no current server consumer calls it.
     Test: `make -C server test-homedirs`;
-    ![new user ana, created with her folders](system-new-user.png)
   - the username is suggested from the full name;
   - it joins `pipewire` and `plugdev`, and `audio`, `video` and `render` when those groups exist:
     `lord-sessiond` sessions have no logind seat, so there are no `uaccess` ACLs, and without
@@ -546,14 +540,14 @@ session. Everything that changes something goes through closed `admin.c` actions
 
 ## Screenshots
 
-- ![session on the monitor compositing on the GPU (llvmpipe, LORD_GPU=1) after going through the login screen](login-session-gpu.png)
-- ![wrong password](login-error.png)
-- ![locked screen](login-locked.png)
-- ![logo menu: lock and switch user](login-menu.png)
-- ![bob on the monitor while lord's session stays open](login-session-second-user.png)
-- ![restart with open sessions](login-restart.png)
-- ![new user](login-new-user.png)
-- ![delete a user](login-delete-user.png)
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
 
 ## Pending
 

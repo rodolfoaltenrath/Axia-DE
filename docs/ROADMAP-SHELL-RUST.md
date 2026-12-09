@@ -73,7 +73,7 @@ Este roadmap acompanha **uma migração específica**: tirar React e JavaScript 
 sessão da Axia (`sdk/`, `runtime/` e `themes/`, 16.368 linhas em 2026-11-18)
 e substituí-los por Rust. Ele complementa:
 
-- [`ROADMAP.md`](ROADMAP.md): o roadmap geral do produto, desde o LordOS;
+- `ROADMAP.md`: o roadmap geral do produto, desde o LordOS;
 - [`SERVER-RUST-MIGRATION.md`](SERVER-RUST-MIGRATION.md): a migração do servidor
   em C para Rust (outra frente, com critérios próprios);
 - [`SDK-RUST-ASSESSMENT.md`](SDK-RUST-ASSESSMENT.md): inventário e estimativas

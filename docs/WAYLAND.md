@@ -12,13 +12,9 @@ Apps that only speak X11 open through Xwayland, started on demand, with our own 
 
 | | |
 |---|---|
-| ![foot](wayland-foot-terminal.png) | ![gtk](wayland-gtk4-demo.png) |
 | foot (Wayland terminal) with the theme's frame: it asks for server-side decoration | GTK Demo (GTK 4.18): draws its own frame; LordOS clips its shadow |
-| ![gtk-menu](wayland-gtk-menu.png) | ![gtk-drag](wayland-gtk-drag.png) |
 | GTK popup menu (xdg_popup), placed with its positioner | Dragged from its own bar (xdg_toplevel.move): it follows the pointer |
-| ![qt](wayland-qt6-editor.png) | ![qt-menu](wayland-qt-menu.png) |
 | FeatherPad (Qt 6.8) opened from the LordOS Terminal, with the theme's frame | Qt's File menu |
-| ![clipboard](wayland-clipboard.png) | ![dock](wayland-three-apps-dock.png) |
 | Copied in FeatherPad (Ctrl+C) and pasted in the LordOS Terminal | Three Linux apps open; each with its icon in the Dock |
 
 ## What's there
@@ -72,7 +68,6 @@ app id or by `StartupWMClass`).
 
 | | |
 |---|---|
-| ![launchpad](app-launcher-linux-apps.png) | ![launched](app-launched-from-launcher.png) |
 | The app launcher with the installed Linux apps next to the LordOS apps, each with its own icon | FeatherPad opened with one click; it carries the same icon in the Dock |
 
 ### The launcher (`server/src/apps.c`)
@@ -146,7 +141,6 @@ There's a single one for the whole session:
 
 | | |
 |---|---|
-| ![history](clipboard-history-image.png) | ![paste](clipboard-paste-image.png) |
 | Image copied in GTK Demo, now closed: it's still in the history (❖V) | GTK Demo opened again: «Paste» receives it from LordOS |
 
 **History (❖V quick, ❖⇧V full):** it keeps everything copied anywhere: text, links, colors,
@@ -184,13 +178,9 @@ resizing (see `WINDOWS.md`).
 
 | | |
 |---|---|
-| ![chromium light](chromium-csd-light.png) | ![chromium dark](chromium-csd-dark.png) |
 | Chromium with its own bar (0.8.4 default): tabs in the title bar and LordOS's traffic lights on the left, from LordOS's GTK theme | The same in dark: it follows the mode live |
-| ![before](chromium-csd-before.png) | |
 | Before 0.8.4: Chromium asked to draw its own bar and LordOS put its frame on top anyway (two bars) | |
-| ![firefox](firefox-csd.png) | ![own theme](chromium-own-theme.png) |
 | Firefox ESR with its own bar: LordOS's order and side, drawn in Firefox's own style | Chromium with its «Classic» theme (not GTK): LordOS's order and side, Chromium's own buttons |
-| ![gtk dark](decorations-gtk-dark.png) | ![gtk light](decorations-gtk3-light.png) |
 | Mousepad (GTK 3, «LordOS-dark» theme) and GNOME Calculator (GTK 4/libadwaita, green accent and buttons on the left), dark | The same in light: they change live when the mode is switched in Settings |
 
 ### Who draws the frame (0.8.4)
@@ -233,7 +223,6 @@ What a window with its own bar still gets from LordOS (both themes, `WINDOWS.md`
 
 | | |
 |---|---|
-| ![window menu](csd-window-menu.png) | |
 | GTK Demo (own frame): right click on its bar, Lord Flow's window menu | |
 
 ### The browsers by default
@@ -308,10 +297,8 @@ own profiles, only when the switch is turned (never by itself at login):
 
 | | |
 |---|---|
-| ![switch](browser-switch.png) | ![pending](browser-switch-pending.png) |
 | The switch; a profile made before 0.8.4 still has the LordOS frame, «Change them» applies the switch to it | Turned off while Chromium is open: it waits, and applies as soon as Chromium quits |
 
-![off](browser-switch-off.png)
 
 *Switch off: the same Chromium profile with the LordOS frame.*
 
@@ -369,13 +356,9 @@ like any other Linux app.
 
 | | |
 |---|---|
-| ![xterm](xwayland-xterm.png) | ![menu](xwayland-xterm-menu.png) |
 | XTerm opened from search: the theme's frame, its icon in the Dock (`StartupWMClass=XTerm`), the menu bar, and its process in `app-lordos-debian-xterm.scope` | XTerm's Ctrl+click menu: an override-redirect X window, drawn above the Dock |
-| ![swing](xwayland-swing-clipboard.png) | ![combo](xwayland-swing-combo.png) |
 | A Swing app (OpenJDK 21): pasted with Ctrl+V what a Wayland app copied | Its list, the pointer at the right place |
-| ![neverball](xwayland-neverball.png) | ![fullscreen](xwayland-neverball-fullscreen.png) |
 | Neverball with `SDL_VIDEODRIVER=x11` (OpenGL through Mesa) | Its "Fullscreen" option: `_NET_WM_STATE_FULLSCREEN`, presented by the compositor |
-| ![gpu](xwayland-gpu.png) | ![firewall](xwayland-firewall.png) |
 | The same on the GPU composition path (`LORD_GPU=1`) | XTerm restricted to no internet (Settings → Firewall): its `curl` is refused, the per-app rules apply to X11 apps |
 
 ### How it starts (`rust/axia-shell/src/x11/xwayland.rs`)

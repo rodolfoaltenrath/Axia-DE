@@ -6,7 +6,6 @@ seconds and writes each fan's duty from a profile. **Settings → Cooling** pick
 custom curve and runs the fans at full speed for a while; **Monitor → Cooling** shows the same
 hardware live, with the curve and a temperature/fan history.
 
-![Settings → Cooling on a Raspberry Pi 5 in the Argon ONE V5 case (fake sysfs, VM 116)](fans-settings.png)
 
 | Piece | Code |
 |---|---|
@@ -191,7 +190,6 @@ with nobody watching: **2.4 % CPU** with the animation, **1.9 %** with Reduce mo
 difference, about 0.5 % of one core, is the spinning fan). A first version that re-rendered React
 on every frame cost 8.9 %.
 
-![Monitor → Cooling](fans-monitor.png)
 
 ## Argon ONE V5 case
 

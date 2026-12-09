@@ -11,11 +11,8 @@ connects shared shell services. Clipboard transfers, history and panel trees liv
 
 | | |
 |---|---|
-| ![apps](search-apps.png) | ![files](search-files.png) |
 | «term»: apps first, then folders | «budget»: a file with a text preview; Enter opens it in the Editor |
-| ![calc](search-calculator.png) | ![store](search-store.png) |
 | «15% of 2400» → 360 (Enter copies it) | Historical LordOS Store integration; unavailable in the standalone Fedora build |
-| ![notes](search-notes.png) | |
 | «apples» finds the note by its content | |
 
 It opens with **❖Space** or **Ctrl+Space**, or with the ⌕ magnifier in the Lord Flow theme's
@@ -179,9 +176,7 @@ session/provider/effect adapter; this step does not remove QuickJS.
 
 | | |
 |---|---|
-| ![full](clipboard-full-panel.png) | ![quick](clipboard-quick-panel.png) |
 | ❖⇧V: filters with counters, color swatch, code in monospace, image preview and actions | ❖V: the latest items, after restarting axia-server (the pinned link is on top) |
-| ![paste](clipboard-paste.png) | ![settings](clipboard-settings.png) |
 | Chosen with ❖V and the 8 key: «360» was pasted into the Settings search box, which had focus | Settings → Clipboard |
 
 There is a single one for the whole session: the Terminal, LordOS's text fields and Linux apps
