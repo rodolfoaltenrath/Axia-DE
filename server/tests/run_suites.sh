@@ -154,6 +154,9 @@ EOF
     # Desktops: what shows and who has the keyboard (sdk/desktopmodel.js)
     if have node && have cargo; then run "desktop-model-test (sdk/desktopmodel.js)" node tests/desktop_model_test.mjs
     else skip "desktop-model-test" "node and cargo"; fi
+    # sdk/store.js: what a listener is given
+    if have node; then run "store-test (sdk/store.js)" node tests/store_test.mjs
+    else skip "store-test" "node"; fi
     # sdk/windows.js over the real bridge and the Rust window list, in QuickJS (needs esbuild)
     if have node && [ -d ../node_modules/esbuild ] && [ -x build/windows-bridge-host ]; then
         run "windows-bridge-test (sdk/windows.js, js_winmodel.c, winmodel/session.rs)" node tests/windows_bridge_test.mjs

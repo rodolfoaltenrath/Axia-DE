@@ -79,8 +79,7 @@ const refresh = () => {
   if (next) overview.set(next); else closeOverview();
 };
 // the session draws the windows smaller: it only needs where
-overview.subscribe(() => {
-  const o = overview.get();
+overview.subscribe((o) => {
   const places = {};
   for (const [id, p] of o?.places || []) {
     const w = wm.get(id);

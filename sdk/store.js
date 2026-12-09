@@ -13,8 +13,9 @@ export function createStore(initial) {
           : patch;
       if (next === state) return;
       state = next;
-      for (const fn of subs) fn();
+      for (const fn of subs) fn(state);
     },
+    // fn(state) runs after each change: the new state is its argument, as store.get() would give it
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
   };
 }

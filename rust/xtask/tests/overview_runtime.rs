@@ -37,7 +37,17 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
             shots.push(shot.unwrap());
         }
         assert!(shots[0] == shots[1], "{mode}: the windows look different after the Overview closed");
-        assert!(full.unwrap() != shots[0], "{mode}: the Overview must change the picture");
+        // and while it is open the windows have left where they were: the third one stood at (640, 200),
+        // 340 x 230, and below its title row (y 215) that place is now backdrop, not window
+        let (full, never) = (full.unwrap(), &shots[0]);
+        let (mut differ, mut total) = (0u32, 0u32);
+        for y in 215..430 {
+            for x in 640..980 {
+                total += 1;
+                differ += u32::from(full.get_pixel(x, y) != never.get_pixel(x, y));
+            }
+        }
+        assert!(differ * 2 > total, "{mode}: the windows must be drawn smaller, not where they were ({differ} of {total} pixels differ)");
     }
 }
 
