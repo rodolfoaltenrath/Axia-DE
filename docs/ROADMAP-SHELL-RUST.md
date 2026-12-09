@@ -974,6 +974,12 @@ Fatias de interface (cada uma completa, com seus chamadores):
 
 ## Fase 5: os apps que ainda são JSX
 
+**Concluída (2026-12-09).** Todos os apps de `apps/` são Rust, sem JSX, JS nem manifesto
+JSON, e a validação manual em máquina real foi feita pelo dono do projeto. As pendências
+citadas nos itens abaixo (teste GPU do Player, contas reais do Mail, validação gráfica do
+Editor) ficam cobertas por essa validação. Só restam, nos transportes de `runtime/`, os
+adaptadores de sessão, que pertencem às Fases 2 e 6.
+
 Do mais simples ao mais difícil. Podem andar em paralelo com a Fase 3.
 
 - [x] `sysinfo`: seis abas, ícone, comandos, consultas privadas, testes de
