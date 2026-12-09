@@ -58,6 +58,10 @@ export const isMovable = id => request('movable', { id: typeof id === 'string' ?
 export const unpinItem = (list, id, locked = LOCKED) => keepIdentity(list, request('unpin', { list, id, locked }));
 export const ensureItems = (list, required = LOCKED, defaults = []) => keepIdentity(list, request('ensure', { list, required, defaults }));
 
+// «Show recent apps»: `now` are the launcher ids with a window, `previous` what `open` was last time and
+// `current` the saved list. → { open, recents, changed }
+export const recentApps = ({ now, previous, current }) => request('recent', { now, previous, current });
+
 // Which Dock items are shown and in what order: the pinned ones, then the running ones that are not
 // pinned (in the order they opened: `opened` is what the last call returned) and the recent apps.
 // `available` are the ids the Dock can resolve to an app; `groups` the ids with windows, in window order.

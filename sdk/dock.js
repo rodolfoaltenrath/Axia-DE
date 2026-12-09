@@ -31,7 +31,7 @@ import { quitAppGroup } from './appcontrol.js';
 import { restoredIds } from './sessionrestore.jsx';
 import * as fs from './fs.js';
 import {
-  parseDockId, toTypedId, normalizePinned, ensureItems, moveItem, pinItem, unpinItem, isLocked, isMovable, cleanActions, orderEntries,
+  parseDockId, toTypedId, normalizePinned, ensureItems, moveItem, pinItem, unpinItem, isLocked, isMovable, cleanActions, orderEntries, recentApps,
   LAUNCHER, LOCKED, FIRST,
 } from './dockmodel.js';
 
@@ -121,16 +121,13 @@ export function dockPrefs(s = settings.get()) {
 }
 
 // Recently used apps (for «Show recent apps»): each app that opens a window moves to the front.
-let openIds = new Set();
+let openIds = [];
 windows.subscribe(() => {
-  const now = new Set();
-  for (const w of windows.get()) if (!(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#'))) now.add(launcherIdOf(w));
-  const fresh = [...now].filter((id) => !openIds.has(id) && !id.startsWith('linux:'));
-  openIds = now;
-  if (!fresh.length) return;
-  const cur = settings.get().dockRecentApps || [];
-  const next = [...fresh, ...cur.filter((x) => !fresh.includes(x))].slice(0, 8);
-  if (next.join('\n') !== cur.join('\n')) settings.set({ dockRecentApps: next });
+  const now = [];
+  for (const w of windows.get()) if (!(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#'))) now.push(launcherIdOf(w));
+  const r = recentApps({ now, previous: openIds, current: settings.get().dockRecentApps || [] });
+  openIds = r.open;
+  if (r.changed) settings.set({ dockRecentApps: r.recents });
 });
 
 // Which launcher app a window belongs to: its LordOS app, or the Linux app from its .desktop.

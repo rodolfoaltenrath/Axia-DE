@@ -187,6 +187,41 @@ fn order(input: &Value) -> Value {
     })
 }
 
+const RECENT_KEPT: usize = 8;
+
+/// The «Show recent apps» list: an app that opens a window moves to the front.
+///
+/// Input: `now` (the launcher ids with a window now), `previous` (what `now`
+/// was on the last call) and `current` (the saved list). A Linux window with no
+/// `.desktop` (`linux:…`) is never remembered. Output: `open` (to pass as
+/// `previous` next time), `recents` and whether they `changed`.
+fn recent_apps(input: &Value) -> Value {
+    let strings = |name: &str| -> Vec<&str> {
+        input[name]
+            .as_array()
+            .map(|list| list.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    };
+    let (previous, current) = (strings("previous"), strings("current"));
+    let mut now: Vec<&str> = Vec::new();
+    for id in strings("now") {
+        if !now.contains(&id) {
+            now.push(id);
+        }
+    }
+    let fresh: Vec<&str> = now
+        .iter()
+        .copied()
+        .filter(|id| !previous.contains(id) && !id.starts_with("linux:"))
+        .collect();
+    let mut next = fresh.clone();
+    next.extend(current.iter().copied().filter(|id| !fresh.contains(id)));
+    next.truncate(RECENT_KEPT);
+    // with nothing new the saved list stays as it is, even a longer one
+    let recents = if fresh.is_empty() { current.clone() } else { next };
+    json!({"open": now, "changed": recents != current, "recents": recents})
+}
+
 /// Stateless operations also work in the isolated app host: no filesystem or
 /// session capability is used. The existing launcher bridge bounds JSON input.
 pub(super) fn request(input: &Value) -> Result<Value, &'static str> {
@@ -267,6 +302,7 @@ pub(super) fn request(input: &Value) -> Result<Value, &'static str> {
             Ok(json!(list))
         }
         "order" => Ok(order(input)),
+        "recent" => Ok(recent_apps(input)),
         "actions" => {
             let mut identities = Vec::new();
             let mut selected = Vec::new();
@@ -394,6 +430,28 @@ mod tests {
         );
         assert_eq!(ordered(input(0)), ["pinned:app:files", "opened:app:a"]);
         assert_eq!(ordered(json!({"recent":["app:a"],"available":["app:a"]})), Vec::<String>::new());
+    }
+    #[test]
+    fn an_app_that_opens_a_window_moves_to_the_front_of_the_recent_list() {
+        let r = recent_apps(&json!({"now":["files","notes"],"previous":["files"],"current":["a","notes","b"]}));
+        assert_eq!(r["recents"], json!(["notes", "a", "b"]));
+        assert_eq!(r["open"], json!(["files", "notes"]));
+        assert_eq!(r["changed"], true);
+    }
+    #[test]
+    fn recent_apps_are_limited_and_linux_windows_without_a_desktop_file_are_skipped() {
+        let current: Vec<String> = (0..8).map(|i| format!("old{i}")).collect();
+        let r = recent_apps(&json!({"now":["new","linux:foot","new"],"previous":[],"current":current}));
+        assert_eq!(r["open"], json!(["new", "linux:foot"]));
+        let recents = r["recents"].as_array().unwrap();
+        assert_eq!((recents.len(), &recents[0], &recents[7]), (8, &json!("new"), &json!("old6")));
+    }
+    #[test]
+    fn nothing_new_leaves_the_saved_list_alone() {
+        let r = recent_apps(&json!({"now":["a"],"previous":["a","b"],"current":["x","y"]}));
+        assert_eq!((r["changed"].clone(), r["recents"].clone()), (json!(false), json!(["x", "y"])));
+        let again = recent_apps(&json!({"now":["x"],"previous":[],"current":["x","y"]}));
+        assert_eq!(again["changed"], false, "already in front");
     }
     #[test]
     fn malformed_ordering_input_is_ignored() {

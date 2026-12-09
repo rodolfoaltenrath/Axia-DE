@@ -165,5 +165,13 @@ eq('order: recents are not pinned, not running and limited', order({ pinned: ['a
   recent: ['app:a', 'app:files', 'app:gone', 'app:b', 'app:c'], recents: 1 })[0], ['pinned:app:files', 'opened:app:a', 'recent:app:b']);
 eq('order: no recents unless asked', order({ pinned: [], available: ['app:a'], recent: ['app:a'] })[0], []);
 
+// ---- recent apps ----
+const { recentApps } = M;
+eq('recent: a new app goes to the front', recentApps({ now: ['files', 'notes'], previous: ['files'], current: ['a', 'notes', 'b'] }),
+  { changed: true, open: ['files', 'notes'], recents: ['notes', 'a', 'b'] });
+eq('recent: at most eight, and a Linux window without a .desktop is skipped', recentApps({ now: ['new', 'linux:foot'], previous: [],
+  current: ['o0', 'o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7'] }).recents, ['new', 'o0', 'o1', 'o2', 'o3', 'o4', 'o5', 'o6']);
+eq('recent: nothing new changes nothing', recentApps({ now: ['a'], previous: ['a', 'b'], current: ['x'] }).changed, false);
+
 console.log(bad ? `dock-model: ${bad} of ${n} failed` : `dock-model: ${n}/${n} ok`);
 process.exit(bad ? 1 : 0);

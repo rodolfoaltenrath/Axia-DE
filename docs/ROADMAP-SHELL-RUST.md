@@ -373,8 +373,9 @@ views nativas lerem direto, sem JSON.
       conector, recusa de nomes ambíguos e cache invalidado ao mudar as telas.
       A ordem das entradas da Dock (fixados, apps abertos sem fixar na ordem de
       abertura, recentes) também é Rust (`dock_model.rs`, operação `order`); o
-      hook `useDockEntries` só monta os objetos de cada entrada. Nove testes
-      Rust e 118 casos do teste Node do modelo passaram.
+      hook `useDockEntries` só monta os objetos de cada entrada. A lista de apps
+      recentes (`recent`) também. Doze testes
+      Rust e 121 casos do teste Node do modelo passaram.
 - [ ] Lista de janelas: trocar o espelho em JS (`sdk/windows.js`) e o ciclo
       `JSON.stringify` / `JSON.parse` por revisões numéricas (o campo `rev` já
       existe) lidas pelo Rust.
