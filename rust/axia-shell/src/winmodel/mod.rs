@@ -15,6 +15,8 @@ mod session;
 mod tests;
 
 pub use layout::{grid, ASSIST_GRID, OVERVIEW_GRID};
+pub(crate) use layout::strip as overview_strip;
+pub(crate) use desktops::MAX_DESKTOPS;
 pub(crate) use session::WeakSession;
 pub use session::{AppCommand, WindowMenuAction, Session, Window, WindowReader, WindowState};
 pub(crate) use session::SwitcherOpening;

@@ -1,0 +1,104 @@
+//! What the Overview shows: the windows of the desktop in view (or of one app) as miniatures in a grid
+//! under the strip of desktops, from the session's own state. The Overview used to work this out in
+//! `sdk/overview.jsx` from its mirror of the windows; the rules are the same:
+//!   - the theme's own panels (builtin apps) stay out, and so do fullscreen and picture-in-picture windows
+//!     and the windows of other desktops;
+//!   - a maximized window is drawn at the size of the work area of its display, the others at their own;
+//!   - the strip takes the top of the work area (or 14 px, with no strip), and the grid the rest.
+use crate::winmodel::{OVERVIEW_GRID, Rect, WindowState};
+use axia_native::windows::{launcher_identity, WindowRef};
+use serde_json::{json, Map, Value};
+
+/// What the model reads besides the windows, all of it the session's.
+pub struct Inputs<'a> {
+    /// The apps the shell knows (`builtin`, `package`, `isolated`…) and the installed Linux ones.
+    pub registry: &'a [Value],
+    pub catalog: &'a [Value],
+    /// The physical displays (`x`, `y`, `w`, `h`, `main`).
+    pub displays: &'a [Value],
+    /// The profile's Dock preferences and `menuBarAllDisplays`, which shape the work area.
+    pub prefs: &'a Value,
+    pub rtl: bool,
+}
+
+fn rect(display: &Value) -> Option<Rect> {
+    Rect::from_value(display)
+}
+
+/// The work area of a display: its bar and, on the main one, the Dock.
+fn work_area(i: &Inputs, display: &Value) -> Rect {
+    let reply = crate::window_policy::request(&json!({
+        "op": "workArea",
+        "display": {"x": display["x"], "y": display["y"], "w": display["w"], "h": display["h"], "main": display["main"] == true},
+        "size": i.prefs["dockSize"], "position": i.prefs["dockPosition"], "autohide": i.prefs["dockAutohide"] == true,
+        "menuAll": i.prefs["menuBarAllDisplays"] == true,
+    }));
+    rect(&reply).or_else(|| rect(display)).unwrap_or_default()
+}
+
+fn main_display<'a>(i: &Inputs<'a>) -> Option<&'a Value> {
+    i.displays.iter().find(|d| d["main"] == true).or_else(|| i.displays.first())
+}
+
+/// The display a frame is mostly on, else the one under its centre, else the main one.
+fn display_for<'a>(i: &Inputs<'a>, frame: Rect) -> Option<&'a Value> {
+    let mut best = None;
+    let mut area = 0.;
+    for d in i.displays {
+        let Some(r) = rect(d) else { continue };
+        let (w, h) = ((frame.x + frame.w).min(r.x + r.w) - frame.x.max(r.x), (frame.y + frame.h).min(r.y + r.h) - frame.y.max(r.y));
+        if w > 0. && h > 0. && w * h > area {
+            area = w * h;
+            best = Some(d);
+        }
+    }
+    best.or_else(|| {
+        let (cx, cy) = (frame.x + frame.w / 2., frame.y + frame.h / 2.);
+        i.displays.iter().find(|d| rect(d).is_some_and(|r| cx >= r.x && cx < r.x + r.w && cy >= r.y && cy < r.y + r.h))
+    }).or_else(|| main_display(i))
+}
+
+/// `{app, list: [ids], places: {id: {x, y, w, h, scale, ly, lh}}, strip, area}`, or null with no display.
+pub fn compute(state: &WindowState, i: &Inputs, app: Option<&str>) -> Value {
+    let Some(main) = main_display(i) else { return Value::Null };
+    let (area, display) = (work_area(i, main), rect(main).unwrap_or_default());
+    let builtin = |id: &str| i.registry.iter().any(|a| a["id"] == id && a["builtin"] == true);
+    let mut list = Vec::new();
+    let mut frames = Vec::new();
+    for w in state.windows() {
+        let linux = w.id().starts_with("linux#");
+        if (!linux && builtin(w.app())) || w.fullscreen() || w.pip() || w.desktop() != state.active_desktop() {
+            continue;
+        }
+        if let Some(app) = app {
+            let at = WindowRef { id: w.id(), app: w.app(), title: w.title(), args: w.args() };
+            if launcher_identity(&at, i.registry, i.catalog) != app {
+                continue;
+            }
+        }
+        let own = w.frame();
+        let drawn = if w.maximized() { display_for(i, own).map_or(own, |d| work_area(i, d)) } else { own };
+        frames.push((drawn.w, drawn.h));
+        list.push(w.id().to_owned());
+    }
+    let desktops = state.desktops();
+    let strip = if app.is_some() {
+        Value::Null
+    } else {
+        let aspect = display.w / display.h.max(1.);
+        crate::winmodel::overview_strip(&json!(desktops), area, &json!({"aspect": aspect, "canAdd": desktops.len() < crate::winmodel::MAX_DESKTOPS, "rtl": i.rtl}))
+    };
+    let top = strip["h"].as_f64().unwrap_or(14.);
+    let below = Rect::new(area.x, area.y + top, area.w, area.h - top);
+    let mut places = Map::new();
+    for (id, place) in list.iter().zip(crate::winmodel::grid(&frames, below, &OVERVIEW_GRID)) {
+        places.insert(id.clone(), place.to_value());
+    }
+    // a window the grid had no room for isn't listed
+    list.retain(|id| places.contains_key(id));
+    json!({"app": app, "list": list, "places": places, "strip": strip, "area": area.to_value()})
+}
+
+#[cfg(test)]
+#[path = "overview_model_tests.rs"]
+mod tests;

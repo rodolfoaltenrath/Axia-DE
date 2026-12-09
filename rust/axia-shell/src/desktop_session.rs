@@ -51,6 +51,17 @@ impl Service {
         self.frames = Some(crate::window_frame::Frames::new(self.windows.clone(), &home));
         self.settings = Some((home, reader, changes));
     }
+    /// What the Overview shows now (overview_model.rs): the windows, the apps (`metadata`: the shell's
+    /// registry and catalog), the displays, the profile's Dock preferences and the reading direction.
+    pub(crate) fn overview(&self, metadata: &Value, app: Option<&str>) -> Value {
+        let mut prefs = self.settings.as_ref().map_or_else(|| crate::dock_layout::preferences(&Value::Null), |(_, reader, _)| crate::dock_layout::preferences(&reader.read()));
+        prefs["menuBarAllDisplays"] = self.settings.as_ref().map_or(Value::Null, |(_, reader, _)| reader.read()["menuBarAllDisplays"].clone());
+        let displays = crate::native_view::services::displays::reader().read().clone();
+        let list = |key: &str| metadata[key].as_array().cloned().unwrap_or_default();
+        let (registry, catalog) = (list("registry"), list("catalog"));
+        let inputs = crate::overview_model::Inputs { registry: &registry, catalog: &catalog, displays: &displays, prefs: &prefs, rtl: self.rtl };
+        crate::overview_model::compute(&self.windows.read(), &inputs, app)
+    }
     fn persist(&self, key: &str, value: &Value) -> Vec<Value> {
         if let Some((home, _, _)) = &self.settings {
             crate::settings::with(home, |s| {

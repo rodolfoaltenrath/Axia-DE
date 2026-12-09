@@ -71,7 +71,8 @@ The strip, the title above each window, the outline of the one under the pointer
 dragged are one native view (`rust/axia-shell/src/native_view/overview.rs`, `shell:overview`) over the whole
 screen: it takes the pointer, so the windows need no handlers of their own, and it sends back what was
 chosen (`{"kind":"overview","op":…}`: pick, drop, card, add, remove, close, backdrop, hover). `sdk/overview.jsx`
-keeps the state, the keys and the actions. It doesn't style the windows drawn smaller either: it tells
+keeps the state, the keys and the actions; what it shows (the windows, the grid and the strip) is worked
+out by the session (`rust/axia-shell/src/overview_model.rs`, `lord.windowList.call('overview')`). It doesn't style the windows drawn smaller either: it tells
 the session where each one goes (`setOverviewPlaces`) and the session paints the transform on the window's
 node (`window_frame.rs`).
 

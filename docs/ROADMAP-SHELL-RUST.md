@@ -836,7 +836,15 @@ Fatias de interface (cada uma completa, com seus chamadores):
       (`pick`, `drop`, `card`, `add`, `remove`, `close`, `backdrop`, `hover`). Saíram do `overview.jsx`
       `Labels`, `Card`, `Strip`, `Ghost`, a cobertura de cada janela e os ouvintes de ponteiro. 14 testes da
       view e `overview_runtime.rs` (que já travava o comportamento antes). Faltam o estado e o cálculo
-      (`compute`, Snap Assist, teclas) e o fundo no Rust.
+      (Snap Assist, teclas) e o fundo no Rust.
+      **Cálculo feito:** a lista de janelas, a grade e a faixa de desktops vêm da sessão
+      (`overview_model.rs`, pedido `overview` do `windowList`): filtra painéis do tema, tela cheia,
+      picture-in-picture e outros desktops (e, por app, a identidade do lançador), desenha a janela
+      maximizada no tamanho da área útil do monitor dela, e posiciona a grade sob a faixa. Lê o estado
+      das janelas, o catálogo, os monitores, as preferências do Dock e o sentido de leitura da própria
+      sessão; o `compute` do JS virou só a tradução do resultado. 7 testes novos. A área útil agora é
+      sempre a da política Rust (no teste de execução o Overview deixou de seguir o `workArea` fixo do
+      `configureWindows`, e a captura mudou de acordo).
       **Transformação das janelas feita:** o JS só diz onde cada janela vai (`setOverviewPlaces`, operação
       `setPlaces` do modelo de janelas: `dx`, `dy` e `scale`) e a sessão pinta a transformação no nó da
       janela (`window_frame.rs`). As capturas do Overview ficaram idênticas byte a byte, e o

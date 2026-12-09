@@ -20,16 +20,16 @@
 import { createElement as h, useEffect, useLayoutEffect, useRef } from 'react';
 import { View, Text, addListener, mainDisplay, displayFor } from '@lordos/runtime';
 import { createStore, useStore } from './store.js';
-import { t, direction } from './i18n.js';
+import { t } from './i18n.js';
 import { useTheme } from './theme.js';
 import { Layer } from './layers.js';
 import { settings } from './settings.js';
 import { windows, wm, getApp, workAreaOf, windowTitle, activeDesktop, desktopList, onActiveDesktop, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, snappedOn, setSnapAssistHook, setOverviewPlaces } from './windows.js';
-import { MAX_DESKTOPS } from './desktopmodel.js';
-import { gridLayout, stripLayout } from './winmodel.js';
+import { gridLayout } from './winmodel.js';
 import { launcherIdOf } from './dock.js';
 import { windowIcon, windowIconFacts } from './apps.js';
 import { addRunner } from './nativeview.js';
+import { syncNativeCatalog } from './nativecatalog.js';
 import { findWallpaper, wallpaperThumb } from './wallpapers.js';
 import { clearTextFocus } from './components.jsx';
 
@@ -40,13 +40,12 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 export const overview = createStore(null);
 const hoverStore = createStore(null);      // the window under the pointer or the keyboard
 
+// The session works out what the Overview shows (rust/axia-shell/src/overview_model.rs); null with no display.
 function compute(app) {
-  const list = windows.get().filter((w) => own(w) && !w.fullscreen && !w.pip && onActiveDesktop(w) && (!app || launcherIdOf(w) === app));
-  const area = workAreaOf(mainDisplay());
-  const d = mainDisplay();
-  const strip = app ? null : stripLayout(desktopList.get(), area, { aspect: d.w / Math.max(1, d.h), canAdd: desktopList.get().length < MAX_DESKTOPS, rtl: direction() === 'rtl' });
-  const top = strip ? strip.h : 14;
-  return { app, list, strip, area, places: gridLayout(list, { x: area.x, y: area.y + top, w: area.w, h: area.h - top }, wm.frame) };
+  syncNativeCatalog();
+  const r = JSON.parse(lord.windowList.call('overview', JSON.stringify([{}, app || null])));
+  if (!r) return null;
+  return { app, list: r.list.map((id) => wm.get(id)).filter(Boolean), strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)) };
 }
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function assistState(a) {
@@ -74,7 +73,7 @@ function openSnapAssist(a) {
 const refresh = () => {
   const o = overview.get();
   if (!o) return;
-  if (!o.assist) { overview.set(compute(o.app)); return; }
+  if (!o.assist) { const next = compute(o.app); if (next) overview.set(next); else closeOverview(); return; }
   const next = assistState(o.assist);
   if (next) overview.set(next); else closeOverview();
 };
@@ -99,9 +98,11 @@ const blocked = () => typeof lord !== 'undefined' && !!lord.wayland?.fullscreen?
 export function openOverview({ app = null } = {}) {
   if (blocked()) return;
   if (overview.get()?.assist) closeOverview();
+  const o = compute(app);
+  if (!o) return;
   clearTextFocus();                       // its keys are the overview's
   overviewShowing.set(true);
-  overview.set(compute(app));
+  overview.set(o);
 }
 export function closeOverview() {
   if (!overview.get()) return;

@@ -97,6 +97,12 @@ pub unsafe extern "C" fn axia_windows_call(
         let op = CStr::from_ptr(op).to_str().map_err(|_| "windows: op is not UTF-8".to_string())?;
         let args: Value = serde_json::from_slice(std::slice::from_raw_parts(json.cast::<u8>(), len)).map_err(|e| format!("windows {op}: {e}"))?;
         let args = args.as_array().ok_or_else(|| format!("windows {op}: arguments are not a list"))?;
+        if op == "overview" {
+            // what the Overview shows, from the session's own state: [facts, app or null]
+            let app = args.get(1).and_then(Value::as_str);
+            let metadata = s.catalog_store().read().clone();
+            return Ok(s.desktop_service().borrow().overview(&metadata, app).to_string());
+        }
         s.call(op, args).map(|v| v.to_string())
     })();
     let rc = if result.is_ok() { 0 } else { -1 };
