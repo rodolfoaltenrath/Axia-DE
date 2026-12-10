@@ -74,7 +74,9 @@ chosen (`{"kind":"overview","op":…}`: pick, drop, card, add, remove, close, ba
 keeps the state, the keys and the actions; what it shows (the windows, the grid and the strip) is worked
 out by the session (`rust/axia-shell/src/overview_model.rs`, `lord.windowList.call('overview')`). It doesn't style the windows drawn smaller either: it tells
 the session where each one goes (`setOverviewPlaces`) and the session paints the transform on the window's
-node (`window_frame.rs`).
+node (`window_frame.rs`). Whether it is open is the session's too (`overviewOpen`/`overviewClose`): it
+recomputes when windows, desktops or displays change and tells JS (`overviewState`); only Snap Assist's own
+view is still kept up to date by JS.
 
 - Click a window to go to it; Esc, a click on the wallpaper or the same key closes. Tab, the arrows and Enter work.
 - Click a desktop to show it there; click the one in view to leave. The button at the end adds one; × on a

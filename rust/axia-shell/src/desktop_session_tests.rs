@@ -386,3 +386,38 @@ fn menu_moves_validate_the_live_target_and_create_only_one_revision() {
     assert!(command(&mut session,json!({"action":"moveNew","id":"notes"}))["result"].is_null());
     assert_eq!(reader.revision(), revision, "exhausted identifiers must not overflow or create a desktop");
 }
+
+#[test]
+fn the_overview_the_session_owns_is_told_again_only_when_it_changes() {
+    crate::native_view::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
+    let mut session = Session::default();
+    let service = session.desktop_service();
+    let metadata = json!({"registry":[{"id":"files","name":"Files"}],"catalog":[]});
+    call(&mut session, "open", &[json!({"app":"files","new":true,"frame":{"x":10,"y":40,"w":300,"h":200}})]);
+    assert!(service.borrow_mut().overview_effects(&metadata).is_empty(), "closed, and told nothing");
+    call(&mut session, "overviewOpen", &[Value::Null]);
+    let told = service.borrow_mut().overview_effects(&metadata);
+    assert_eq!(told[0]["kind"], "overviewState");
+    assert_eq!(told[0]["state"]["list"].as_array().unwrap().len(), 1);
+    assert!(service.borrow_mut().overview_effects(&metadata).is_empty(), "the same Overview is not said twice");
+    call(&mut session, "open", &[json!({"app":"files","new":true,"frame":{"x":50,"y":60,"w":300,"h":200}})]);
+    let told = service.borrow_mut().overview_effects(&metadata);
+    assert_eq!(told[0]["state"]["list"].as_array().unwrap().len(), 2, "a window that opens joins it");
+    call(&mut session, "overviewClose", &[]);
+    assert!(session.reader().read().overview_owned().is_none());
+    assert!(!session.reader().read().overview());
+    let told = service.borrow_mut().overview_effects(&metadata);
+    assert_eq!(told[0]["state"], Value::Null, "and closing tells JS it is gone");
+}
+
+#[test]
+fn an_overview_js_draws_is_not_the_sessions_and_closing_it_the_old_way_clears_both() {
+    let mut session = Session::default();
+    call(&mut session, "setOverview", &[json!(true)]);
+    assert!(session.reader().read().overview());
+    assert!(session.reader().read().overview_owned().is_none(), "Snap Assist's Overview stays JS's");
+    call(&mut session, "overviewOpen", &[json!("notes")]);
+    assert_eq!(session.reader().read().overview_owned(), Some(Some("notes")));
+    call(&mut session, "setOverview", &[json!(false)]);
+    assert!(session.reader().read().overview_owned().is_none());
+}

@@ -103,6 +103,13 @@ pub unsafe extern "C" fn axia_windows_call(
             let metadata = s.catalog_store().read().clone();
             return Ok(s.desktop_service().borrow().overview(&metadata, app).to_string());
         }
+        if op == "overviewOpen" || op == "overviewClose" {
+            // the windows' change, and the Overview as it is now, so JS needs no second call
+            let mut reply = s.call(op, args)?;
+            let metadata = s.catalog_store().read().clone();
+            reply["overview"] = s.desktop_service().borrow_mut().overview_now(&metadata);
+            return Ok(reply.to_string());
+        }
         s.call(op, args).map(|v| v.to_string())
     })();
     let rc = if result.is_ok() { 0 } else { -1 };

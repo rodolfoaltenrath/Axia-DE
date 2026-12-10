@@ -850,6 +850,11 @@ Fatias de interface (cada uma completa, com seus chamadores):
       janela (`window_frame.rs`). As capturas do Overview ficaram idênticas byte a byte, e o
       `overview_runtime` agora confere que, depois de abrir e fechar o Overview, as janelas voltam
       exatamente como estavam.
+      **Abrir e fechar feito:** quem diz se o Overview está aberto é a sessão (operações `overviewOpen` e
+      `overviewClose` do modelo de janelas, que já respondem com o que ele mostra). Quando as janelas, os
+      desktops ou os monitores mudam, ela recalcula e avisa o JS (efeito `overviewState`, só quando algo
+      mudou); o `overview.jsx` deixou de assinar a lista de janelas, o desktop ativo e a lista de desktops
+      para o Overview comum, e só o Snap Assist ainda usa o caminho antigo. As capturas ficaram idênticas.
       Alternador nativo implementado, sem a antiga faixa React; abertura,
       atalhos e aplicação do foco ainda têm adaptador JS. Overview e a retirada
       desses adaptadores permanecem pendentes; esta caixa não está concluída.

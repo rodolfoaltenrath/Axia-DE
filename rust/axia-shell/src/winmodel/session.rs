@@ -182,6 +182,9 @@ pub struct WindowState {
     desktops: Vec<i64>,
     active: i64,
     overview: bool,
+    /// The Overview the session works out itself (overview_model.rs), and for which app: the Snap
+    /// Assist one, which JS draws, has `overview` alone.
+    overview_owned: Option<Option<String>>,
     /// Where the Overview draws each window smaller: the translation from its frame and the scale.
     places: std::collections::BTreeMap<String, Place>,
     seq: u64,
@@ -193,7 +196,7 @@ pub struct WindowState {
 
 impl Default for WindowState {
     fn default() -> Self {
-        WindowState { wins: Vec::new(), desktops: vec![FIRST_DESKTOP], active: FIRST_DESKTOP, overview: false, places: Default::default(), seq: 2, clock: 0, sent: 0, recent: Vec::new(), hidden_by_desktop: Default::default() }
+        WindowState { wins: Vec::new(), desktops: vec![FIRST_DESKTOP], active: FIRST_DESKTOP, overview: false, overview_owned: None, places: Default::default(), seq: 2, clock: 0, sent: 0, recent: Vec::new(), hidden_by_desktop: Default::default() }
     }
 }
 
@@ -672,6 +675,7 @@ impl WindowState {
         let before = self.wins.clone();
         let (desktops, active, overview) = (self.desktops.clone(), self.active, self.overview);
         let places = self.places.clone();
+        let owned = self.overview_owned.clone();
         let win = |s: &Self| a(0).as_str().and_then(|id| s.find(id));
         let mut result = Value::Null;
         match op {
@@ -848,7 +852,21 @@ impl WindowState {
                     self.active = d;
                 }
             }
-            "setOverview" => self.overview = truthy(a(0)),
+            "setOverview" => {
+                self.overview = truthy(a(0));
+                if !self.overview {
+                    self.overview_owned = None;
+                }
+            }
+            // [app or null]: the Overview of the desktop in view, or of one app, which the session lays out
+            "overviewOpen" => {
+                self.overview = true;
+                self.overview_owned = Some(a(0).as_str().map(str::to_owned));
+            }
+            "overviewClose" => {
+                self.overview = false;
+                self.overview_owned = None;
+            }
             // { id: { dx, dy, scale } }: the whole set, so an empty one clears it
             "setPlaces" => {
                 self.places = a(0).as_object().into_iter().flatten().filter_map(|(id, p)| {
@@ -862,7 +880,7 @@ impl WindowState {
         self.hidden_by_desktop.retain(|desktop, _| self.desktops.contains(desktop));
         let changed = self.wins.len() != before.len()
             || self.wins.iter().zip(&before).any(|(w, b)| w.id() != b.id() || w.rev != b.rev)
-            || self.desktops != desktops || self.active != active || self.overview != overview || self.places != places;
+            || self.desktops != desktops || self.active != active || self.overview != overview || self.places != places || self.overview_owned != owned;
         // Keep MRU in the owner, including focus changes caused by minimizing,
         // closing or moving between desktops. No JS window subscription is needed.
         if changed {
@@ -1112,7 +1130,11 @@ impl Session {
         let desktops = self.core.desktops.borrow().clone();
         if let Some(service) = desktops {
             let mut service = service.borrow_mut();
-            if service.invalidated() { self.queue_service_effects(service.effects()); }
+            if service.invalidated() {
+                self.queue_service_effects(service.effects());
+                let metadata = self.catalog_store().read().clone();
+                self.queue_service_effects(service.overview_effects(&metadata));
+            }
         }
         let restore = self.core.restore.borrow().clone();
         if let Some(service) = restore {
@@ -1480,6 +1502,8 @@ impl WindowState {
     pub fn desktops(&self) -> &[i64] { &self.desktops }
     pub fn active_desktop(&self) -> i64 { self.active }
     pub fn overview(&self) -> bool { self.overview }
+    /// `Some(app)` while the Overview is the session's own (`app`: only that app's windows).
+    pub fn overview_owned(&self) -> Option<Option<&str>> { self.overview_owned.as_ref().map(Option::as_deref) }
     /// Where the Overview draws a window, while it does.
     pub fn overview_place(&self, id: &str) -> Option<Place> { self.places.get(id).copied() }
 }

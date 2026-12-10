@@ -24,12 +24,13 @@ import { t } from './i18n.js';
 import { useTheme } from './theme.js';
 import { Layer } from './layers.js';
 import { settings } from './settings.js';
-import { windows, wm, getApp, workAreaOf, windowTitle, activeDesktop, desktopList, onActiveDesktop, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, snappedOn, setSnapAssistHook, setOverviewPlaces } from './windows.js';
+import { windows, wm, getApp, workAreaOf, windowTitle, activeDesktop, desktopList, onActiveDesktop, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, snappedOn, setSnapAssistHook, setOverviewPlaces, sessionOverview } from './windows.js';
 import { gridLayout } from './winmodel.js';
 import { launcherIdOf } from './dock.js';
 import { windowIcon, windowIconFacts } from './apps.js';
 import { addRunner } from './nativeview.js';
 import { syncNativeCatalog } from './nativecatalog.js';
+import { overviewBridge } from './nativeoverview.js';
 import { findWallpaper, wallpaperThumb } from './wallpapers.js';
 import { clearTextFocus } from './components.jsx';
 
@@ -40,13 +41,8 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 export const overview = createStore(null);
 const hoverStore = createStore(null);      // the window under the pointer or the keyboard
 
-// The session works out what the Overview shows (rust/axia-shell/src/overview_model.rs); null with no display.
-function compute(app) {
-  syncNativeCatalog();
-  const r = JSON.parse(lord.windowList.call('overview', JSON.stringify([{}, app || null])));
-  if (!r) return null;
-  return { app, list: r.list.map((id) => wm.get(id)).filter(Boolean), strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)) };
-}
+// What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
+const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)) });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function assistState(a) {
   const api = typeof lord !== 'undefined' && lord.snap;
@@ -70,10 +66,10 @@ function openSnapAssist(a) {
   overviewShowing.set(true);
   overview.set(o);
 }
+// The session keeps its own Overview up to date and says so (overviewBridge); only Snap Assist's is JS's.
 const refresh = () => {
   const o = overview.get();
-  if (!o) return;
-  if (!o.assist) { const next = compute(o.app); if (next) overview.set(next); else closeOverview(); return; }
+  if (!o?.assist) return;
   const next = assistState(o.assist);
   if (next) overview.set(next); else closeOverview();
 };
@@ -88,6 +84,15 @@ overview.subscribe((o) => {
   }
   setOverviewPlaces(places);
 });
+overviewBridge.perform = (effect) => {
+  const now = overview.get();
+  if (now?.assist) return;
+  if (!effect.state) {
+    if (now) { overview.set(null); hoverStore.set(null); }
+    return;
+  }
+  overview.set(hydrate(effect.state));
+};
 windows.subscribe(refresh);
 activeDesktop.subscribe(refresh);
 desktopList.subscribe(refresh);
@@ -98,16 +103,16 @@ const blocked = () => typeof lord !== 'undefined' && !!lord.wayland?.fullscreen?
 export function openOverview({ app = null } = {}) {
   if (blocked()) return;
   if (overview.get()?.assist) closeOverview();
-  const o = compute(app);
-  if (!o) return;
+  syncNativeCatalog();
   clearTextFocus();                       // its keys are the overview's
-  overviewShowing.set(true);
-  overview.set(o);
+  const r = sessionOverview('overviewOpen', app);
+  if (!r) { sessionOverview('overviewClose'); return; }
+  overview.set(hydrate(r));
 }
 export function closeOverview() {
   if (!overview.get()) return;
+  sessionOverview('overviewClose');
   overview.set(null);
-  overviewShowing.set(false);
   hoverStore.set(null);
 }
 export function toggleOverview() { if (overview.get()) closeOverview(); else openOverview(); }

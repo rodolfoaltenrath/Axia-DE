@@ -19,6 +19,7 @@ import { notificationBridge } from './nativenotifications.js';
 import { clockBridge } from './nativeclock.js';
 import { trashBridge } from './nativetrash.js';
 import { controlBridge } from './nativecontrol.js';
+import { overviewBridge } from './nativeoverview.js';
 import { captureBridge } from './nativecapture.js';
 import { settingsBridge } from './nativesettings.js';
 import { localeBridge } from './nativelocale.js';
@@ -76,6 +77,7 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'clockReply') clockBridge.perform?.(effect);
           else if (effect.kind === 'trashState') trashBridge.perform?.(effect);
           else if (effect.kind === 'controlCenter' || effect.kind === 'barPanel') controlBridge.perform?.(effect);
+          else if (effect.kind === 'overviewState') overviewBridge.perform?.(effect);
           else if (effect.kind === 'powerSend') powerBridge.perform?.(effect);
           else if (effect.kind === 'displayConfirmState') displayConfirmBridge.perform?.(effect);
           else if (effect.kind === 'diskHealthNative') publishDiskHealth(effect);

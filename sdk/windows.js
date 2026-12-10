@@ -180,6 +180,20 @@ function run(op, ...args) {
   if (r.state) apply(r.state);
   return r.result;
 }
+// The session's own Overview (overview_model.rs): 'overviewOpen' (an app id or null) and 'overviewClose' also
+// answer with what it shows now, null when it is closed.
+export function sessionOverview(op, app = null) {
+  if (typeof lord === 'undefined' || !lord.windowList) return null;
+  let r;
+  try {
+    r = JSON.parse(lord.windowList.call(op, JSON.stringify([facts(), app])));
+  } catch (e) {
+    console.error(`windows: ${op}:`, e && e.message ? e.message : e);
+    return null;
+  }
+  if (r.state) apply(r.state);
+  return r.overview ?? null;
+}
 // Native session commands mutate the same owner and return its usual delta.
 // No mirror list is sent back into Rust to decide which windows to change.
 export function applyNativeWindowState(reply) { if (reply.state) apply(reply.state); }

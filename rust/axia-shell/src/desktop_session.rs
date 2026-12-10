@@ -16,6 +16,8 @@ pub struct Service {
     saved_count: Option<usize>,
     rtl: bool,
     surfaces: BTreeMap<i64, usize>,
+    /// The Overview as JS was last told, so only a change is said again.
+    overview_sent: Option<Value>,
 }
 
 fn surface(value: &Value) -> Option<i64> {
@@ -38,6 +40,7 @@ impl Service {
             saved_count: None,
             rtl: false,
             surfaces: BTreeMap::new(),
+            overview_sent: None,
         }
     }
     pub(crate) fn bind_settings(&mut self, home: &str) {
@@ -61,6 +64,26 @@ impl Service {
         let (registry, catalog) = (list("registry"), list("catalog"));
         let inputs = crate::overview_model::Inputs { registry: &registry, catalog: &catalog, displays: &displays, prefs: &prefs, rtl: self.rtl };
         crate::overview_model::compute(&self.windows.read(), &inputs, app)
+    }
+    /// What the Overview shows while it is the session's own (null when it isn't); `sent` remembers it.
+    pub(crate) fn overview_now(&mut self, metadata: &Value) -> Value {
+        let owned = self.windows.read().overview_owned().map(|app| app.map(str::to_owned));
+        let state = match owned {
+            Some(app) => self.overview(metadata, app.as_deref()),
+            None => Value::Null,
+        };
+        self.overview_sent = Some(state.clone());
+        state
+    }
+    /// The Overview changed since JS was told (the windows moved, a desktop came or went): the effect
+    /// that tells it, `{"kind":"overviewState","state":…}` (state null once it is closed).
+    pub(crate) fn overview_effects(&mut self, metadata: &Value) -> Vec<Value> {
+        let before = self.overview_sent.clone();
+        let state = self.overview_now(metadata);
+        if before.as_ref().map_or(state.is_null(), |old| *old == state) {
+            return Vec::new();
+        }
+        vec![json!({"kind":"overviewState","state":state})]
     }
     fn persist(&self, key: &str, value: &Value) -> Vec<Value> {
         if let Some((home, _, _)) = &self.settings {
