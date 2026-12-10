@@ -1038,6 +1038,15 @@ Fatias de interface (cada uma completa, com seus chamadores):
 - [x] Aviso de restauração de sessão: interface e teclado nativos, com serviço
       persistente no contexto e bloqueio de entrada somente enquanto visível.
 - [ ] Emoji e pré-visualizações da Dock.
+      **Seletor de emoji feito (2026-12-10):** o painel (busca, grupos, recentes, tom de pele, setas, Tab,
+      Enter e Escape) é a view de cena `native_view/emoji_panel.rs`, montada pela sessão sobre a tela do
+      cursor de texto (`shell_scene.rs`, camada 50, `panel: "emoji"`), sobre os mesmos dados e a mesma
+      busca do app Caracteres (`characters::App`, sem uma segunda cópia). O `emoji.jsx` perdeu o painel
+      React: ficou só o que depende do JS (guardar onde estava o foco e digitar a escolha, colar no app
+      Linux ou copiar; `emojiBridge` recebe `pick`, `more` e `state`), mais a API pública `emoji`,
+      `EmojiGrid` e `EmojiToneBar`. Cobertura: 10 testes da view e `emoji_panel_runtime.rs` (abre, digita
+      "gato", escolhe, lembra nos recentes, copia, reabre nos recentes, Escape e clique fora fecham, com
+      captura clara e escura). Faltam as pré-visualizações da Dock (`dockpreviews.jsx`).
 
 ## Fase 4: o tema
 

@@ -29,6 +29,7 @@ mod display_confirm_view;
 mod control_center;
 mod control_center_live;
 mod network_panel;
+mod emoji_panel;
 mod overview;
 mod panel_nodes;
 mod tray_panel;

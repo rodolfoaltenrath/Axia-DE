@@ -27,11 +27,11 @@ impl Drop for Mount {
 }
 /// The panels that hang from the menu bar. Only one is open at a time.
 #[derive(Clone,Copy,PartialEq)]
-enum Panel { Control, Network, Tray }
+enum Panel { Control, Network, Tray, Emoji }
 impl Panel {
-    fn name(self) -> &'static str { match self { Panel::Control => "control", Panel::Network => "network", Panel::Tray => "tray" } }
+    fn name(self) -> &'static str { match self { Panel::Control => "control", Panel::Network => "network", Panel::Tray => "tray", Panel::Emoji => "emoji" } }
     /// The panel with a field to type into takes the keyboard from the application underneath.
-    fn types(self) -> bool { self == Panel::Network }
+    fn types(self) -> bool { matches!(self, Panel::Network | Panel::Emoji) }
 }
 /// The open bar panel: its mount, whether it is still open (the view clears it) and the display
 /// rectangle it was opened on (it closes when that display goes away).
@@ -213,9 +213,11 @@ impl Service {
                 let top = input["top"].as_f64().filter(|n| n.is_finite() && (0. ..=200.).contains(n));
                 let (Some(top), [Some(x),Some(y),Some(w),Some(h)]) = (top, rect) else { return json!({"error":"app.invalidRequest"}); };
                 if w < 1. || h <= top { return json!({"error":"app.invalidRequest"}); }
-                let which = match input["panel"].as_str() { Some("network") => Panel::Network, Some("tray") => Panel::Tray, _ => Panel::Control };
+                let which = match input["panel"].as_str() { Some("network") => Panel::Network, Some("tray") => Panel::Tray, Some("emoji") => Panel::Emoji, _ => Panel::Control };
+                let caret = ['x','y','h'].map(|key| input["caret"][key.to_string()].as_f64().filter(|n| n.is_finite()));
+                let caret = if let [Some(x),Some(y),Some(h)] = caret { Some([x,y,h]) } else { None };
                 let anchor = input["anchor"].as_f64().filter(|n| n.is_finite()).unwrap_or(x + w);
-                json!({"open":self.open_control(owner,which,[x,y,w,h],top,anchor - x)})
+                json!({"open":self.open_control(owner,which,[x,y,w,h],top,anchor - x,caret)})
             },
             _ => json!({"error":"app.invalidRequest"}),
         }
@@ -226,7 +228,7 @@ impl Service {
     pub(crate) fn panel_keyboard(&self) -> bool {
         self.control_open() && self.control.as_ref().is_some_and(|control| control.which.types())
     }
-    fn open_control(&mut self, owner: &mut Session, which: Panel, area: [f64; 4], top: f64, anchor: f64) -> bool {
+    fn open_control(&mut self, owner: &mut Session, which: Panel, area: [f64; 4], top: f64, anchor: f64, caret: Option<[f64; 3]>) -> bool {
         if !self.root_live() { return false; }
         self.close_control(owner);
         let Some(layer) = self.layer(50) else { return false; };
@@ -248,6 +250,11 @@ impl Service {
             Panel::Tray => {
                 let view = super::tray_panel::View::new(Box::new(super::tray_panel::Live),area[2],anchor,(area[0],area[1] + top),open.clone());
                 Host::new(id,Box::new(view),&assets,home.as_deref())
+            },
+            Panel::Emoji => {
+                let live = super::emoji_panel::Live::new(owner.downgrade(),home.as_deref().unwrap_or(""));
+                let caret = caret.map(|[x,y,h]| [x - area[0], y - area[1] - top, h]);
+                Host::new(id,Box::new(super::emoji_panel::View::new(Box::new(live),(area[2],area[3] - top),caret,open.clone())),&assets,home.as_deref())
             },
             Panel::Network => {
                 let live = super::network_panel::Live::new(owner.downgrade());
@@ -272,6 +279,7 @@ impl Service {
     fn announce(which: Panel, open: bool) -> Value {
         match which {
             Panel::Control => json!({"kind":"controlCenter","action":"state","open":open}),
+            Panel::Emoji => json!({"kind":"emojiPanel","action":"state","open":open}),
             Panel::Network | Panel::Tray => json!({"kind":"barPanel","panel":which.name(),"action":"state","open":open}),
         }
     }

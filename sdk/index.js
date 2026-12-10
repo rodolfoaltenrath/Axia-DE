@@ -53,7 +53,6 @@ import { PrintDialog } from './printdialog.jsx';
 import { RestorePrompt, startSessionRestore, markThemeSwitch, logOut } from './sessionrestore.jsx';
 import { askPower, canPower } from './power.jsx';
 export { PowerDialog, powerAsk } from './power.jsx';
-import { EmojiPanel } from './emoji.jsx';
 export { admin } from './admin.js';
 export { videoPrefs, setVideoPrefs, videoHardware, videoError, videoOptimizing, VIDEO_MODES, VIDEO_DEFAULTS } from './video.js';   // docs/VIDEO.md
 import { startVideo } from './video.js';
@@ -259,7 +258,7 @@ function LocaleRoot({ children }) {
   return createElement(Fragment, { key: `${lang}|${region}` }, rev ? cloneElement(children, { screenRev: rev }) : children,
     at('floating', FloatingWindows),
     at('overlay', SpotlightPanel),
-    at('popover', ClipboardPanel, EmojiPanel),
+    at('popover', ClipboardPanel),
     at('modal', PrintDialog),
     createElement(RestorePrompt, { key: 'restore' }),
     at('notification', NotificationBanner, ClipboardToast),

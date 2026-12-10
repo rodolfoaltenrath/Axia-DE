@@ -1,27 +1,27 @@
 // emoji.jsx — emoji and symbols for the whole system.
 //
 //   ❖. (or Ctrl+❖Space) opens a small picker where the cursor is: search by words in
-//   Spanish, English and Portuguese (CLDR), categories, recents and skin tone. Choosing one types it
-//   into the focused field the same way the input method does (a key that types that
-//   text); in a Linux app it pastes it through the clipboard; if there is no field, it copies it.
-//   The "Emoji & Symbols" app (apps/characters) shows the same thing in a window, plus the Unicode
-//   symbol blocks.
+//   Spanish, English and Portuguese (CLDR), categories, recents and skin tone. The picker is a Rust
+//   scene view of the session (rust/axia-shell/src/native_view/emoji_panel.rs, over the same data and
+//   search as the "Emoji & Symbols" app, apps/characters); what stays here is what only JS can do:
+//   choosing one types it into the focused field the same way the input method does (a key that types
+//   that text); in a Linux app it pastes it through the clipboard; if there is no field, it copies it.
 //
 //   emoji.groups() → [{ id, list: [character…] }]   emoji.search(text) → [character…]
 //   emoji.name(character) → name in the UI language
 //   emoji.withTone(character, tone 0..5)             emoji.insert(text)   emoji.open() / close()
-import { createElement as h, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, addListener, screen } from '@lordos/runtime';
-import { createStore, useStore } from './store.js';
+import { createElement as h } from 'react';
+import { View, Text, mainDisplay, displayAt } from '@lordos/runtime';
 import { settings } from './settings.js';
-import { useTheme } from './theme.js';
 import { t, locale } from './i18n.js';
 import { ime } from './ime.js';
-import { ScrollView, focusToken, restoreFocus } from './components.jsx';
-import { SearchField } from './controls.jsx';
+import { focusToken, restoreFocus } from './components.jsx';
 import { clipboard, toast } from './clipboard.js';
 import { wm } from './windows.js';
+import { nativeAppRequest } from './nativeappmodel.js';
+import { emojiBridge } from './nativeemoji.js';
 import { EMOJI_GROUPS, TONED } from './emojidata.js';
+import './nativeview.js';
 
 const TONE_CP = [null, 0x1f3fb, 0x1f3fc, 0x1f3fd, 0x1f3fe, 0x1f3ff];
 let groupsCache = null;
@@ -121,27 +121,45 @@ export const emoji = {
 
 // ---- the picker ----
 
-export const panel = createStore(false);
 let target = null;
+let shown = false;
+const command = (extra) => {
+  try { return nativeAppRequest(lord.nativeApps, { cmd: 'controlCenter', ...extra }) || {}; } catch (_) { return {}; }
+};
+// Where the focus was before the picker took the keyboard: what the choice is typed into.
 function openPanel() {
   const top = wm.focused();
   // asked before the picker's own search field takes the focus
   const view = lord.nativeViews?.holdText?.() || 0;
-  target = { text: focusToken(), ime: ime.owner(), linux: !!(top && String(top).startsWith('linux#')), caret: ime.caret(), view };
-  panel.set(true);
+  const caret = ime.caret();
+  target = { text: focusToken(), ime: ime.owner(), linux: !!(top && String(top).startsWith('linux#')), caret, view };
+  const d = caret ? displayAt(caret.x, caret.y) : mainDisplay();
+  const opened = command({ action: 'open', panel: 'emoji', area: { x: d.x, y: d.y, w: d.w, h: d.h }, top: 0, caret: caret ? { x: caret.x, y: caret.y, h: caret.h } : null }).open;
+  if (!opened) release();
+  else shown = true;
+  globalThis.__lordNativeView?.();
 }
 // Closing without a choice: once the focus is back where it was, a native view stops holding its text.
-function closePanel() {
+function release() {
   const view = target?.view;
   if (view) target.view = 0;
-  panel.set(false);
   if (view) setTimeout(() => lord.nativeViews.releaseText(view), 0);
 }
+function closePanel() {
+  command({ action: 'close' });
+  globalThis.__lordNativeView?.();
+}
+// What the picker says: it opened or closed, a choice, or "More…".
+emojiBridge.perform = (effect) => {
+  if (effect.action === 'state') {
+    shown = !!effect.open;
+    if (!shown) release();
+  } else if (effect.action === 'pick') emoji.insert(effect.text, target);
+  else if (effect.action === 'more') wm.open('characters');
+};
 // ❖. and ❖⌃Space: the keys are in sdk/shortcuts.js.
-export function toggleEmojiPanel() { if (panel.get()) closePanel(); else openPanel(); }
-addListener('keydown', (e) => { if (e.key === 'Escape' && panel.get()) closePanel(); });
+export function toggleEmojiPanel() { if (shown) closePanel(); else openPanel(); }
 
-const GROUP_ICON = { recent: '🕘', smileys: '😀', people: '👋', animals: '🐻', food: '🍔', travel: '🚗', activities: '⚽', objects: '💡', symbols: '❤️', flags: '🏁' };
 const COLS = 9, CELL = 36;
 
 // Emoji grid. cols: cells per row (default 9, the picker's width); wrap: fill the available width
@@ -168,80 +186,4 @@ export function ToneBar({ tone, onTone, th, size = 22 }) {
     key: i, onClick: () => onTone(i),
     style: { width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', border: `2px solid ${tone === i ? th.accent : 'transparent'}` },
   }, h(Text, { style: { fontSize: Math.round(size * 0.62) } }, cp ? String.fromCodePoint(0x270b, cp) : '✋'))));
-}
-
-function Panel() {
-  const th = useTheme();
-  const [q, setQ] = useState('');
-  const [group, setGroup] = useState(() => (emoji.recents().length ? 'recent' : 'smileys'));
-  const [sel, setSel] = useState(0);
-  const [tone, setToneState] = useState(emoji.tone());
-  const [hover, setHover] = useState(null);
-  const scroll = useRef(null);
-  const list = useMemo(() => {
-    if (q.trim()) return emoji.search(q);
-    if (group === 'recent') return emoji.recents();
-    return groups().find((g) => g.id === group)?.list || [];
-  }, [q, group]);
-  useEffect(() => { setSel(0); scroll.current?.scrollTo(0); }, [q, group]);
-  const pick = (ch) => { emoji.remember(ch.replace(/[\u{1F3FB}-\u{1F3FF}]/gu, '')); panel.set(false); emoji.insert(ch, target); };
-  const onKey = (e) => {
-    if (e.key === 'ArrowRight') { setSel((s) => Math.min(list.length - 1, s + 1)); return true; }
-    if (e.key === 'ArrowLeft') { setSel((s) => Math.max(0, s - 1)); return true; }
-    if (e.key === 'ArrowDown') { setSel((s) => Math.min(list.length - 1, s + COLS)); return true; }
-    if (e.key === 'ArrowUp') { setSel((s) => Math.max(0, s - COLS)); return true; }
-    if (e.key === 'Tab') {
-      const ids = ['recent', ...groups().map((g) => g.id)];
-      setQ('');
-      setGroup((g) => ids[(ids.indexOf(g) + (e.shift ? ids.length - 1 : 1)) % ids.length]);
-      return true;
-    }
-    return false;
-  };
-  // where the field's cursor is; otherwise, in the middle of the screen
-  const W = COLS * CELL + 24, H = 404;
-  const c = target?.caret;
-  const left = Math.max(8, Math.min(screen.width - W - 8, c ? c.x - 20 : screen.width / 2 - W / 2));
-  const top = c ? (c.y + c.h + H + 8 < screen.height ? c.y + c.h + 6 : Math.max(8, c.y - H - 6)) : Math.max(40, screen.height / 2 - H / 2);
-  const shownSel = list[sel];
-  const label = hover != null && list[hover] ? list[hover] : shownSel;
-  const ids = ['recent', ...groups().map((g) => g.id)];
-  return h(View, {
-    emojiPanel: true,
-    style: { position: 'absolute', left, top, width: W, height: H, borderRadius: 12, backgroundColor: th.windowBg, border: `1px solid ${th.separator}`,
-      boxShadow: '0 14px 40px rgba(0,0,0,0.45)', padding: 12, gap: 8 },
-  },
-  h(SearchField, { value: q, onChange: setQ, autoFocus: true, placeholder: t('emoji.search'), onCancel: closePanel,
-    onSubmit: () => { if (list[sel]) pick(emoji.withTone(list[sel], tone)); }, onKeyDown: onKey }),
-  !q.trim() && h(View, { style: { flexDirection: 'row', justifyContent: 'space-between', direction: 'ltr' } }, ids.map((id) => h(View, {
-    key: id, onClick: () => setGroup(id),
-    style: { width: 30, height: 28, borderRadius: 6, alignItems: 'center', justifyContent: 'center',
-      backgroundColor: group === id ? (th.mode === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)') : 'transparent' },
-  }, h(Text, { style: { fontSize: 15 } }, GROUP_ICON[id])))),
-  h(Text, { style: { fontSize: 11, fontWeight: 600, color: th.textDim, marginTop: 2, paddingHorizontal: 2 } }, q.trim() ? t('emoji.results', { count: list.length }) : t(`emoji.group.${group}`)),
-  h(View, { style: { flex: 1, direction: 'ltr' } },
-    list.length ? h(ScrollView, { style: { flex: 1 }, scrollRef: scroll }, h(Grid, { list, sel, onPick: pick, onHover: setHover, tone, th }))
-      : h(Text, { style: { margin: 16, fontSize: 12, color: th.textDim, textAlign: 'center' } }, group === 'recent' && !q.trim() ? t('emoji.noRecent') : t('emoji.none'))),
-  h(View, { style: { height: 1, backgroundColor: th.separator } }),
-  h(View, { style: { height: 30, flexDirection: 'row', alignItems: 'center', gap: 8 } },
-    h(Text, { style: { fontSize: 20, width: 24, textAlign: 'center' } }, label ? emoji.withTone(label, tone) : ''),
-    h(View, { style: { flex: 1, minWidth: 0, overflow: 'hidden' } },
-      h(Text, { style: { fontSize: 12, color: th.textDim, whiteSpace: 'nowrap' } }, label ? emoji.name(label) : '')),
-    h(ToneBar, { tone, onTone: (n) => { setToneState(n); emoji.setTone(n); }, th, size: 20 }),
-    h(View, { onClick: () => { closePanel(); wm.open('characters'); }, style: { paddingHorizontal: 4 } }, h(Text, { style: { fontSize: 12, color: th.accent, whiteSpace: 'nowrap' } }, t('emoji.more')))));
-}
-
-export function EmojiPanel() {
-  const on = useStore(panel);
-  useEffect(() => {
-    if (!on) return undefined;
-    const off = addListener('pointerdown', (e) => {
-      // a click outside closes it (the panel is the last thing drawn)
-      let n = e.target;
-      while (n && !n.props?.emojiPanel) n = n.parent;
-      if (!n) closePanel();
-    });
-    return off;
-  }, [on]);
-  return on ? h(Panel) : null;
 }
