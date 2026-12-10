@@ -18,7 +18,7 @@
 // A theme mounts <OverviewBackdrop /> below its windows and <OverviewChrome /> above them, inside its
 // ThemeProvider. Nothing here runs unless it is open.
 import { createElement as h, useEffect, useLayoutEffect, useRef } from 'react';
-import { View, Text, addListener, mainDisplay, displayFor } from '@lordos/runtime';
+import { View, Text, mainDisplay, displayFor } from '@lordos/runtime';
 import { createStore, useStore } from './store.js';
 import { t } from './i18n.js';
 import { useTheme } from './theme.js';
@@ -39,7 +39,6 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 // null, or { app, list, places: Map id → { x, y, scale, w, h }, strip, area, assist }
 // (assist: { id, zone, display, layout, target } in Snap Assist: `id` snapped to `zone`, offering `target`)
 export const overview = createStore(null);
-const hoverStore = createStore(null);      // the window under the pointer or the keyboard
 
 // What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
 const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)) });
@@ -88,7 +87,7 @@ overviewBridge.perform = (effect) => {
   const now = overview.get();
   if (now?.assist) return;
   if (!effect.state) {
-    if (now) { overview.set(null); hoverStore.set(null); }
+    if (now) overview.set(null);
     return;
   }
   overview.set(hydrate(effect.state));
@@ -113,7 +112,6 @@ export function closeOverview() {
   if (!overview.get()) return;
   sessionOverview('overviewClose');
   overview.set(null);
-  hoverStore.set(null);
 }
 export function toggleOverview() { if (overview.get()) closeOverview(); else openOverview(); }
 export const overviewOpen = () => !!overview.get();
@@ -170,7 +168,6 @@ export function OverviewBackdrop() {
 // What the user chose in the chrome (native_view/overview.rs): the effects its view sends back.
 function choose(effect) {
   switch (effect.op) {
-    case 'hover': hoverStore.set(effect.id ?? null); break;
     case 'pick': pick(effect.id); break;
     case 'drop': drop(effect.id, effect.over); break;
     case 'card': if (effect.id === activeDesktop.get()) closeOverview(); else setActiveDesktop(effect.id); break;
@@ -184,7 +181,7 @@ function choose(effect) {
 
 // What the view draws: where each window goes, its title and icon, and the strip of desktops with
 // a miniature of the windows on each (the other desktops' windows aren't drawn, only their frames).
-function chromeArgs(o, all, active, th, focus) {
+function chromeArgs(o, all, active, th) {
   const windowsOf = o.list.filter((w) => o.places.has(w.id)).map((w) => {
     const p = o.places.get(w.id);
     return { id: w.id, title: windowTitle(w), icon: windowIconFacts(w), x: p.x, y: p.y, w: p.w, h: p.h, ly: p.ly, lh: p.lh, maximized: !!w.maximized };
@@ -203,15 +200,15 @@ function chromeArgs(o, all, active, th, focus) {
       }),
     };
   }
-  return { windows: windowsOf, strip, focus };
+  return { windows: windowsOf, strip };
 }
 
 // The chrome is a native view over the whole screen: it takes the pointer, so the windows under it
 // (drawn smaller by WindowShell) need no handlers of their own.
 function NativeOverview({ o, th }) {
   const ref = useRef(null), state = useRef({ handle: 0, sent: '' });
-  const all = useStore(windows), active = useStore(activeDesktop), focus = useStore(hoverStore);
-  const json = JSON.stringify({ focused: true, args: chromeArgs(o, all, active, th, focus) });
+  const all = useStore(windows), active = useStore(activeDesktop);
+  const json = JSON.stringify({ focused: true, args: chromeArgs(o, all, active, th) });
   useLayoutEffect(() => {
     const s = state.current;
     s.handle = ref.current ? lord.nativeViews.mount(ref.current.id, 'shell:overview', json) : 0;
@@ -234,19 +231,6 @@ function NativeOverview({ o, th }) {
 export function OverviewChrome() {
   const o = useStore(overview);
   const th = useTheme();
-  const open = !!o;
-  useEffect(() => {
-    if (!open) return undefined;
-    return addListener('keydown', (e) => {
-      if (e.key === 'Escape') { closeOverview(); return; }
-      const list = overview.get()?.list || [];
-      if (!list.length) return;
-      const i = Math.max(0, list.findIndex((w) => w.id === hoverStore.get()));
-      if (e.key === 'ArrowRight' || e.key === 'Tab') hoverStore.set(list[(i + 1) % list.length].id);
-      else if (e.key === 'ArrowLeft') hoverStore.set(list[(i - 1 + list.length) % list.length].id);
-      else if (e.key === 'Enter' && hoverStore.get()) pick(hoverStore.get());
-    });
-  }, [open]);
   if (!o) return null;
   return h(Layer, { name: 'overlay' }, h(NativeOverview, { o, th }));
 }

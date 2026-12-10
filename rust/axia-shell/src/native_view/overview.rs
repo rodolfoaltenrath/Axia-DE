@@ -3,11 +3,12 @@
 //! sdk/overview.jsx) over a full-screen node above the windows, which the Overview has drawn smaller:
 //! JS says where each one goes (`args`), this draws that and answers the pointer, and tells JS what the
 //! user chose (`{"kind":"overview","op":…}` effects): go to a window, drop a window on a desktop, go to
-//! a desktop, add or remove one, close a window or the Overview, or which window is under the pointer.
+//! a desktop, add or remove one, close a window or the Overview. It takes the keys too: the arrows and Tab
+//! move the outline, Enter goes to the outlined window and Escape closes the Overview.
 //!
 //! `args`: `windows: [{id, title, icon, x, y, w, h, ly, lh, maximized}]` (the places, in view
 //! coordinates), `strip: {cards: [{id, x, y, w, h, name, active, windows: [{x, y, w, h, icon}]}],
-//! add: {x, y, w, h}|null, canRemove, wallpaper}|null`, `focus`: the window the keys are on.
+//! add: {x, y, w, h}|null, canRemove, wallpaper}|null`.
 use super::NativeApp;
 use serde_json::{json, Value};
 use std::rc::Rc;
@@ -35,7 +36,7 @@ pub(super) struct Overview {
     /// The window under the pointer, and the card whose remove button shows.
     hover: Option<String>,
     card: Option<i64>,
-    /// What the keys were last on: a change takes the highlight back from the pointer.
+    /// What the keys are on: the pointer takes the highlight back.
     focus: Option<String>,
     press: Option<(String, f64, f64)>,
     drag: Option<Drag>,
@@ -168,6 +169,32 @@ impl Overview {
 }
 
 impl NativeApp for Overview {
+    fn key(&mut self, key: &str, _chr: &str, flags: i32) -> Option<Value> {
+        // Ctrl, Alt and Super are the shell's shortcuts
+        if flags & (2 | 4 | 16) != 0 {
+            return None;
+        }
+        if key == "Escape" {
+            return Some(json!({"effects":[effect("backdrop", json!({}))]}));
+        }
+        let ids: Vec<String> = self.args["windows"].as_array()?.iter().filter_map(|w| w["id"].as_str().map(str::to_owned)).collect();
+        if ids.is_empty() {
+            return None;
+        }
+        let at = self.lit().and_then(|id| ids.iter().position(|w| w == id)).unwrap_or(0);
+        let go = match key {
+            "ArrowRight" | "Tab" => (at + 1) % ids.len(),
+            "ArrowLeft" => (at + ids.len() - 1) % ids.len(),
+            "Enter" => {
+                let id = self.lit()?.to_owned();
+                return Some(json!({"effects":[effect("pick", json!({"id":id}))]}));
+            }
+            _ => return None,
+        };
+        self.hover = None;
+        self.focus = Some(ids[go].clone());
+        Some(json!({}))
+    }
     fn uses_native_appearance(&self) -> bool {
         true
     }
@@ -184,12 +211,6 @@ impl NativeApp for Overview {
                 if input["args"].is_object() {
                     self.args = input["args"].clone();
                 }
-                // the keys moved: the highlight is theirs again
-                let focus = self.args["focus"].as_str().map(str::to_owned);
-                if focus != self.focus {
-                    self.hover = None;
-                    self.focus = focus;
-                }
                 let tree = self.render(&theme);
                 if tree == self.tree {
                     json!({"same":true})
@@ -200,14 +221,10 @@ impl NativeApp for Overview {
             }
             Some("hover") => {
                 let next = input["key"].as_str().map(str::to_owned);
-                let card = self.card.take();
-                let changed = next != self.hover || card.is_some();
-                self.hover = next.clone();
-                if changed && self.drag.is_none() {
-                    json!({"effects":[effect("hover", json!({"id":next}))]})
-                } else {
-                    json!({})
-                }
+                self.card = None;
+                self.hover = next;
+                self.focus = None;
+                json!({})
             }
             Some("cardHover") => {
                 self.hover = None;

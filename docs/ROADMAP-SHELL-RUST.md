@@ -855,6 +855,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       desktops ou os monitores mudam, ela recalcula e avisa o JS (efeito `overviewState`, só quando algo
       mudou); o `overview.jsx` deixou de assinar a lista de janelas, o desktop ativo e a lista de desktops
       para o Overview comum, e só o Snap Assist ainda usa o caminho antigo. As capturas ficaram idênticas.
+      **Teclas feitas:** a view nativa do Overview recebe as teclas (setas e Tab movem o contorno, Enter
+      escolhe a janela contornada, Escape fecha); o `overview.jsx` deixou de ouvir `keydown` e de guardar o
+      `hoverStore`, e o efeito `hover` deixou de existir.
       Alternador nativo implementado, sem a antiga faixa React; abertura,
       atalhos e aplicação do foco ainda têm adaptador JS. Overview e a retirada
       desses adaptadores permanecem pendentes; esta caixa não está concluída.

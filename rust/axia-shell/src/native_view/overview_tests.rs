@@ -67,16 +67,12 @@ fn a_window_has_a_title_a_hit_area_and_square_corners_only_when_maximized() {
 }
 
 #[test]
-fn the_pointer_outlines_a_window_and_tells_the_shell() {
+fn the_pointer_outlines_a_window() {
     let mut view = view();
-    let reply = call(&mut view, "hover", json!("a"), json!({}));
-    assert_eq!(effects(&reply), vec![json!({"kind":"overview","op":"hover","id":"a"})]);
+    assert!(effects(&call(&mut view, "hover", json!("a"), json!({}))).is_empty());
     view.request(&json!({"cmd":"sync"}));
     assert_eq!(find(&view.tree, "outline").unwrap()["style"]["left"], 100);
-    // the same window again says nothing; leaving it does
-    assert!(effects(&call(&mut view, "hover", json!("a"), json!({}))).is_empty());
-    let reply = call(&mut view, "hover", Value::Null, json!({}));
-    assert_eq!(effects(&reply)[0]["id"], Value::Null);
+    call(&mut view, "hover", Value::Null, json!({}));
     view.request(&json!({"cmd":"sync"}));
     assert!(find(&view.tree, "outline").is_none());
 }
@@ -85,10 +81,35 @@ fn the_pointer_outlines_a_window_and_tells_the_shell() {
 fn the_keys_move_the_outline_and_take_it_back_from_the_pointer() {
     let mut view = view();
     call(&mut view, "hover", json!("a"), json!({}));
-    let mut next = args();
-    next["focus"] = json!("b");
-    view.request(&json!({"cmd":"sync","args":next}));
+    // from the window under the pointer, the next one
+    assert_eq!(view.key("ArrowRight", "", 0), Some(json!({})));
+    view.request(&json!({"cmd":"sync"}));
     assert_eq!(find(&view.tree, "outline").unwrap()["style"]["left"], 500);
+    // and back, round the ends
+    view.key("ArrowLeft", "", 0);
+    view.key("ArrowLeft", "", 0);
+    view.request(&json!({"cmd":"sync"}));
+    assert_eq!(find(&view.tree, "outline").unwrap()["style"]["left"], 500);
+    view.key("Tab", "", 0);
+    view.request(&json!({"cmd":"sync"}));
+    assert_eq!(find(&view.tree, "outline").unwrap()["style"]["left"], 100);
+    // the pointer takes it back
+    call(&mut view, "hover", Value::Null, json!({}));
+    view.request(&json!({"cmd":"sync"}));
+    assert!(find(&view.tree, "outline").is_none());
+}
+
+#[test]
+fn enter_picks_the_outlined_window_and_escape_closes() {
+    let mut view = view();
+    assert_eq!(view.key("Enter", "", 0), None, "nothing is outlined");
+    view.key("ArrowRight", "", 0);
+    let reply = view.key("Enter", "", 0).unwrap();
+    assert_eq!(effects(&reply), vec![json!({"kind":"overview","op":"pick","id":"b"})]);
+    let reply = view.key("Escape", "", 0).unwrap();
+    assert_eq!(effects(&reply), vec![json!({"kind":"overview","op":"backdrop"})]);
+    assert_eq!(view.key("ArrowRight", "", 2), None, "Ctrl is the shell's");
+    assert_eq!(view.key("a", "a", 0), None);
 }
 
 #[test]
