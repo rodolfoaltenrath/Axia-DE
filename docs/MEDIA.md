@@ -318,8 +318,14 @@ something changes), 0 dropped frames.
 1. `vainfo`: it must say radeonsi and list `H264`.
 2. Play a 1080p video and look in `~/.cache/axia/session.log` for the playback summary line
    (`media: playback (…): …, VA-API, …`).
-3. With `python3 server/tests/media_cpu.py 30` (or `top`), compare against
+3. With `cargo xtask media-cpu 30` (or `top`), compare against
    `LORD_MEDIA_HWACCEL=none`.
+
+The Rust collector runs from a source checkout with the Rust toolchain available.
+It samples the current user's `axia-server` and `axia-media` processes; use
+`--uid UID` to sample another user when the caller can read that user's `/proc`
+entries. Processes that exit or are replaced during the sample are reported as
+unavailable rather than attributed to a reused PID.
 
 ## Tests
 

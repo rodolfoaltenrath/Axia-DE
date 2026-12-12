@@ -868,6 +868,12 @@ validação em hardware, que não é automatizável.
 
 ## Registro de progresso
 
+O coletor auxiliar de CPU de mídia foi migrado de `server/tests/media_cpu.py`
+para `cargo xtask media-cpu`. Ele amostra processos do usuário atual (ou do UID
+indicado), detecta reutilização de PID e tem testes Rust para interpretação de
+`/proc` e seleção dos processos. Três testes passaram em contêiner Fedora 44;
+esta entrega não conclui uma fase nem substitui medições em hardware real.
+
 Acrescente uma linha por fatia concluída: data, fatia, commit e o que as medições
 mostraram.
 
