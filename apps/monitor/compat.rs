@@ -23,6 +23,7 @@ pub fn request(input: &Value) -> Value {
         "stop"=>{service.legacy(false,None);json!(true)},
         "want"=>{client.want.processes=args[0]==true;client.want.connections=args[1]==true;client.want.geo=args[2]==true;service.legacy(true,Some(client.want.clone()));json!(true)},
         "watchDisks"=>{service.watch(args[0]==true);json!(true)},
+        "thermalWatch"=>{service.thermal_watch(args[0]==true);json!(true)},
         "wantVoltage"=>{client.want.voltage=args[0]==true;service.legacy(true,Some(client.want.clone()));json!(true)},
         "detail"=>{let pid=args[0].as_i64().unwrap_or(0);let st=args[1].as_u64().unwrap_or(0);if !(0..=4194304).contains(&pid){return json!({"error":"sys.badArgument"})}client.want.detail=(pid>0).then_some((pid as i32,st));service.legacy(true,Some(client.want.clone()));client.seq.remove("detailInfo");json!(true)},
         "signal"=>{let Some(pid)=args[0].as_i64().and_then(|p|i32::try_from(p).ok())else{return json!("sys.badArgument")};let Some(st)=args[1].as_u64()else{return json!("sys.badArgument")};super::processes::signal(pid,st,args[2].as_str().unwrap_or("")).err().map(|s|json!(s)).unwrap_or(Value::Null)},
@@ -36,6 +37,14 @@ pub fn request(input: &Value) -> Value {
         }},
         _=>Value::Null,
     }})
+}
+#[no_mangle]
+pub extern "C" fn axia_disk_alert_fd() -> i32 { Service::shared().thermal_fd() }
+#[no_mangle]
+pub extern "C" fn axia_disk_alert_stop() { Service::shared().thermal_watch(false); }
+#[no_mangle]
+pub extern "C" fn axia_disk_alert_take() -> *mut c_char {
+    CString::new(json!(Service::shared().thermal_take()).to_string()).unwrap().into_raw()
 }
 #[no_mangle]
 pub unsafe extern "C" fn axia_monitor_request(input: *const c_char) -> *mut c_char {

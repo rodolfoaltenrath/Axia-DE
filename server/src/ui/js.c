@@ -668,7 +668,9 @@ int js_app_recovery(void) {
 extern void axia_net_status_enable(int);
 extern void axia_net_status_panel(int);
 extern void axia_net_status_clear(void);
+extern void axia_disk_alert_stop(void);
 void js_shutdown(void) {
+    axia_disk_alert_stop();
     axia_net_status_enable(0);
     axia_net_status_panel(0);
     axia_net_status_clear();
@@ -781,6 +783,22 @@ void js_net_status_dispatch(void) {
     if (!ctx) return;
     axia_net_status_clear();
     JS_FreeValue(ctx, call_global("__lordNetStatusReady", 0, NULL));
+    drain_jobs();
+}
+
+extern int axia_disk_alert_fd(void);
+extern char *axia_disk_alert_take(void);
+extern void axia_monitor_reply_free(char *);
+int js_disk_alert_fd(void) { return ctx ? axia_disk_alert_fd() : -1; }
+void js_disk_alert_dispatch(void) {
+    if (!ctx) return;
+    char *json = axia_disk_alert_take();
+    if (!json) return;
+    JSValue alerts = JS_ParseJSON(ctx, json, strlen(json), "<disk-alerts>");
+    axia_monitor_reply_free(json);
+    if (JS_IsException(alerts)) return;
+    JS_FreeValue(ctx, call_global("__lordDiskAlerts", 1, &alerts));
+    JS_FreeValue(ctx, alerts);
     drain_jobs();
 }
 

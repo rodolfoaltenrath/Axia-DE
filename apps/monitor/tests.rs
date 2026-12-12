@@ -495,6 +495,41 @@ fn disk_sensors_match_devices_and_keep_sleeping_disks_unread() {
     assert!(sensors::disk_temperature(&tree.0, "nvme0n1", true)["sensor"].is_null());
     assert!(sensors::disk_temperature(&tree.0, "../../devices/nvme0", true)["temp"].is_null());
 }
+
+#[test]
+fn thermal_worker_publishes_real_sensor_alert_and_stops_when_disabled() {
+    use std::os::unix::fs::symlink;
+    let tree = Tree::new();
+    tree.put("proc/diskstats", "259 0 nvme0n1 1 0 2 0 3 0 4 0 0 0 0\n");
+    tree.put("sys/devices/nvme0/marker", "");
+    tree.put("sys/block/nvme0n1/queue/rotational", "0\n");
+    tree.put("sys/block/nvme0n1/device/model", "Test NVMe\n");
+    tree.put("sys/class/hwmon/hwmon0/name", "nvme\n");
+    tree.put("sys/class/hwmon/hwmon0/temp1_input", "82000\n");
+    tree.put("sys/class/hwmon/hwmon0/temp1_max", "75000\n");
+    tree.put("sys/class/hwmon/hwmon0/temp1_crit", "80000\n");
+    // Match the block device and hwmon to the same canonical device.
+    fs::remove_dir_all(tree.0.join("sys/block/nvme0n1/device")).unwrap();
+    symlink(tree.0.join("sys/devices/nvme0"), tree.0.join("sys/block/nvme0n1/device")).unwrap();
+    tree.put("sys/devices/nvme0/model", "Test NVMe\n");
+    symlink(tree.0.join("sys/devices/nvme0"), tree.0.join("sys/class/hwmon/hwmon0/device")).unwrap();
+    let service = worker::Service::new(tree.0.clone(), PathBuf::new());
+    let mut fd = libc::pollfd { fd: service.thermal_fd(), events: libc::POLLIN, revents: 0 };
+    assert!(fd.fd >= 0);
+    assert_eq!(unsafe { libc::poll(&mut fd, 1, 0) }, 0);
+    service.thermal_watch(true);
+    assert_eq!(unsafe { libc::poll(&mut fd, 1, 5000) }, 1);
+    let alerts = service.thermal_take();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0]["name"], "nvme0n1");
+    assert_eq!(alerts[0]["model"], "Test NVMe");
+    assert_eq!(alerts[0]["temp"], 82.);
+    assert_eq!(alerts[0]["critical"], true);
+    assert_eq!(unsafe { libc::poll(&mut fd, 1, 0) }, 0);
+    service.thermal_watch(false);
+    assert!(service.thermal_take().is_empty());
+    assert_eq!(unsafe { libc::poll(&mut fd, 1, 100) }, 0);
+}
 #[test]
 fn subscription_notifications_do_not_accelerate_metric_sampling() {
     let tree = Tree::new();

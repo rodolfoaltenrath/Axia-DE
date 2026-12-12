@@ -679,6 +679,20 @@ jobs:
           name: axia-net-status
           path: ${{ runner.temp }}/axia-net-status
           if-no-files-found: warn
+      - name: Disk thermal alerts and compatibility fallback
+        if: matrix.gpu == 1
+        env:
+          AXIA_DISK_ALERT_OUTPUT: ${{ runner.temp }}/axia-disk-alert/native
+          AXIA_DISK_ALERT_LEGACY_OUTPUT: ${{ runner.temp }}/axia-disk-alert/legacy
+        run: |
+          cargo test --manifest-path rust/Cargo.toml -p axia-app-monitor --locked --offline
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_alert_runtime -- --ignored --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-disk-alert
+          path: ${{ runner.temp }}/axia-disk-alert
+          if-no-files-found: warn
       - name: Verify private session idle budgets
         if: matrix.gpu == 1
         env:

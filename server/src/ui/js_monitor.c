@@ -3,6 +3,7 @@
 #include <string.h>
 extern char *axia_monitor_request(const char *);
 extern void axia_monitor_reply_free(char *);
+extern int axia_disk_alert_fd(void);
 extern int axia_net_status_fd(void);
 extern void axia_net_status_enable(int);
 extern void axia_net_status_panel(int);
@@ -24,7 +25,7 @@ static JSValue status_snapshot(JSContext *ctx, JSValueConst self, int argc, JSVa
 static const char *methods[] = {
     "netTotals", "start", "stop", "want", "sample", "processes", "connections", "info",
     "map", "mapFrame", "detail", "detailInfo", "signal", "watchDisks", "diskTemps",
-    "wantVoltage", "voltage", "historyEnable", "history", "historyClear"
+    "wantVoltage", "voltage", "historyEnable", "history", "historyClear", "thermalWatch"
 };
 static JSValue request(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic) {
     (void)self;
@@ -53,6 +54,7 @@ void js_monitor_register(JSContext *ctx, JSValue lord, const char *assets_dir) {
     for (unsigned i = 0; i < sizeof methods / sizeof methods[0]; i++)
         JS_SetPropertyStr(ctx, object, methods[i], JS_NewCFunctionMagic(ctx, request, methods[i], 0, JS_CFUNC_generic_magic, i));
     JS_SetPropertyStr(ctx, object, "statusNative", JS_NewBool(ctx, axia_net_status_fd() >= 0));
+    JS_SetPropertyStr(ctx, object, "thermalNative", JS_NewBool(ctx, axia_disk_alert_fd() >= 0));
     JS_SetPropertyStr(ctx, object, "statusEnable", JS_NewCFunction(ctx, status_enable, "statusEnable", 1));
     JS_SetPropertyStr(ctx, object, "statusPanel", JS_NewCFunction(ctx, status_panel, "statusPanel", 1));
     JS_SetPropertyStr(ctx, object, "statusSnapshot", JS_NewCFunction(ctx, status_snapshot, "statusSnapshot", 0));

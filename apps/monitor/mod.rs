@@ -4,6 +4,7 @@ pub mod compat;
 mod connections;
 mod countries;
 mod dashboard;
+mod disk_alerts;
 mod fan;
 mod geo;
 mod history;

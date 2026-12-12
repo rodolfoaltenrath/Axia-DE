@@ -678,6 +678,14 @@ views nativas lerem direto, sem JSON.
       ativação, sinalização com painel solicitado, parada e rearme, além do fallback
       simulado. Não foi medida redução de consumo em hardware físico. Os demais
       modelos, a interface do painel e a vigilância de discos continuam pendentes.
+      A vigilância térmica de discos também usa o worker Rust do Monitor: limites,
+      histerese, intervalo mínimo entre avisos e fila de alertas pertencem ao
+      worker, que sinaliza a sessão sem consulta JS a cada 30 s. Alterar a opção
+      ativa ou suspende a vigilância imediatamente; hosts antigos mantêm o fallback.
+      Testes Rust exercitam sensores em sysfs simulado e a política de avisos;
+      a sessão headless testa a apresentação com evento sintético e o fallback.
+      A verificação SMART, a entrega das notificações e a compatibilidade ainda
+      passam pelo SDK; dispositivos físicos não foram validados nesta etapa.
 - [ ] Sugestões, atualizações e `smart.js`, conforme o inventário da Fase 0
       (parte está indisponível no Fedora).
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,

@@ -1,6 +1,6 @@
 //! One sleeping sampler for all Monitor windows and the shell's disk/history subscriptions.
 //! Slow procfs/sysfs walks and journal writes never hold the UI snapshot mutex.
-use super::{connections, geo::Database, history::History, metrics, processes, read, sensors};
+use super::{connections, disk_alerts, geo::Database, history::History, metrics, processes, read, sensors};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -56,6 +56,10 @@ struct State {
     clients: BTreeMap<u64, Want>,
     next: u64,
     watch: bool,
+    thermal: bool,
+    thermal_generation: u64,
+    thermal_policy: disk_alerts::Policy,
+    thermal_alerts: VecDeque<Value>,
     history: bool,
     allowed: bool,
     jobs: VecDeque<Job>,
@@ -63,6 +67,7 @@ struct State {
 pub struct Service {
     state: Mutex<State>,
     wake: Condvar,
+    thermal_wake: Option<disk_alerts::Wake>,
 }
 pub struct Lease {
     pub service: Arc<Service>,
@@ -108,11 +113,16 @@ impl Service {
                 clients: BTreeMap::new(),
                 next: 1,
                 watch: false,
+                thermal: false,
+                thermal_generation: 0,
+                thermal_policy: disk_alerts::Policy::default(),
+                thermal_alerts: VecDeque::new(),
                 history: false,
                 allowed: false,
                 jobs: VecDeque::new(),
             }),
             wake: Condvar::new(),
+            thermal_wake: disk_alerts::Wake::new(),
         });
         let copy = service.clone();
         thread::Builder::new()
@@ -172,6 +182,27 @@ impl Service {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).watch = on;
         self.wake.notify_one();
     }
+    pub fn thermal_fd(&self) -> i32 {
+        self.thermal_wake.as_ref().map_or(-1, disk_alerts::Wake::fd)
+    }
+    pub fn thermal_watch(&self, on: bool) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.thermal != on {
+            state.thermal = on;
+            state.thermal_generation = state.thermal_generation.wrapping_add(1);
+            state.thermal_policy.restart_checks();
+            if !on {
+                state.thermal_alerts.clear();
+                if let Some(wake) = &self.thermal_wake { wake.clear(); }
+            }
+            self.wake.notify_one();
+        }
+    }
+    pub fn thermal_take(&self) -> Vec<Value> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(wake) = &self.thermal_wake { wake.clear(); }
+        state.thermal_alerts.drain(..).collect()
+    }
     pub fn history(&self, on: bool) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let changed = state.history != on;
@@ -218,13 +249,15 @@ impl Service {
         let mut last_sensor = Instant::now() - Duration::from_secs(5);
         let mut last_history = Instant::now() - Duration::from_secs(5);
         let mut last_system = Instant::now() - Duration::from_secs(30);
+        let mut last_thermal_generation = 0;
         let mut geo = None;
         let mut geo_tried = false;
         loop {
-            let (wants, watch, enabled, jobs) = {
+            let (wants, watch, thermal, thermal_generation, enabled, jobs) = {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 while state.clients.is_empty()
                     && !state.watch
+                    && !state.thermal
                     && !(state.allowed && state.history)
                     && state.jobs.is_empty()
                 {
@@ -238,10 +271,16 @@ impl Service {
                 (
                     state.clients.values().cloned().collect::<Vec<_>>(),
                     state.watch,
+                    state.thermal,
+                    state.thermal_generation,
                     state.allowed && state.history,
                     jobs,
                 )
             };
+            if thermal && thermal_generation != last_thermal_generation {
+                last_sample = Instant::now() - Duration::from_secs(30);
+            }
+            last_thermal_generation = thermal_generation;
             let now = wall();
             if history.enabled && !enabled {
                 let _ = history.save(now / 1000 + 60);
@@ -358,7 +397,8 @@ impl Service {
                 changed = true;
             }
             let sample_interval = Duration::from_millis(if active { SAMPLE_MS } else { 30_000 });
-            if (active || watch) && last_sample.elapsed() >= sample_interval {
+            let mut thermal_sample = None;
+            if (active || watch || thermal) && last_sample.elapsed() >= sample_interval {
                 last_sample = Instant::now();
                 let sample = sampler.sample(
                     &root,
@@ -367,6 +407,7 @@ impl Service {
                     &snapshot.sensors,
                 );
                 let sample = Arc::new(sample);
+                if thermal { thermal_sample = Some(sample.clone()); }
                 changed = true;
                 if active {
                     snapshot.samples.push_back(sample);
@@ -432,6 +473,18 @@ impl Service {
                 previous_net = None;
             }
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.thermal && state.thermal_generation == thermal_generation {
+                if let Some(disks) = thermal_sample.as_ref().and_then(|s| s["disk"]["disks"].as_array()) {
+                    let alerts = state.thermal_policy.check(disks, Instant::now());
+                    let mut queued = false;
+                    for alert in alerts {
+                        if state.thermal_alerts.len() >= 128 { break; }
+                        state.thermal_alerts.push_back(alert);
+                        queued = true;
+                    }
+                    if queued { if let Some(wake) = &self.thermal_wake { wake.signal(); } }
+                }
+            }
             if changed {
                 snapshot.seq = snapshot.seq.wrapping_add(1);
                 state.snapshot = Arc::new(snapshot.clone());

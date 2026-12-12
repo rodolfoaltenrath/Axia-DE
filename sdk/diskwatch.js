@@ -1,9 +1,9 @@
 // diskwatch.js — session notices when a disk gets too hot or its SMART health gets worse
 // (docs/MONITOR.md, "Disk temperature and health"). startShell calls startDiskWatch().
 //
-// Temperatures: lord.monitor.watchDisks(true) lets the Monitor's thread read only the disk sensors
-// every 30 s while the Monitor is closed (a spinning disk only while awake); this polls the result
-// every 30 s. A notice when a disk reaches its limit (diskTempLimit), at most one per disk every 30
+// Temperatures: the Monitor's Rust worker samples disk sensors every 30 s while the Monitor is
+// closed (a spinning disk only while awake) and signals the session when an alert is due.
+// Older hosts retain the polling fallback. A notice when a disk reaches its limit (diskTempLimit), at most one per disk every 30
 // minutes, and again only after it has cooled 3 °C below the limit.
 // Health: every 6 hours (the first 3 minutes after login) the cached summary of each disk is
 // refreshed (smart.refresh: smart-health, which never wakes a resting disk). A notice only when a
@@ -23,6 +23,19 @@ const hot = new Map();               // disk → { at (ms of the last notice), a
 let started = false;
 
 const label = (d) => d.model || `/dev/${d.name}`;
+function showTemperature(d, max, critical) {
+  notify({
+    app: 'monitor',
+    title: t(critical ? 'monitor.diskAlert.critTitle' : 'monitor.diskAlert.hotTitle', { name: label(d) }),
+    body: t('monitor.diskAlert.hotBody', { dev: `/dev/${d.name}`, temp: Math.round(d.temp), max }),
+    sticky: critical,
+    actions: [{ id: 'open', label: t('monitor.diskAlert.open'), run: () => wm.open('monitor', { args: { tab: 'disks', disk: d.name, nonce: Date.now() } }) }],
+  });
+}
+globalThis.__lordDiskAlerts = (alerts) => {
+  if (!diskAlertPrefs() || !Array.isArray(alerts)) return;
+  for (const d of alerts) showTemperature(d, d.max, d.critical === true);
+};
 
 let watching = false;
 function checkTemps() {
@@ -42,13 +55,7 @@ function checkTemps() {
       st.at = now;
       st.armed = false;
       const critical = lim.crit != null && d.temp >= lim.crit;
-      notify({
-        app: 'monitor',
-        title: t(critical ? 'monitor.diskAlert.critTitle' : 'monitor.diskAlert.hotTitle', { name: label(d) }),
-        body: t('monitor.diskAlert.hotBody', { dev: `/dev/${d.name}`, temp: Math.round(d.temp), max: lim.max }),
-        sticky: critical,
-        actions: [{ id: 'open', label: t('monitor.diskAlert.open'), run: () => wm.open('monitor', { args: { tab: 'disks', disk: d.name, nonce: Date.now() } }) }],
-      });
+      showTemperature(d, lim.max, critical);
     }
     hot.set(d.name, st);
   }
@@ -105,8 +112,17 @@ function offerFormats(first) {
 export function startDiskWatch() {
   if (started || typeof lord === 'undefined' || !lord.monitor?.watchDisks || !lord.disks || typeof lord.greeter !== 'undefined') return;
   started = true;
-  checkTemps();                       // turns the background reading on (or leaves it off)
-  setInterval(checkTemps, TEMP_EVERY);
+  if (lord.monitor.thermalNative === true) {
+    const sync = () => {
+      const on = diskAlertPrefs();
+      if (on !== watching) { watching = on; lord.monitor.thermalWatch(on); }
+    };
+    sync();
+    settings.subscribe(sync);
+  } else {
+    checkTemps();                     // compatibility with older hosts
+    setInterval(checkTemps, TEMP_EVERY);
+  }
   setTimeout(() => { checkHealth(); setInterval(checkHealth, HEALTH_EVERY); }, HEALTH_FIRST);
   offerFormats(true);
   disks.watch(() => offerFormats(false));
