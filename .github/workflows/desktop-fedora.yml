@@ -693,6 +693,20 @@ jobs:
           name: axia-disk-alert
           path: ${{ runner.temp }}/axia-disk-alert
           if-no-files-found: warn
+      - name: Print and scanner readiness
+        if: matrix.gpu == 1
+        env:
+          AXIA_PRINT_READY_OUTPUT: ${{ runner.temp }}/axia-print-ready/native
+          AXIA_PRINT_LEGACY_OUTPUT: ${{ runner.temp }}/axia-print-ready/legacy
+        run: |
+          cargo test --manifest-path rust/Cargo.toml -p axia-print --locked --offline
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test print_ready_runtime -- --ignored --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-print-ready
+          path: ${{ runner.temp }}/axia-print-ready
+          if-no-files-found: warn
       - name: Verify private session idle budgets
         if: matrix.gpu == 1
         env:

@@ -212,5 +212,6 @@ void js_print_register(JSContext *c, JSValue lord) {
     print_set_connector(netconn_socket);   /* the printers' sockets come from their own connector */
     JSValue o = JS_NewObject(c);
     JS_SetPropertyFunctionList(c, o, print_funcs, sizeof print_funcs / sizeof print_funcs[0]);
+    JS_SetPropertyStr(c, o, "eventDriven", JS_NewBool(c, print_ready_fd() >= 0));
     JS_SetPropertyStr(c, lord, "print", o);
 }

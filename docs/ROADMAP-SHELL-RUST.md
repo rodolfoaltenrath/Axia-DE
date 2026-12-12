@@ -690,6 +690,13 @@ views nativas lerem direto, sem JSON.
       (parte está indisponível no Fedora).
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,
       `diskwatch`): trocar por eventos empurrados do Rust.
+      Impressão e scanner também entregam conclusões por `eventfd` do worker Rust;
+      a fila conserva valores estruturados até a fronteira de compatibilidade.
+      O adaptador da sessão não usa mais o intervalo de 50 ms; hosts antigos o
+      mantêm. Testes Rust cobrem conclusões anteriores à inicialização, rearme,
+      concorrência, impressora e scanner simulados; o fluxo de sessão headless
+      exercita o worker real e uma simulação do fallback. Modelos da interface,
+      transporte JSON na fronteira e validação em dispositivos físicos permanecem.
 
 **Saída:** nenhum estado de janelas atravessa JSON; os serviços têm só um
 adaptador fino para os `.lpk`; os despertares ociosos caem na tabela da Fase 0.

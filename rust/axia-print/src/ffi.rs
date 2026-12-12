@@ -42,6 +42,11 @@ pub extern "C" fn print_pending() -> c_int {
     tasks::pending()
 }
 
+#[no_mangle]
+pub extern "C" fn print_ready_fd() -> c_int { tasks::ready_fd() }
+#[no_mangle]
+pub extern "C" fn print_ready_clear() { tasks::ready_clear(); }
+
 /// Is CUPS's socket there?
 #[no_mangle]
 pub extern "C" fn print_has_cups() -> c_int {

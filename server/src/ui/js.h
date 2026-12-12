@@ -28,6 +28,8 @@ int    js_net_status_fd(void);
 void   js_net_status_dispatch(void);
 int    js_disk_alert_fd(void);
 void   js_disk_alert_dispatch(void);
+int    js_print_fd(void);
+void   js_print_dispatch(void);
 /* Touchpad (Rust touch/route.rs) → __lordGesture(kind, phase, id, x, y, a, b, c, d):
  * "scroll" (dx, dy, source), "pinch" (scale, rotation, dx, dy), "swipe" (dx, dy, fingers, system). */
 void   js_gesture(const char *kind, const char *phase, int target, float x, float y, double a, double b, double c, double d);

@@ -25,6 +25,7 @@ rust_sources = $(wildcard $(1)/*.rs) $(foreach d,$(wildcard $(1)/*/),$(call rust
 RUST_INPUTS := $(RUST_MANIFEST) ../rust/Cargo.lock ../rust/axia-shell/Cargo.toml $(call rust_sources,../rust/axia-shell/src) $(call rust_sources,../apps) $(call rust_sources,src/app) ../rust/native_apps.rs ../.cargo/config.toml
 RUST_INPUTS += $(wildcard ../rust/axia-shell/src/*.css ../assets/vscode/axia-window-controls/*)
 RUST_INPUTS += $(foreach crate,$(wildcard ../rust/axia-native ../rust/axia-state ../rust/axia-fs ../rust/axia-clock ../rust/axia-app-*),$(crate)/Cargo.toml $(call rust_sources,$(crate)/src))
+RUST_INPUTS += ../rust/axia-print/Cargo.toml $(call rust_sources,../rust/axia-print/src)
 RUST_INPUTS += $(CODEC_INPUTS)
 RUST_INPUTS += ../assets/emoji.json
 RUST_INPUTS += ../tools/hwreport/hwreport.schema.json

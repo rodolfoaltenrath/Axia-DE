@@ -30,12 +30,14 @@ apps (PDF Viewer, Editor, Notes, Photos…)
                     ├── browse.rs   DNS-SD over mDNS (legacy unicast; packets: rust/axia-codecs/src/mdns.rs)
                     ├── discover.rs what the lookup found, as the JSON JS reads
                     ├── escl.rs     eSCL scanners
-                    └── tasks.rs    one thread per request, results read with poll()
+                    └── tasks.rs    one thread per request, Rust queue and readiness signal
 CUPS (/run/cups/cups.sock) → Debian filters and drivers → the printer
 ```
 
-- **Asynchronous:** each request runs on its own thread (up to 8 at a time) and the result reaches
-  JS with `lord.print.poll()`. The compositor never waits, not even while CUPS builds the PPD for a
+- **Asynchronous:** each request runs on its own thread (up to 8 at a time). Rust signals the
+  session when results are ready; the compatibility adapter drains `lord.print.poll()` only then.
+  Older hosts retain the 50 ms timer while requests are outstanding. The compositor never waits,
+  not even while CUPS builds the PPD for a
   new printer, which takes a few seconds.
 - **Printing:** **PDF** is always sent (`document-format application/pdf`), with the IPP job
   attributes:

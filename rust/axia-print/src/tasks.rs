@@ -2,20 +2,58 @@
 //! returns an id at once and the result reaches JS with `poll()` as `[{id, kind, ok, data}]`.
 use crate::{cups, discover, escl, jnum, jstr, Fail, Reply};
 use serde_json::{json, Value};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 const MAX_RUNNING: i32 = 8;
 
 struct State {
-    /// The finished ones, as JSON objects separated by commas.
-    events: String,
+    /// Results stay typed until a compatibility client requests JSON.
+    events: Vec<Value>,
     next_id: i32,
     running: i32,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { events: String::new(), next_id: 1, running: 0 });
+static STATE: Mutex<State> = Mutex::new(State { events: Vec::new(), next_id: 1, running: 0 });
+
+struct Wake(OwnedFd);
+impl Wake {
+    fn new() -> Option<Self> {
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        (fd >= 0).then(|| Self(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+    fn fd(&self) -> i32 { self.0.as_raw_fd() }
+    fn signal(&self) {
+        let value = 1u64;
+        loop {
+            let rc = unsafe { libc::write(self.fd(), (&value as *const u64).cast(), 8) };
+            if rc >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted { break; }
+        }
+    }
+    fn clear(&self) {
+        let mut value = 0u64;
+        loop {
+            let rc = unsafe { libc::read(self.fd(), (&mut value as *mut u64).cast(), 8) };
+            if rc >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted { break; }
+        }
+    }
+}
+static WAKE: OnceLock<Option<Wake>> = OnceLock::new();
+static RECONCILED: OnceLock<()> = OnceLock::new();
+
+/// The descriptor is initialized lazily. A completion that predates initialization is
+/// reconciled under the same lock used by the producer and the drain.
+pub fn ready_fd() -> i32 {
+    let Some(wake) = WAKE.get_or_init(Wake::new).as_ref() else { return -1 };
+    RECONCILED.get_or_init(|| { if !state().events.is_empty() { wake.signal(); } });
+    wake.fd()
+}
+/// Acknowledge before invoking the session; `poll` clears again while draining.
+pub fn ready_clear() {
+    let _guard = state();
+    if let Some(Some(wake)) = WAKE.get() { wake.clear(); }
+}
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -74,22 +112,20 @@ pub fn task(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>) -> Option<i32
 fn finish(id: i32, kind: &str, ok: bool, data: &Value) {
     let ev = json!({ "id": id, "kind": kind, "ok": ok, "data": data });
     let mut s = state();
-    if !s.events.is_empty() {
-        s.events.push(',');
-    }
-    s.events.push_str(&ev.to_string());
+    s.events.push(ev);
     s.running -= 1;
+    if let Some(Some(wake)) = WAKE.get() { wake.signal(); }
 }
 
 /// `[{id, kind, ok, data}]` with what finished since the last call, or `None`.
 pub fn poll() -> Option<String> {
     let mut s = state();
+    if let Some(Some(wake)) = WAKE.get() { wake.clear(); }
     if s.events.is_empty() {
         return None;
     }
-    let out = format!("[{}]", s.events);
+    let out = serde_json::to_string(&s.events).expect("print results are JSON values");
     s.events.clear();
-    s.events.shrink_to(0);
     Some(out)
 }
 

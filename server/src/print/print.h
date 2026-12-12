@@ -14,6 +14,8 @@
  * PDF to print; the task closes it, also when it refuses to start. Returns the id (> 0) or -1. */
 int   print_task(const char *kind, const char *json, size_t len, int docfd, size_t doclen);
 char *print_poll(void);             /* [{id, kind, ok, data}] (malloc) or NULL */
+int    print_ready_fd(void);         /* result readiness; -1 if unavailable */
+void   print_ready_clear(void);       /* acknowledge before dispatch */
 int   print_pending(void);
 int   print_has_cups(void);         /* is CUPS's socket (/run/cups/cups.sock) there? */
 

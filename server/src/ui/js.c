@@ -802,6 +802,16 @@ void js_disk_alert_dispatch(void) {
     drain_jobs();
 }
 
+extern int print_ready_fd(void);
+extern void print_ready_clear(void);
+int js_print_fd(void) { return ctx ? print_ready_fd() : -1; }
+void js_print_dispatch(void) {
+    if (!ctx) return;
+    print_ready_clear();
+    JS_FreeValue(ctx, call_global("__lordPrintReady", 0, NULL));
+    drain_jobs();
+}
+
 void js_pointer(const char *type, int target, float x, float y, int button) {
     /* A native view handles its own nodes; JS gets the event on the view's mount node. */
     target = axia_view_pointer(type, target, x, y, button);

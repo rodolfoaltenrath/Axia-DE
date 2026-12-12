@@ -16,6 +16,8 @@ extern "C" {
     fn print_task(kind: *const c_char, json: *const c_char, len: usize, docfd: c_int, doclen: usize) -> c_int;
     fn print_poll() -> *mut c_char;
     fn print_pending() -> c_int;
+    fn print_ready_fd() -> c_int;
+    fn print_ready_clear();
     fn print_has_cups() -> c_int;
     fn cups_valid_name(s: *const c_char) -> c_int;
     fn cups_valid_uri(s: *const c_char) -> c_int;
@@ -37,11 +39,13 @@ fn poll_all(ids: usize) -> Vec<Value> {
     let mut out = Vec::new();
     while out.len() < ids {
         assert!(Instant::now() < end, "timed out with {out:?}");
+        let mut fd = libc::pollfd { fd: unsafe { print_ready_fd() }, events: libc::POLLIN, revents: 0 };
+        assert!(fd.fd >= 0);
+        let ready = unsafe { libc::poll(&mut fd, 1, 1000) };
+        if ready == 0 { continue; }
+        assert_eq!(ready, 1, "completion should signal readiness");
         let p = unsafe { print_poll() };
-        if p.is_null() {
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        }
+        assert!(!p.is_null());
         let s = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
         unsafe { libc::free(p.cast()) };
         let v: Value = serde_json::from_str(&s).expect("poll gives a JSON array");
@@ -56,6 +60,24 @@ fn c(s: &str) -> CString {
 
 #[test]
 fn tasks_run_in_threads_and_their_results_are_polled() {
+    // Results completed before a descriptor is requested must still be signaled.
+    let early = task("unknown", None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while unsafe { print_pending() } != 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(unsafe { print_pending() }, 0);
+    let mut fd = libc::pollfd { fd: unsafe { print_ready_fd() }, events: libc::POLLIN, revents: 0 };
+    assert!(fd.fd >= 0);
+    assert_eq!(unsafe { libc::poll(&mut fd, 1, 0) }, 1);
+    unsafe { print_ready_clear() };
+    assert_eq!(unsafe { libc::poll(&mut fd, 1, 0) }, 0);
+    let result = unsafe { print_poll() };
+    assert!(!result.is_null());
+    let events: Value = serde_json::from_slice(unsafe { CStr::from_ptr(result) }.to_bytes()).unwrap();
+    unsafe { libc::free(result.cast()) };
+    assert_eq!(events[0]["id"], early);
+
     let dir = temp_dir("tasks");
     let sock = dir.join("cups.sock");
     let gate = Arc::new(AtomicBool::new(false));
@@ -95,12 +117,14 @@ fn tasks_run_in_threads_and_their_results_are_polled() {
     assert!(ids.iter().all(|&i| i > 0) && ids.windows(2).all(|w| w[1] == w[0] + 1), "{ids:?}");
     assert_eq!(unsafe { print_pending() }, 8);
     assert_eq!(task("printers", None), -1, "too many at once");
+    unsafe { print_ready_clear() }; // A producer finishing after acknowledgement must still wake us.
     gate.store(true, Ordering::SeqCst);
     let done = poll_all(8);
     assert_eq!(done.iter().map(|e| e["id"].as_i64().unwrap() as i32).collect::<std::collections::BTreeSet<_>>(), ids.iter().copied().collect());
     assert!(done.iter().all(|e| e["kind"] == "printers" && e["ok"] == true && e["data"]["default"] == "P1" && e["data"]["printers"][0]["name"] == "P1"), "{done:?}");
     assert_eq!(unsafe { print_pending() }, 0);
     assert!(unsafe { print_poll() }.is_null(), "nothing is left to read");
+    assert_eq!(unsafe { libc::poll(&mut fd, 1, 0) }, 0, "no idle readiness after the drain");
 
     // arguments that are wrong, a kind nobody knows
     let bad = task("cancel", Some("{not json"));

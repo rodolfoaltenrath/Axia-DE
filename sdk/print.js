@@ -24,6 +24,7 @@ const printError = (code, detail) => Object.assign(new Error(code ? tOptional(`p
 const has = () => typeof lord !== 'undefined' && typeof lord.print !== 'undefined';
 const waiting = new Map();
 let timer = null;
+const eventDriven = () => has() && lord.print.eventDriven === true;
 
 function pump() {
   let evs = null;
@@ -37,12 +38,13 @@ function pump() {
   }
   if (!waiting.size && timer) { clearInterval(timer); timer = null; }
 }
+globalThis.__lordPrintReady = () => { if (has()) pump(); };
 
 function wait(id) {
   if (!(id > 0)) return Promise.reject(printError('busy'));
   return new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject });
-    if (!timer) timer = setInterval(pump, 50);
+    if (!timer && !eventDriven()) timer = setInterval(pump, 50);
   });
 }
 
