@@ -703,6 +703,13 @@ views nativas lerem direto, sem JSON.
       concorrência e ABI; o fluxo headless usa `axia-doc` real e também simula o
       fallback. O gerenciador dos processos auxiliares e a fronteira JSON ainda
       precisam migrar; esta etapa não conclui o serviço de documentos.
+      O cofre da sessão sinaliza sua fila por um descritor Rust, eliminando os
+      intervalos JS de 8 ms e 600 ms no caminho nativo. O sinal não contém dados;
+      buffers sensíveis continuam na fila C e são apagados como antes. Respostas
+      privadas do broker seguem em fila separada, e o processo isolado de Senhas
+      mantém seu fallback. Testes Rust cobrem concorrência e rearme; integração
+      headless usa `axia-vault` e um cliente `.lpk` reais, além de fallback simulado.
+      O transporte, o estado e o processo auxiliar do cofre continuam pendentes.
 
 **Saída:** nenhum estado de janelas atravessa JSON; os serviços têm só um
 adaptador fino para os `.lpk`; os despertares ociosos caem na tabela da Fase 0.

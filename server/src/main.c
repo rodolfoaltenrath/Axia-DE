@@ -2501,6 +2501,8 @@ int main(int argc, char **argv) {
         if (print_base >= 0) pfd[n++] = (struct pollfd){ print_fd, POLLIN, 0 };
         int doc_fd = js_doc_fd(), doc_base = doc_fd >= 0 ? n : -1;
         if (doc_base >= 0) pfd[n++] = (struct pollfd){ doc_fd, POLLIN, 0 };
+        int vault_fd = js_vault_fd(), vault_base = vault_fd >= 0 ? n : -1;
+        if (vault_base >= 0) pfd[n++] = (struct pollfd){ vault_fd, POLLIN, 0 };
         if (poll(pfd, n, wait) < 0 && errno != EINTR) { perror("poll"); break; }
         loop_wake = mono_ns();                  /* LordBench's frame phases: the next frame starts from here */
         loop_wake_flip = 0;
@@ -2534,6 +2536,7 @@ int main(int argc, char **argv) {
         if (disk_alert_base >= 0 && (pfd[disk_alert_base].revents & POLLIN)) js_disk_alert_dispatch();
         if (print_base >= 0 && (pfd[print_base].revents & POLLIN)) js_print_dispatch();
         if (doc_base >= 0 && (pfd[doc_base].revents & POLLIN)) js_doc_dispatch();
+        if (vault_base >= 0 && (pfd[vault_base].revents & POLLIN)) js_vault_dispatch();
         int lost[INPUT_MAX_DEVICES], nlost = 0;
         for (int i = 0; i < s.input.count; i++) {
             if (pfd[2 + i].revents & POLLIN) input_dispatch(&s.input, i, on_input, &s);

@@ -1,6 +1,6 @@
 // vault.js — Passwords and the system keyring: talks to lord.vault (the confined helper
 // axia-vault, see docs/PASSWORDS.md). Everything is asynchronous: requests return promises and a
-// timer reads the replies (lord.vault.poll); the desktop never waits.
+// native readiness signals deliver session replies; older and isolated hosts retain polling.
 //
 //   vaultAvailable()                                is axia-vault there?
 //   vaultRequest(op, args, { files })               → promise with the reply ({ ok, … }) or an error with .code
@@ -25,6 +25,7 @@ export const vaultAvailable = () => has() && lord.vault.available();
 const waiting = new Map();          // id → { resolve, reject }
 const listeners = new Set();
 let fast = null, slow = null;
+const eventDriven = () => has() && lord.vault.eventDriven === true && !lord.vault.appMode;
 
 function dispatch(m) {
   if (m.kind === 'evt') {
@@ -50,9 +51,10 @@ function pump() {
   }
   if (!waiting.size && fast) { clearInterval(fast); fast = null; }
 }
+globalThis.__lordVaultReady = () => { if (has() && (waiting.size || listeners.size)) pump(); };
 
 // Events (auto-lock, Secret Service notices) arrive even when nobody is waiting for anything.
-function startSlow() { if (!slow && has()) slow = setInterval(pump, 600); }
+function startSlow() { if (!slow && has() && !eventDriven()) slow = setInterval(pump, 600); }
 
 export function vaultRequest(op, args = {}, { files, fds } = {}) {
   if (!has()) return Promise.reject(Object.assign(new Error('unavailable'), { code: 'unavailable' }));
@@ -64,13 +66,14 @@ export function vaultRequest(op, args = {}, { files, fds } = {}) {
   startSlow();
   return new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject });
-    if (!fast) fast = setInterval(pump, 8);
+    if (!fast && !eventDriven()) fast = setInterval(pump, 8);
   });
 }
 
 export function onVaultEvent(fn) {
-  startSlow();
   listeners.add(fn);
+  startSlow();
+  if (eventDriven()) Promise.resolve().then(() => { if (listeners.has(fn)) pump(); });
   return () => listeners.delete(fn);
 }
 

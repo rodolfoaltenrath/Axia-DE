@@ -19,6 +19,8 @@ int   vc_start(void);                         /* launches it if not running; 0 o
 int   vc_request(const char *json, size_t len, int *fds, int nfds);
 /* Pending replies and events: [{"id":n,"kind":"rep"|"evt","data":{…}}] (malloc) or NULL. */
 char *vc_poll(void);
+/* Installs an optional signal for the session queue; private replies use their own descriptor. */
+void  vc_set_ready_signal(void (*notify)(void));
 void  vc_poll_free(char *s);                  /* wipes and frees what vc_poll returned */
 int   vc_pending(void);                       /* requests without a reply */
 /* Control (axia-server only) */

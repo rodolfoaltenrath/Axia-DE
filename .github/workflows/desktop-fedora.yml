@@ -721,6 +721,20 @@ jobs:
           name: axia-doc-ready
           path: ${{ runner.temp }}/axia-doc-ready
           if-no-files-found: warn
+      - name: Vault session readiness and isolated keyring
+        if: matrix.gpu == 1
+        env:
+          AXIA_VAULT_READY_OUTPUT: ${{ runner.temp }}/axia-vault-ready/native
+          AXIA_VAULT_LEGACY_OUTPUT: ${{ runner.temp }}/axia-vault-ready/legacy
+        run: |
+          cargo test --manifest-path rust/Cargo.toml -p axia-shell --locked --offline --lib vault_wake::tests
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test vault_ready_runtime -- --ignored --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-vault-ready
+          path: ${{ runner.temp }}/axia-vault-ready
+          if-no-files-found: warn
       - name: Verify private session idle budgets
         if: matrix.gpu == 1
         env:

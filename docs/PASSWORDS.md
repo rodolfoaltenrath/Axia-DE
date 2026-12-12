@@ -79,6 +79,11 @@ the vault key and never parses the vault. The UI gets just what it shows:
 - TOTP secrets never leave `axia-vault`: the UI receives the 6–8 digit code and the seconds left;
 - the Wi-Fi QR is built from the item inside `axia-vault`; the UI receives a bitmap.
 
+The session's C client signals a Rust-owned readiness descriptor when its own queue receives a
+reply or event. The descriptor carries no payload; the existing buffers and their explicit wiping
+remain in place. Private broker replies continue on their separate queue and descriptor. The
+isolated Passwords channel and older hosts retain their existing polling adapter.
+
 ### The UI runs in its own sandboxed process (app mode)
 
 The Passwords window is not drawn by the session's JavaScript context: it is its own process,

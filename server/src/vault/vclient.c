@@ -32,6 +32,7 @@ static int reader_on;
 static uint32_t next_id = 1;
 static int inflight;
 static Ev *qhead, *qtail;
+static void (*session_ready)(void);
 static char helper[PATH_MAX];
 static int helper_ok = -1;
 static char *pending_pass;              /* session password that arrived before axia-vault was running */
@@ -49,6 +50,14 @@ static int priv_take_id(uint32_t id) {          /* with mu held: 1 if id was a p
     return 0;
 }
 static void priv_wake(void) { if (priv_efd >= 0) { uint64_t one = 1; ssize_t r = write(priv_efd, &one, sizeof one); (void)r; } }
+
+void vc_set_ready_signal(void (*notify)(void)) {
+    pthread_mutex_lock(&mu);
+    session_ready = notify;
+    int queued = qhead != NULL;
+    pthread_mutex_unlock(&mu);
+    if (queued && notify) notify();
+}
 
 int vc_available(void) {
     if (helper_ok < 0) {
@@ -79,9 +88,11 @@ static void push(uint32_t id, uint32_t kind, char *json, size_t len) {
     int priv = kind == VW_REP && priv_take_id(id);
     if (priv) { if (ptail) ptail->next = e; else phead = e; ptail = e; }
     else { if (qtail) qtail->next = e; else qhead = e; qtail = e; }
+    void (*notify)(void) = priv ? NULL : session_ready;
     if (kind == VW_REP && inflight > 0) inflight--;
     pthread_mutex_unlock(&mu);
     if (priv) priv_wake();
+    if (notify) notify();
 }
 
 static void *read_loop(void *arg) {

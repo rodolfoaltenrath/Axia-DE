@@ -822,6 +822,16 @@ void js_doc_dispatch(void) {
     drain_jobs();
 }
 
+extern int axia_vault_wake_fd(void);
+extern void axia_vault_wake_clear(void);
+int js_vault_fd(void) { return ctx ? axia_vault_wake_fd() : -1; }
+void js_vault_dispatch(void) {
+    if (!ctx) return;
+    axia_vault_wake_clear();
+    JS_FreeValue(ctx, call_global("__lordVaultReady", 0, NULL));
+    drain_jobs();
+}
+
 void js_pointer(const char *type, int target, float x, float y, int button) {
     /* A native view handles its own nodes; JS gets the event on the view's mount node. */
     target = axia_view_pointer(type, target, x, y, button);

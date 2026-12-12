@@ -176,9 +176,13 @@ static const JSCFunctionListEntry vault_funcs[] = {
 };
 
 void js_vault_register(JSContext *c, JSValue lord) {
+    extern int axia_vault_wake_fd(void);
+    extern void axia_vault_wake_signal(void);
     JSValue o = JS_NewObject(c);
     JS_SetPropertyFunctionList(c, o, vault_funcs, sizeof vault_funcs / sizeof vault_funcs[0]);
+    JS_SetPropertyStr(c, o, "eventDriven", JS_NewBool(c, axia_vault_wake_fd() >= 0));
     JS_SetPropertyStr(c, lord, "vault", o);
+    vc_set_ready_signal(axia_vault_wake_signal);
     vc_start();               /* the keyring and Secret Service run from the start of the session */
 }
 
