@@ -707,6 +707,20 @@ jobs:
           name: axia-print-ready
           path: ${{ runner.temp }}/axia-print-ready
           if-no-files-found: warn
+      - name: Document helper readiness
+        if: matrix.gpu == 1
+        env:
+          AXIA_DOC_READY_OUTPUT: ${{ runner.temp }}/axia-doc-ready/native
+          AXIA_DOC_LEGACY_OUTPUT: ${{ runner.temp }}/axia-doc-ready/legacy
+        run: |
+          cargo test --manifest-path rust/Cargo.toml -p axia-shell --locked --offline --lib doc_events::tests
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test doc_ready_runtime -- --ignored --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-doc-ready
+          path: ${{ runner.temp }}/axia-doc-ready
+          if-no-files-found: warn
       - name: Verify private session idle budgets
         if: matrix.gpu == 1
         env:

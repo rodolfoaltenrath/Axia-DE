@@ -445,6 +445,7 @@ static const JSCFunctionListEntry doc_funcs[] = {
 };
 
 void js_doc_register(JSContext *c, JSValue lord) {
+    extern int axia_doc_event_fd(void);
     /* the helper reads LordOS's fonts for Quick Preview and the samples */
     const char *assets = js_sys_assets();
     if (assets && !getenv("LORD_DOC_FONTS")) {
@@ -454,5 +455,6 @@ void js_doc_register(JSContext *c, JSValue lord) {
     }
     JSValue o = JS_NewObject(c);
     JS_SetPropertyFunctionList(c, o, doc_funcs, sizeof doc_funcs / sizeof doc_funcs[0]);
+    JS_SetPropertyStr(c, o, "eventDriven", JS_NewBool(c, axia_doc_event_fd() >= 0));
     JS_SetPropertyStr(c, lord, "doc", o);
 }

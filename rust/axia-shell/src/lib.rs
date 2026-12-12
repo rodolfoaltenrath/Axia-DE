@@ -72,6 +72,7 @@ mod onscreen_keyboard;
 mod evdev;
 mod key_latency;
 mod input_method;
+mod doc_events;
 mod mail_wake;
 mod net_status;
 mod touch;

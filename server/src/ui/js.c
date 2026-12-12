@@ -812,6 +812,16 @@ void js_print_dispatch(void) {
     drain_jobs();
 }
 
+extern int axia_doc_event_fd(void);
+extern void axia_doc_event_clear(void);
+int js_doc_fd(void) { return ctx ? axia_doc_event_fd() : -1; }
+void js_doc_dispatch(void) {
+    if (!ctx) return;
+    axia_doc_event_clear();
+    JS_FreeValue(ctx, call_global("__lordDocReady", 0, NULL));
+    drain_jobs();
+}
+
 void js_pointer(const char *type, int target, float x, float y, int button) {
     /* A native view handles its own nodes; JS gets the event on the view's mount node. */
     target = axia_view_pointer(type, target, x, y, button);

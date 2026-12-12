@@ -697,6 +697,12 @@ views nativas lerem direto, sem JSON.
       concorrência, impressora e scanner simulados; o fluxo de sessão headless
       exercita o worker real e uma simulação do fallback. Modelos da interface,
       transporte JSON na fronteira e validação em dispositivos físicos permanecem.
+      Documentos e PDFs agora armazenam eventos de conclusão, progresso, imagem,
+      blob e falha numa fila Rust, com sinalização nativa para a sessão; o timer
+      de 8 ms fica apenas no fallback de hosts antigos. Testes Rust cobrem a fila,
+      concorrência e ABI; o fluxo headless usa `axia-doc` real e também simula o
+      fallback. O gerenciador dos processos auxiliares e a fronteira JSON ainda
+      precisam migrar; esta etapa não conclui o serviço de documentos.
 
 **Saída:** nenhum estado de janelas atravessa JSON; os serviços têm só um
 adaptador fino para os `.lpk`; os despertares ociosos caem na tabela da Fase 0.

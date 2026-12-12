@@ -1,6 +1,6 @@
 // doc.js — documents base: talks to lord.doc (the confined helper axia-doc, see
-// docs/DOCUMENTS.md). Everything is asynchronous: requests return promises and a timer reads
-// the results (lord.doc.poll) only while something is pending, so the desktop never waits.
+// docs/DOCUMENTS.md). Everything is asynchronous: requests return promises and the native
+// session signals results; older hosts retain a polling fallback.
 //
 //   docAvailable()                         is the helper there?
 //   <DocImage image={id} style />          shows a returned image (page, font sample)
@@ -23,6 +23,7 @@ export const docAvailable = () => has() && lord.doc.available();
 
 const waiting = new Map();        // `${sid}:${req}` → { resolve, reject, onPart, onProgress }
 let timer = null;
+const eventDriven = () => has() && lord.doc.eventDriven === true;
 
 function dispatch(e) {
   if (e.type === 'ready') return;
@@ -53,6 +54,7 @@ function pump() {
   if (evs) for (const e of evs) { try { dispatch(e); } catch (err) { console.log(`doc: ${err.message}`); } }
   if (!waiting.size && !lord.doc.pending() && timer) { clearInterval(timer); timer = null; }
 }
+globalThis.__lordDocReady = () => { if (has()) pump(); };
 
 const crashListeners = new Map();
 export function onSessionCrash(sid, fn) {
@@ -66,7 +68,7 @@ export function waitFor(sid, req, { onPart, onProgress } = {}) {
   if (req == null || req < 0) return Promise.reject(docError('unavailable'));
   return new Promise((resolve, reject) => {
     waiting.set(`${sid}:${req}`, { resolve, reject, onPart, onProgress });
-    if (!timer) timer = setInterval(pump, 8);
+    if (!timer && !eventDriven()) timer = setInterval(pump, 8);
   });
 }
 

@@ -69,7 +69,10 @@ static Blob blobs[MAX_BLOB];
 static size_t img_bytes;
 static uint64_t img_seq;
 static int next_sid = 1, next_req = 1, next_handle = 1, pending;
-static JBuf events;
+extern void axia_doc_event_simple(int, int, const char *, const char *);
+extern void axia_doc_event_image(int, int, int, int, int, const char *);
+extern void axia_doc_event_blob(int, int, int, size_t);
+extern char *axia_doc_event_poll(void);
 static pid_t reap[64];
 static int nreap;
 static char helper[PATH_MAX];
@@ -121,15 +124,8 @@ int doc_available(void) {
 
 /* ---- events ---- */
 
-static void ev_begin(int sid, int req, const char *type) {
-    if (events.n) jb_raw(&events, ",");
-    jb_printf(&events, "{\"sid\":%d,\"req\":%d,\"type\":\"%s\"", sid, req, type);
-}
-
 static void ev_simple(int sid, int req, const char *type, const char *data) {
-    ev_begin(sid, req, type);
-    if (data) { jb_raw(&events, ",\"data\":"); jb_raw(&events, data); }
-    jb_raw(&events, "}");
+    axia_doc_event_simple(sid, req, type, data);
 }
 
 static void req_free(Req *r) {
@@ -334,10 +330,7 @@ static void on_message(Sess *s) {
         int hd = m.nfds ? img_add(m.fds[0], w, h) : -1;
         if (hd < 0) ev_simple(s->sid, q->id, "err", "{\"error\":\"image\"}");
         else {
-            ev_begin(s->sid, q->id, "img");
-            jb_printf(&events, ",\"image\":%d,\"w\":%d,\"h\":%d,\"data\":", hd, w, h);
-            jb_raw(&events, data);
-            jb_raw(&events, "}");
+            axia_doc_event_image(s->sid, q->id, hd, w, h, data);
         }
         break;
     }
@@ -347,8 +340,7 @@ static void on_message(Sess *s) {
         else {
             size_t size = 0;
             for (int i = 0; i < MAX_BLOB; i++) if (blobs[i].handle == hd) size = blobs[i].size;
-            ev_begin(s->sid, q->id, "blob");
-            jb_printf(&events, ",\"blob\":%d,\"size\":%zu}", hd, size);
+            axia_doc_event_blob(s->sid, q->id, hd, size);
         }
         break;
     }
@@ -539,16 +531,7 @@ int doc_alive(int sid) {
 }
 
 char *doc_poll(void) {
-    pthread_mutex_lock(&mu);
-    char *out = NULL;
-    if (events.n) {
-        size_t len = events.n;
-        out = malloc(len + 3);
-        if (out) { out[0] = '['; memcpy(out + 1, events.p, len); out[len + 1] = ']'; out[len + 2] = 0; }
-        jb_free(&events);
-    }
-    pthread_mutex_unlock(&mu);
-    return out;
+    return axia_doc_event_poll();
 }
 
 int doc_pending(void) {

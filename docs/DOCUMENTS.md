@@ -281,8 +281,8 @@ axia-server (no Poppler or libarchive)
     it.
   - **Built PDFs:** in a sealed memfd (a "blob").
 - **If something fails:**
-  - the compositor **never waits**: results are read with `lord.doc.poll()` only while something
-    is pending;
+  - the compositor **never waits** for the helper: Rust owns the event queue and signals readiness;
+    the session adapter drains `lord.doc.poll()` when signaled. Older hosts use their polling fallback;
   - each request has a deadline (30 s for a page, 60 s to open; search, extract and compress are
     cut off after 60 s without progress). Once it expires, the helper is killed;
   - if it crashes, its requests end with `crash`;
