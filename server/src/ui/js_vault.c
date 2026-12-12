@@ -197,6 +197,7 @@ static int app_fd = -1;
 static uint32_t app_next = 1;
 static int app_inflight;
 static VwRx app_rx;
+int js_vault_channel_fd(void) { return app_fd; }
 
 static JSValue fa_available(JSContext *c, JSValueConst t, int argc, JSValueConst *argv) {
     (void)t; (void)argc; (void)argv;
@@ -378,5 +379,6 @@ void js_vault_register_app(JSContext *c, JSValue lord) {
     JSValue o = JS_NewObject(c);
     JS_SetPropertyFunctionList(c, o, vault_app_funcs, sizeof vault_app_funcs / sizeof vault_app_funcs[0]);
     JS_SetPropertyStr(c, o, "appMode", JS_TRUE);
+    JS_SetPropertyStr(c, o, "eventDriven", JS_TRUE);
     JS_SetPropertyStr(c, lord, "vault", o);
 }

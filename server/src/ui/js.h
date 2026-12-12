@@ -34,6 +34,8 @@ int    js_doc_fd(void);
 void   js_doc_dispatch(void);
 int    js_vault_fd(void);
 void   js_vault_dispatch(void);
+int    js_vault_app_fd(void);
+void   js_vault_app_dispatch(void);
 /* Touchpad (Rust touch/route.rs) → __lordGesture(kind, phase, id, x, y, a, b, c, d):
  * "scroll" (dx, dy, source), "pinch" (scale, rotation, dx, dy), "swipe" (dx, dy, fingers, system). */
 void   js_gesture(const char *kind, const char *phase, int target, float x, float y, double a, double b, double c, double d);

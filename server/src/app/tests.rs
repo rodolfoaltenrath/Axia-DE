@@ -36,6 +36,28 @@ fn buffers_are_bounded_and_frame_waiting_requires_all_configured_windows() {
     assert_eq!(client::size(8192, 100), (8192, 100));
 }
 #[test]
+fn vault_channel_wakes_for_data_and_peer_closure() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    unsafe {
+        let mut pair = [-1; 2];
+        assert_eq!(libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, pair.as_mut_ptr()), 0);
+        let a = OwnedFd::from_raw_fd(pair[0]);
+        let b = OwnedFd::from_raw_fd(pair[1]);
+        let mut fd = libc::pollfd { fd: a.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        assert_eq!(libc::poll(&mut fd, 1, 0), 0);
+        assert!(!client::vault_ready(fd.revents));
+        assert_eq!(libc::send(b.as_raw_fd(), b"x".as_ptr().cast(), 1, libc::MSG_NOSIGNAL), 1);
+        assert_eq!(libc::poll(&mut fd, 1, 1000), 1);
+        assert!(client::vault_ready(fd.revents));
+        let mut byte = [0u8; 1];
+        assert_eq!(libc::recv(a.as_raw_fd(), byte.as_mut_ptr().cast(), 1, 0), 1);
+        drop(b);
+        assert_eq!(libc::poll(&mut fd, 1, 1000), 1);
+        assert!(fd.revents & libc::POLLHUP != 0);
+        assert!(client::vault_ready(fd.revents));
+    }
+}
+#[test]
 fn titles_are_bounded_valid_utf8_and_vault_is_only_for_system_passwords() {
     let value = client::title("😀".repeat(80).as_bytes(), c"notes");
     assert!(value.len() <= 256);

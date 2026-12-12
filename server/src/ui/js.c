@@ -832,6 +832,24 @@ void js_vault_dispatch(void) {
     drain_jobs();
 }
 
+extern int js_vault_channel_fd(void);
+int js_vault_app_fd(void) {
+    if (!ctx) return -1;
+    int fd = js_vault_channel_fd();
+    if (fd < 0) return -1;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue callback = JS_GetPropertyStr(ctx, global, "__lordVaultReady");
+    int ready = JS_IsFunction(ctx, callback);
+    JS_FreeValue(ctx, callback);
+    JS_FreeValue(ctx, global);
+    return ready ? fd : -1;
+}
+void js_vault_app_dispatch(void) {
+    if (!ctx) return;
+    JS_FreeValue(ctx, call_global("__lordVaultReady", 0, NULL));
+    drain_jobs();
+}
+
 void js_pointer(const char *type, int target, float x, float y, int button) {
     /* A native view handles its own nodes; JS gets the event on the view's mount node. */
     target = axia_view_pointer(type, target, x, y, button);

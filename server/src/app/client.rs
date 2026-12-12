@@ -2,6 +2,9 @@
 use super::{wire::*, *};
 use std::{cell::UnsafeCell, fs, os::unix::fs::DirBuilderExt};
 const MAX_WINS: usize = 16;
+pub(super) fn vault_ready(revents: i16) -> bool {
+    revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+}
 macro_rules! callbacks {($name:ident;$($f:ident),+)=>{static $name:&[unsafe extern "C" fn()]=&[$(unsafe{std::mem::transmute($f as *const ())}),+];};}
 extern "C" {
     fn axia_app_paint(node: i32, main: i32, px: *mut u32, w: i32, h: i32) -> i32;
@@ -18,6 +21,8 @@ extern "C" {
     fn js_broker_pending() -> i32;
     fn js_broker_fd() -> i32;
     fn js_broker_poll();
+    fn js_vault_app_fd() -> i32;
+    fn js_vault_app_dispatch();
     fn js_init_app(bundle: *const c_char, id: *const c_char) -> i32;
     fn js_app_recovery() -> i32;
     fn js_shutdown();
@@ -966,6 +971,7 @@ unsafe fn run(id: &CStr, bundle: &CStr, fonts: &CStr) -> i32 {
         }
         wl_display_flush((*s).display);
         let bfd = js_broker_fd();
+        let vault_fd = js_vault_app_fd();
         let mut fds = [
             libc::pollfd {
                 fd,
@@ -977,8 +983,13 @@ unsafe fn run(id: &CStr, bundle: &CStr, fonts: &CStr) -> i32 {
                 events: libc::POLLIN,
                 revents: 0,
             },
+            libc::pollfd {
+                fd: vault_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
         ];
-        let n = if bfd >= 0 { 2 } else { 1 };
+        let n = fds.len() as libc::nfds_t;
         let wait = if js_broker_pending() != 0 {
             0
         } else if delay < 0. {
@@ -1006,8 +1017,11 @@ unsafe fn run(id: &CStr, bundle: &CStr, fonts: &CStr) -> i32 {
         if wl_display_dispatch_pending((*s).display) < 0 {
             break;
         }
-        if (n > 1 && fds[1].revents & libc::POLLIN != 0) || js_broker_pending() != 0 {
+        if fds[1].revents & libc::POLLIN != 0 || js_broker_pending() != 0 {
             js_broker_poll();
+        }
+        if vault_ready(fds[2].revents) {
+            js_vault_app_dispatch();
         }
         if fds[0].revents & (libc::POLLHUP | libc::POLLERR) != 0 {
             break;

@@ -735,6 +735,19 @@ jobs:
           name: axia-vault-ready
           path: ${{ runner.temp }}/axia-vault-ready
           if-no-files-found: warn
+      - name: Isolated Passwords channel readiness
+        if: matrix.gpu == 1
+        env:
+          AXIA_VAULT_ISOLATED_READY_OUTPUT: ${{ runner.temp }}/axia-vault-isolated-ready
+        run: |
+          cargo test --manifest-path rust/Cargo.toml -p axia-shell --locked --offline --lib vault_channel_wakes_for_data_and_peer_closure
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test vault_isolated_ready_runtime -- --ignored --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-vault-isolated-ready
+          path: ${{ runner.temp }}/axia-vault-isolated-ready
+          if-no-files-found: warn
       - name: Verify private session idle budgets
         if: matrix.gpu == 1
         env:

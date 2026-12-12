@@ -82,7 +82,8 @@ the vault key and never parses the vault. The UI gets just what it shows:
 The session's C client signals a Rust-owned readiness descriptor when its own queue receives a
 reply or event. The descriptor carries no payload; the existing buffers and their explicit wiping
 remain in place. Private broker replies continue on their separate queue and descriptor. The
-isolated Passwords channel and older hosts retain their existing polling adapter.
+isolated Passwords process monitors its own vault socket in the Rust app loop; older hosts retain
+the polling adapter.
 
 ### The UI runs in its own sandboxed process (app mode)
 
@@ -94,7 +95,7 @@ in that process and in `axia-vault`; `axia-server`'s QuickJS heap never sees the
 | Piece | How |
 |---|---|
 | System package | `cargo xtask build-theme` builds every built-in app whose manifest says `"process": "isolated"` into `assets/sysapps/<id>/` (`app.js`, `manifest.json`, `locales/`). `app_package_dir()` (`src/app/appspawn.c`) prefers that folder (root- or user-owned, not world-writable) over a user `.lpk` with the same id, so a package cannot shadow it. |
-| Vault channel | `app_spawn()` calls `vc_attach_app()` **only** for the system `passwords` package and hands the socket to the child as `LORD_VAULT_FD`. In the app, `js_vault_register_app()` exposes the same `lord.vault` API over that socket (non-blocking `vw_feed` polling, `lord.vault.appMode = true`). The relayed JSON is wiped after use. |
+| Vault channel | `app_spawn()` calls `vc_attach_app()` **only** for the system `passwords` package and hands the socket to the child as `LORD_VAULT_FD`. The Rust app loop waits on that socket and the compatibility adapter drains it with non-blocking `vw_feed` (`lord.vault.appMode = true`). The relayed JSON is wiped after use. |
 | Files | The system's own open/save dialog (powerbox, drawn by `axia-server`) picks the file; the app gets only the fd and passes it on to `axia-vault` (`request(json, { fds })`). Key files, attachments, import, export, the breach list and QR images all go this way. |
 | FIDO2 | `BOP_VAULT_FIDO`: after the user allows `usb`, `axia-server` opens the hidraw device and gives it straight to `axia-vault` (`vc_fido_attach`); the app never holds the device. Only the app spawned with a vault channel may ask. |
 | Clipboard | `BOP_CLIP_SECRET`: the copy is marked sensitive (out of the history, password-manager hint for Wayland clients) and `axia-server` clears it after the chosen seconds if it still holds the same text (compared by SHA-256; the text is not kept). |

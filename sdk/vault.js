@@ -1,6 +1,6 @@
 // vault.js — Passwords and the system keyring: talks to lord.vault (the confined helper
 // axia-vault, see docs/PASSWORDS.md). Everything is asynchronous: requests return promises and a
-// native readiness signals deliver session replies; older and isolated hosts retain polling.
+// native readiness signals deliver replies; older hosts retain polling.
 //
 //   vaultAvailable()                                is axia-vault there?
 //   vaultRequest(op, args, { files })               → promise with the reply ({ ok, … }) or an error with .code
@@ -25,7 +25,7 @@ export const vaultAvailable = () => has() && lord.vault.available();
 const waiting = new Map();          // id → { resolve, reject }
 const listeners = new Set();
 let fast = null, slow = null;
-const eventDriven = () => has() && lord.vault.eventDriven === true && !lord.vault.appMode;
+const eventDriven = () => has() && lord.vault.eventDriven === true;
 
 function dispatch(m) {
   if (m.kind === 'evt') {

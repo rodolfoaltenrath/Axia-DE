@@ -706,9 +706,11 @@ views nativas lerem direto, sem JSON.
       O cofre da sessão sinaliza sua fila por um descritor Rust, eliminando os
       intervalos JS de 8 ms e 600 ms no caminho nativo. O sinal não contém dados;
       buffers sensíveis continuam na fila C e são apagados como antes. Respostas
-      privadas do broker seguem em fila separada, e o processo isolado de Senhas
-      mantém seu fallback. Testes Rust cobrem concorrência e rearme; integração
-      headless usa `axia-vault` e um cliente `.lpk` reais, além de fallback simulado.
+      privadas do broker seguem em fila separada. O loop Rust do processo isolado
+      de Senhas também observa o socket dedicado, sem timers JS de 8 ms e 600 ms;
+      hosts antigos mantêm o fallback. Testes Rust cobrem concorrência, rearme e
+      fechamento do canal; integração headless usa `axia-vault`, um cliente `.lpk`
+      e um processo Senhas reais com dados fictícios, além de fallback simulado.
       O transporte, o estado e o processo auxiliar do cofre continuam pendentes.
 
 **Saída:** nenhum estado de janelas atravessa JSON; os serviços têm só um

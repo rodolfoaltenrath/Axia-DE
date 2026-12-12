@@ -164,6 +164,29 @@ fn run_ui_config(
     check_capture: impl FnOnce(&Path),
     prepare_home: impl FnOnce(&Path),
 ) -> Value {
+    run_ui_config_at(repo, kind, driver_source, mode, width, image_name, seconds, check_capture, prepare_home, None)
+}
+
+#[allow(dead_code)]
+pub fn run_ui_with_assets(
+    repo: &Path, kind: &str, driver_source: &str, width: u32, image_name: &str,
+    seconds: u64, workdir: &Path, fonts: &Path,
+) -> Value {
+    run_ui_config_at(repo, kind, driver_source, "light", width, image_name, seconds, |_| {}, |_| {}, Some((workdir, fonts)))
+}
+
+fn run_ui_config_at(
+    repo: &Path,
+    kind: &str,
+    driver_source: &str,
+    mode: &str,
+    width: u32,
+    image_name: &str,
+    seconds: u64,
+    check_capture: impl FnOnce(&Path),
+    prepare_home: impl FnOnce(&Path),
+    assets: Option<(&Path, &Path)>,
+) -> Value {
     let shell_user = ShellUser::new(kind == "terminal");
     let (uid, gid) = shell_user.identity();
     let stamp = SystemTime::now()
@@ -254,12 +277,12 @@ fn run_ui_config(
     let server = std::env::var_os("AXIA_UI_SERVER")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("server/build/axia-server"));
-    let fonts = std::env::var_os("AXIA_UI_FONTS")
-        .map(PathBuf::from)
+    let fonts = assets.map(|(_, fonts)| fonts.to_path_buf()).or_else(|| std::env::var_os("AXIA_UI_FONTS").map(PathBuf::from))
         .unwrap_or_else(|| repo.join("assets/fonts"));
+    let workdir = assets.map(|(workdir, _)| workdir.to_path_buf()).unwrap_or_else(|| repo.join("server"));
     let mut command = Command::new(server);
     command
-        .current_dir(repo.join("server"))
+        .current_dir(workdir)
         .args([
             "--headless",
             &format!("{width}x700"),
