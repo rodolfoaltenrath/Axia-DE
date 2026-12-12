@@ -55,7 +55,7 @@ run in one sandboxed helper process, **`axia-maild`**.
   `bind`, `execve` or `fork` (threads only, TSYNC), no capabilities, cgroup scope
   `lordos-maild.scope`. It dies with `axia-server` (`PR_SET_PDEATHSIG`) and is not dumpable.
 - **No socket of its own.** `axia-maild` cannot create sockets. To reach a server it sends
-  `MR_CONNECT {host, port}`; `axia-server` (`mailc.c`) checks the endpoint against the accounts
+  `MR_CONNECT {host, port}`; `axia-server` uses the Rust connector policy (`rust/axia-codecs/src/mail_policy.rs`) to check the endpoint against the accounts
   file and, if allowed, resolves it, connects (10 s timeout) on a thread of its own and passes the
   connected socket back (`MQ_SOCK`). (0.8.5) The socket itself is made and connected by Mail's connector
   (`axia-server --net-connector mail`, in `lordos-net-mail.scope`), so Mail and the calendar sync
@@ -70,7 +70,7 @@ run in one sandboxed helper process, **`axia-maild`**.
   (loopback, RFC 1918, CGNAT, link-local and cloud metadata, multicast, reserved, ULA, and the same
   ranges behind v4-mapped, NAT64 and 6to4 addresses), checked on the address it actually connects
   to (no DNS rebinding). Redirects (at most 3) go through the same check; each image is capped at
-  5 MB and 20 s. Tested by `build/mailc-test`.
+  5 MB and 20 s. Tested by `make -C server test-mail-policy`.
 - **OpenSSL** is linked only by `axia-maild`, `lord-sessiond` and, since 0.8.5, `axia-dl` (the blocklist
   downloader) and `lord-tls` (the package engine's HTTPS); see `ARCHITECTURE.md`.
   `axia-server` never links it.
@@ -375,7 +375,7 @@ chunks. No external accounts or network are used.
 - `build/mailnet-test` (138 checks, needs the OpenSSL headers): HTTP chunk sizes and
   Content-Length (overflow, garbage, negative), header limits, IMAP literals near `SIZE_MAX`,
   every literal size around the buffer-growth boundaries, endless lines — over a socketpair.
-- `build/mailc-test` (69 checks): the connector's endpoint policy and the public-address check.
+- `make -C server test-mail-policy`: the connector's account policy, temporary image grants, public-address checks and C ABI, all tested in Rust.
 - `make -C server mail-asan`: the same suites under AddressSanitizer and UBSan.
 - `build/maild-cli '{"op":"status"}' --wait 5` (not part of `test`) drives `axia-maild` from a
   terminal like `axia-server` does; with another `HOME` it uses another cache.

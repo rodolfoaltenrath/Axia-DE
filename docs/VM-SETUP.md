@@ -1037,7 +1037,7 @@ Local test servers only, all on 127.0.0.1 inside the VM; no real accounts. Detai
    `mail.lordos.test`, 993 / 465, and a CalDAV/CardDAV account
    `https://dav.lordos.test:5232/`). With autologin there is no keyring: Mail shows ⚠ next to the
    account; click it and type the password once per session.
-10. **Tests:** `make -C server test` (includes `mail-test`, `mailc-test` and, with `libssl-dev`,
+10. **Tests:** `make -C server test` (includes `mail-test`, Rust `test-mail-policy` and, with `libssl-dev`,
     `mailnet-test`); `make -C server mail-asan`.
 
 ## Step — Several displays and HiDPI (VM 118 `lordos-notes`)

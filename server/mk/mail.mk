@@ -24,12 +24,12 @@ mail-asan: build/mail-test-asan
 MAILC_OBJ := build/obj/mail/mailc.o build/obj/ui/js_mail.o
 build/axia-server: $(MAILC_OBJ)
 $(MAILC_OBJ): $(wildcard src/mail/*.h) src/ui/js_mail.h
-# the connector's policy: allowed endpoints and the public-address check for remote images
-test: build/mailc-test
-build/mailc-test: tests/mailc_test.c src/mail/mailc.c src/mail/mailc.h src/doc/wire.c $(NETCONN_SRC) $(CODEC_LIB)
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/mailc_test.c src/mail/mailc.c src/doc/wire.c $(NETCONN_SRC) -lpthread -lm $(FW_LINK)
-	./$@ || { rm -f $@; exit 1; }
+# The connector's account/image policy and C ABI are tested in Rust.
+.PHONY: test-mail-policy
+test: test-mail-policy
+test-mail-policy:
+	$(CARGO) test --manifest-path $(RUST_MANIFEST) -p axia-codecs --locked --offline --lib mail_policy
+	$(CARGO) test --manifest-path $(RUST_MANIFEST) -p axia-codecs --locked --offline --test mail_policy_ffi
 # hostile servers: HTTP chunk sizes / Content-Length / header limits and IMAP literal sizes,
 # over a socketpair (no network). Needs the OpenSSL headers (net.c), like axia-maild.
 MAILNET ?= $(shell pkg-config --exists openssl 2>/dev/null && echo 1 || echo 0)

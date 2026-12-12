@@ -358,3 +358,6 @@ pub use axia_crypto as crypto;
 
 #[cfg(not(feature = "secure-memory"))]
 mod mail_queue;
+
+#[cfg(not(feature = "secure-memory"))]
+mod mail_policy;
