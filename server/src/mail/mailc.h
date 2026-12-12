@@ -19,6 +19,8 @@ int   mail_start(void);                     /* 0 if running (starts it if needed
 /* Request: JSON text + fds of files (mail_request takes ownership). id > 0 or -1. */
 int   mail_request(const char *json, size_t len, int *fds, int nfds);
 char *mail_poll(void);                      /* JSON array of events (malloc) or NULL */
+/* Optional signal after enqueue; called by the transport thread, never with the queue lock held. */
+void  mail_set_ready_signal(void (*notify)(void));
 int   mail_pending(void);
 /* Re-reads the accounts file, rebuilds the allowed endpoints and tells axia-maild. */
 void  mail_reload_config(void);

@@ -72,6 +72,7 @@ mod onscreen_keyboard;
 mod evdev;
 mod key_latency;
 mod input_method;
+mod mail_wake;
 mod touch;
 mod keygrab;
 mod wayland;

@@ -1,7 +1,7 @@
 // mail.js — Mail, and the shared channel for Calendar, Contacts and Reminders: everything goes
 // through lord.mail to the sandboxed helper axia-maild (docs/MAIL.md). All calls are
-// asynchronous: requests return promises; a timer reads results and events (lord.mail.poll),
-// so the desktop never waits for the network.
+// asynchronous: requests return promises; the session drains results when the
+// native transport signals readiness. Older and isolated hosts retain polling.
 //
 //   mailAvailable()                          is axia-maild installed?
 //   mailRequest(op, args, { files })         → promise with the reply, or an Error with .code; files are paths, or
@@ -40,6 +40,7 @@ export const closeFileFd = (f) => { if (f && typeof f === 'object' && f.fd >= 0)
 const waiting = new Map();
 const listeners = new Set();
 let fast = null, slow = null;
+const eventDriven = () => has() && lord.mail.eventDriven === true && !lord.mail.appMode;
 
 function dispatch(m) {
   if (m.type === 'evt') {
@@ -65,8 +66,10 @@ function pump() {
   if (Array.isArray(list)) for (const m of list) dispatch(m);
   if (!waiting.size && fast) { clearInterval(fast); fast = null; }
 }
+// Called by the session loop only after the Rust readiness descriptor fires.
+globalThis.__lordMailReady = () => { if (has() && (waiting.size || listeners.size)) pump(); };
 
-function startSlow() { if (!slow && has()) slow = setInterval(pump, 500); }
+function startSlow() { if (!slow && has() && !eventDriven()) slow = setInterval(pump, 500); }
 
 export function mailRequest(op, args = {}, { files } = {}) {
   if (!has()) return Promise.reject(Object.assign(new Error('unavailable'), { code: 'unavailable' }));
@@ -79,13 +82,16 @@ export function mailRequest(op, args = {}, { files } = {}) {
   startSlow();
   return new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject });
-    if (!fast) fast = setInterval(pump, 12);
+    if (!fast && !eventDriven()) fast = setInterval(pump, 12);
   });
 }
 
 export function onMailEvent(fn) {
-  startSlow();
   listeners.add(fn);
+  startSlow();
+  // A helper can publish before the first listener. Its wake may already have
+  // been acknowledged, so reconcile the retained queue once after subscribing.
+  if (eventDriven()) Promise.resolve().then(() => { if (listeners.has(fn)) pump(); });
   return () => listeners.delete(fn);
 }
 

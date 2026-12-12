@@ -68,6 +68,15 @@ static double last_crash;
 static Owner owners[MAIL_OWNERS + 1];          /* index 1..MAIL_OWNERS; 0 is the session (events) */
 static Route routes[MAX_ROUTE];
 static int owner_wake = -1;
+/* The session installs its Rust-owned signal; standalone consumers can still
+ * use mail_poll without linking the compositor. */
+static void (*session_notify)(void);
+
+void mail_set_ready_signal(void (*notify)(void)) {
+    pthread_mutex_lock(&mu);
+    session_notify = notify;
+    pthread_mutex_unlock(&mu);
+}
 
 static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 
@@ -299,11 +308,13 @@ static int pim_event(const char *data, size_t dlen) {
 static void ev_push_to(int owner, int id, const char *type, const char *data, size_t dlen) {
     pthread_mutex_lock(&mu);
     int sig = 0;
+    void (*notify)(void) = NULL;
     if (owner == -2) { /* dropped */ }
     else if (owner > 0) {
         if (owner <= MAIL_OWNERS && owners[owner].used) { ev_append(&owners[owner].ev, id, type, data, dlen); sig = 1; }
     } else {
         ev_append(&events, id, type, data, dlen);
+        notify = session_notify;
         if (owner < 0) {
             int pim = !strcmp(type, "crash") || pim_event(data, dlen);
             for (int o = 1; o <= MAIL_OWNERS; o++)
@@ -313,6 +324,7 @@ static void ev_push_to(int owner, int id, const char *type, const char *data, si
     if (strcmp(type, "evt") && strcmp(type, "crash") && pending > 0) pending--;
     pthread_mutex_unlock(&mu);
     if (sig) owner_signal();
+    if (notify) notify();
 }
 
 static void ev_push(int id, const char *type, const char *data, size_t dlen) {

@@ -656,6 +656,16 @@ views nativas lerem direto, sem JSON.
       Compatibility stores, fact transport, provider scheduling/callbacks, custom
       icons and panel mounting still remain; this does not complete the search migration item.
 - [ ] Correio, calendário e contatos (`mail.js`, `calendar.js`, `contacts.js`).
+      A fila de respostas e eventos do helper na sessão agora aciona um
+      `eventfd` de propriedade Rust no poll do compositor. O adaptador JS drena
+      a fila quando acordado, sem os intervalos de 12 ms e 500 ms; respostas,
+      erros e assinaturas anteriores à primeira entrega permanecem suportados.
+      O descritor dos aplicativos isolados é separado, e hosts sem a capacidade
+      continuam com o fallback anterior. Dois testes Rust exercitam concorrência
+      e rearme; integração headless com `axia-maild` real cobriu 43 pedidos,
+      eventos, erro, assinante tardio, ociosidade e nova resposta após repouso.
+      Uma segunda prova simula o fallback do host isolado. Modelos, filas e transporte
+      JSON ainda precisam migrar; este item permanece aberto.
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
       `diskwatch.js`, `hardware.jsx`).
 - [ ] Sugestões, atualizações e `smart.js`, conforme o inventário da Fase 0

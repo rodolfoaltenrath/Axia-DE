@@ -76,6 +76,10 @@ run in one sandboxed helper process, **`axia-maild`**.
   `axia-server` never links it.
 - **The compositor never waits**: requests are asynchronous (`lord.mail.poll()`), and inside
   `axia-maild` network work runs on account threads, never on the thread that reads the channel.
+  In the session, the helper queue signals a Rust-owned event descriptor in the compositor's poll
+  loop. The SDK drains it on readiness, without the former 12 ms and 500 ms polling intervals.
+  The broker's isolated-app queue uses a separate descriptor; isolated and older hosts retain the
+  compatibility polling path. The current session queue and JSON adapter still await migration.
 - **Images are decoded in the sandbox** (Rust `axia-codecs` in `axia-maild`, PNG/JPEG/GIF/BMP) and come
   back as sealed memfds of ARGB pixels, like `axia-doc`'s; `axia-server` only copies pixels.
 
@@ -340,6 +344,11 @@ Operations of `axia-maild` (`server/src/mail/maild.c`): `status`, `auth`, `folde
 `autocomplete`, `alarms`, and `cal-*`, `ev-*`, `todo-*`, `book-*`, `contact-*`.
 
 ## Tests
+
+`cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test mail_wake_runtime -- --ignored --nocapture --test-threads=1`
+uses the real local `axia-maild` without accounts or network. It checks concurrent replies,
+errors, a late listener, idle behavior and rearming, plus a simulated isolated-host fallback. Rust owns
+the assertions and process lifetime. The GPU=1 desktop CI runs it after building the helper.
 
 `make -C server test` runs, among the rest:
 

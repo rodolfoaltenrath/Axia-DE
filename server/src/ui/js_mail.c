@@ -35,6 +35,8 @@
 #include <unistd.h>
 
 #define MAIL_REQ_MAX (24u << 20)
+extern int axia_mail_wake_fd(void);
+extern void axia_mail_wake_signal(void);
 
 static const char *arg_str(JSContext *c, int argc, JSValueConst *argv, int i, size_t *len) {
     if (i >= argc || !JS_IsString(argv[i])) return NULL;
@@ -228,6 +230,8 @@ static const JSCFunctionListEntry mail_funcs[] = {
 
 void js_mail_register(JSContext *c, JSValue lord) {
     JSValue o = JS_NewObject(c);
+    mail_set_ready_signal(axia_mail_wake_signal);
     JS_SetPropertyFunctionList(c, o, mail_funcs, sizeof mail_funcs / sizeof mail_funcs[0]);
+    JS_SetPropertyStr(c, o, "eventDriven", JS_NewBool(c, axia_mail_wake_fd() >= 0));
     JS_SetPropertyStr(c, lord, "mail", o);
 }

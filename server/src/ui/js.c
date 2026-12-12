@@ -759,6 +759,16 @@ void js_search_dispatch(void) {
     drain_jobs();
 }
 
+extern int axia_mail_wake_fd(void);
+extern void axia_mail_wake_clear(void);
+int js_mail_fd(void) { return ctx ? axia_mail_wake_fd() : -1; }
+void js_mail_dispatch(void) {
+    if (!ctx) return;
+    axia_mail_wake_clear();
+    JS_FreeValue(ctx, call_global("__lordMailReady", 0, NULL));
+    drain_jobs();
+}
+
 void js_pointer(const char *type, int target, float x, float y, int button) {
     /* A native view handles its own nodes; JS gets the event on the view's mount node. */
     target = axia_view_pointer(type, target, x, y, button);

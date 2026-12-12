@@ -655,6 +655,18 @@ jobs:
           name: axia-session
           path: ${{ runner.temp }}/axia-session
           if-no-files-found: warn
+      - name: Mail and PIM readiness without session polling
+        if: matrix.gpu == 1
+        env:
+          AXIA_MAIL_WAKE_OUTPUT: ${{ runner.temp }}/axia-mail-wake/session
+          AXIA_MAIL_LEGACY_OUTPUT: ${{ runner.temp }}/axia-mail-wake/legacy
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test mail_wake_runtime -- --ignored --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-mail-wake
+          path: ${{ runner.temp }}/axia-mail-wake
+          if-no-files-found: warn
       - name: Verify private session idle budgets
         if: matrix.gpu == 1
         env:
