@@ -676,8 +676,11 @@ views nativas lerem direto, sem JSON.
       A entrega e a limpeza de imagens compartilham a proteção do fechamento.
       Seis testes Rust cobrem isolamento, concorrência, filtros, limites, crash e
       reutilização; os testes com helper real passaram para sessão e quatro apps.
-      Modelos, transporte e formatação JSON ainda precisam migrar; este item
-      permanece aberto.
+      A validação do JSON recebido, o filtro de eventos PIM e a montagem das
+      respostas também pertencem ao Rust. As filas mantêm eventos com tipo e
+      dados validados, compartilhando broadcasts; JSON só é montado ao drenar
+      a interface de compatibilidade. Modelos e demais transportes ainda precisam
+      migrar; este item permanece aberto.
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
       `diskwatch.js`, `hardware.jsx`).
       **Avanço parcial:** o indicador de tráfego tem amostragem de `/proc/net/dev`,
@@ -1064,3 +1067,5 @@ mostraram.
 | 2026-11-25 | Terminal: arranjos, layout vivo e tamanho da janela nova | Commit desta linha | Novo `restore.rs`: salvar/restaurar arranjos (moldura, abas, árvores, pastas e perfis), layout vivo salvo só quando muda e que devolve os shells sobreviventes ao lugar pela chave do guardião (os não citados ganham uma aba), e moldura da janela nova pelas colunas e linhas do perfil padrão. Transporte novo: `windows.frames`, `term.list`, `term.ackRestored`. Passaram 129 testes do crate (8 novos) e o teste Node do transporte. Falta o teste GPU com shell real; nenhuma caixa inteira concluída. |
 
 | 2026-12-12 | Fase 2: filas e roteamento do correio em Rust | Commit desta linha | Estado das filas da sessão e dos apps isolados, proprietários, rotas, IDs e pedidos pendentes migrados; fechamento sincronizado com entrega e limpeza de imagens. Seis testes Rust da fila, 110 testes existentes de codecs, 69 verificações do cliente, 47 do broker e três cenários headless com helper real passaram. Compositor GPU=1 e ferramenta independente compilados. Modelos e transporte JSON permanecem pendentes. |
+
+| 2026-12-12 | Fase 2: eventos de correio validados em Rust | Commit desta linha | O cliente envia tipo e dados do helper diretamente à fila Rust, que valida JSON com o leitor estrito, aplica o filtro PIM e compartilha eventos entre destinatários; a serialização ocorre apenas ao drenar. Nove testes Rust da fila, 764 testes da shell (sete ignorados), 69 verificações do cliente, 47 do broker e três cenários headless com helper real passaram. Compositor GPU=1, helper e ferramenta independente compilados. Modelos e outros transportes permanecem pendentes. |

@@ -52,7 +52,8 @@ extern int axia_mail_queue_take(int id);
 extern void axia_mail_queue_cancel(int id);
 extern void axia_mail_queue_crash(void);
 extern int axia_mail_queue_pending(void);
-extern int axia_mail_queue_push(int owner, const unsigned char *event, size_t len, int pim, int reply);
+extern int axia_mail_queue_push(int owner, int id, int kind, const unsigned char *data, size_t len);
+enum { MAIL_DONE = 1, MAIL_ERR, MAIL_EVENT, MAIL_CRASH };
 extern char *axia_mail_queue_poll(int owner);
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -267,50 +268,15 @@ static int allowed_now(const char *host, int port) {
 
 /* ---- events ---- */
 
-static void ev_append(JBuf *dst, int id, const char *type, const char *data, size_t dlen) {
-    if (dst->n) jb_raw(dst, ",");
-    jb_printf(dst, "{\"id\":%d,\"type\":\"%s\"", id, type);
-    if (data && dlen) {
-        jb_raw(dst, ",\"data\":");
-        /* the helper's JSON is re-validated before JS sees it */
-        JDoc d;
-        if (!json_parse(data, dlen, &d, NULL, 0)) { json_free(&d); char *tmp = malloc(dlen + 1); if (tmp) { memcpy(tmp, data, dlen); tmp[dlen] = 0; jb_raw(dst, tmp); free(tmp); } else jb_raw(dst, "null"); }
-        else jb_raw(dst, "{\"error\":\"bad-json\"}");
-    }
-    jb_raw(dst, "}");
-}
-
 static void owner_signal(void) {
     if (owner_wake < 0) return;
     uint64_t one = 1;
     if (write(owner_wake, &one, sizeof one) < 0) { /* already signalled */ }
 }
 
-/* Events that an owner with MAIL_EV_PIM (Calendar, Contacts, Reminders) may see: no mail
- * metadata ("new" carries senders and subjects), only that the PIM data changed. */
-static int pim_event(const char *data, size_t dlen) {
-    JDoc d;
-    int ok = 0;
-    if (data && dlen && !json_parse(data, dlen, &d, NULL, 0)) {
-        const char *ev = json_str(d.root, "ev");
-        ok = ev && (!strcmp(ev, "pim-changed") || !strcmp(ev, "ready"));
-        json_free(&d);
-    }
-    return ok;
-}
-
-/* owner >= 0: a reply (done/err) for that owner; -1: a broadcast (evt, crash); -2: a reply for
- * an app process that is gone (dropped). */
-/* Called with mu held, so owner closure cannot race route consumption and delivery. */
-static int ev_push_locked(int owner, int id, const char *type, const char *data, size_t dlen) {
-    JBuf event;
-    jb_init(&event);
-    ev_append(&event, id, type, data, dlen);
-    int reply = strcmp(type, "evt") && strcmp(type, "crash");
-    int pim = !strcmp(type, "crash") || (owner == -1 && pim_event(data, dlen));
-    int signals = event.oom ? 0 : axia_mail_queue_push(owner, (const unsigned char *)event.p, event.n, pim, reply);
-    jb_free(&event);
-    return signals;
+/* Caller holds mu, so closing an owner cannot race routing and delivery. */
+static int ev_push_locked(int owner, int id, int kind, const char *data, size_t dlen) {
+    return axia_mail_queue_push(owner, id, kind, (const unsigned char *)data, dlen);
 }
 
 static void ev_signal(int signals, void (*notify)(void)) {
@@ -318,19 +284,19 @@ static void ev_signal(int signals, void (*notify)(void)) {
     if (notify) notify();
 }
 
-static void ev_push_to(int owner, int id, const char *type, const char *data, size_t dlen) {
+static void ev_push_to(int owner, int id, int kind, const char *data, size_t dlen) {
     pthread_mutex_lock(&mu);
-    int signals = ev_push_locked(owner, id, type, data, dlen);
+    int signals = ev_push_locked(owner, id, kind, data, dlen);
     void (*notify)(void) = (signals & 1) ? session_notify : NULL;
     pthread_mutex_unlock(&mu);
     ev_signal(signals, notify);
 }
 
-static void ev_push(int id, const char *type, const char *data, size_t dlen) {
-    int bcast = !strcmp(type, "evt") || !strcmp(type, "crash");
+static void ev_push(int id, int kind, const char *data, size_t dlen) {
+    int bcast = kind == MAIL_EVENT || kind == MAIL_CRASH;
     pthread_mutex_lock(&mu);
     int owner = bcast ? -1 : axia_mail_queue_take(id);
-    int signals = ev_push_locked(owner, id, type, data, dlen);
+    int signals = ev_push_locked(owner, id, kind, data, dlen);
     void (*notify)(void) = (signals & 1) ? session_notify : NULL;
     pthread_mutex_unlock(&mu);
     ev_signal(signals, notify);
@@ -583,14 +549,14 @@ static void *loop(void *arg) {
             running = 0;
             axia_mail_queue_crash();
             pthread_mutex_unlock(&mu);
-            ev_push_to(-1, 0, "crash", NULL, 0);
+            ev_push_to(-1, 0, MAIL_CRASH, NULL, 0);
             last_crash = now_ms();
             break;
         }
         switch (m.h.op) {
-        case MR_DONE: ev_push((int)m.h.id, "done", m.json, m.len); break;
-        case MR_ERR: ev_push((int)m.h.id, "err", m.json, m.len); break;
-        case MR_EVT: ev_push(0, "evt", m.json, m.len); break;
+        case MR_DONE: ev_push((int)m.h.id, MAIL_DONE, m.json, m.len); break;
+        case MR_ERR: ev_push((int)m.h.id, MAIL_ERR, m.json, m.len); break;
+        case MR_EVT: ev_push(0, MAIL_EVENT, m.json, m.len); break;
         case MR_CONNECT: on_connect(m.h.id, m.json, m.len); break;
         case MR_IMG: {
             JDoc d;
@@ -604,7 +570,7 @@ static void *loop(void *arg) {
             char j[96];
             if (handle > 0) snprintf(j, sizeof j, "{\"image\":%d,\"w\":%d,\"h\":%d}", handle, w, h);
             else snprintf(j, sizeof j, "{\"error\":\"image\"}");
-            int signals = ev_push_locked(owner, (int)m.h.id, handle > 0 ? "done" : "err", j, strlen(j));
+            int signals = ev_push_locked(owner, (int)m.h.id, handle > 0 ? MAIL_DONE : MAIL_ERR, j, strlen(j));
             void (*notify)(void) = (signals & 1) ? session_notify : NULL;
             pthread_mutex_unlock(&mu);
             ev_signal(signals, notify);
