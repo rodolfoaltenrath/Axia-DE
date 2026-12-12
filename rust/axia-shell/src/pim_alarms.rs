@@ -2,7 +2,8 @@
 //! resulting notifications, while this engine owns scheduling and snoozes.
 use serde_json::{json, Value};
 use std::{
-    ffi::{c_char, CStr, CString},
+    ffi::{c_char, c_int, CStr, CString},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
     sync::{Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -18,6 +19,7 @@ struct Engine {
     alarms: Vec<Value>,
     snoozed: Vec<Value>,
     fetching: bool,
+    force_refresh: bool,
     last_fetch: i64,
 }
 fn number(value: &Value) -> Option<i64> {
@@ -50,6 +52,7 @@ impl Engine {
             return Value::Null;
         }
         self.fetching = true;
+        self.force_refresh = false;
         json!({"from":now.saturating_sub(LATE), "to":now.saturating_add(AHEAD)})
     }
     fn finish(&mut self, result: Option<&Value>, now: i64) {
@@ -131,6 +134,11 @@ impl Engine {
     }
     fn command(&mut self, input: &Value, now: i64) -> Value {
         match input.get("cmd").and_then(Value::as_str) {
+            Some("start") => {
+                self.fetching = false;
+                self.force_refresh = true;
+                json!({"wait": 1500})
+            }
             Some("begin") => self.begin(now),
             Some("finish") => {
                 self.finish(input.get("result").filter(|v| !v.is_null()), now);
@@ -143,11 +151,70 @@ impl Engine {
                 Value::Null
             }
             Some("arm") => self.arm(input.get("fired").unwrap_or(&Value::Null), now),
-            Some("wake") => json!({"refresh":now.saturating_sub(self.last_fetch) > FETCH_INTERVAL}),
+            Some("wake") => {
+                json!({"refresh":self.force_refresh || now.saturating_sub(self.last_fetch) > FETCH_INTERVAL})
+            }
             _ => json!({"error":"invalid"}),
         }
     }
 }
+/// One-shot timer on CLOCK_BOOTTIME, so a suspend counts towards the deadline.
+struct Timer(OwnedFd);
+impl Timer {
+    fn new() -> Option<Self> {
+        let fd = unsafe {
+            libc::timerfd_create(libc::CLOCK_BOOTTIME, libc::TFD_CLOEXEC | libc::TFD_NONBLOCK)
+        };
+        (fd >= 0).then(|| Self(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+    fn fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+    fn arm(&self, ms: u64) -> bool {
+        let ms = ms.max(1).min(i64::MAX as u64);
+        let spec = libc::itimerspec {
+            it_interval: libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            },
+            it_value: libc::timespec {
+                tv_sec: (ms / 1000) as libc::time_t,
+                tv_nsec: ((ms % 1000) * 1_000_000) as libc::c_long,
+            },
+        };
+        unsafe { libc::timerfd_settime(self.fd(), 0, &spec, std::ptr::null_mut()) == 0 }
+    }
+    fn clear(&self) {
+        let mut expirations = 0u64;
+        loop {
+            let n = unsafe {
+                libc::read(
+                    self.fd(),
+                    (&mut expirations as *mut u64).cast(),
+                    std::mem::size_of::<u64>(),
+                )
+            };
+            if n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                break;
+            }
+        }
+    }
+}
+static TIMER: OnceLock<Option<Timer>> = OnceLock::new();
+fn timer() -> Option<&'static Timer> {
+    TIMER.get_or_init(Timer::new).as_ref()
+}
+#[no_mangle]
+pub extern "C" fn axia_pim_alarm_fd() -> c_int {
+    timer().map_or(-1, Timer::fd)
+}
+#[no_mangle]
+pub extern "C" fn axia_pim_alarm_clear() {
+    if let Some(timer) = timer() {
+        timer.clear();
+    }
+}
+
 static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
 fn now() -> i64 {
     SystemTime::now()
@@ -163,11 +230,15 @@ pub unsafe extern "C" fn axia_pim_alarm_request(input: *const c_char) -> *mut c_
     let Ok(value) = serde_json::from_slice::<Value>(CStr::from_ptr(input).to_bytes()) else {
         return std::ptr::null_mut();
     };
-    let result = ENGINE
+    let mut result = ENGINE
         .get_or_init(|| Mutex::new(Engine::default()))
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .command(&value, now());
+    if let Some(wait) = result.get("wait").and_then(Value::as_u64) {
+        let armed = timer().is_some_and(|timer| timer.arm(wait));
+        result["armed"] = Value::Bool(armed);
+    }
     CString::new(result.to_string()).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 #[no_mangle]
@@ -274,6 +345,43 @@ mod tests {
             e.command(&json!({"cmd":"unknown"}), 1000)["error"],
             "invalid"
         );
+    }
+    #[test]
+    fn restarting_cancels_abandoned_fetch_and_requires_a_fresh_query() {
+        let mut e = Engine::default();
+        let now = 2_000_000_000;
+        e.begin(now);
+        assert!(e.fetching);
+        e.last_fetch = now;
+        assert_eq!(e.command(&json!({"cmd":"start"}), now)["wait"], 1500);
+        assert!(!e.fetching);
+        assert_eq!(
+            e.command(&json!({"cmd":"wake"}), now + 1500)["refresh"],
+            true
+        );
+        assert!(!e.begin(now + 1500).is_null());
+        assert_eq!(
+            e.command(&json!({"cmd":"wake"}), now + 1600)["refresh"],
+            false
+        );
+    }
+    #[test]
+    fn native_timer_is_one_shot_and_can_be_rearmed() {
+        let timer = Timer::new().unwrap();
+        let mut pollfd = libc::pollfd {
+            fd: timer.fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(unsafe { libc::poll(&mut pollfd, 1, 0) }, 0);
+        assert!(timer.arm(30));
+        assert_eq!(unsafe { libc::poll(&mut pollfd, 1, 2000) }, 1);
+        timer.clear();
+        assert_eq!(unsafe { libc::poll(&mut pollfd, 1, 0) }, 0);
+        assert!(timer.arm(30));
+        assert_eq!(unsafe { libc::poll(&mut pollfd, 1, 2000) }, 1);
+        timer.clear();
+        assert_eq!(unsafe { libc::poll(&mut pollfd, 1, 0) }, 0);
     }
     #[test]
     fn ffi_rejects_invalid_input_and_uses_real_clock() {

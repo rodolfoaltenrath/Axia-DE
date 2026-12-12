@@ -2493,6 +2493,8 @@ int main(int argc, char **argv) {
         if (searchbase >= 0) pfd[n++] = (struct pollfd){ search_fd, POLLIN, 0 };
         int mail_fd = js_mail_fd(), mailbase = mail_fd >= 0 ? n : -1;
         if (mailbase >= 0) pfd[n++] = (struct pollfd){ mail_fd, POLLIN, 0 };
+        int pim_alarm_fd = js_pim_alarm_fd(), pim_alarm_base = pim_alarm_fd >= 0 ? n : -1;
+        if (pim_alarm_base >= 0) pfd[n++] = (struct pollfd){ pim_alarm_fd, POLLIN, 0 };
         int net_status_fd = js_net_status_fd(), net_status_base = net_status_fd >= 0 ? n : -1;
         if (net_status_base >= 0) pfd[n++] = (struct pollfd){ net_status_fd, POLLIN, 0 };
         int disk_alert_fd = js_disk_alert_fd(), disk_alert_base = disk_alert_fd >= 0 ? n : -1;
@@ -2532,6 +2534,7 @@ int main(int argc, char **argv) {
         if (pfd[1].revents & POLLIN) break;
         if (searchbase >= 0 && (pfd[searchbase].revents & POLLIN)) js_search_dispatch();
         if (mailbase >= 0 && (pfd[mailbase].revents & POLLIN)) js_mail_dispatch();
+        if (pim_alarm_base >= 0 && (pfd[pim_alarm_base].revents & POLLIN)) js_pim_alarm_dispatch();
         if (net_status_base >= 0 && (pfd[net_status_base].revents & POLLIN)) js_net_status_dispatch();
         if (disk_alert_base >= 0 && (pfd[disk_alert_base].revents & POLLIN)) js_disk_alert_dispatch();
         if (print_base >= 0 && (pfd[print_base].revents & POLLIN)) js_print_dispatch();

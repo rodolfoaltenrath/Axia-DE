@@ -58,9 +58,9 @@ export const reminders = {
 
 // ---- alarms with the apps closed ----
 //
-// Upcoming alarms come from axia-maild ('alarms' for the next 36 hours). One setTimeout to the
-// next one (cut in ≤ 1 minute pieces when close, like the Clock, because the monotonic clock
-// stops during suspend). An alarm missed by less than 10 minutes still rings; what was shown is
+// Upcoming alarms come from axia-maild ('alarms' for the next 36 hours). Rust owns the
+// one-shot deadline; the fallback uses a timer only if a native timer cannot be armed.
+// An alarm missed by less than 10 minutes still rings; what was shown is
 // remembered in settings.pimAlarms.fired so it never rings twice.
 
 let timer = null, started = false;
@@ -87,13 +87,20 @@ async function completeTodo(a) {
   } catch (e) { /* not running */ }
 }
 
+function wake() { if (schedule('wake')?.refresh) refresh(); else arm(); }
+globalThis.__lordPimAlarmWake = () => { if (started) wake(); };
+function applyDeadline(result) {
+  if (timer) { clearTimeout(timer); timer = null; }
+  if (result && !result.armed) timer = setTimeout(wake, result.wait);
+}
+
 function arm() {
   if (timer) { clearTimeout(timer); timer = null; }
   const result = schedule('arm', { fired: settings.get().pimAlarms?.fired || {} });
   if (!result) return;
   if (result.fired) settings.set({ pimAlarms: { ...(settings.get().pimAlarms || {}), fired: result.fired } });
   for (const alarm of result.due || []) ring(alarm);
-  timer = setTimeout(() => { if (schedule('wake')?.refresh) refresh(); else arm(); }, result.wait);
+  applyDeadline(result);
 }
 
 async function refresh() {
@@ -111,7 +118,8 @@ export function startReminders() {
   hook();
   let last = pimRev.get();
   pimRev.subscribe(() => { if (pimRev.get() !== last) { last = pimRev.get(); refresh(); } });
-  setTimeout(refresh, 1500);
+  const initial = schedule('start');
+  if (initial && !initial.armed) timer = setTimeout(refresh, initial.wait);
 }
 
 // small helper for apps: the current date at midnight

@@ -683,9 +683,10 @@ views nativas lerem direto, sem JSON.
       contas, concessões temporárias de imagens e checagem de endereços IPv4,
       IPv6 e encapsulados) e seus testes agora são Rust. O agendamento de
       alarmes PIM, lista, adiamentos, deduplicação e prazos também pertencem ao
-      Rust; o adaptador JS ainda faz as consultas, persiste a confirmação e
-      apresenta notificações usando um timer. Modelos e demais transportes
-      ainda precisam migrar; este item permanece aberto.
+      Rust; um timerfd CLOCK_BOOTTIME integrado ao poll substitui o timer JS
+      durante operação normal, com fallback se o descritor falhar. O adaptador
+      ainda consulta o helper, persiste a confirmação e apresenta notificações.
+      Modelos e demais transportes ainda precisam migrar; este item permanece aberto.
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
       `diskwatch.js`, `hardware.jsx`).
       **Avanço parcial:** o indicador de tráfego tem amostragem de `/proc/net/dev`,
@@ -1078,3 +1079,5 @@ mostraram.
 | 2026-12-12 | Fase 2: política de conexão de correio em Rust | Commit desta linha | Política de servidores das contas, concessões temporárias de imagens e classificação de endereços IPv4/IPv6 migradas; teste C de 69 verificações substituído por testes Rust de política e ABI, incorporados ao make test. Comparação prévia passou 69/69; passaram 122 testes de codecs e teste de ABI, 47 verificações do broker e três cenários headless com helper real. Compositor GPU=1, helper e ferramenta independente compilados. Cenários headless são offline; conexões externas físicas não foram testadas. Modelos e transportes seguem pendentes. |
 
 | 2026-12-12 | Fase 2: agendamento de alarmes PIM em Rust | Commit desta linha | Motor Rust mantém lista de alarmes, consultas em voo, adiamentos, tolerância a atraso, deduplicação e prazos; o adaptador conserva consulta assíncrona, persistência de confirmações, timer e notificações. Passaram 770 testes da shell (sete ignorados), integração headless com helper real para disparo, persistência, atualização sem repetição e adiamento, e três cenários de prontidão de Mail/PIM. Compositor GPU=1 e bundles compilados; cenário novo exigido no CI. Serviços, transporte e timer JS ainda pendentes. |
+
+| 2026-12-12 | Fase 2: prazo nativo dos alarmes PIM | Commit desta linha | Timerfd Rust de disparo único no poll do compositor usa CLOCK_BOOTTIME e rearma sem timer JS no caminho normal; falha de criação/armamento conserva fallback. Reinício do serviço invalida consulta abandonada e força atualização. Passaram 772 testes da shell (sete ignorados), teste headless com evento futuro pelo descritor, cenário de fallback e três de prontidão de Mail/PIM. Compositor GPU=1 e bundles compilados; cenário de suspensão física não executado. Consulta, persistência e notificações ainda atravessam o adaptador JS. |

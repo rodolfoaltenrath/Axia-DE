@@ -777,6 +777,16 @@ void js_mail_dispatch(void) {
     drain_jobs();
 }
 
+extern int axia_pim_alarm_fd(void);
+extern void axia_pim_alarm_clear(void);
+int js_pim_alarm_fd(void) { return ctx ? axia_pim_alarm_fd() : -1; }
+void js_pim_alarm_dispatch(void) {
+    if (!ctx) return;
+    axia_pim_alarm_clear();
+    JS_FreeValue(ctx, call_global("__lordPimAlarmWake", 0, NULL));
+    drain_jobs();
+}
+
 extern int axia_net_status_fd(void);
 int js_net_status_fd(void) { return ctx ? axia_net_status_fd() : -1; }
 void js_net_status_dispatch(void) {

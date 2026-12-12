@@ -670,7 +670,8 @@ jobs:
       - name: Calendar and reminders native alarm scheduling
         if: matrix.gpu == 1
         env:
-          AXIA_PIM_ALARM_OUTPUT: ${{ runner.temp }}/axia-pim-alarm
+          AXIA_PIM_ALARM_OUTPUT: ${{ runner.temp }}/axia-pim-alarm/native
+          AXIA_PIM_ALARM_FALLBACK_OUTPUT: ${{ runner.temp }}/axia-pim-alarm/fallback
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test pim_alarms_runtime -- --ignored --nocapture --test-threads=1
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1

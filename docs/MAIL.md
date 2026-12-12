@@ -316,9 +316,9 @@ reminders list, an address book); CalDAV/CardDAV accounts add the server's colle
 The session's Rust scheduler (`rust/axia-shell/src/pim_alarms.rs`) keeps the alarm list,
 snoozes, refresh state and firing decisions outside app windows. `startShell` calls the SDK
 adapter `startReminders()`, which asks `axia-maild` for the alarms of the next 36 hours
-(event `VALARM`s, and to-dos at their due time — 9:00 for all-day ones), sets one timer to the next
-one (in pieces of at most a minute when it is close, because the monotonic clock stops during
-suspend), rings a sticky notification (Snooze 10 min, *Mark as done* for to-dos, Open), and
+(event `VALARM`s, and to-dos at their due time — 9:00 for all-day ones). A Rust-owned
+`CLOCK_BOOTTIME` timerfd wakes the compositor, with a JavaScript timer fallback if it cannot be
+armed. The adapter rings a sticky notification (Snooze 10 min, *Mark as done* for to-dos, Open), and
 remembers what rang in `settings.pimAlarms.fired`. An alarm missed by less than 10 minutes still
 rings. It re-reads the list whenever calendar data changes.
 

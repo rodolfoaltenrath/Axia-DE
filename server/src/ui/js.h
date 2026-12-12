@@ -24,6 +24,8 @@ int    js_search_fd(void);
 void   js_search_dispatch(void);      /* Rust worker completion → session compatibility adapter */
 int    js_mail_fd(void);
 void   js_mail_dispatch(void);
+int    js_pim_alarm_fd(void);
+void   js_pim_alarm_dispatch(void);
 int    js_net_status_fd(void);
 void   js_net_status_dispatch(void);
 int    js_disk_alert_fd(void);
