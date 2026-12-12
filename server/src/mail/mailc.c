@@ -44,9 +44,16 @@ typedef struct { int handle, w, h, owner; uint32_t *px; uint64_t seq; } Img;
  * app process is an "owner" with its own event queue. Replies to its requests go only there; the
  * events axia-maild broadcasts go to the session (owner 0) and to every owner whose mask allows
  * them. brokermail.c reads these queues and forwards them over the broker. */
-typedef struct { int used, mask; JBuf ev; } Owner;
-typedef struct { int id, owner; } Route;
-#define MAX_ROUTE 512
+/* Queue contents, owner slots, request routes and counters live in Rust. */
+extern int axia_mail_queue_open(int mask);
+extern void axia_mail_queue_close(int owner);
+extern int axia_mail_queue_request(int owner);
+extern int axia_mail_queue_take(int id);
+extern void axia_mail_queue_cancel(int id);
+extern void axia_mail_queue_crash(void);
+extern int axia_mail_queue_pending(void);
+extern int axia_mail_queue_push(int owner, const unsigned char *event, size_t len, int pim, int reply);
+extern char *axia_mail_queue_poll(int owner);
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t send_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -54,8 +61,6 @@ static pthread_mutex_t img_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t thread;
 static int running, sock = -1, wakefd = -1;
 static pid_t child;
-static int next_id = 1, pending;
-static JBuf events;
 static char helper[PATH_MAX], cfg_path[PATH_MAX], cache_path[PATH_MAX];
 static Allow allow[MAX_ALLOW];
 static int nallow;
@@ -65,8 +70,6 @@ static size_t img_bytes;
 static uint64_t img_seq;
 static int next_handle = 1;
 static double last_crash;
-static Owner owners[MAIL_OWNERS + 1];          /* index 1..MAIL_OWNERS; 0 is the session (events) */
-static Route routes[MAX_ROUTE];
 static int owner_wake = -1;
 /* The session installs its Rust-owned signal; standalone consumers can still
  * use mail_poll without linking the compositor. */
@@ -283,13 +286,6 @@ static void owner_signal(void) {
     if (write(owner_wake, &one, sizeof one) < 0) { /* already signalled */ }
 }
 
-/* Which owner sent request `id` (0 = the session); the route is consumed. Called with mu held. */
-static int route_take(int id) {
-    if (id <= 0) return 0;
-    for (int i = 0; i < MAX_ROUTE; i++) if (routes[i].id == id) { int o = routes[i].owner; routes[i].id = 0; return o; }
-    return 0;
-}
-
 /* Events that an owner with MAIL_EV_PIM (Calendar, Contacts, Reminders) may see: no mail
  * metadata ("new" carries senders and subjects), only that the PIM data changed. */
 static int pim_event(const char *data, size_t dlen) {
@@ -305,69 +301,56 @@ static int pim_event(const char *data, size_t dlen) {
 
 /* owner >= 0: a reply (done/err) for that owner; -1: a broadcast (evt, crash); -2: a reply for
  * an app process that is gone (dropped). */
+/* Called with mu held, so owner closure cannot race route consumption and delivery. */
+static int ev_push_locked(int owner, int id, const char *type, const char *data, size_t dlen) {
+    JBuf event;
+    jb_init(&event);
+    ev_append(&event, id, type, data, dlen);
+    int reply = strcmp(type, "evt") && strcmp(type, "crash");
+    int pim = !strcmp(type, "crash") || (owner == -1 && pim_event(data, dlen));
+    int signals = event.oom ? 0 : axia_mail_queue_push(owner, (const unsigned char *)event.p, event.n, pim, reply);
+    jb_free(&event);
+    return signals;
+}
+
+static void ev_signal(int signals, void (*notify)(void)) {
+    if (signals & 2) owner_signal();
+    if (notify) notify();
+}
+
 static void ev_push_to(int owner, int id, const char *type, const char *data, size_t dlen) {
     pthread_mutex_lock(&mu);
-    int sig = 0;
-    void (*notify)(void) = NULL;
-    if (owner == -2) { /* dropped */ }
-    else if (owner > 0) {
-        if (owner <= MAIL_OWNERS && owners[owner].used) { ev_append(&owners[owner].ev, id, type, data, dlen); sig = 1; }
-    } else {
-        ev_append(&events, id, type, data, dlen);
-        notify = session_notify;
-        if (owner < 0) {
-            int pim = !strcmp(type, "crash") || pim_event(data, dlen);
-            for (int o = 1; o <= MAIL_OWNERS; o++)
-                if (owners[o].used && (owners[o].mask == MAIL_EV_ALL || pim)) { ev_append(&owners[o].ev, id, type, data, dlen); sig = 1; }
-        }
-    }
-    if (strcmp(type, "evt") && strcmp(type, "crash") && pending > 0) pending--;
+    int signals = ev_push_locked(owner, id, type, data, dlen);
+    void (*notify)(void) = (signals & 1) ? session_notify : NULL;
     pthread_mutex_unlock(&mu);
-    if (sig) owner_signal();
-    if (notify) notify();
+    ev_signal(signals, notify);
 }
 
 static void ev_push(int id, const char *type, const char *data, size_t dlen) {
     int bcast = !strcmp(type, "evt") || !strcmp(type, "crash");
-    int owner = -1;
-    if (!bcast) { pthread_mutex_lock(&mu); owner = route_take(id); pthread_mutex_unlock(&mu); }
-    ev_push_to(owner, id, type, data, dlen);
+    pthread_mutex_lock(&mu);
+    int owner = bcast ? -1 : axia_mail_queue_take(id);
+    int signals = ev_push_locked(owner, id, type, data, dlen);
+    void (*notify)(void) = (signals & 1) ? session_notify : NULL;
+    pthread_mutex_unlock(&mu);
+    ev_signal(signals, notify);
 }
 
-char *mail_poll(void) {
-    pthread_mutex_lock(&mu);
-    char *r = NULL;
-    if (events.n) {
-        size_t n = events.n;
-        r = malloc(n + 3);
-        if (r) { r[0] = '['; memcpy(r + 1, events.p, n); r[n + 1] = ']'; r[n + 2] = 0; }
-        events.n = 0;
-    }
-    pthread_mutex_unlock(&mu);
-    return r;
-}
+char *mail_poll(void) { return axia_mail_queue_poll(0); }
 
 int mail_owner_open(int mask) {
     pthread_mutex_lock(&mu);
     if (owner_wake < 0) owner_wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    int got = -1;
-    for (int o = 1; o <= MAIL_OWNERS && got < 0; o++) if (!owners[o].used) {
-        jb_init(&owners[o].ev);
-        owners[o].used = 1;
-        owners[o].mask = mask == MAIL_EV_ALL ? MAIL_EV_ALL : MAIL_EV_PIM;
-        got = o;
-    }
+    int owner = axia_mail_queue_open(mask);
     pthread_mutex_unlock(&mu);
-    return got;
+    return owner;
 }
 
 void mail_owner_close(int owner) {
     if (owner <= 0 || owner > MAIL_OWNERS) return;
     pthread_mutex_lock(&mu);
-    if (owners[owner].used) { jb_free(&owners[owner].ev); owners[owner].used = 0; }
-    for (int i = 0; i < MAX_ROUTE; i++) if (routes[i].id && routes[i].owner == owner) routes[i].owner = -2;   /* its replies are dropped */
-    pthread_mutex_unlock(&mu);
-    /* its decoded images go too */
+    axia_mail_queue_close(owner);
+    /* Keep the owner slot closed until its images have been removed. */
     pthread_mutex_lock(&img_mu);
     for (int i = 0; i < MAX_IMG; i++) if (imgs[i].px && imgs[i].owner == owner) {
         img_bytes -= (size_t)imgs[i].w * (size_t)imgs[i].h * 4;
@@ -375,27 +358,15 @@ void mail_owner_close(int owner) {
         memset(&imgs[i], 0, sizeof imgs[i]);
     }
     pthread_mutex_unlock(&img_mu);
+    pthread_mutex_unlock(&mu);
 }
 
-char *mail_poll_owner(int owner) {
-    if (owner <= 0 || owner > MAIL_OWNERS) return NULL;
-    pthread_mutex_lock(&mu);
-    char *r = NULL;
-    Owner *o = &owners[owner];
-    if (o->used && o->ev.n) {
-        size_t n = o->ev.n;
-        r = malloc(n + 3);
-        if (r) { r[0] = '['; memcpy(r + 1, o->ev.p, n); r[n + 1] = ']'; r[n + 2] = 0; }
-        o->ev.n = 0;
-    }
-    pthread_mutex_unlock(&mu);
-    return r;
-}
+char *mail_poll_owner(int owner) { return owner > 0 ? axia_mail_queue_poll(owner) : NULL; }
 
 int mail_owner_pollfd(void) { return owner_wake; }
 void mail_owner_clear_wake(void) { uint64_t v; if (owner_wake >= 0 && read(owner_wake, &v, sizeof v) < 0) { /* nothing pending */ } }
 
-int mail_pending(void) { pthread_mutex_lock(&mu); int p = pending; pthread_mutex_unlock(&mu); return p; }
+int mail_pending(void) { return axia_mail_queue_pending(); }
 
 /* ---- images ---- */
 
@@ -609,13 +580,8 @@ static void *loop(void *arg) {
             pthread_mutex_unlock(&send_mu);
             if (child > 0) { kill(child, SIGKILL); waitpid(child, NULL, 0); child = 0; }
             pthread_mutex_lock(&mu);
-            int np = pending;
-            pending = 0;
             running = 0;
-            pthread_mutex_unlock(&mu);
-            (void)np;
-            pthread_mutex_lock(&mu);
-            memset(routes, 0, sizeof routes);           /* every pending request failed */
+            axia_mail_queue_crash();
             pthread_mutex_unlock(&mu);
             ev_push_to(-1, 0, "crash", NULL, 0);
             last_crash = now_ms();
@@ -632,14 +598,16 @@ static void *loop(void *arg) {
             if (m.json && !json_parse(m.json, m.len, &d, NULL, 0)) { w = (int)json_num(d.root, "w", 0); h = (int)json_num(d.root, "h", 0); json_free(&d); }
             int handle = -1;
             pthread_mutex_lock(&mu);
-            int owner = route_take((int)m.h.id);
-            pthread_mutex_unlock(&mu);
+            int owner = axia_mail_queue_take((int)m.h.id);
             if (owner >= 0 && m.nfds == 1 && w > 0 && h > 0 && w <= 8192 && h <= 8192 && doc_check_sealed(m.fds[0], (size_t)w * (size_t)h * 4) >= 0)
                 handle = img_store(w, h, m.fds[0], owner);
             char j[96];
             if (handle > 0) snprintf(j, sizeof j, "{\"image\":%d,\"w\":%d,\"h\":%d}", handle, w, h);
             else snprintf(j, sizeof j, "{\"error\":\"image\"}");
-            ev_push_to(owner, (int)m.h.id, handle > 0 ? "done" : "err", j, strlen(j));
+            int signals = ev_push_locked(owner, (int)m.h.id, handle > 0 ? "done" : "err", j, strlen(j));
+            void (*notify)(void) = (signals & 1) ? session_notify : NULL;
+            pthread_mutex_unlock(&mu);
+            ev_signal(signals, notify);
             break;
         }
         default: break;
@@ -743,21 +711,14 @@ int mail_request(const char *json, size_t len, int *fds, int nfds) { return mail
 int mail_request_as(int owner, const char *json, size_t len, int *fds, int nfds) {
     if (owner < 0 || owner > MAIL_OWNERS || mail_start()) { for (int i = 0; i < nfds; i++) close(fds[i]); return -1; }
     pthread_mutex_lock(&mu);
-    if (owner > 0) {
-        int slot = -1;
-        for (int i = 0; i < MAX_ROUTE && slot < 0; i++) if (!routes[i].id) slot = i;
-        if (!owners[owner].used || slot < 0) { pthread_mutex_unlock(&mu); for (int i = 0; i < nfds; i++) close(fds[i]); return -1; }
-        routes[slot] = (Route){ next_id, owner };
-    }
-    int id = next_id++;
-    if (next_id > 1 << 30) next_id = 1;
-    pending++;
+    int id = axia_mail_queue_request(owner);
+    if (id < 0) { pthread_mutex_unlock(&mu); for (int i = 0; i < nfds; i++) close(fds[i]); return -1; }
     pthread_mutex_unlock(&mu);
     pthread_mutex_lock(&send_mu);
     int r = sock >= 0 ? doc_send(sock, MQ_REQ, (uint32_t)id, json, len, nfds ? fds : NULL, nfds) : -1;
     pthread_mutex_unlock(&send_mu);
     for (int i = 0; i < nfds; i++) close(fds[i]);
-    if (r) { pthread_mutex_lock(&mu); pending--; route_take(id); pthread_mutex_unlock(&mu); return -1; }
+    if (r) { pthread_mutex_lock(&mu); axia_mail_queue_cancel(id); pthread_mutex_unlock(&mu); return -1; }
     return id;
 }
 

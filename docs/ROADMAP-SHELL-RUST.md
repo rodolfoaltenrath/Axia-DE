@@ -670,8 +670,14 @@ views nativas lerem direto, sem JSON.
       os quatro processos reais passaram com `axia-maild`, incluindo restrições
       por app, isolamento de respostas, evento e assinante tardio. Testes Rust
       cobrem limites, lotes parciais, UTF-8 fragmentado e rearme; hosts antigos
-      conservam o fallback, também simulado. Modelos, filas do broker e transporte
-      JSON ainda precisam migrar; este item permanece aberto.
+      conservam o fallback, também simulado. As filas da sessão e do broker,
+      proprietários, rotas, IDs e pedidos pendentes agora pertencem ao Rust;
+      respostas tardias são descartadas mesmo após reutilização de proprietário.
+      A entrega e a limpeza de imagens compartilham a proteção do fechamento.
+      Seis testes Rust cobrem isolamento, concorrência, filtros, limites, crash e
+      reutilização; os testes com helper real passaram para sessão e quatro apps.
+      Modelos, transporte e formatação JSON ainda precisam migrar; este item
+      permanece aberto.
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
       `diskwatch.js`, `hardware.jsx`).
       **Avanço parcial:** o indicador de tráfego tem amostragem de `/proc/net/dev`,
@@ -1056,3 +1062,5 @@ mostraram.
 | 2026-11-25 | Terminal: cliente tmux em modo de controle (etapa 5) | Commit desta linha | `tmux.rs` puro (protocolo `%begin`/`%end` pareado com os comandos na ordem de envio, notificações, layouts do tmux convertidos em árvore binária de painéis, tamanho da janela) e `tmux_window.rs` (a sessão com `tmux -CC` vira porta que só aceita Esc para soltar o tmux; cada janela do tmux vira aba de uma janela própria aberta com `windows.open` e `tmuxGateway`; cada painel tem sessão feita pelo servidor, preenchida com `capture-pane` e posição do cursor, e o layout espera as sessões; ações da janela viram comandos do tmux; clique seleciona o painel; redimensionar avisa `refresh-client -C` uma vez; fechar a janela solta o tmux; `%exit` fecha as sessões com aviso; sessões em modo de controle após reinício do servidor são retomadas). Transporte novo: `term.tmuxPane` e os efeitos `tmuxCommand`, `feed` e `tmuxReady`. Uma janela que perde a última sessão por evento lido por outra passa a ser fechada. Passaram 121 testes do crate (21 novos). Falta a etapa 6 (registro, serviços de transporte, remoção do JSX/JS, arranjos e layout vivo, teste com shell real); nenhuma caixa inteira concluída. |
 | 2026-11-25 | Terminal: registro e remoção do JSX/JS (etapa 6) | Commit desta linha | Terminal registrado como app compilado (`manifest.rs`, `rust/native_apps.rs`, registro das views nativas) com menu do Dock (Nova janela, Nova aba). `apps/terminal` ficou só com Rust: removidos `index.jsx`, `Chrome.jsx`, `Panes.jsx`, `Preferences.jsx`, `state.js`, `tmux.js`, `iterm.js`, `profiles.js`, `keys.js` e `manifest.json`. `runtime/native_terminal_services.js` é só transporte: chamadas `term.*`, efeitos de entrada nas sessões, eventos guardados enquanto nenhuma janela está montada, guarda de fechar, janela suspensa (F12) e o fechamento das sessões quando a janela sai do gerenciador (as sessões não seguem o lease: minimizar não as mata). Passaram 121 testes do crate, os testes do registro e o novo teste Node do transporte. Falta o teste GPU com shell real, arranjos e layout vivo; nenhuma caixa inteira concluída. Não validado em interface gráfica nesta máquina. |
 | 2026-11-25 | Terminal: arranjos, layout vivo e tamanho da janela nova | Commit desta linha | Novo `restore.rs`: salvar/restaurar arranjos (moldura, abas, árvores, pastas e perfis), layout vivo salvo só quando muda e que devolve os shells sobreviventes ao lugar pela chave do guardião (os não citados ganham uma aba), e moldura da janela nova pelas colunas e linhas do perfil padrão. Transporte novo: `windows.frames`, `term.list`, `term.ackRestored`. Passaram 129 testes do crate (8 novos) e o teste Node do transporte. Falta o teste GPU com shell real; nenhuma caixa inteira concluída. |
+
+| 2026-12-12 | Fase 2: filas e roteamento do correio em Rust | Commit desta linha | Estado das filas da sessão e dos apps isolados, proprietários, rotas, IDs e pedidos pendentes migrados; fechamento sincronizado com entrega e limpeza de imagens. Seis testes Rust da fila, 110 testes existentes de codecs, 69 verificações do cliente, 47 do broker e três cenários headless com helper real passaram. Compositor GPU=1 e ferramenta independente compilados. Modelos e transporte JSON permanecem pendentes. |
