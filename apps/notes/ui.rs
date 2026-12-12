@@ -597,19 +597,19 @@ fn note_date(app: &mut App, iso: &str) -> String {
 }
 fn composition(app: &App) -> Option<Value> {
     let st = &app.composition;
-    let preedit = st["preedit"].as_str().unwrap_or("");
-    let candidates = st["candidates"].as_array();
-    if preedit.is_empty() && candidates.is_none_or(|c| c.is_empty()) {
+    let preedit = &st.preedit;
+    let candidates = &st.candidates;
+    if preedit.is_empty() && candidates.is_empty() {
         return None;
     }
-    let selected = st["selected"].as_u64().unwrap_or(0) as usize;
+    let selected = st.selected;
     let mut children = vec![];
     if !preedit.is_empty() {
         children.push(text(json!(preedit),json!({"fontSize":15,"color":"#222","borderBottomWidth":1,"borderBottomColor":"#0a5fd0"})));
     }
-    if let Some(list) = candidates {
+    if !candidates.is_empty() {
         let first = selected / 9 * 9;
-        children.push(row("ime-candidates",list.iter().enumerate().skip(first).take(9).map(|(i,c)|text(json!(format!("{} {}",i-first+1,c.as_str().unwrap_or(""))),json!({"fontSize":14,"padding":4,"borderRadius":4,"backgroundColor":if i==selected{"#0a5fd0"}else{"#fff"},"color":if i==selected{"#fff"}else{"#222"}}))).collect()));
+        children.push(row("ime-candidates",candidates.iter().enumerate().skip(first).take(9).map(|(i,c)|text(json!(format!("{} {}",i-first+1,c)),json!({"fontSize":14,"padding":4,"borderRadius":4,"backgroundColor":if i==selected{"#0a5fd0"}else{"#fff"},"color":if i==selected{"#fff"}else{"#222"}}))).collect()));
     }
     Some(v(
         "composition",

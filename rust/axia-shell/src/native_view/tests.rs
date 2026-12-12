@@ -1252,6 +1252,36 @@ fn native_field_composition_is_transient_and_follows_focus_and_selection() {
     assert_eq!(secure.ime_key(&key(b'g')), Some(false));
     assert!(!secure.text().contains('ㅎ'), "secure fields never enter the input method");
     drop(secure); scene::destroy(mount);
+
+    struct Editor(Rc<RefCell<(String, axia_native::ImeComposition)>>, bool);
+    impl NativeApp for Editor {
+        fn request(&mut self, input: &Value) -> Value {
+            if input["cmd"] == "sync" { json!({"tree":{"kind":"text","label":self.0.borrow().1.preedit}}) }
+            else { json!({}) }
+        }
+        fn text_input(&self) -> bool { self.1 }
+        fn native_ime(&self) -> bool { true }
+        fn set_composition(&mut self, value: axia_native::ImeComposition) { self.0.borrow_mut().1 = value; }
+        fn paste(&mut self, text: &str) -> Option<Value> { self.0.borrow_mut().0.push_str(text); Some(json!({})) }
+        fn blur(&mut self) { self.1 = false; }
+    }
+    let state = Rc::new(RefCell::new((String::new(), axia_native::ImeComposition::default())));
+    let mount = scene::create(scene::VIEW);
+    let mut editor = Host::new(mount, Box::new(Editor(state.clone(), true)), "", None);
+    editor.facts(json!({}));
+    for c in b"gks" { assert_eq!(editor.ime_key(&key(*c)), Some(true)); }
+    assert_eq!(state.borrow().1.preedit, "한");
+    assert_eq!(state.borrow().0, "", "the editor receives no provisional text");
+    assert_eq!(editor.ime_key(&enter), Some(false));
+    assert_eq!(state.borrow().0, "한");
+    assert!(state.borrow().1.preedit.is_empty());
+    assert_eq!(editor.ime_key(&key(b'g')), Some(true));
+    editor.pointer("down", mount, 1., 1., 0);
+    assert!(state.borrow().1.preedit.is_empty(), "moving the editor caret discards composition");
+    assert_eq!(editor.ime_key(&key(b'g')), Some(true));
+    editor.window_focus(false);
+    assert!(state.borrow().1.preedit.is_empty(), "editor focus loss discards composition");
+    drop(editor); scene::destroy(mount);
     unsafe { crate::input_method::ime_set(c"".as_ptr()); }
 }
 

@@ -3,8 +3,8 @@
 //!
 //! The document and the editing rules are in `buffer.rs`, `edit.rs`, `search.rs` and
 //! `syntax.rs`; disk access is in `files.rs`; the widget trees are in `ui.rs`. The shared
-//! services only run what Rust asks for: the file dialog, the window menus, close guard and
-//! events, printing and the input method.
+//! services only run what Rust asks for: the file dialog, the window menus, close guard,
+//! events and printing. Input-method composition comes directly from the native host.
 mod buffer;
 mod edit;
 mod files;
@@ -19,7 +19,7 @@ mod tests;
 use crate::native_view::{
     async_jobs::{Completed, Jobs},
     i18n::I18n,
-    measure_text, KeyFacts, NativeApp,
+    measure_text, ImeComposition, KeyFacts, NativeApp,
 };
 use axia_fs::policy::Policy;
 use buffer::{pos, Cursor, Doc, Kind, Pos};
@@ -205,7 +205,6 @@ enum Drag {
 enum Tag {
     Events,
     Pick(PickMode),
-    Composition,
     Ignore,
 }
 
@@ -253,8 +252,7 @@ pub struct App {
     menus: Value,
     title: String,
     guard: Option<bool>,
-    input_context: bool,
-    composition: Value,
+    composition: ImeComposition,
     events_pending: bool,
     events_at: i64,
     last_tree: Value,
@@ -299,8 +297,7 @@ impl Default for App {
             menus: Value::Null,
             title: String::new(),
             guard: None,
-            input_context: false,
-            composition: Value::Null,
+            composition: ImeComposition::default(),
             events_pending: false,
             events_at: 0,
             last_tree: Value::Null,
@@ -1021,13 +1018,6 @@ impl App {
                     self.message = Some((false, error));
                 }
             },
-            Tag::Composition => {
-                if let Ok(state) = done.result {
-                    if self.input_context {
-                        self.composition = state;
-                    }
-                }
-            }
             Tag::Ignore => {
                 if let Err(code) = done.result {
                     let error = self.i18n.error(&code);
@@ -1223,14 +1213,6 @@ impl App {
     fn output(&mut self, now: i64) -> Value {
         let mut out = json!({});
         if self.booted {
-            let context = self.takes_text();
-            if context != self.input_context {
-                self.input_context = context;
-                if !context {
-                    self.composition = Value::Null;
-                }
-                self.jobs.enqueue(Tag::Ignore, "inputMethod.context", json!([context]));
-            }
             if let Some(effect) = self.jobs.pump(now) {
                 out["effect"] = effect;
             }
@@ -1255,9 +1237,6 @@ impl App {
         if self.booted && self.focused && !self.events_pending && now >= self.events_at {
             self.events_pending = true;
             self.jobs.enqueue(Tag::Events, "windows.events", json!([]));
-            if self.takes_text() {
-                self.jobs.enqueue(Tag::Composition, "inputMethod.state", json!([]));
-            }
         }
         self.refresh_find();
         self.sync_shell();
@@ -1315,9 +1294,14 @@ impl NativeApp for App {
     fn text_input(&self) -> bool {
         self.takes_text()
     }
+    fn native_ime(&self) -> bool { true }
+    fn set_composition(&mut self, composition: ImeComposition) {
+        self.composition = composition;
+    }
     fn blur(&mut self) {
         self.editing = false;
         self.drag = None;
+        self.composition = ImeComposition::default();
     }
     fn paste(&mut self, text: &str) -> Option<Value> {
         if !self.takes_text() {

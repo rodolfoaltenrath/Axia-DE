@@ -682,6 +682,18 @@ jobs:
           name: axia-ime
           path: ${{ runner.temp }}/axia-ime
           if-no-files-found: warn
+      - name: Native IME in Editor and Notes
+        if: matrix.gpu == 1
+        env:
+          AXIA_EDITOR_IME_EDITOR_OUTPUT: ${{ runner.temp }}/axia-editor-ime/editor
+          AXIA_EDITOR_IME_NOTES_OUTPUT: ${{ runner.temp }}/axia-editor-ime/notes
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test editor_ime_runtime -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-editor-ime
+          path: ${{ runner.temp }}/axia-editor-ime
+          if-no-files-found: warn
   rpm:
     needs: [desktop, runtime-memory]
     runs-on: ubuntu-latest

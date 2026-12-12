@@ -17,14 +17,13 @@ mod ui;
 use crate::native_view::{
     async_jobs::{Completed, Jobs},
     i18n::I18n,
-    NativeApp,
+    ImeComposition, NativeApp,
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
 enum Tag {
     Ignore,
     Events,
-    Composition,
     Clipboard(String, String, (usize, usize)),
     Image(String, String, String, (usize, usize)),
 }
@@ -78,9 +77,8 @@ pub struct App {
     ui_revision: u64,
     sidebar_tree: crate::native_view::retained::RetainedTree,
     reader_tree: crate::native_view::retained::RetainedTree,
-    input_context: bool,
     foreground: bool,
-    composition: Value,
+    composition: ImeComposition,
     region: String,
     error: String,
 }
@@ -125,9 +123,8 @@ impl Default for App {
             ui_revision: 0,
             sidebar_tree: Default::default(),
             reader_tree: Default::default(),
-            input_context: false,
             foreground: true,
-            composition: Value::Null,
+            composition: ImeComposition::default(),
             region: String::new(),
             error: String::new(),
         }
@@ -165,8 +162,13 @@ impl NativeApp for App {
     fn text_input(&self) -> bool {
         self.foreground && self.mode == "edit" && self.editor.focused && self.panel.is_empty()
     }
+    fn native_ime(&self) -> bool { true }
+    fn set_composition(&mut self, composition: ImeComposition) {
+        self.composition = composition;
+    }
     fn blur(&mut self) {
         self.editor.focused = false;
+        self.composition = ImeComposition::default();
         self.sidebar_drag = None;
         if self.widget {
             self.mode = "read".into();
@@ -299,15 +301,6 @@ impl App {
         }
     }
     fn output(&mut self, now: i64) -> Value {
-        let context = self.text_input();
-        if self.booted && context != self.input_context {
-            self.input_context = context;
-            if !context {
-                self.composition = Value::Null;
-            }
-            self.jobs
-                .enqueue(Tag::Ignore, "inputMethod.context", json!([context]));
-        }
         let mut out = json!({});
         if let Some(e) = self.jobs.pump(now) {
             out["effect"] = e;
@@ -412,13 +405,6 @@ impl App {
     }
     fn apply(&mut self, done: Completed<Tag>, now: i64) {
         match done.tag {
-            Tag::Composition => {
-                if let Ok(state) = done.result {
-                    if self.text_input() {
-                        self.composition = state;
-                    }
-                }
-            }
             Tag::Events => {
                 self.events_pending = false;
                 self.events_at = now + 100;
@@ -873,10 +859,6 @@ impl App {
                 {
                     self.events_pending = true;
                     self.jobs.enqueue(Tag::Events, "windows.events", json!([]));
-                    if self.text_input() {
-                        self.jobs
-                            .enqueue(Tag::Composition, "inputMethod.state", json!([]));
-                    }
                 }
                 self.menu();
                 let tree = ui::tree(self, now);

@@ -674,12 +674,16 @@ Antes, completar os widgets de `native_view/`. Lacunas conhecidas:
       **Avanço parcial:** os campos `input` do host nativo têm composição
       própria, candidatos, confirmação e descarte ao perder foco. Dicionários
       são compartilhados com o motor da sessão; campos seguros não entram no
-      IME. A caixa permanece aberta para editores que desenham o próprio texto,
-      destaque de segmentos e validação física. Em Fedora 44 passaram 749
+      IME. Editor e Notas agora recebem a composição por um contrato tipado
+      entre o host e o app, sem os serviços JS `inputMethod.context` e
+      `inputMethod.state`; Correio isolado mantém o adaptador próprio. A caixa
+      permanece aberta para outros editores, destaque de segmentos e validação
+      física. Em Fedora 44 passaram 749
       testes da shell (sete ignorados), testes adicionais de posicionamento e
       alteração externa do valor, build GPU=1 e quatro cenários headless com
-      coreano, japonês e chinês; o render headless usa CPU. Capturas em
-      `build/validation/native-ime-final2`; detalhes em `NATIVE-SHELL.md`.
+      coreano, japonês e chinês; oito cenários adicionais cobrem Editor e Notas.
+      O render headless usa CPU. Capturas em `build/validation/native-ime-final2`
+      e `build/validation/native-editor-ime-final`; detalhes em `NATIVE-SHELL.md`.
 - [ ] Arrastar e soltar entre views.
 - [ ] Navegação por teclado e anel de foco.
 - [ ] Listas virtualizadas.

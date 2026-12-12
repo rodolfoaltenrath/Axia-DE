@@ -653,6 +653,11 @@ independentes do estado dividem os dicionários imutáveis por referência.
 teste e o compositor real para coreano, japonês e chinês. Rust verifica os
 resultados e as capturas claro/escuro em 640/1000 px; o driver alcança os
 adaptadores existentes. O CI GPU=1 executa esse teste e guarda as imagens.
-Os editores com desenho próprio de texto, o destaque dos segmentos japoneses
-e a validação física ainda precisam de trabalho; a caixa geral do roadmap
-continua aberta.
+Editor e Notas, que desenham o próprio texto, também recebem o estado de
+composição diretamente por um contrato tipado Rust; as confirmações passam
+pelo caminho de inserção do próprio editor. Não enviam os jobs JS de contexto
+ou de leitura periódica. O teste `editor_ime_runtime` cobre os dois apps em
+claro/escuro, 640/1000 px e os três mecanismos, e exige ausência desses jobs.
+O Correio isolado ainda usa o adaptador de compatibilidade. Outros editores,
+o destaque dos segmentos japoneses e a validação física ainda precisam de
+trabalho; a caixa geral do roadmap continua aberta.

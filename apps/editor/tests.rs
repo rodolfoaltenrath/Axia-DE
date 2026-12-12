@@ -171,7 +171,6 @@ fn a_new_document_is_typed_and_saved_through_the_dialog() {
     let mut w = Window::open(&home, json!({}));
     assert_eq!(w.title, "Untitled");
     assert!(w.shows("Plain text") && w.shows("Line 1, column 1"));
-    assert_eq!(w.called("inputMethod.context").last(), Some(&json!([true])));
     assert_eq!(w.called("windows.closeGuard").last(), Some(&json!(["editor", false])));
     assert_eq!(w.called("windows.menus").len(), 1);
 

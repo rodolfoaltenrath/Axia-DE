@@ -543,15 +543,15 @@ fn confirm(app: &mut App, c: &Colors, tab: u64) -> Value {
 /// The input method's composition and candidates, under the caret.
 fn composition(app: &App, c: &Colors) -> Option<Value> {
     let state = &app.composition;
-    let preedit = text_of(&state["preedit"]);
-    let candidates = state["candidates"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let preedit = &state.preedit;
+    let candidates = &state.candidates;
     if !app.takes_text() || (preedit.is_empty() && candidates.is_empty()) {
         return None;
     }
-    let selected = state["selected"].as_u64().unwrap_or(0) as usize;
+    let selected = state.selected;
     let mut kids = Vec::new();
     if !preedit.is_empty() {
-        kids.push(text(preedit, json!({"fontSize":15,"color":c.text,"borderBottomWidth":1,"borderBottomColor":c.accent})));
+        kids.push(text(preedit.as_str(), json!({"fontSize":15,"color":c.text,"borderBottomWidth":1,"borderBottomColor":c.accent})));
     }
     let first = selected / 9 * 9;
     let list: Vec<Value> = candidates
@@ -560,7 +560,7 @@ fn composition(app: &App, c: &Colors) -> Option<Value> {
         .skip(first)
         .take(9)
         .map(|(i, word)| {
-            text(format!("{} {}", i - first + 1, text_of(word)), json!({"fontSize":14,"padding":4,"borderRadius":4,
+            text(format!("{} {}", i - first + 1, word), json!({"fontSize":14,"padding":4,"borderRadius":4,
                 "backgroundColor":if i == selected { c.accent.clone() } else { json!("transparent") },
                 "color":if i == selected { json!("#ffffff") } else { c.text.clone() }}))
         })

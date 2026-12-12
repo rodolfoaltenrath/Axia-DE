@@ -669,7 +669,10 @@ impl Host {
         let tree = std::slice::from_ref(&reply["tree"]);
         self.root = self.reconcile(self.mount, old, tree);
         self.index();
-        if self.composition.is_some() && find(&mut self.root, self.field).is_none_or(|m| m.spec["secure"] == true) {
+        let invalid_composition = if self.field != 0 {
+            find(&mut self.root, self.field).is_none_or(|m| m.spec["secure"] == true)
+        } else { !self.app.native_ime() || !self.app.text_input() };
+        if self.composition.is_some() && invalid_composition {
             self.clear_composition();
             self.restyle(self.field);
         }
@@ -1528,6 +1531,11 @@ impl Host {
     }
     /// Some(mount) when the event is this view's: JS then sees it on the mount node.
     pub fn pointer(&mut self, kind: &str, target: i32, x: f32, y: f32, button: i32) -> Option<i32> {
+        // A pointer press can move a custom editor's caret without changing the
+        // host's field id. Discard the old composition before moving it, but
+        // keep the hit target alive until the pointer event has been delivered.
+        let cancel_ime = kind == "down" && self.field == 0 && self.composition.is_some();
+        if cancel_ime { self.clear_composition(); }
         self.pointer_info = Some(self.pointer_data(x, y, button));
         if self.capture && kind == "move" {
             self.dispatch(&json!(["pointerMove"]), Map::new());
@@ -1537,6 +1545,7 @@ impl Host {
             self.dispatch(&json!(["dragEnd"]), Map::new());
         }
         self.pointer_info = None;
+        if cancel_ime { self.sync(); }
         out
     }
     fn pointer_event(&mut self, kind: &str, target: i32, x: f32, y: f32, button: i32) -> Option<i32> {
@@ -1813,6 +1822,9 @@ impl Host {
         Some(m.label.clone())
     }
     fn clear_composition(&mut self) {
+        if self.field == 0 && self.composition.is_some() && self.app.native_ime() {
+            self.app.set_composition(axia_native::ImeComposition::default());
+        }
         self.composition = None;
         self.preedit.clear();
         if self.ime_popup != 0 {
@@ -1826,23 +1838,32 @@ impl Host {
     pub(super) fn reset_composition(&mut self) {
         if self.composition.is_some() || !self.preedit.is_empty() || self.ime_popup != 0 {
             self.clear_composition();
-            self.restyle(self.field);
+            if self.field == 0 { self.sync(); } else { self.restyle(self.field); }
         }
     }
     /// Returns None without a native field; Some(false) lets a shortcut continue.
     pub(super) fn ime_key(&mut self, key: &crate::keyboard::KeyInfo) -> Option<bool> {
         if self.update_model_focus() { self.sync(); }
-        if self.field == 0 || !self.owns_text_input() { return None; }
-        if find(&mut self.root, self.field).is_none_or(|m| m.spec["secure"] == true) {
+        if !self.owns_text_input() { return None; }
+        let editor = self.field == 0;
+        if editor && !self.app.native_ime() { return None; }
+        if !editor && find(&mut self.root, self.field).is_none_or(|m| m.spec["secure"] == true) {
             self.clear_composition();
             return Some(false);
         }
         if self.composition.is_none() && !crate::input_method::enabled() { return Some(false); }
         let update = self.composition.get_or_insert_with(Default::default).key(key);
-        self.preedit = update.preedit;
         if !update.committed.is_empty() { self.paste_text(&update.committed); }
-        self.restyle(self.field);
-        self.show_ime_candidates(&update.candidates, update.selected);
+        if editor {
+            self.app.set_composition(axia_native::ImeComposition {
+                preedit: update.preedit, candidates: update.candidates, selected: update.selected,
+            });
+            self.sync();
+        } else {
+            self.preedit = update.preedit;
+            self.restyle(self.field);
+            self.show_ime_candidates(&update.candidates, update.selected);
+        }
         Some(update.consumed)
     }
     fn show_ime_candidates(&mut self, candidates: &[String], selected: usize) {

@@ -12,6 +12,14 @@ pub struct KeyFacts<'a> {
     pub repeat: bool,
     pub shift: bool,
 }
+
+/// An input method's uncommitted text. It never contains the document value.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImeComposition {
+    pub preedit: String,
+    pub candidates: Vec<String>,
+    pub selected: usize,
+}
 impl Default for KeyFacts<'_> {
     fn default() -> Self {
         Self { code: -1, base: "", repeat: false, shift: false }
@@ -59,6 +67,9 @@ pub trait NativeApp {
     fn text_input(&self) -> bool {
         false
     }
+    /// Opt in to the host's native input method rather than a compatibility service.
+    fn native_ime(&self) -> bool { false }
+    fn set_composition(&mut self, _composition: ImeComposition) {}
     fn paste(&mut self, _text: &str) -> Option<Value> {
         None
     }

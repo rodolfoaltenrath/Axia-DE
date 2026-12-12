@@ -302,7 +302,7 @@ fn formatting_menu_and_composition_are_native_and_copy_does_not_erase_empty_clip
         app.menus[1]["items"][0]["action"],
         json!(["format", "bold"])
     );
-    app.composition = json!({"preedit":"にほん","candidates":["日本","二本"],"selected":0});
+    app.composition = ImeComposition { preedit:"にほん".into(), candidates:vec!["日本".into(),"二本".into()], selected:0 };
     let tree = full_tree(&mut app, 1002).to_string();
     assert!(tree.contains("にほん") && tree.contains("日本"));
     app.editor.reset("code");
