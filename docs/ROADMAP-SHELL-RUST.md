@@ -681,8 +681,11 @@ views nativas lerem direto, sem JSON.
       dados validados, compartilhando broadcasts; JSON só é montado ao drenar
       a interface de compatibilidade. A política do conector (servidores de
       contas, concessões temporárias de imagens e checagem de endereços IPv4,
-      IPv6 e encapsulados) e seus testes agora são Rust. Modelos e demais
-      transportes ainda precisam migrar; este item permanece aberto.
+      IPv6 e encapsulados) e seus testes agora são Rust. O agendamento de
+      alarmes PIM, lista, adiamentos, deduplicação e prazos também pertencem ao
+      Rust; o adaptador JS ainda faz as consultas, persiste a confirmação e
+      apresenta notificações usando um timer. Modelos e demais transportes
+      ainda precisam migrar; este item permanece aberto.
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
       `diskwatch.js`, `hardware.jsx`).
       **Avanço parcial:** o indicador de tráfego tem amostragem de `/proc/net/dev`,
@@ -1073,3 +1076,5 @@ mostraram.
 | 2026-12-12 | Fase 2: eventos de correio validados em Rust | Commit desta linha | O cliente envia tipo e dados do helper diretamente à fila Rust, que valida JSON com o leitor estrito, aplica o filtro PIM e compartilha eventos entre destinatários; a serialização ocorre apenas ao drenar. Nove testes Rust da fila, 764 testes da shell (sete ignorados), 69 verificações do cliente, 47 do broker e três cenários headless com helper real passaram. Compositor GPU=1, helper e ferramenta independente compilados. Modelos e outros transportes permanecem pendentes. |
 
 | 2026-12-12 | Fase 2: política de conexão de correio em Rust | Commit desta linha | Política de servidores das contas, concessões temporárias de imagens e classificação de endereços IPv4/IPv6 migradas; teste C de 69 verificações substituído por testes Rust de política e ABI, incorporados ao make test. Comparação prévia passou 69/69; passaram 122 testes de codecs e teste de ABI, 47 verificações do broker e três cenários headless com helper real. Compositor GPU=1, helper e ferramenta independente compilados. Cenários headless são offline; conexões externas físicas não foram testadas. Modelos e transportes seguem pendentes. |
+
+| 2026-12-12 | Fase 2: agendamento de alarmes PIM em Rust | Commit desta linha | Motor Rust mantém lista de alarmes, consultas em voo, adiamentos, tolerância a atraso, deduplicação e prazos; o adaptador conserva consulta assíncrona, persistência de confirmações, timer e notificações. Passaram 770 testes da shell (sete ignorados), integração headless com helper real para disparo, persistência, atualização sem repetição e adiamento, e três cenários de prontidão de Mail/PIM. Compositor GPU=1 e bundles compilados; cenário novo exigido no CI. Serviços, transporte e timer JS ainda pendentes. |

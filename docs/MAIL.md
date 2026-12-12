@@ -313,8 +313,9 @@ reminders list, an address book); CalDAV/CardDAV accounts add the server's colle
 
 ### Alarms with the apps closed
 
-Like the Clock's alarms (`sdk/alarms.js`), they live in the SDK, not in an app window:
-`startShell` calls `startReminders()`, which asks `axia-maild` for the alarms of the next 36 hours
+The session's Rust scheduler (`rust/axia-shell/src/pim_alarms.rs`) keeps the alarm list,
+snoozes, refresh state and firing decisions outside app windows. `startShell` calls the SDK
+adapter `startReminders()`, which asks `axia-maild` for the alarms of the next 36 hours
 (event `VALARM`s, and to-dos at their due time — 9:00 for all-day ones), sets one timer to the next
 one (in pieces of at most a minute when it is close, because the monotonic clock stops during
 suspend), rings a sticky notification (Snooze 10 min, *Mark as done* for to-dos, Open), and

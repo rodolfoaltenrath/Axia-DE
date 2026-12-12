@@ -63,26 +63,16 @@ export const reminders = {
 // stops during suspend). An alarm missed by less than 10 minutes still rings; what was shown is
 // remembered in settings.pimAlarms.fired so it never rings twice.
 
-const MIN = 60000, LATE = 10 * MIN, AHEAD = 36 * 60 * MIN;
-let list = [], timer = null, started = false, refreshing = false;
-const keyOf = (a) => `${a.cal}|${a.uid}|${a.at}`;
-const fired = () => settings.get().pimAlarms?.fired || {};
-function markFired(k) {
-  const now = Date.now();
-  const f = Object.fromEntries(Object.entries(fired()).filter(([, v]) => now - v < 3 * 86400000));
-  f[k] = now;
-  settings.set({ pimAlarms: { ...(settings.get().pimAlarms || {}), fired: f } });
-}
-const snoozed = createStore([]);       // [{ ...alarm, at }] in memory
+let timer = null, started = false;
+const schedule = (cmd, extra = {}) => lord.mail.alarmSchedule(JSON.stringify({ cmd, ...extra }));
 
 function ring(a) {
-  markFired(keyOf(a));
   const when = a.allDay ? '' : formatTime(new Date(a.start));
   const body = [when, a.loc].filter(Boolean).join(' · ');
   const isTodo = a.kind === 'todo';
   const app = isTodo ? 'reminders' : 'calendar';
   const actions = [
-    { id: 'snooze', label: t('calendar.alarm.snooze'), run: () => { snoozed.set((s) => [...s, { ...a, at: Date.now() + 10 * MIN, snooze: true }]); arm(); } },
+    { id: 'snooze', label: t('calendar.alarm.snooze'), run: () => { schedule('snooze', { alarm: a }); arm(); } },
   ];
   if (isTodo) actions.push({ id: 'done', label: t('reminders.alarm.done'), primary: true, run: () => completeTodo(a) });
   actions.push({ id: 'open', label: t('calendar.alarm.open'), run: () => { if (getApp(app)) wm.open(app, { args: { uid: a.uid, cal: a.cal, at: a.start, nonce: Date.now() } }); } });
@@ -99,37 +89,24 @@ async function completeTodo(a) {
 
 function arm() {
   if (timer) { clearTimeout(timer); timer = null; }
-  const now = Date.now();
-  const f = fired();
-  const pending = [...list, ...snoozed.get()].filter((a) => !f[keyOf(a)] || a.snooze);
-  // due now (or missed by a little)
-  for (const a of pending) {
-    if (a.at <= now && now - a.at < LATE) {
-      if (a.snooze) snoozed.set((s) => s.filter((x) => x !== a));
-      ring(a);
-    }
-  }
-  const next = pending.filter((a) => a.at > now).sort((x, y) => x.at - y.at)[0];
-  const wait = next ? Math.min(next.at - now, next.at - now < 60 * MIN ? MIN : 10 * MIN) : 10 * MIN;
-  timer = setTimeout(() => { if (Date.now() - lastFetch > 30 * MIN) refresh(); else arm(); }, Math.max(500, wait));
+  const result = schedule('arm', { fired: settings.get().pimAlarms?.fired || {} });
+  if (!result) return;
+  if (result.fired) settings.set({ pimAlarms: { ...(settings.get().pimAlarms || {}), fired: result.fired } });
+  for (const alarm of result.due || []) ring(alarm);
+  timer = setTimeout(() => { if (schedule('wake')?.refresh) refresh(); else arm(); }, result.wait);
 }
 
-let lastFetch = 0;
 async function refresh() {
-  if (refreshing) return;
-  refreshing = true;
-  try {
-    const now = Date.now();
-    const r = await mailRequest('alarms', { from: now - LATE, to: now + AHEAD });
-    list = r.alarms || [];
-    lastFetch = Date.now();
-  } catch (e) { /* axia-maild not there yet: try later */ }
-  refreshing = false;
+  const range = schedule('begin');
+  if (!range) return;
+  let result = null;
+  try { result = await mailRequest('alarms', range); } catch (e) { /* helper unavailable: retry later */ }
+  schedule('finish', { result });
   arm();
 }
 
 export function startReminders() {
-  if (started || typeof lord === 'undefined' || !lord.mail || !lord.mail.available()) return;
+  if (started || typeof lord === 'undefined' || !lord.mail || !lord.mail.available() || typeof lord.mail.alarmSchedule !== 'function') return;
   started = true;
   hook();
   let last = pimRev.get();
