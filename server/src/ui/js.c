@@ -665,7 +665,13 @@ int js_app_recovery(void) {
     return run_recovery("app", 1);
 }
 
+extern void axia_net_status_enable(int);
+extern void axia_net_status_panel(int);
+extern void axia_net_status_clear(void);
 void js_shutdown(void) {
+    axia_net_status_enable(0);
+    axia_net_status_panel(0);
+    axia_net_status_clear();
     axia_view_shutdown();              /* close native apps before their services and TLS */
     media_shutdown();                   /* the axia-media helpers belong to this context */
     if (ctx) js_wasm_shutdown(ctx);
@@ -766,6 +772,15 @@ void js_mail_dispatch(void) {
     if (!ctx) return;
     axia_mail_wake_clear();
     JS_FreeValue(ctx, call_global("__lordMailReady", 0, NULL));
+    drain_jobs();
+}
+
+extern int axia_net_status_fd(void);
+int js_net_status_fd(void) { return ctx ? axia_net_status_fd() : -1; }
+void js_net_status_dispatch(void) {
+    if (!ctx) return;
+    axia_net_status_clear();
+    JS_FreeValue(ctx, call_global("__lordNetStatusReady", 0, NULL));
     drain_jobs();
 }
 

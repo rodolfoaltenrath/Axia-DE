@@ -24,6 +24,8 @@ int    js_search_fd(void);
 void   js_search_dispatch(void);      /* Rust worker completion → session compatibility adapter */
 int    js_mail_fd(void);
 void   js_mail_dispatch(void);
+int    js_net_status_fd(void);
+void   js_net_status_dispatch(void);
 /* Touchpad (Rust touch/route.rs) → __lordGesture(kind, phase, id, x, y, a, b, c, d):
  * "scroll" (dx, dy, source), "pinch" (scale, rotation, dx, dy), "swipe" (dx, dy, fingers, system). */
 void   js_gesture(const char *kind, const char *phase, int target, float x, float y, double a, double b, double c, double d);

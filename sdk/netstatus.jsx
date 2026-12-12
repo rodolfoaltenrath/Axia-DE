@@ -2,9 +2,9 @@
 // docs/MONITOR.md "The menu bar network item", docs/FIREWALL.md "Blocklists").
 //
 // The item is optional and off by default (settings.monitor.menuItem; Settings → Privacy → Monitor
-// or the Monitor's view menu). While it is shown, once per second: the machine's byte counters
-// (lord.monitor.netTotals(), one small file read) and axia-netperm's notices (firewall.refresh()).
-// Hidden, it costs nothing. Its panel shows the sent/received graph of the last five minutes, the
+// or the Monitor's view menu). While shown, a Rust worker samples the byte counters once per
+// second. It wakes the session for changed bar values or while the panel needs firewall notices.
+// Hidden, sampling stops. Its panel shows the sent/received graph of the last five minutes, the
 // apps moving bytes now, what was denied in the last ten minutes, the firewall mode, the
 // blocklists and a link to the Monitor.
 //
@@ -26,12 +26,27 @@ import { useLauncherApps } from './apps.js';
 import { COMPONENTS } from './netmodel.js';
 
 const SAMPLES = 300;                    // one per second: the last five minutes
-// What the bar shows ({ rx, tx } as short text): it changes only when the rounded rates do, so an
-// idle network redraws nothing. The rates and the five minutes behind them stay out of any store;
-// the panel, while open, reads them once per second.
+// Rust owns the rates and history; this is the presentation mirror for the existing theme.
+// Hosts without the native capability retain the former polling implementation below.
 export const netStatus = createStore({ rx: '0', tx: '0' });
 const live = { rx: 0, tx: 0, hist: [], n: 0 };   // hist: [[rxRate, txRate], …]; n: samples so far
 let timer = null, prev = null, panelOpen = false, ticks = 0;
+const nativeStatus = () => typeof lord !== 'undefined' && lord.monitor?.statusNative === true;
+const panelListeners = new Set();
+
+globalThis.__lordNetStatusReady = () => {
+  if (!nativeStatus()) return;
+  const state = lord.monitor.statusSnapshot();
+  if (!state) return;
+  Object.assign(live, { rx: state.rx, tx: state.tx, hist: state.hist, n: state.n });
+  const old = netStatus.get();
+  if (old.rx !== state.bar_rx || old.tx !== state.bar_tx)
+    netStatus.set({ rx: state.bar_rx, tx: state.bar_tx });
+  if (panelOpen) {
+    firewall.refresh();
+    for (const listener of panelListeners) listener();
+  }
+};
 
 const shown = () => settings.get()?.monitor?.menuItem === true;
 
@@ -58,6 +73,11 @@ function tick() {
 
 function sync() {
   const on = shown();
+  if (nativeStatus()) {
+    lord.monitor.statusEnable(on);
+    if (!on) { live.hist = []; live.rx = 0; live.tx = 0; netStatus.set({ rx: '0', tx: '0' }); }
+    return;
+  }
   if (on && !timer) { prev = null; tick(); timer = setInterval(tick, 1000); }
   else if (!on && timer) { clearInterval(timer); timer = null; prev = null; live.hist = []; netStatus.set({ rx: '0', tx: '0' }); }
 }
@@ -117,6 +137,12 @@ function Panel({ onClose }) {
   useEffect(() => {
     panelOpen = true;
     firewall.refresh();
+    if (nativeStatus()) {
+      const update = () => setTick((x) => x + 1);
+      panelListeners.add(update);
+      lord.monitor.statusPanel(true);
+      return () => { panelOpen = false; panelListeners.delete(update); lord.monitor.statusPanel(false); };
+    }
     const id = setInterval(() => setTick((x) => x + 1), 1000);
     return () => { panelOpen = false; clearInterval(id); };
   }, []);

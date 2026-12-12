@@ -73,6 +73,7 @@ mod evdev;
 mod key_latency;
 mod input_method;
 mod mail_wake;
+mod net_status;
 mod touch;
 mod keygrab;
 mod wayland;

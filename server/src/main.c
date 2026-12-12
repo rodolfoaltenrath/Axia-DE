@@ -2493,6 +2493,8 @@ int main(int argc, char **argv) {
         if (searchbase >= 0) pfd[n++] = (struct pollfd){ search_fd, POLLIN, 0 };
         int mail_fd = js_mail_fd(), mailbase = mail_fd >= 0 ? n : -1;
         if (mailbase >= 0) pfd[n++] = (struct pollfd){ mail_fd, POLLIN, 0 };
+        int net_status_fd = js_net_status_fd(), net_status_base = net_status_fd >= 0 ? n : -1;
+        if (net_status_base >= 0) pfd[n++] = (struct pollfd){ net_status_fd, POLLIN, 0 };
         if (poll(pfd, n, wait) < 0 && errno != EINTR) { perror("poll"); break; }
         loop_wake = mono_ns();                  /* LordBench's frame phases: the next frame starts from here */
         loop_wake_flip = 0;
@@ -2522,6 +2524,7 @@ int main(int argc, char **argv) {
         if (pfd[1].revents & POLLIN) break;
         if (searchbase >= 0 && (pfd[searchbase].revents & POLLIN)) js_search_dispatch();
         if (mailbase >= 0 && (pfd[mailbase].revents & POLLIN)) js_mail_dispatch();
+        if (net_status_base >= 0 && (pfd[net_status_base].revents & POLLIN)) js_net_status_dispatch();
         int lost[INPUT_MAX_DEVICES], nlost = 0;
         for (int i = 0; i < s.input.count; i++) {
             if (pfd[2 + i].revents & POLLIN) input_dispatch(&s.input, i, on_input, &s);

@@ -668,6 +668,16 @@ views nativas lerem direto, sem JSON.
       JSON ainda precisam migrar; este item permanece aberto.
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
       `diskwatch.js`, `hardware.jsx`).
+      **Avanço parcial:** o indicador de tráfego tem amostragem de `/proc/net/dev`,
+      cálculo de taxas, histórico limitado a 300 amostras e valores da barra em
+      Rust. Um worker dorme quando o indicador está oculto e sinaliza a sessão
+      quando a barra muda ou o painel precisa de atualizações; os dois intervalos
+      de um segundo do indicador deixam de existir no caminho nativo. O tema ainda
+      mantém um espelho de apresentação e o fallback JS para hosts antigos.
+      Testes Rust cobriram contadores, histórico e reinício; sessão headless cobriu
+      ativação, sinalização com painel solicitado, parada e rearme, além do fallback
+      simulado. Não foi medida redução de consumo em hardware físico. Os demais
+      modelos, a interface do painel e a vigilância de discos continuam pendentes.
 - [ ] Sugestões, atualizações e `smart.js`, conforme o inventário da Fase 0
       (parte está indisponível no Fedora).
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,

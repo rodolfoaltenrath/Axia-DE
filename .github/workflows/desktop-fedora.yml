@@ -667,6 +667,18 @@ jobs:
           name: axia-mail-wake
           path: ${{ runner.temp }}/axia-mail-wake
           if-no-files-found: warn
+      - name: Network indicator native sampling
+        if: matrix.gpu == 1
+        env:
+          AXIA_NET_STATUS_OUTPUT: ${{ runner.temp }}/axia-net-status/native
+          AXIA_NET_STATUS_LEGACY_OUTPUT: ${{ runner.temp }}/axia-net-status/legacy
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test net_status_runtime -- --ignored --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-net-status
+          path: ${{ runner.temp }}/axia-net-status
+          if-no-files-found: warn
       - name: Verify private session idle budgets
         if: matrix.gpu == 1
         env:
