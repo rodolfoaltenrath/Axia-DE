@@ -311,6 +311,14 @@ pub fn list() -> Vec<Item> {
     }
     out
 }
+/// Is anything in a Trash? The same directories as `list`, without reading the entries' data.
+pub fn any() -> bool {
+    directories().into_iter().any(|root| {
+        let files = root.join("files");
+        policy::open_dir(&files).is_ok()
+            && fs::read_dir(&files).is_ok_and(|mut entries| entries.any(|e| e.is_ok()))
+    })
+}
 pub fn restore(id: &Path) -> Result<()> {
     let (root, name) = validate(id)?;
     let (original, _) = info(&root, &name)?;

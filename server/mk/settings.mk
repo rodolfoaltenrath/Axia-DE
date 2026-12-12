@@ -9,8 +9,8 @@ HW_HDR := $(wildcard src/hw/*.h) src/apps.h $(wildcard src/sysreport/*.h) $(wild
 HW_OBJ := $(HW_SRC:src/%.c=build/obj/%.o)
 $(HW_OBJ): $(HW_HDR)
 build/axia-server: $(HW_OBJ)
-# pure parts: EDID, mode selection, gamma/temperature/sun math, mimeapps.list and globs2,
-# and the admin actions' validators
+# pure parts: EDID, mode selection, mimeapps.list, globs2 and admin validators.
+# Night Light math and ABI coverage run in the Rust test-night target.
 test: build/settings-hw-test
 build/settings-hw-test: tests/settings_hw_test.c src/hw/hw_admin.c src/hw/jbuf.c $(HW_HDR) src/bench/boottest.h $(RUST_LIB) $(BENCH_LIB)
 	@mkdir -p build

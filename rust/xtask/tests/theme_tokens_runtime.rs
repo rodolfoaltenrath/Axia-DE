@@ -43,7 +43,7 @@ globalThis.__lordosApp={default:function Probe(){
  const React=__lordos.require('react'),sdk=__lordos.require('@lordos/sdk'),t=sdk.useTheme(),l=sdk.useLocale();
  React.useEffect(()=>{lord.fs.write('theme.json',JSON.stringify({mode:t.mode,accent:t.accent,scrollBars:t.scrollBars,
   reduceMotion:t.reduceMotion,radius:t.controlRadius,effects:t.effects,blur:t.blur,
-  lang:l.lang,region:l.region,dir:sdk.direction(),accents:Object.keys(t.accents||{}),wallpapers:t.wallpapers}));},[t.mode,t.accent,t.scrollBars,t.reduceMotion,t.controlRadius,t.effects,t.blur,l.lang,l.region,l.dir]);
+  lang:l.lang,region:l.region,dir:sdk.direction(),dockSize:sdk.dockPrefs({dockSize:55}).dockSize,accents:Object.keys(t.accents||{}),wallpapers:t.wallpapers}));},[t.mode,t.accent,t.scrollBars,t.reduceMotion,t.controlRadius,t.effects,t.blur,l.lang,l.region,l.dir]);
  React.useEffect(()=>{const timer=setTimeout(()=>sdk.wm.close(lord.appId),18000);return()=>clearTimeout(timer);},[]);
  return React.createElement(sdk.Text,{style:{color:t.text}},'Isolated appearance probe');
 }};
@@ -66,7 +66,7 @@ async function run(){
   settings.set({mode:'@MODE@',accent:'azul',effects:false,nativeAppearance:'axia',scrollBars:'auto',reduceMotion:false,language:'en',region:'en_US'});
   await sleep(100);
   if(!lord.apps.launchPackage(a))throw Error('First isolated app did not start');
-  beforeRender=await until(()=>{const t=read(a);return t?.mode==='@MODE@'&&t.accent==='#0a84ff'&&t.radius===7&&t.effects===false&&t.lang==='en'&&t.region==='en_US'&&t.dir==='ltr';});
+  beforeRender=await until(()=>{const t=read(a);return t?.mode==='@MODE@'&&t.accent==='#0a84ff'&&t.radius===7&&t.effects===false&&t.lang==='en'&&t.region==='en_US'&&t.dir==='ltr'&&t.dockSize===55;});
   const perform=settingsBridge.perform,localePerform=localeBridge.perform;settingsBridge.perform=()=>{};localeBridge.perform=()=>{};
   lord.settings.state({cmd:'patch',patch:{accent:'violeta',effects:true,nativeAppearance:'adwaita',scrollBars:'always',reduceMotion:true}});
   lord.locale.state({cmd:'patch',value:{lang:'pt',region:'pt_BR',dir:'rtl'}});

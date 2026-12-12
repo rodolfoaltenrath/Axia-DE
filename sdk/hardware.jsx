@@ -2,9 +2,8 @@
 //
 //   displays      store with lord.display.list() (outputs, modes, Night Light, backlight)
 //   applyDisplay  change resolution/refresh/rotation/main display live, with the 15-second
-//                 "Keep these display settings?" countdown (<DisplayConfirm />, drawn by the system)
-//   night         Night Light scheduler: sunset to sunrise (from the time zone's coordinates, never
-//                 from the network) or custom hours, with a 30-minute fade, plus "on until tomorrow"
+//                 "Keep these display settings?" countdown (drawn by the native session)
+//   night         compatibility calls to the resident Rust Night Light service, plus isolated helpers
 //   battery       store with lord.power.state(); low-battery notice; battery in the menu bar
 //   idle          screen off / lock / sleep after N minutes (deadlines live in axia-server)
 //   bluetooth     store with lord.bt.state(); pairing requests (<BluetoothPrompt />)
@@ -23,6 +22,8 @@ import { linuxAppFor, shortAppName } from './apps.js';
 import { admin } from './admin.js';
 import { registerStatusItem } from './statusitems.js';
 import { TextInput } from './components.jsx';
+import { displayConfirmBridge } from './nativedisplay.js';
+import { nativeAppRequest } from './nativeappmodel.js';
 
 const has = (name) => typeof lord !== 'undefined' && lord[name] && typeof lord[name] === 'object';
 const call = (fn, fallback) => { try { return fn(); } catch (e) { return fallback; } };
@@ -32,7 +33,8 @@ export const battery = createStore(has('power') ? call(() => lord.power.state(),
 export const powerProfiles = createStore(has('power') ? call(() => lord.power.profiles(), null) : null);
 export const bluetooth = createStore(has('bt') ? call(() => lord.bt.state(), null) : null);
 export const timedate = createStore(null);
-export const displayConfirm = createStore(null);   // { conn, old, deadline, left }
+export const displayConfirm = createStore(null);   // Native session snapshot: { conn, old, deadline, left }
+displayConfirmBridge.perform = effect => displayConfirm.set(effect.state);
 const btResults = new Set();
 const ppdResults = new Set();
 const sessionPowerResults = new Set();
@@ -70,7 +72,7 @@ export function menuClock(d) {
 const NEUTRAL = 6500;
 const minutesOf = (d) => d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
 
-// Same as night_amount() in server/src/hw/night.c (tested there).
+// Same as night_amount() in rust/axia-codecs/src/night.rs.
 export function nightAmount(now, from, to, fade = 30) {
   const len = (((to - from) % 1440) + 1440) % 1440;
   if (!len) return 0;
@@ -111,11 +113,19 @@ function nightTarget(now = new Date()) {
   return { kelvin: Math.round(NEUTRAL - (NEUTRAL - p.temp) * amount), amount, fading: amount > 0 && amount < 1 };
 }
 
-export const nightActive = () => nightTarget().amount > 0;
+const nightCommand = (action, extra = {}) => {
+  if (typeof lord === 'undefined' || !lord.nativeApps || (typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__)) return null;
+  const reply = nativeAppRequest(lord.nativeApps, { cmd: 'nightCommand', action, ...extra });
+  if (!reply || reply.available === false || reply.error) return null;
+  globalThis.__lordNativeView?.();
+  return reply;
+};
+export const nightActive = () => nightCommand('status')?.active ?? (nightTarget().amount > 0);
 
 // "Turn on until tomorrow" / "off until the next night" (from Control Center): an override
 // that lasts until the end of the current (or next) scheduled night, or 07:00 without a schedule.
 export function setNightManual(on) {
+  if (nightCommand('manual', { on: !!on })) return;
   const now = new Date(), m = minutesOf(now), w = nightWindow();
   const scheduled = w ? nightAmount(m, w.from, w.to, 0) > 0 : false;
   const manual = on === scheduled ? null
@@ -123,62 +133,29 @@ export function setNightManual(on) {
   settings.set({ night: { ...nightPrefs(), manual } });
 }
 
-let nightTimer = 0;
-export function nightTick() {
-  clearTimeout(nightTimer);
-  if (!has('display')) return;
-  const { kelvin, fading } = nightTarget();
-  if (call(() => lord.display.temperature(), NEUTRAL) !== kelvin) call(() => lord.display.setTemperature(kelvin));
-  const p = nightPrefs();
-  if (p.schedule === 'off' && !(p.manual && Date.now() < p.manual.until)) return;
-  // next check: every 30 s while fading, else at most 5 minutes (survives clock and zone changes)
-  nightTimer = setTimeout(nightTick, fading ? 30000 : 300000);
-}
-
-// Preview while dragging the warmth slider in Settings.
-export function previewNight(kelvin) { if (has('display')) call(() => lord.display.setTemperature(kelvin)); }
+// The resident service owns the schedule and clock; these remain SDK adapters.
+export function nightTick() { nightCommand('tick'); }
+export function previewNight(kelvin) { nightCommand('preview', { kelvin }); }
 
 // ---- displays ----
 
 // Applies a mode live and starts the 15-second countdown; keepDisplay() saves it, revert brings back
 // the previous one (also when the countdown runs out with nobody answering).
 // scale is in percent (100–200, 25 % steps; docs/DISPLAYS.md).
+const displayCommand = (action, extra = {}) => {
+  if (typeof lord === 'undefined' || !lord.nativeApps) return { ok: false };
+  const reply = nativeAppRequest(lord.nativeApps, { cmd: 'displayConfirmCommand', action, ...extra });
+  if (reply && 'state' in reply) displayConfirm.set(reply.state);
+  globalThis.__lordNativeView?.();
+  return reply || { ok: false };
+};
 export function applyDisplay(out, { w, h: hh, refresh = 0, rotation = 0, scale = 100, conn = out.id }) {
   if (!has('display')) return false;
-  const d = displays.get();
-  const cur = (d?.outputs || []).find((o) => o.id === conn) || out;
-  const old = { conn: cur.id, w: cur.mode?.w || 0, h: cur.mode?.h || 0, refresh: cur.mode?.refresh || 0, rotation: cur.rotation || 0, scale: cur.scale || 100 };
-  if (!lord.display.apply(conn, w, hh, refresh, rotation, scale)) return false;
-  const prev = displayConfirm.get();
-  displayConfirm.set({ conn, old: prev ? prev.old : old, deadline: Date.now() + 15000, left: 15 });
-  scheduleConfirm();
-  return true;
+  const cur = (displays.get()?.outputs || []).find(o => o.id === conn) || out;
+  return !!displayCommand('apply', { current: cur, mode: { conn, w, h: hh, refresh, rotation, scale } }).ok;
 }
-
-let confirmTimer = 0;
-function scheduleConfirm() {
-  clearTimeout(confirmTimer);
-  const c = displayConfirm.get();
-  if (!c) return;
-  const left = Math.ceil((c.deadline - Date.now()) / 1000);
-  if (left <= 0) { revertDisplay(); return; }
-  if (left !== c.left) displayConfirm.set({ ...c, left });
-  confirmTimer = setTimeout(scheduleConfirm, 250);
-}
-
-export function keepDisplay() {
-  const c = displayConfirm.get();
-  clearTimeout(confirmTimer);
-  displayConfirm.set(null);
-  if (c && has('display')) lord.display.save(c.conn);
-}
-
-export function revertDisplay() {
-  const c = displayConfirm.get();
-  clearTimeout(confirmTimer);
-  displayConfirm.set(null);
-  if (c && has('display')) lord.display.apply(c.old.conn, c.old.w, c.old.h, c.old.refresh, c.old.rotation, c.old.scale || 100);
-}
+export function keepDisplay() { displayCommand('keep'); }
+export function revertDisplay() { displayCommand('revert'); }
 
 // Arrangement, mirror, main display, capture: applied and kept right away (nothing goes dark).
 export function arrangeDisplay(conn, x, y, apply = true) {
@@ -209,27 +186,7 @@ function useSystemTokens() {
     separator: 'rgba(0,0,0,0.12)', control: '#e2e2e7' } : th;
 }
 
-// The "Keep these display settings?" alert, drawn like a standard system alert: a 260 px panel with the icon on
-// top, a 13/700 title, an 11 px body with the countdown and two equal buttons (the default one in the
-// accent color).
-export function DisplayConfirm() {
-  const c = useStore(displayConfirm);
-  const th = useSystemTokens();
-  if (!c) return null;
-  const dark = th.mode !== 'light';
-  return h(View, { style: { position: 'absolute', ...mainBox(), alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.12)', zIndex: 100001 } },
-  h(View, { style: { width: 260, borderRadius: 12, paddingTop: 20, paddingHorizontal: 16, paddingBottom: 16, alignItems: 'center',
-    backgroundColor: dark ? '#2b2b2f' : '#ececee', border: `1px solid ${dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)'}`,
-    boxShadow: '0 18px 50px rgba(0,0,0,0.4)' } },
-  h(DisplayGlyph, { size: 56, color: th.accent }),
-  h(Text, { style: { width: 228, marginTop: 10, fontSize: 13, fontWeight: 700, color: th.text, textAlign: 'center', lineHeight: 1.3 } }, t('prefs.display.keepTitle')),
-  h(Text, { style: { width: 228, marginTop: 6, fontSize: 11, color: th.text, opacity: 0.8, textAlign: 'center', lineHeight: 1.4 } }, t('prefs.display.keepBody', { count: c.left })),
-  h(View, { style: { flexDirection: 'row', gap: 8, marginTop: 16, alignSelf: 'stretch' } },
-    h(DialogButton, { label: t('prefs.display.revert'), onClick: revertDisplay, th, dark }),
-    h(DialogButton, { label: t('prefs.display.keep'), onClick: keepDisplay, primary: true, th, dark }))));
-}
-
+// Compatibility glyph for SDK consumers; the session confirmation is native.
 export function DisplayGlyph({ size = 40, color = '#0a84ff' }) {
   const w = size, hh = size * 0.68;
   return h(View, { style: { width: w, height: size, alignItems: 'center' } },
@@ -374,18 +331,16 @@ globalThis.__lordHw = (kind, data) => {
   }
 };
 
-// Called once by startShell: Night Light, idle timers and the battery item.
+// Called once by startShell: idle timers and the battery item.
 export function startHardware() {
   if (!has('display')) return;
-  nightTick();
   applyIdle();
   let last = '';
   settings.subscribe(() => {
     const s = settings.get();
-    const key = JSON.stringify([s.night, s.power]);
+    const key = JSON.stringify(s.power);
     if (key === last) return;
     last = key;
-    nightTick();
     applyIdle();
   });
   registerStatusItem('battery', BatteryStatus, 5);

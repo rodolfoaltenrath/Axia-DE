@@ -15,6 +15,8 @@ mod session;
 mod tests;
 
 pub use layout::{grid, ASSIST_GRID, OVERVIEW_GRID};
+pub(crate) use layout::strip as overview_strip;
+pub(crate) use desktops::MAX_DESKTOPS;
 pub(crate) use session::WeakSession;
 pub use session::{AppCommand, WindowMenuAction, Session, Window, WindowReader, WindowState};
 pub(crate) use session::SwitcherOpening;
@@ -124,7 +126,7 @@ pub fn call(op: &str, args: &[Value]) -> Result<Value, String> {
             Ok(Value::Array(grid(&frames, rect(1)?, &spec).into_iter().map(|p| p.to_value()).collect()))
         }
         "layout.strip" => Ok(layout::strip(a(0), rect(1)?, a(2))),
-        // Settings → Displays' arrangement (sdk/displaysui.jsx, apps/settings/Displays.jsx)
+        // Settings → Displays' arrangement (sdk/displaysui.js, apps/settings/displays.rs)
         "display.numbers" => Ok(displays::numbers(a(0))),
         "display.ok" => {
             let rs = displays::rects(a(0))?;

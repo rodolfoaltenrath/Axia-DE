@@ -18,7 +18,6 @@
 #include <time.h>
 
 void brokersrv_revoke(const char *app, const char *perm) { (void)app; (void)perm; }
-PermState perm_get(const char *app_id, Perm p) { (void)app_id; (void)p; return PERM_ASK; }
 
 int main(int argc, char **argv) {
     int secs = argc > 1 ? atoi(argv[1]) : 10;

@@ -3,6 +3,7 @@
 mod session;
 pub(crate) mod dock_model;
 mod osk_model;
+pub(crate) mod powerbox;
 pub(crate) mod session_model;
 use axia_hw::smart as smart_model;
 mod ui;
@@ -299,10 +300,13 @@ impl AxiaLauncher {
 
     pub(crate) fn request(&mut self, args: &Value) -> Result<Value, &'static str> {
         match args["op"].as_str().unwrap_or("") {
+            "dockPrefs" => Ok(crate::dock_layout::preferences(args)),
+            "assignedDisplay" => Ok(json!({"index":crate::window_policy::assigned_display(&args["value"],args["displays"].as_array().map(Vec::as_slice).unwrap_or(&[]))})),
             "dock" => dock_model::request(args),
             "osk" => osk_model::request(args),
             "smart" => smart_model::request(args),
             "session" => session_model::request(args),
+            "powerbox" => powerbox::request(args),
             "search" => self.search.request(args),
             "sync" => self.sync(args),
             "catalog" => Ok(self.catalog()),

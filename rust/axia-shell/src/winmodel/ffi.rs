@@ -55,13 +55,20 @@ pub extern "C" fn axia_windows_new() -> *mut super::session::Session {
 }
 /// Bind a paint node to a window in this context; no window data crosses the ABI.
 #[no_mangle]
-pub unsafe extern "C" fn axia_windows_bind_fx(s:*const super::Session,id:*const c_char,node:i32)->i32 {
+pub unsafe extern "C" fn axia_windows_bind_fx(s:*const super::Session,id:*const c_char,node:i32,plan:i32)->i32 {
     let Some(session)=s.as_ref()else{return 0;};
     if id.is_null() || node<0 {return 0;}
     let Ok(id)=CStr::from_ptr(id).to_str()else{return 0;};
     if id.len()>512 {return 0;}
     let shared=session.desktop_service();
-    let result=shared.borrow_mut().animation.bind(id,node,crate::native_view::now_ms());
+    let mut shared=shared.borrow_mut();
+    let result=shared.animation.bind(id,node,crate::native_view::now_ms());
+    // bit 0: the theme frames it itself (ownFrame); bit 1: transparent; bit 2: the session paints its frame
+    if plan & 4 != 0 || node == 0 {
+        if let Some(frames)=shared.frames.as_mut() {
+            frames.bind(id,node,crate::window_frame::Plan { own: plan & 1 != 0, transparent: plan & 2 != 0 });
+        }
+    }
     result as i32
 }
 
@@ -90,6 +97,19 @@ pub unsafe extern "C" fn axia_windows_call(
         let op = CStr::from_ptr(op).to_str().map_err(|_| "windows: op is not UTF-8".to_string())?;
         let args: Value = serde_json::from_slice(std::slice::from_raw_parts(json.cast::<u8>(), len)).map_err(|e| format!("windows {op}: {e}"))?;
         let args = args.as_array().ok_or_else(|| format!("windows {op}: arguments are not a list"))?;
+        if op == "overview" {
+            // what the Overview shows, from the session's own state: [facts, app or null]
+            let app = args.get(1).and_then(Value::as_str);
+            let metadata = s.catalog_store().read().clone();
+            return Ok(s.desktop_service().borrow().overview(&metadata, app).to_string());
+        }
+        if op == "overviewOpen" || op == "overviewClose" {
+            // the windows' change, and the Overview as it is now, so JS needs no second call
+            let mut reply = s.call(op, args)?;
+            let metadata = s.catalog_store().read().clone();
+            reply["overview"] = s.desktop_service().borrow_mut().overview_now(&metadata);
+            return Ok(reply.to_string());
+        }
         s.call(op, args).map(|v| v.to_string())
     })();
     let rc = if result.is_ok() { 0 } else { -1 };

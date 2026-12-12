@@ -12,9 +12,13 @@ decides authorization and inhibitor handling; its normal polkit authentication i
 allowed. There is no root helper, forced shutdown or shell command.
 
 Refused/cancelled authorization, blocked operations and unavailable services are
-reported in plain language, and a refusal resumes normal session snapshots. The
-dialog cannot be dismissed while an accepted request is pending. Headless and
-remote-only sessions without a local seat cannot use the host backend. Sessions
+reported in plain language. Before returning a confirmed request to the host
+transport, the Rust controller durably saves native window state and freezes
+autosave. A matching refusal resumes snapshots once, only if this confirmation
+acquired the freeze; existing logout/theme freezes remain owned by their caller.
+Disabled or unstarted restoration stays inactive. The SDK transports the request
+and its response without calling session flush/resume. The dialog cannot be
+dismissed while an accepted request is pending. Headless and remote-only sessions without a local seat cannot use the host backend. Sessions
 managed by the original LordOS daemon retain their existing transport and policy.
 
 `host_power_test.c` captures and answers the actual D-Bus adapter without contacting
@@ -30,9 +34,8 @@ LordOS has its own session manager, `lord-sessiond`. It does the same as GDM or 
 - it verifies passwords;
 - it opens one session per user;
 - it lets several sessions live at the same time (fast user switching);
-- it also serves the remote desktop on the LAN (see [REMOTE.md](REMOTE.md)).
+- it also serves the remote desktop on the LAN (see REMOTE.md).
 
-![Login screen](login-screen.png)
 
 ## Pieces
 
@@ -276,7 +279,6 @@ after the screen went dark`.
 - **Switch User…**: `{"a":"switch"}`. Shows the login screen with another user selected. The
   previous session stays alive in the background and you return to it by logging in again.
 
-  ![Switch user](login-switch-user.png)
 - **Log out:** ends that user's `axia-server` and the monitor goes back to the login screen.
 - **Restarting `lord-sessiond`:**
   - sessions stay alive (`KillMode=process`), and on return you get back in through the login
@@ -307,15 +309,16 @@ card lent to a session has not been tested on real hardware yet.
 
 | | |
 |---|---|
-| ![crown menu](session-power-menu-light.png) | ![crown menu, dark](session-power-menu-dark.png) |
-| ![restart confirmation](session-power-restart-light.png) | ![restart confirmation, dark](session-power-restart-dark.png) |
 
-- **The confirmation** is a native view (`rust/axia-shell/src/power_dialog.rs`), which a theme
-  shows with `<PowerDialog />` in the `modal` layer. It says what will happen and counts down 60
+- **The confirmation** is a native view (`rust/axia-shell/src/power_dialog.rs`), mounted by the
+  resident Rust scene (`native_view/shell_power.rs`) in the shared modal layer. It owns its identity,
+  lifetime, keyboard and fade; the theme does not mount a React component. It counts down 60
   seconds; at zero it does it, as if confirmed. Cancel, Escape or a click outside stops it, Enter
   confirms, and while it is up no key reaches what is under it. It lists the apps that are open
   (they are closed; there is no "unsaved changes" signal to read yet). `sdk/power.jsx` only saves
-  the session, sends the request and passes the host's refusal back. On Fedora, logind checks other
+  the session, sends the request and passes the host's refusal back. Rust admits each request once
+  before the adapter saves or sends anything, rejects stale identities and resumes the session once
+  after a matching refusal. A request already sent stays pending across scene remounts. On Fedora, logind checks other
   sessions and inhibitors when the request is sent, and the sheet shows its refusal. The rest of
   this section describes the original LordOS session daemon.
 - **The request:** `session.restart()` / `session.shutdown()` → `lord.session.power('reboot'|'poweroff')`
@@ -457,7 +460,6 @@ screen.
 
 ## Settings → Users
 
-![Users](login-settings-users.png)
 
 The list comes from `lord.users.list()`, read-only: accounts with uid 1000–59999 and a real
 shell. It shows the avatar, whether the user is an administrator and whether they have an open
@@ -487,9 +489,9 @@ session. Everything that changes something goes through closed `admin.c` actions
   - it is created with the common folders in the system language (Escritorio, Documentos,
     Descargas, Música, Imágenes and Videos; in English or Portuguese if that is the language), its
     `~/.config/user-dirs.dirs` and `user-dirs.locale` (xdg-user-dirs), plus `settings.json` and
-    `locale.conf`. The list lives in one place, `server/src/users/homedirs.c`, which the installer
-    uses too; it matches `lordos-live-prep`. Test: `build/homedirs-test`;
-    ![new user ana, created with her folders](system-new-user.png)
+    `locale.conf`. The historical helper now lives in `rust/axia-platform/src/homedirs.rs`
+    and matches `lordos-live-prep`; no current server consumer calls it.
+    Test: `make -C server test-homedirs`;
   - the username is suggested from the full name;
   - it joins `pipewire` and `plugdev`, and `audio`, `video` and `render` when those groups exist:
     `lord-sessiond` sessions have no logind seat, so there are no `uaccess` ACLs, and without
@@ -524,7 +526,7 @@ session. Everything that changes something goes through closed `admin.c` actions
 | `server/src/remote/mirror.c`           | session side: viewers, lent monitor, size, requests       |
 | `server/src/remote/proto.h`            | the local protocol                                        |
 | `server/src/users/users_admin.c`       | `user-*` actions (deleted, no helper in the standalone desktop) |
-| `server/src/users/homedirs.c`          | common folders and `user-dirs.dirs` (Users and the installer) |
+| `rust/axia-platform/src/homedirs.rs`  | common folders and `user-dirs.dirs` (historical ABI; no current server consumer) |
 | `server/src/remote/netsup.c`           | starts, supervises and adopts `lord-netd` (NETWORK.md)       |
 | `/run/lordos/netd.sock`, `netd.pid`, `netd.enabled` | the system network (NETWORK.md)                 |
 | `server/src/sec/cgroup.c`              | per-session cgroup subtree and per-app scopes (`Delegate=yes`) |
@@ -538,14 +540,14 @@ session. Everything that changes something goes through closed `admin.c` actions
 
 ## Screenshots
 
-- ![session on the monitor compositing on the GPU (llvmpipe, LORD_GPU=1) after going through the login screen](login-session-gpu.png)
-- ![wrong password](login-error.png)
-- ![locked screen](login-locked.png)
-- ![logo menu: lock and switch user](login-menu.png)
-- ![bob on the monitor while lord's session stays open](login-session-second-user.png)
-- ![restart with open sessions](login-restart.png)
-- ![new user](login-new-user.png)
-- ![delete a user](login-delete-user.png)
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
 
 ## Pending
 

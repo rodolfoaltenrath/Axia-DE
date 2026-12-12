@@ -67,7 +67,6 @@ They are shown in the Store and in the install dialog:
 
 | | |
 |---|---|
-| ![unsigned](signing-unsigned.png) | ![revoked](signing-revoked.png) |
 | An unsigned package warns before installing | A revoked package is not installed, with a clear message |
 
 ## Rules
@@ -92,7 +91,6 @@ They are shown in the Store and in the install dialog:
 
 | | |
 |---|---|
-| ![modified by you](signing-modified.png) | ![restored](signing-restored.png) |
 | "Modified by you": what changed, Restore and Share | "Fractal restored to the original" |
 
 ## Tools (`cargo xtask lpk`)
@@ -140,7 +138,7 @@ in `SHA256SUMS`, and `SHA256SUMS` is signed with the LordOS release key:
   `.deb` is downloaded.
 - Installed systems update from the signed APT repository on lordos.org (0.8.1), which has its own
   OpenPGP key (`packaging/keys/lordos-archive-keyring.gpg`), because APT needs OpenPGP; see
-  [UPDATES.md](UPDATES.md).
+  UPDATES.md.
 
 Checking a download by hand (OpenSSL 3):
 
@@ -255,11 +253,8 @@ troubleshooting: `sudo /usr/lib/lordos/bin/axia-server --check-code`).
 
 | | |
 |---|---|
-| ![modified](system-apps-modified.png) | ![recovery](system-apps-recovery.png) |
 | One byte changed in the default theme: the Lord Classic theme loads and says so | Every theme modified: the recovery screen |
-| ![about verified](system-apps-about-verified-dark.png) | ![about development](system-apps-about-dev-light.png) |
 | About: System app, Verified | About: Development build |
-| ![app recovery](system-apps-app-recovery.png) | |
 | Passwords' `app.js` modified: its window explains it | |
 
 ### System apps can't be removed
@@ -275,7 +270,6 @@ packages) and dpkg wants `--force-remove-protected`. This part was checked in th
 
 | | |
 |---|---|
-| ![store light](system-apps-store-light.png) | ![store dark](system-apps-store-dark.png) |
 | Store → Installed: system apps can't be removed | The same in dark mode |
 
 ### Threat model

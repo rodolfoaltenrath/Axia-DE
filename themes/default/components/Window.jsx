@@ -34,13 +34,15 @@ export function Window({ win, app, t, focused, leaving = false }) {
   }, [win.id]);
 
   // Linux app that draws its own frame (GTK, Chromium and Firefox with their own bar): only the
-  // content, with the theme's shadow. A right click on its bar asks for the window menu
+  // content, with the theme's shadow (the session paints it, window_frame.rs; the style here is the app
+  // host's fallback). A right click on its bar asks for the window menu
   // (w.windowMenu): the same items as the menu bar's Window menu.
   if (win.args?.csd || app.ownFrame) {
     const wmenu = win.windowMenu;
     return (
-      <WindowShell win={win} leaving={leaving} onMouseDown={() => wm.focus(win.id)}
-        style={{ ...(app.ownFrame ? { borderRadius: win.maximized ? 0 : 12, overflow: 'hidden' } : null), boxShadow: focused ? '0 24px 56px rgba(0,0,0,0.5)' : '0 10px 28px rgba(0,0,0,0.3)', ...fxs }}>
+      <WindowShell win={win} leaving={leaving} onMouseDown={() => wm.focus(win.id)} style={fxs}
+        frame={{ own: !!app.ownFrame, transparent: !!app.transparent }}
+        frameStyle={{ ...(app.ownFrame ? { borderRadius: win.maximized ? 0 : 12, overflow: 'hidden' } : null), boxShadow: focused ? '0 24px 56px rgba(0,0,0,0.5)' : '0 10px 28px rgba(0,0,0,0.3)' }}>
         <AppHost id={win.id} focused={focused} />
         {wmenu && <NativeWindowMenu id={win.id} />}
       </WindowShell>
@@ -48,12 +50,12 @@ export function Window({ win, app, t, focused, leaving = false }) {
   }
 
   return (
-    <WindowShell win={win} leaving={leaving} onMouseDown={() => wm.focus(win.id)} style={{
+    <WindowShell win={win} leaving={leaving} onMouseDown={() => wm.focus(win.id)} style={fxs}
+    frame={{ own: !!app.ownFrame, transparent: !!app.transparent }} frameStyle={{
       borderRadius: win.maximized ? 0 : chrome?.radius ?? 12, backgroundColor: app.transparent ? 'transparent' : t.windowBg, overflow: 'hidden',
       // a transparent app (the Terminal) has nothing behind its border: the border is drawn opaque
       border: `1px solid ${app.transparent ? solidOver(t.windowBorder, t.titleBg) : t.windowBorder}`,
       boxShadow: focused ? chrome?.shadowFocused || '0 24px 56px rgba(0,0,0,0.55)' : chrome?.shadowInactive || '0 10px 28px rgba(0,0,0,0.32)',
-      ...fxs,
     }}>
       <NativeTitleBar id={win.id} fallbackTitle={appName(app) || ''} height={TITLE_H}
         onDrag={(x, y) => { if (!wm.beginMove(win.id)) drag.current = { dx: x - geo.x, dy: y - geo.y }; }}

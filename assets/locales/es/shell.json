@@ -124,7 +124,8 @@
   "picker.cancel": "Cancelar",
   "picker.choose": "Elegir ({n})",
   "picker.empty": "No hay archivos acá.",
-  "power.apps": "Apps abiertas: {list}. Se van a cerrar: guardá tu trabajo antes.",
+  "power.saveWork": "Guarda tu trabajo antes de continuar. Las aplicaciones abiertas se cerrarán.",
+  "power.apps": "Aplicaciones abiertas: {list}",
   "power.cancel": "Cancelar",
   "power.denied": "La acción no fue autorizada. Puedes volver a intentarlo y confirmar tu contraseña si se solicita.",
   "power.inhibited": "La computadora está ocupada o una aplicación está impidiendo esta acción. Guarda tu trabajo, cierra las aplicaciones y vuelve a intentarlo.",
@@ -136,17 +137,17 @@
   },
   "power.restart": "Reiniciar",
   "power.restartCountdown": {
-    "one": "Si no hacés nada, la computadora se reiniciará en {count} segundo.",
-    "other": "Si no hacés nada, la computadora se reiniciará en {count} segundos."
+    "one": "Reinicio automático en {count} segundo.",
+    "other": "Reinicio automático en {count} segundos."
   },
-  "power.restartTitle": "¿Reiniciar la computadora ahora?",
+  "power.restartTitle": "¿Reiniciar la computadora?",
   "power.restarting": "Reiniciando…",
   "power.shutdown": "Apagar",
   "power.shutdownCountdown": {
-    "one": "Si no hacés nada, la computadora se apagará en {count} segundo.",
-    "other": "Si no hacés nada, la computadora se apagará en {count} segundos."
+    "one": "Apagado automático en {count} segundo.",
+    "other": "Apagado automático en {count} segundos."
   },
-  "power.shutdownTitle": "¿Apagar la computadora ahora?",
+  "power.shutdownTitle": "¿Apagar la computadora?",
   "power.shuttingDown": "Apagando…",
   "power.unavailable": "Esta sesión no puede reiniciar ni apagar la computadora.",
   "recent.none": "Sin elementos recientes",

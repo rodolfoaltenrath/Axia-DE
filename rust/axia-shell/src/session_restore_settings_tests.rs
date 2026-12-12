@@ -99,3 +99,93 @@ fn failed_durable_save_keeps_native_data_without_retrying_on_quiet_frames() {
     assert_eq!(with(&home, |s| s.snapshot())["dirty"], false);
     std::fs::remove_dir(home).unwrap();
 }
+
+fn power_fixture(name: &str, start: bool) -> (String, Session, crate::app_control::Controller, i32) {
+    let (home, mut session) = fixture(name);
+    with(&home, |settings| {
+        settings.set("sessionRestore", &json!("always"));
+        settings.set("sessionSaved", &Value::Null);
+    });
+    let root = crate::runtime::native::create(crate::runtime::native::VIEW);
+    crate::runtime::native::set_test_root(root);
+    session.activate_services();
+    let mut control = crate::app_control::Controller::new(session.clone());
+    control.request(&json!({"cmd":"metadata","registry":[{"id":"notes","name":"Notes"}],"catalog":[]}));
+    assert_eq!(control.request(&json!({"cmd":"shellRoot","node":root}))["bound"],true);
+    if start { command(&mut session,"start"); }
+    session.call("open",&[json!({}),json!({"app":"notes","args":{"slug":"keep-me","command":"discard"},"frame":{"x":110,"y":90,"w":420,"h":300}})]).unwrap();
+    (home,session,control,root)
+}
+fn power_claim(session: &mut Session, control: &mut crate::app_control::Controller) -> Value {
+    assert_eq!(control.request(&json!({"cmd":"powerCommand","action":"ask","power":"reboot"}))["opened"],true);
+    let nonce = control.request(&json!({"cmd":"powerCommand","action":"status"}))["nonce"].clone();
+    session.physical_key(28,1,"Enter",0,true);
+    assert_eq!(control.request(&json!({"cmd":"powerCommand","action":"claim","nonce":nonce,"model":{"windows":[],"registry":[]}}))["allowed"],true);
+    nonce
+}
+fn power_writes(home: &str) -> usize { io::host::writes().iter().filter(|write|write.0==home).count() }
+
+#[test]
+fn power_claim_durably_saves_native_windows_before_returning_and_refusal_resumes_once() {
+    let (home, mut session, mut control, root) = power_fixture("power-checkpoint",true);
+    let nonce = power_claim(&mut session,&mut control);
+    let saved = disk(&home)["sessionSaved"].clone();
+    assert_eq!(saved["clean"],true);
+    assert_eq!(saved["windows"][0]["id"],"app:notes");
+    assert_eq!(saved["windows"][0]["args"],json!({"slug":"keep-me"}));
+    let frame = session.reader().read().window("notes").unwrap().frame().to_value();
+    for field in ["x","y","w","h"] { assert_eq!(saved["windows"][0]["f"][field].as_f64(),frame[field].as_f64()); }
+    assert!(io::host::writes().iter().filter(|write|write.0==home).all(|write|write.2));
+    let count = power_writes(&home);
+    assert_eq!(control.request(&json!({"cmd":"powerCommand","action":"claim","nonce":nonce}))["allowed"],false);
+    assert_eq!(power_writes(&home),count);
+    assert_eq!(control.request(&json!({"cmd":"powerCommand","action":"result","nonce":nonce,"ok":true}))["resume"],false);
+    assert_eq!(power_writes(&home),count);
+    session.call("close",&[json!({}),json!("notes")]).unwrap();
+    session.restore_service().borrow_mut().background_tick(&mut session,Instant::now()+std::time::Duration::from_secs(30));
+    assert_eq!(disk(&home)["sessionSaved"],saved,"window teardown must not replace the clean snapshot");
+    assert_eq!(control.request(&json!({"cmd":"powerCommand","action":"result","nonce":999,"ok":false}))["resume"],false);
+    assert_eq!(power_writes(&home),count);
+    assert_eq!(control.request(&json!({"cmd":"powerCommand","action":"result","nonce":nonce,"ok":false,"why":"denied"}))["resume"],true);
+    assert_eq!(disk(&home)["sessionSaved"]["clean"],false);
+    assert_eq!(disk(&home)["sessionSaved"]["windows"],saved["windows"]);
+    assert_eq!(power_writes(&home),count+1);
+    control.request(&json!({"cmd":"powerCommand","action":"result","nonce":nonce,"ok":false}));
+    assert_eq!(power_writes(&home),count+1);
+    crate::runtime::native::destroy(root);
+    std::fs::remove_dir(home).unwrap();
+}
+
+#[test]
+fn power_refusal_does_not_resume_a_freeze_owned_by_logout_or_theme_switch() {
+    for action in ["flush","theme"] {
+        let (home, mut session, mut control, root) = power_fixture(&format!("power-existing-{action}"),true);
+        command(&mut session,action);
+        let saved = disk(&home)["sessionSaved"].clone();
+        let count = power_writes(&home);
+        let nonce = power_claim(&mut session,&mut control);
+        assert_eq!(power_writes(&home),count);
+        control.request(&json!({"cmd":"powerCommand","action":"result","nonce":nonce,"ok":false}));
+        assert_eq!(disk(&home)["sessionSaved"],saved);
+        assert_eq!(power_writes(&home),count,"power owns no checkpoint here");
+        crate::runtime::native::destroy(root);
+        std::fs::remove_dir(home).unwrap();
+    }
+}
+
+#[test]
+fn power_preserves_disabled_or_unstarted_restore_and_reads_current_native_preferences() {
+    for started in [false,true] {
+        let (home, mut session, mut control, root) = power_fixture(&format!("power-disabled-{started}"),started);
+        // Change the authoritative profile after startup; no SDK configure call.
+        with(&home, |settings| { settings.set("sessionRestore",&json!("off")); });
+        let nonce = power_claim(&mut session,&mut control);
+        let count = power_writes(&home);
+        control.request(&json!({"cmd":"powerCommand","action":"result","nonce":nonce,"ok":false}));
+        assert_eq!(power_writes(&home),count);
+        assert!(with(&home,|settings| settings.reader()).read()["sessionSaved"].is_null());
+        if !started { assert_eq!(count,0,"power does not start persistence in a live/isolated session"); }
+        crate::runtime::native::destroy(root);
+        std::fs::remove_dir(home).unwrap();
+    }
+}

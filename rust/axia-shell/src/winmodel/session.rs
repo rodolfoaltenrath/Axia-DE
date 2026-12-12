@@ -168,12 +168,25 @@ impl Facts {
     }
 }
 
+/// A window drawn smaller in the Overview: (dx, dy) moves its frame there and scale shrinks it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    pub dx: f64,
+    pub dy: f64,
+    pub scale: f64,
+}
+
 #[derive(Debug)]
 pub struct WindowState {
     wins: Vec<Win>,
     desktops: Vec<i64>,
     active: i64,
     overview: bool,
+    /// The Overview the session works out itself (overview_model.rs), and for which app: the Snap
+    /// Assist one, which JS draws, has `overview` alone.
+    overview_owned: Option<Option<String>>,
+    /// Where the Overview draws each window smaller: the translation from its frame and the scale.
+    places: std::collections::BTreeMap<String, Place>,
     seq: u64,
     clock: u64,
     sent: u64,
@@ -183,7 +196,7 @@ pub struct WindowState {
 
 impl Default for WindowState {
     fn default() -> Self {
-        WindowState { wins: Vec::new(), desktops: vec![FIRST_DESKTOP], active: FIRST_DESKTOP, overview: false, seq: 2, clock: 0, sent: 0, recent: Vec::new(), hidden_by_desktop: Default::default() }
+        WindowState { wins: Vec::new(), desktops: vec![FIRST_DESKTOP], active: FIRST_DESKTOP, overview: false, overview_owned: None, places: Default::default(), seq: 2, clock: 0, sent: 0, recent: Vec::new(), hidden_by_desktop: Default::default() }
     }
 }
 
@@ -661,6 +674,8 @@ impl WindowState {
         let a = |i: usize| args.get(i + 1).unwrap_or(&Value::Null);
         let before = self.wins.clone();
         let (desktops, active, overview) = (self.desktops.clone(), self.active, self.overview);
+        let places = self.places.clone();
+        let owned = self.overview_owned.clone();
         let win = |s: &Self| a(0).as_str().and_then(|id| s.find(id));
         let mut result = Value::Null;
         match op {
@@ -837,14 +852,35 @@ impl WindowState {
                     self.active = d;
                 }
             }
-            "setOverview" => self.overview = truthy(a(0)),
+            "setOverview" => {
+                self.overview = truthy(a(0));
+                if !self.overview {
+                    self.overview_owned = None;
+                }
+            }
+            // [app or null]: the Overview of the desktop in view, or of one app, which the session lays out
+            "overviewOpen" => {
+                self.overview = true;
+                self.overview_owned = Some(a(0).as_str().map(str::to_owned));
+            }
+            "overviewClose" => {
+                self.overview = false;
+                self.overview_owned = None;
+            }
+            // { id: { dx, dy, scale } }: the whole set, so an empty one clears it
+            "setPlaces" => {
+                self.places = a(0).as_object().into_iter().flatten().filter_map(|(id, p)| {
+                    let (dx, dy, scale) = (p["dx"].as_f64()?, p["dy"].as_f64()?, p["scale"].as_f64()?);
+                    (dx.is_finite() && dy.is_finite() && scale.is_finite() && scale > 0.).then(|| (id.clone(), Place { dx, dy, scale }))
+                }).collect();
+            }
             _ => return Err(format!("unknown window op '{op}'")),
         }
         self.stamp(&before);
         self.hidden_by_desktop.retain(|desktop, _| self.desktops.contains(desktop));
         let changed = self.wins.len() != before.len()
             || self.wins.iter().zip(&before).any(|(w, b)| w.id() != b.id() || w.rev != b.rev)
-            || self.desktops != desktops || self.active != active || self.overview != overview;
+            || self.desktops != desktops || self.active != active || self.overview != overview || self.places != places || self.overview_owned != owned;
         // Keep MRU in the owner, including focus changes caused by minimizing,
         // closing or moving between desktops. No JS window subscription is needed.
         if changed {
@@ -903,9 +939,13 @@ struct SessionCore {
     desktops: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<crate::desktop_session::Service>>>>,
     notifications: std::rc::Rc<std::cell::RefCell<crate::notifications::Service>>,
     capture: std::rc::Rc<std::cell::RefCell<crate::capture::Service>>,
+    display_confirm: std::cell::RefCell<crate::display_confirm::Service>,
     preference_publications: std::cell::RefCell<Option<crate::native_view::services::preferences::Service>>,
+    disk_watch: std::cell::RefCell<Option<crate::native_view::services::disk_watch::Service>>,
+    night_profile: std::cell::RefCell<Option<String>>,
     memory: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<crate::window_memory::Memory>>>>,
     clock: std::cell::RefCell<Option<crate::native_view::services::clock::Scheduler>>,
+    trash: std::cell::RefCell<Option<crate::native_view::services::trash::Watcher>>,
     resident: std::cell::Cell<bool>,
     effects: std::cell::RefCell<Vec<Value>>,
 }
@@ -1018,15 +1058,71 @@ impl Session {
         self.core.clock.borrow_mut().get_or_insert_with(||
             crate::native_view::services::clock::Scheduler::new(self.notification_service()));
     }
+    /// Starts watching the Trash for the Dock's icon (the compositor's session, not the model tests).
+    pub(crate) fn activate_trash(&self) {
+        self.core.trash.borrow_mut().get_or_insert_with(Default::default);
+    }
     pub(crate) fn bind_preference_publications(&self, home: &str, assets: &str) {
+        *self.core.night_profile.borrow_mut() = Some(crate::settings::profile(home));
         let mut service = self.core.preference_publications.borrow_mut();
         if service.as_ref().is_none_or(|service| !service.matches(home, assets)) {
             *service = Some(crate::native_view::services::preferences::Service::new(home, assets));
         }
     }
+    pub(crate) fn bind_disk_watch(&self, home: &str) {
+        let mut disk_watch = self.core.disk_watch.borrow_mut();
+        if disk_watch.as_ref().is_none_or(|service| !service.matches(home)) {
+            *disk_watch = Some(crate::native_view::services::disk_watch::Service::new(home));
+        }
+    }
+    #[cfg(feature = "disk-watch-test")]
+    pub(crate) fn inject_disk_health(&self, input: &Value) -> Value {
+        if !self.resident() { return json!({"error":"app.invalidRequest"}); }
+        let result = self.core.disk_watch.borrow_mut().as_mut().map(|service| service.health(input));
+        match result {
+            Some(Ok(alert)) => {
+                let effects = alert.map(|alert| self.core.notifications.borrow_mut().disk_health_alert(&alert, std::time::Instant::now())).unwrap_or_default();
+                json!({"ok":true,"effects":effects})
+            }
+            _ => json!({"error":"app.invalidRequest"}),
+        }
+    }
+    #[cfg(feature = "disk-watch-test")]
+    pub(crate) fn inject_disk_watch(&self, input: &Value) -> Value {
+        if !self.resident() { return json!({"error":"app.invalidRequest"}); }
+        let ok = self.core.disk_watch.borrow_mut().as_mut()
+            .is_some_and(|service| service.inject(input["disks"].clone(), std::time::Instant::now()));
+        json!({"ok":ok})
+    }
     pub(crate) fn downgrade(&self) -> WeakSession { WeakSession(std::rc::Rc::downgrade(&self.core)) }
     pub(crate) fn resident(&self) -> bool { self.core.resident.get() }
     pub(crate) fn service_tick(&mut self, now: std::time::Instant) {
+        if let Some(service) = self.core.disk_watch.borrow_mut().as_mut() {
+            if service.wait(now).is_some_and(|wait| wait <= 0.) {
+                let alerts = service.tick(now, axia_clock::now());
+                if !alerts.is_empty() {
+                    let effects = self.core.notifications.borrow_mut().disk_alerts(&alerts, now);
+                    self.queue_service_effects(effects);
+                }
+                if let Some((disk, summary, alert)) = service.take_health(now) {
+                    axia_app_monitor::publish_disk_health(&disk, &summary);
+                    if let Some(alert) = alert {
+                        let effects = self.core.notifications.borrow_mut().disk_health_alert(&alert, now);
+                        self.queue_service_effects(effects);
+                    }
+                    self.queue_service_effects(vec![json!({"kind":"diskHealthNative","disk":disk,"summary":summary})]);
+                }
+                if service.health_due(now) {
+                    service.start_health_scan(now);
+                }
+            }
+        }
+        let held_display = self.core.display_confirm.borrow().needs_owner();
+        if let Some(state) = self.core.display_confirm.borrow_mut().tick_platform(now) {
+            if state.is_null() { self.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]); }
+            self.queue_service_effects(vec![json!({"kind":"displayConfirmState","state":state})]);
+        }
+        if held_display && !self.core.display_confirm.borrow().needs_owner() { crate::native_view::services::release_display(self); }
         let capture = self.core.capture.borrow_mut().tick(self, axia_clock::now(), now);
         self.queue_service_effects(capture);
         let scene = self.core.shell_scene.borrow().clone();
@@ -1034,7 +1130,11 @@ impl Session {
         let desktops = self.core.desktops.borrow().clone();
         if let Some(service) = desktops {
             let mut service = service.borrow_mut();
-            if service.invalidated() { self.queue_service_effects(service.effects()); }
+            if service.invalidated() {
+                self.queue_service_effects(service.effects());
+                let metadata = self.catalog_store().read().clone();
+                self.queue_service_effects(service.overview_effects(&metadata));
+            }
         }
         let restore = self.core.restore.borrow().clone();
         if let Some(service) = restore {
@@ -1058,6 +1158,11 @@ impl Session {
                 self.queue_service_effects(clock.tick_at(axia_clock::now(), now));
             }
         }
+        if let Some(trash) = self.core.trash.borrow_mut().as_mut() {
+            if trash.wait_ms(now).is_some_and(|wait| wait <= 0.) {
+                self.queue_service_effects(trash.tick(now));
+            }
+        }
         let mut notifications = self.core.notifications.borrow_mut();
         if notifications.background_wait(now).is_some_and(|wait| wait <= 0.) {
             self.queue_service_effects(notifications.background_tick(now));
@@ -1067,11 +1172,44 @@ impl Session {
             if service.invalidated() { self.queue_service_effects(service.tick()); }
         }
     }
+    pub(crate) fn shutdown_display(&self) -> bool {
+        let needed = self.core.display_confirm.borrow().needs_owner();
+        if self.display_confirm_open() && self.display_confirm_command(&json!({"action":"revert"}))["ok"] != true {
+            eprintln!("displays: could not request every shutdown rollback");
+        }
+        self.core.resident.set(false);
+        self.core.disk_watch.borrow_mut().take();
+        needed
+    }
+    pub(crate) fn night_command(&self, input: &Value) -> Value {
+        if !self.resident() { return json!({"available":false}); }
+        let profile = self.core.night_profile.borrow();
+        profile.as_ref().map_or_else(||json!({"available":false}), |profile|crate::native_view::services::night::command(profile,input))
+    }
+    pub(crate) fn display_confirm_state(&self) -> Value { self.core.display_confirm.borrow().state() }
+    pub(crate) fn display_confirm_open(&self) -> bool { self.core.display_confirm.borrow().active() }
+    pub(crate) fn display_confirm_command(&self, input: &Value) -> Value {
+        if !self.resident() { return json!({"error":"app.invalidRequest"}); }
+        if input["action"] == "apply" && !crate::native_view::services::display_available(self) {
+            return json!({"ok":false,"state":self.display_confirm_state()});
+        }
+        let was_open = self.display_confirm_open();
+        let reply = self.core.display_confirm.borrow_mut().command(input, std::time::Instant::now());
+        if self.core.display_confirm.borrow().needs_owner() { crate::native_view::services::retain_display(self); }
+        else { crate::native_view::services::release_display(self); }
+        if was_open != self.display_confirm_open() {
+            self.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]);
+        }
+        if input["action"] != "status" && reply.get("state").is_some() {
+            self.queue_service_effects(vec![json!({"kind":"displayConfirmState","state":reply["state"]})]);
+        }
+        reply
+    }
     pub(crate) fn queue_service_effects(&self, effects: Vec<Value>) {
         let mut queued = self.core.effects.borrow_mut();
         for effect in effects {
             // Compatibility preferences are complete revisioned snapshots: keep the latest.
-            if matches!(effect["kind"].as_str(), Some("settingsState" | "localeState" | "notificationState" | "shellKeyboard")) { queued.retain(|old| old["kind"] != effect["kind"]); }
+            if matches!(effect["kind"].as_str(), Some("settingsState" | "localeState" | "notificationState" | "shellKeyboard" | "displayConfirmState")) { queued.retain(|old| old["kind"] != effect["kind"]); }
             // Apply the native transaction before keyboard observers inspect
             // their compatibility windows (notably a fullscreen origin).
             if effect["reply"]["state"].is_object() && matches!(effect["kind"].as_str(),Some("switcher" | "windowModel")) {
@@ -1085,8 +1223,11 @@ impl Session {
         if self.core.preference_publications.borrow().as_ref().is_some_and(|service| service.invalidated()) { return Some(0.); }
         if self.core.desktops.borrow().as_ref().is_some_and(|service| service.borrow().invalidated()) { return Some(0.); }
         [self.core.capture.borrow().wait_ms(now),
+         self.core.display_confirm.borrow().wait_ms(now),
          self.core.restore.borrow().as_ref().and_then(|service| service.borrow().background_wait(now)),
          self.core.clock.borrow().as_ref().and_then(|clock| clock.wait_ms(now)),
+         self.core.trash.borrow().as_ref().and_then(|trash| trash.wait_ms(now)),
+         self.core.disk_watch.borrow().as_ref().and_then(|service| service.wait(now)),
          self.core.notifications.borrow().background_wait(now),
          self.core.memory.borrow().as_ref().and_then(|memory| memory.borrow().wait_ms(now))]
             .into_iter().flatten().reduce(f64::min)
@@ -1094,6 +1235,7 @@ impl Session {
     pub(crate) fn service_pending(&self) -> bool { !self.core.effects.borrow().is_empty() }
     pub(crate) fn take_service_effects(&self) -> Option<Value> {
         let mut effects = self.core.effects.borrow_mut();
+        effects.retain(|effect|effect["kind"]!="powerSend" || self.core.shell_scene.borrow().as_ref().is_some_and(|scene|scene.borrow().power_allows(effect)));
         effects.retain(|effect|effect["kind"]!="capturePipeline" || self.core.capture.borrow().allows(effect));
         // A completion can wait in the bridge while another opening starts.
         // Identity validation belongs here, before JS can apply its snapshot.
@@ -1115,6 +1257,15 @@ impl Session {
     pub(crate) fn capture_service(&self) -> std::rc::Rc<std::cell::RefCell<crate::capture::Service>> { self.core.capture.clone() }
     pub(crate) fn desktop_service(&self) -> std::rc::Rc<std::cell::RefCell<crate::desktop_session::Service>> {
         self.core.desktops.borrow_mut().get_or_insert_with(|| std::rc::Rc::new(std::cell::RefCell::new(crate::desktop_session::Service::new(self.reader())))).clone()
+    }
+    pub(crate) fn power_checkpoint(&self) -> bool {
+        let (acquired,effects) = self.restore_service().borrow_mut().power_checkpoint(std::time::Instant::now());
+        self.queue_service_effects(effects);
+        acquired
+    }
+    pub(crate) fn power_resume(&self) {
+        let effects = self.restore_service().borrow_mut().power_resume(std::time::Instant::now());
+        self.queue_service_effects(effects);
     }
     pub(crate) fn restore_service(&self) -> std::rc::Rc<std::cell::RefCell<crate::session_restore::Service>> {
         self.core.restore.borrow_mut().get_or_insert_with(|| std::rc::Rc::new(std::cell::RefCell::new(crate::session_restore::Service::new(self.reader())))).clone()
@@ -1312,6 +1463,7 @@ impl Window<'_> {
     pub fn minimized(&self) -> bool { self.0.on("minimized") }
     pub fn pip(&self) -> bool { self.0.on("pip") }
     pub fn maximized(&self) -> bool { self.0.on("maximized") }
+    pub fn fullscreen(&self) -> bool { self.0.on("fullscreen") }
     pub fn snapped(&self) -> Option<&str> { self.0.data.get("snapped").and_then(Value::as_str) }
     pub fn revision(&self) -> u64 { self.0.rev }
     pub fn args(&self) -> &Value { self.0.data.get("args").unwrap_or(&Value::Null) }
@@ -1350,6 +1502,10 @@ impl WindowState {
     pub fn desktops(&self) -> &[i64] { &self.desktops }
     pub fn active_desktop(&self) -> i64 { self.active }
     pub fn overview(&self) -> bool { self.overview }
+    /// `Some(app)` while the Overview is the session's own (`app`: only that app's windows).
+    pub fn overview_owned(&self) -> Option<Option<&str>> { self.overview_owned.as_ref().map(Option::as_deref) }
+    /// Where the Overview draws a window, while it does.
+    pub fn overview_place(&self, id: &str) -> Option<Place> { self.places.get(id).copied() }
 }
 
 fn get_value(w: &Win, k: &str) -> Value {

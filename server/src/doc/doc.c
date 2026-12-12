@@ -55,6 +55,7 @@ typedef struct {
     Req *queue, *inflight;
     double deadline;
     int closing;
+    int native;
 } Sess;
 
 typedef struct { int handle, w, h; uint32_t *px; uint64_t seq; } Img;
@@ -73,6 +74,8 @@ extern void axia_doc_event_simple(int, int, const char *, const char *);
 extern void axia_doc_event_image(int, int, int, int, int, const char *);
 extern void axia_doc_event_blob(int, int, int, size_t);
 extern char *axia_doc_event_poll(void);
+static JBuf native_events;
+extern void axia_files_doc_notify(void) __attribute__((weak));
 static pid_t reap[64];
 static int nreap;
 static char helper[PATH_MAX];
@@ -124,8 +127,26 @@ int doc_available(void) {
 
 /* ---- events ---- */
 
+static int is_native(int sid) {
+    for (int i = 0; i < MAX_SESS; i++)
+        if (sess[i].state != S_FREE && sess[i].sid == sid) return sess[i].native;
+    return 0;
+}
+static JBuf *ev_begin(int sid, int req, const char *type) {
+    JBuf *out = &native_events;
+    if (out->n) jb_raw(out, ",");
+    jb_printf(out, "{\"sid\":%d,\"req\":%d,\"type\":\"%s\"", sid, req, type);
+    return out;
+}
+static void ev_end(JBuf *out) {
+    jb_raw(out, "}");
+    if (axia_files_doc_notify) axia_files_doc_notify();
+}
 static void ev_simple(int sid, int req, const char *type, const char *data) {
-    axia_doc_event_simple(sid, req, type, data);
+    if (!is_native(sid)) { axia_doc_event_simple(sid, req, type, data); return; }
+    JBuf *out = ev_begin(sid, req, type);
+    if (data) { jb_raw(out, ",\"data\":"); jb_raw(out, data); }
+    ev_end(out);
 }
 
 static void req_free(Req *r) {
@@ -330,7 +351,14 @@ static void on_message(Sess *s) {
         int hd = m.nfds ? img_add(m.fds[0], w, h) : -1;
         if (hd < 0) ev_simple(s->sid, q->id, "err", "{\"error\":\"image\"}");
         else {
-            axia_doc_event_image(s->sid, q->id, hd, w, h, data);
+            if (!s->native) {
+                axia_doc_event_image(s->sid, q->id, hd, w, h, data);
+            } else {
+                JBuf *out = ev_begin(s->sid, q->id, "img");
+                jb_printf(out, ",\"image\":%d,\"w\":%d,\"h\":%d,\"data\":", hd, w, h);
+                jb_raw(out, data);
+                ev_end(out);
+            }
         }
         break;
     }
@@ -340,7 +368,13 @@ static void on_message(Sess *s) {
         else {
             size_t size = 0;
             for (int i = 0; i < MAX_BLOB; i++) if (blobs[i].handle == hd) size = blobs[i].size;
-            axia_doc_event_blob(s->sid, q->id, hd, size);
+            if (!s->native) {
+                axia_doc_event_blob(s->sid, q->id, hd, size);
+            } else {
+                JBuf *out = ev_begin(s->sid, q->id, "blob");
+                jb_printf(out, ",\"blob\":%d,\"size\":%zu", hd, size);
+                ev_end(out);
+            }
         }
         break;
     }
@@ -428,7 +462,7 @@ static int ensure_started(void) {
 
 /* ---- API ---- */
 
-int doc_session(const char *mode, DocInitFd *fds, int n) {
+static int session_open(const char *mode, DocInitFd *fds, int n, int native) {
     pthread_mutex_lock(&mu);
     Sess *s = NULL;
     for (int i = 0; i < MAX_SESS && !s; i++) if (sess[i].state == S_FREE) s = &sess[i];
@@ -442,6 +476,7 @@ int doc_session(const char *mode, DocInitFd *fds, int n) {
     memset(s, 0, sizeof *s);
     s->sock = -1;
     s->sid = next_sid++;
+    s->native = native;
     snprintf(s->mode, sizeof s->mode, "%s", mode);
     for (int i = 0; i < n; i++) {
         s->init[i].fd = fds[i].fd;
@@ -454,6 +489,8 @@ int doc_session(const char *mode, DocInitFd *fds, int n) {
     wake();
     return sid;
 }
+int doc_session(const char *mode, DocInitFd *fds, int n) { return session_open(mode, fds, n, 0); }
+int doc_native_session(const char *mode, DocInitFd *fds, int n) { return session_open(mode, fds, n, 1); }
 
 int doc_request(int sid, uint32_t op, const char *json, size_t len, int *fds, int nfds, int prio, int timeout_ms) {
     if (nfds < 0 || nfds > DOC_MAX_FDS - 2 || len > DOC_JSON_MAX) { for (int i = 0; i < nfds; i++) close(fds[i]); return -1; }
@@ -530,14 +567,31 @@ int doc_alive(int sid) {
     return ok;
 }
 
-char *doc_poll(void) {
-    return axia_doc_event_poll();
+static char *poll_queue(JBuf *queue) {
+    pthread_mutex_lock(&mu);
+    char *out = NULL;
+    if (queue->n) {
+        size_t len = queue->n;
+        out = malloc(len + 3);
+        if (out) { out[0] = '['; memcpy(out + 1, queue->p, len); out[len + 1] = ']'; out[len + 2] = 0; jb_free(queue); }
+        else if (axia_files_doc_notify) axia_files_doc_notify();
+    }
+    pthread_mutex_unlock(&mu);
+    return out;
 }
+char *doc_poll(void) { return axia_doc_event_poll(); }
+char *doc_native_poll(void) { return poll_queue(&native_events); }
 
 int doc_pending(void) {
     pthread_mutex_lock(&mu);
-    int p = pending;
-    for (int i = 0; i < MAX_SESS; i++) if (sess[i].state == S_NEW || sess[i].state == S_INIT) p++;
+    int p = 0;
+    for (int i = 0; i < MAX_SESS; i++) {
+        Sess *s = &sess[i];
+        if (s->native || s->state == S_FREE) continue;
+        if (s->state == S_NEW || s->state == S_INIT) p++;
+        if (s->inflight) p++;
+        for (Req *r = s->queue; r; r = r->next) p++;
+    }
     pthread_mutex_unlock(&mu);
     return p;
 }

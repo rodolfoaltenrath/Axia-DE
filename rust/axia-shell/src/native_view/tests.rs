@@ -9,6 +9,41 @@ use crate::runtime::native::{self as scene, Prop};
 use serde_json::{json, Map, Value};
 use std::{cell::RefCell, rc::Rc};
 
+#[test]
+fn session_file_drag_starts_natively_and_ends_the_model_drag() {
+    struct Drag(Rc<RefCell<Vec<String>>>);
+    impl NativeApp for Drag {
+        fn request(&mut self,input:&Value)->Value {
+            let cmd=input["cmd"].as_str().unwrap_or("");
+            self.0.borrow_mut().push(cmd.into());
+            match cmd {
+                "begin"=>json!({"capture":true,"effects":[{"kind":"dragFiles","paths":["/tmp/file.txt"],"copy":false}]}),
+                "dragEnd"=>json!({"capture":false}),
+                _=>json!({}),
+            }
+        }
+    }
+    let calls=Rc::new(RefCell::new(Vec::new()));
+    let mount=scene::create(scene::VIEW);
+    let mut host=Host::new(mount,Box::new(Drag(calls.clone())),"",None);
+    host.bind_session_clipboard();
+    super::host::test_file_drag(Some(true));
+    host.action(&json!({"action":["begin"]}));
+    assert!(!host.pending());
+    host.flush_session_ops();
+    assert_eq!(calls.borrow().iter().filter(|cmd|*cmd=="dragEnd").count(),1);
+    super::host::test_file_drag(Some(false));
+    host.action(&json!({"action":["begin"]})); host.flush_session_ops();
+    assert_eq!(calls.borrow().iter().filter(|cmd|*cmd=="dragEnd").count(),1);
+    super::host::test_file_drag(None);
+    drop(host);scene::destroy(mount);
+    let mount=scene::create(scene::VIEW);
+    let mut isolated=Host::new(mount,Box::new(Drag(calls.clone())),"",None);
+    isolated.action(&json!({"action":["begin"]}));
+    assert_eq!(isolated.take().unwrap()[0]["kind"],"dragFiles");
+    drop(isolated);scene::destroy(mount);
+}
+
 #[path = "../../../../apps/pdf/native_tests.rs"]
 mod pdf_sidebar;
 
@@ -244,7 +279,7 @@ fn texts(host: &Host) -> String {
     host.text()
 }
 /// The deepest node under `ancestor` whose own text is `label`.
-fn node_with_text(root: i32, label: &str) -> i32 {
+pub(super) fn node_with_text(root: i32, label: &str) -> i32 {
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         if scene::gather_text(n) == label && n != root {
@@ -1311,6 +1346,100 @@ fn secure_native_fields_mask_unicode_and_never_copy_secrets() {
 }
 
 #[test]
+fn session_clipboard_handles_native_fields_without_exposing_the_legacy_transport() {
+    struct Form(Rc<RefCell<String>>, bool);
+    impl NativeApp for Form {
+        fn request(&mut self,input:&Value)->Value {
+            match input["cmd"].as_str().unwrap_or("") {
+                "sync" => json!({"tree":{"kind":"input","value":self.0.borrow().clone(),"autoFocus":true,"secure":self.1}}),
+                "query" => { *self.0.borrow_mut()=input["key"].as_str().unwrap_or("").into(); json!({}) },
+                _ => json!({}),
+            }
+        }
+    }
+    crate::clipboard::axia_native_reset();
+    let value=Rc::new(RefCell::new("Olá 😀".to_owned()));
+    let mount=scene::create(scene::VIEW);
+    let mut host=Host::new(mount,Box::new(Form(value.clone(),false)),"",None);
+    host.bind_session_clipboard();
+    host.facts(json!({"focused":true}));
+    let handle=super::register_host(host,None);
+    super::with_host(handle,|host| { assert!(host.key("a","a",2)); assert!(host.key("c","c",2)); });
+    assert_eq!(crate::clipboard::session_text(),"Olá 😀");
+    assert!(super::with_host(handle,|host|host.take()).flatten().is_none());
+    assert!(crate::clipboard::copy_session_text("caminho/novo"));
+    super::with_host(handle,|host| { assert!(host.key("a","a",2)); assert!(host.key("v","v",2)); });
+    assert_eq!(&*value.borrow(),"caminho/novo");
+    assert!(super::with_host(handle,|host|host.take()).flatten().is_none());
+    super::axia_view_unmount(handle); scene::destroy(mount);
+
+    let mount=scene::create(scene::VIEW);
+    let mut secure=Host::new(mount,Box::new(Form(Rc::new(RefCell::new("segredo".into())),true)),"",None);
+    secure.bind_session_clipboard(); secure.facts(json!({"focused":true}));
+    let handle=super::register_host(secure,None);
+    super::with_host(handle,|host| { host.key("a","a",2); host.key("c","c",2); });
+    assert_eq!(crate::clipboard::session_text(),"caminho/novo", "password selections are never copied");
+    super::axia_view_unmount(handle); scene::destroy(mount);
+    crate::clipboard::axia_native_reset();
+}
+
+#[test]
+fn native_clipboard_preserves_effect_order_and_leaves_isolated_hosts_on_the_broker() {
+    struct App(Rc<RefCell<Vec<String>>>);
+    impl NativeApp for App {
+        fn request(&mut self,input:&Value)->Value {
+            if input["cmd"] == "test" { json!({"effects":[{"host":true,"kind":"paste"},{"host":true,"kind":"copy","text":"new"}]}) }
+            else { json!({"same":true}) }
+        }
+        fn paste(&mut self,text:&str)->Option<Value> { self.0.borrow_mut().push(text.into()); Some(json!({})) }
+    }
+    crate::clipboard::axia_native_reset();
+    crate::clipboard::copy_session_text("old");
+    let seen=Rc::new(RefCell::new(Vec::new()));
+    let mount=scene::create(scene::VIEW);
+    let mut host=Host::new(mount,Box::new(App(seen.clone())),"",None);
+    host.bind_session_clipboard(); host.facts(json!({"focused":true}));
+    let handle=super::register_host(host,None);
+    super::with_host(handle,|host|host.action(&json!({"action":["test"]})));
+    assert_eq!(*seen.borrow(),vec!["old"]);
+    assert_eq!(crate::clipboard::session_text(),"new");
+    assert!(super::with_host(handle,|host|host.take()).flatten().is_none());
+    super::axia_view_unmount(handle); scene::destroy(mount);
+
+    let mount=scene::create(scene::VIEW);
+    let mut isolated=Host::new(mount,Box::new(App(seen.clone())),"",None);
+    isolated.facts(json!({"focused":true})); isolated.action(&json!({"action":["test"]}));
+    assert_eq!(isolated.take().unwrap(),json!([{"host":true,"kind":"paste"},{"host":true,"kind":"copy","text":"new"}]));
+    assert_eq!(*seen.borrow(),vec!["old"]);
+    drop(isolated); scene::destroy(mount);
+    crate::clipboard::axia_native_reset();
+}
+
+#[test]
+fn repeated_paste_effects_are_bounded_per_dispatch() {
+    struct Loop(Rc<std::cell::Cell<usize>>);
+    impl NativeApp for Loop {
+        fn request(&mut self,input:&Value)->Value {
+            if input["cmd"] == "test" { json!({"effect":{"host":true,"kind":"paste"}}) } else { json!({"same":true}) }
+        }
+        fn paste(&mut self,_:&str)->Option<Value> {
+            self.0.set(self.0.get()+1);
+            Some(json!({"effect":{"host":true,"kind":"paste"}}))
+        }
+    }
+    let count=Rc::new(std::cell::Cell::new(0));
+    let mount=scene::create(scene::VIEW);
+    let mut host=Host::new(mount,Box::new(Loop(count.clone())),"",None);
+    host.bind_session_clipboard(); host.facts(json!({"focused":true}));
+    let handle=super::register_host(host,None);
+    super::with_host(handle,|host|host.action(&json!({"action":["test"]})));
+    assert_eq!(count.get(),64);
+    assert!(super::with_host(handle,|host|host.take()).flatten().is_none());
+    assert_eq!(count.get(),64);
+    super::axia_view_unmount(handle); scene::destroy(mount);
+}
+
+#[test]
 fn byte_captions_match_sdk_rounding_decimals_and_terabytes(){
     let cases:Value=serde_json::from_str(include_str!("../../tests/fixtures/native_bytes.json")).unwrap();
     let mut i=I18n::new("",None);
@@ -1828,4 +1957,29 @@ fn text_held_for_a_shell_overlay_survives_it_and_takes_what_it_types() {
     // and without a hold it stops, as before
     host.window_focus(false);
     assert!(!state.borrow().editing);
+}
+
+#[test]
+fn notes_host_wakes_for_another_native_view_without_waiting_for_refresh() {
+    let home = locales();
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let mount = scene::create(scene::VIEW);
+    let mut host = Host::new(mount, super::app("notes").unwrap(), assets.to_str().unwrap(), Some(home.0.to_str().unwrap()));
+    host.facts(json!({"lang":"en","args":{"__nativeOwner":7,"__nativeWindow":"notes"},"context":{"theme":{"text":"#222","textDim":"#666","accent":"#06c","windowBg":"#fff","separator":"#ddd"}}}));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while host.find_text("Search notes") == 0 {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        host.tick(super::host::now_ms() + 1000.);
+    }
+    assert_ne!(host.deadline(), Some(0.));
+    crate::notes_app::store::with(home.0.to_str().unwrap(), |s| {
+        s.create("# Revision from another window".into(), "yellow", false, crate::clock::now()).unwrap();
+    });
+    assert_eq!(host.deadline(), Some(0.));
+    host.tick(super::host::now_ms());
+    assert_ne!(host.find_text("Revision from another window"), 0);
+    assert_ne!(host.deadline(), Some(0.));
+    drop(host);
+    scene::destroy(mount);
 }

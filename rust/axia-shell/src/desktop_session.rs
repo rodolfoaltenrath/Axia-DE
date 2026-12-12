@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 pub struct Service {
     pub(crate) animation: crate::desktop_animation::Animation,
+    /// The window nodes whose frame the session paints (window_frame.rs); once the profile is known.
+    pub(crate) frames: Option<crate::window_frame::Frames>,
     settings: Option<(String, Reader<Value>, Subscription)>,
     locale: Option<(Reader<crate::locale::State>, Subscription)>,
     windows: Reader<WindowState>,
@@ -14,6 +16,8 @@ pub struct Service {
     saved_count: Option<usize>,
     rtl: bool,
     surfaces: BTreeMap<i64, usize>,
+    /// The Overview as JS was last told, so only a change is said again.
+    overview_sent: Option<Value>,
 }
 
 fn surface(value: &Value) -> Option<i64> {
@@ -27,6 +31,7 @@ impl Service {
     pub fn new(windows: Reader<WindowState>) -> Self {
         Self {
             animation: crate::desktop_animation::Animation::new(windows.clone()),
+            frames: None,
             changes: windows.subscribe(),
             settings: None,
             locale: None,
@@ -35,6 +40,7 @@ impl Service {
             saved_count: None,
             rtl: false,
             surfaces: BTreeMap::new(),
+            overview_sent: None,
         }
     }
     pub(crate) fn bind_settings(&mut self, home: &str) {
@@ -45,7 +51,39 @@ impl Service {
         let locale = crate::locale::reader(&home, &crate::native_view::resource_roots().0);
         let locale_changes = locale.subscribe();
         self.locale = Some((locale, locale_changes));
+        self.frames = Some(crate::window_frame::Frames::new(self.windows.clone(), &home));
         self.settings = Some((home, reader, changes));
+    }
+    /// What the Overview shows now (overview_model.rs): the windows, the apps (`metadata`: the shell's
+    /// registry and catalog), the displays, the profile's Dock preferences and the reading direction.
+    pub(crate) fn overview(&self, metadata: &Value, app: Option<&str>) -> Value {
+        let mut prefs = self.settings.as_ref().map_or_else(|| crate::dock_layout::preferences(&Value::Null), |(_, reader, _)| crate::dock_layout::preferences(&reader.read()));
+        prefs["menuBarAllDisplays"] = self.settings.as_ref().map_or(Value::Null, |(_, reader, _)| reader.read()["menuBarAllDisplays"].clone());
+        let displays = crate::native_view::services::displays::reader().read().clone();
+        let list = |key: &str| metadata[key].as_array().cloned().unwrap_or_default();
+        let (registry, catalog) = (list("registry"), list("catalog"));
+        let inputs = crate::overview_model::Inputs { registry: &registry, catalog: &catalog, displays: &displays, prefs: &prefs, rtl: self.rtl };
+        crate::overview_model::compute(&self.windows.read(), &inputs, app)
+    }
+    /// What the Overview shows while it is the session's own (null when it isn't); `sent` remembers it.
+    pub(crate) fn overview_now(&mut self, metadata: &Value) -> Value {
+        let owned = self.windows.read().overview_owned().map(|app| app.map(str::to_owned));
+        let state = match owned {
+            Some(app) => self.overview(metadata, app.as_deref()),
+            None => Value::Null,
+        };
+        self.overview_sent = Some(state.clone());
+        state
+    }
+    /// The Overview changed since JS was told (the windows moved, a desktop came or went): the effect
+    /// that tells it, `{"kind":"overviewState","state":…}` (state null once it is closed).
+    pub(crate) fn overview_effects(&mut self, metadata: &Value) -> Vec<Value> {
+        let before = self.overview_sent.clone();
+        let state = self.overview_now(metadata);
+        if before.as_ref().map_or(state.is_null(), |old| *old == state) {
+            return Vec::new();
+        }
+        vec![json!({"kind":"overviewState","state":state})]
     }
     fn persist(&self, key: &str, value: &Value) -> Vec<Value> {
         if let Some((home, _, _)) = &self.settings {
@@ -56,7 +94,7 @@ impl Service {
         } else { vec![json!({"kind":"settings","patch":{key:value}})] }
     }
     pub fn invalidated(&self) -> bool {
-        self.changes.pending() || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
+        self.changes.pending() || self.frames.as_ref().is_some_and(|frames| frames.pending()) || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
             || self.locale.as_ref().is_some_and(|(_, changes)| changes.pending())
     }
     fn index(&self, id: Option<i64>) -> usize {
@@ -68,13 +106,16 @@ impl Service {
             .unwrap_or(0)
     }
     pub fn effects(&mut self) -> Vec<Value> {
-        self.changes.take();
+        if self.changes.take().is_some() {
+            if let Some(frames) = &mut self.frames { frames.touch(); }
+        }
         if let Some((reader, changes)) = &self.locale { changes.take(); self.rtl = reader.read().dir == "rtl"; }
         if let Some((_, reader, changes)) = &self.settings {
             changes.take();
             self.animation.configure(reader.read()["reduceMotion"]==true, self.rtl);
         }
         self.animation.sync(crate::native_view::now_ms());
+        if let Some(frames) = &mut self.frames { frames.paint(); }
         if !self.started {
             return Vec::new();
         }

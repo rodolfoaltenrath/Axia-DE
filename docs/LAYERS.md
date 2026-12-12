@@ -8,15 +8,10 @@ covers the Dock goes to the menu.
 
 | | |
 |---|---|
-| ![crown menu, Dock on the left](layers-crown-dock-left-light.png) | ![dark](layers-crown-dock-left-dark.png) |
 | The crown menu over the Dock on the left (it used to open underneath it) | Dark mode |
-| ![Dock menu over a window](layers-dock-menu-left-dark.png) | ![Dock menu over the menu bar](layers-dock-menu-bottom-light.png) |
 | A Dock menu over the windows | A tall Dock menu over the menu bar |
-| ![Dock on the right](layers-dock-menu-right-dark.png) | ![Control Center](layers-control-center-dock-right.png) |
 | Dock on the right: its menu over the window and the menu bar | The Control Center over the Dock on the right |
-| ![select list](layers-select-passwords-light.png) | ![select list, dark](layers-select-passwords-dark.png) |
 | Passwords → New item → Category: the list covers the form (the fields used to show through it) | Dark mode |
-| ![RTL](layers-crown-dock-right-rtl.png) | |
 | Arabic, Dock on the right: the crown menu over the Dock | |
 
 ## Why it broke
@@ -59,7 +54,7 @@ session (`lord-sessiond`, see `SESSIONS.md`), above all of this. Menus of Waylan
 import { Layer, Overlay, LAYERS } from '@lordos/sdk';
 
 // a shell surface (themes): drawn in its layer wherever it is rendered from
-<Layer name="popover"><ControlCenter … /></Layer>
+<Layer name="popover"><MyPopover … /></Layer>
 
 // a list, popover or menu opened from a control (apps and the SDK)
 <Overlay anchor={buttonRef} onClose={() => setOpen(false)}>
@@ -137,7 +132,6 @@ again (`test_hidden_blur_damage`).
 
 | | |
 |---|---|
-| ![before](menubar-band-before.png) | ![after](menubar-band-after.png) |
 | Before: the Control Center has just closed, a lighter band from «Help» to «US» | After: the same steps, the bar is even |
 
 ## Tests

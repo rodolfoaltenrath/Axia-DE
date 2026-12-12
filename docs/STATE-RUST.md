@@ -2688,3 +2688,144 @@ Instalação privada gerada, sem instalar ou reiniciar a sessão física. Três
 amostras de ociosidade passaram com limites impostos: 12,600 poll/s e 104,414 MiB de RSS,
 abaixo de 15 poll/s e 120 MiB. Sem prova de ganho causal; medições físicas
 continuam reservadas ao encerramento.
+
+
+### Reiniciar/Desligar: janelas, nomes e monitores por fontes nativas
+
+O diálogo vinculado à sessão empresta Readers de WindowState, catálogo e
+monitores físicos; assina revisões e não recebe listas de apps ou geometria
+nos fatos da view. O adaptador envia a intenção reboot/poweroff; a cena Rust
+monta a âncora de tamanho zero. A importação compartilhada do catálogo ainda pertence
+ao SDK, mas a seleção dos nomes executa no Rust, incluindo apps internos,
+janelas minimizadas e outros desktops, pacotes isolados, correspondências
+.desktop e fallback de app_id. Não usa títulos de documentos e deduplica nomes
+em ordem de janelas, com limite de 64.
+
+Trocar nomes, fechar janelas e trocar/desconectar/reconectar monitores atualiza
+o host sem fatos JS novos e sem reiniciar o prazo ou repetir powerSend. Sem
+monitor físico, a cena fica oculta sem recorrer a geometria antiga. A view
+fechada não agenda trabalho por revisões. Montagens locais sem Session mantêm
+fatos explícitos para compatibilidade.
+
+Quatro testes Rust novos cobrem essas políticas, isolamento entre contextos,
+monitor principal/primeiro monitor, coordenadas negativas, 300 px e o host
+montado após recusa. A integração existente tem runner e asserções Rust;
+o driver de transição ainda carrega o SDK JS e substitui a chamada de energia,
+sem solicitar desligamento/reinício real. O driver exige ausência de transporte
+de fontes, revisão nativa sem novos fatos, rejeição de fatos antigos e mantém
+o espelho JS de telas incorreto. Salvamento/restauração e transporte da
+resposta do host ainda usam adaptadores; não se declara concluída a migração
+desse fluxo nem uma fase inteira.
+
+Validação em Fedora privado: 750 testes da shell passaram (sete ignorados),
+oito contratos LPK, 16 cenários gráficos do diálogo e o encerramento da
+instalação por timeout/SIGTERM. Build GPU=1, bundles e instalação privada
+aprovados; capturas claras/escuras de 640 px inspecionadas. Evidências em
+`build/validation/native-power-sources/`. A sessão física não foi reinstalada
+nem reiniciada; medições físicas permanecem para o encerramento do roadmap.
+
+A pedido do usuário, a apresentação também foi refinada em Rust: painel de
+440 px com fundo neutro, símbolo de energia feito de primitivas da cena,
+título de 21 px, mensagem curta para salvar trabalho, apps em bloco separado e
+botões de 42 px. Reiniciar usa a cor de destaque e Desligar usa vermelho.
+Textos e plurais atualizados em português, inglês e espanhol.
+
+O fundo escurece progressivamente durante 280 ms, com interpolação smoothstep
+calculada por Instant e quadros de 16 ms apenas durante a transição; após isso,
+retoma a atualização da contagem ou fica ocioso se a solicitação foi enviada.
+Confirmar durante a animação preserva sua continuidade. Um teste Rust cobre
+início, meio e fim em claro/escuro e o fim do agendamento após envio/fechamento.
+Os 16 cenários gráficos cobrem Reiniciar/Desligar em português/inglês,
+claro/escuro e 640/1000 px, com teclado e ponteiro. Capturas das duas ações em
+português e inglês inspecionadas. O driver JS de transição permanece necessário
+até a remoção dos demais adaptadores do SDK; as asserções e os testes de
+política/animação estão em Rust.
+
+Três amostras de ociosidade da instalação final passaram com limites impostos:
+12,600 poll/s e 107,629 MiB de RSS (limites de 15 poll/s e 120 MiB).
+Sem prova de ganho causal; medições físicas seguem no encerramento.
+
+
+### Reiniciar/Desligar residente na cena Rust
+
+A cena da sessão agora cria e descarta o host na camada modal compartilhada (60),
+sem componente React, store de apresentação, contador de identidade, handle ou
+setTimeout no adaptador. O modelo da view é compartilhado por referência com o
+controlador residente; não há outra cópia do estado de confirmação. Identidades
+crescem nativamente, limitadas ao inteiro seguro de JS. Aparência, locale,
+janelas, catálogo, monitores, contagem e escurecimento continuam nativos.
+
+Teclas físicas têm prioridade sobre apps/Wayland/IME e atalhos da shell enquanto
+o diálogo está aberto. Confirmar/cancelar antes do primeiro mount também é
+nativo. Repetições e solturas tardias permanecem no controlador; destruir a raiz
+libera a posse das teclas. Gestos não trocam desktops sob a confirmação.
+Fechar a tela conserva irmãos da camada; gerações protegem nós reciclados.
+O modelo conserva somente Readers, e o host usa proprietário fraco: não retém
+Session após seu descarte.
+
+Antes de salvar a sessão ou pedir energia ao host, o transporte precisa consumir
+uma confirmação nativa, uma única vez, pela identidade atual. O comando retorna
+a ação registrada no Rust. Efeitos antigos são filtrados antes de chegar ao JS;
+repetir a confirmação ou responder com uma identidade antiga não envia outro
+pedido nem restaura a sessão errada. Recusa válida devolve resume uma vez.
+Substituir/destruir a raiz cancela confirmação ainda não consumida. Uma
+solicitação já entregue ao transporte permanece bloqueada e pode remontar no
+novo root, preservando o estado enviado e sem reiniciar prazo/animação.
+
+O SDK só importa catálogo e transporta o pedido/resposta do sistema.
+O salvamento e a retomada passaram ao controlador Rust na etapa seguinte,
+descrita abaixo. O único identificador JS pendente correlaciona a resposta assíncrona;
+não decide abertura, fechamento ou bloqueio. PowerDialog fica vazio por
+compatibilidade; powerAsk.get consulta o estado nativo, sem espelho observável.
+O tema não monta mais a tela. Quatro testes Rust novos cobrem abertura rápida,
+consumo único, respostas antigas, teclado/gestos, irmãos, raiz/nós reciclados,
+remontagem e descarte sem ciclo de referências. O driver gráfico segue de
+transição, com runner e asserções Rust, e agora proíbe montagem JS e exercita
+pedidos antigos/duplicados. Nenhuma fase inteira é declarada concluída.
+
+Validação em Fedora privado: 754 testes da shell passaram (sete ignorados),
+oito contratos LPK, 16 cenários gráficos do diálogo residente, oito do
+alternador com cliente Wayland Rust real, quatro de foco e o encerramento da
+instalação por timeout/SIGTERM. Build GPU=1, bundles e instalação privada
+aprovados; switcher-check offline com bundle instalado passou. As 16 capturas
+do diálogo são idênticas byte a byte às da etapa anterior, com Reiniciar claro
+e Desligar escuro em português/640 px inspecionados. Capturas do CI voltam a
+seguir AXIA_POWER_DIALOG_OUTPUT, em subpastas por idioma/ação.
+Evidências em `build/validation/native-power-mount/`; sessão física preservada.
+
+Três amostras de ociosidade passaram com limites impostos: 12,550 poll/s e
+107,348 MiB de RSS, abaixo de 15 poll/s e 120 MiB. Sem prova de ganho causal;
+medições físicas permanecem para o encerramento do roadmap.
+
+## Salvamento da sessão na confirmação de energia
+
+O consumo de uma confirmação válida chama diretamente o serviço Rust de
+restauração antes de devolver a ação ao transporte. O serviço lê as preferências
+atuais do perfil, captura janelas/geometria/catálogo nativos, grava o marcador
+limpo de forma durável e congela o autosave antes do pedido ao sistema.
+Não há chamada JS de flush/resume nem transporte de windowModelFacts nesse fluxo.
+
+A confirmação guarda se adquiriu o congelamento. Uma recusa correlacionada retoma
+somente esse congelamento, uma vez; respostas antigas, confirmação duplicada e
+sucesso não regravam o snapshot. Logout ou troca de tema já congelados conservam
+seu estado. Restauração desativada permanece desativada, e uma sessão que não
+iniciou o serviço não passa a persistir ao abrir a confirmação.
+
+Três testes Rust novos cobrem gravação durável, argumentos permitidos, geometria,
+fechamento de janelas após envio, sucesso seguido de recusa, correlação,
+congelamento anterior e preferências nativas alteradas após o início.
+O teste gráfico exige um snapshot limpo no momento da chamada ao host e a
+retomada nas recusas síncrona/assíncrona; proíbe flush/resume pelo adaptador JS.
+Transporte do host, importação inicial do catálogo, ativação da restauração e
+drivers JS de transição continuam pendentes no roadmap.
+
+Validação em Fedora privado: 757 testes da shell passaram (sete ignorados),
+oito contratos LPK, 16 cenários gráficos de energia, quatro de restauração e
+encerramento instalado por timeout/SIGTERM. Build GPU=1, bundles, instalação
+privada e switcher-check offline passaram. As 16 capturas de energia são
+idênticas byte a byte às de native-power-mount; mínimo escuro em português
+inspecionado. Evidências em `build/validation/native-power-checkpoint/`.
+
+Três amostras ociosas com limites impostos passaram: 12,500 poll/s e
+107,781 MiB de RSS, abaixo de 15 poll/s e 120 MiB. Sem prova de ganho causal.
+Sessão física preservada; medições físicas seguem para o encerramento.

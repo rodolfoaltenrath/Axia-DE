@@ -761,3 +761,19 @@ fn native_invalidation_includes_removal_and_stacking_but_excludes_resync_and_noo
     assert_eq!(changes.take(), Some(initial + 3));
     assert_eq!(reader.read().windows().count(), 0);
 }
+
+#[test]
+fn the_overviews_places_are_kept_whole_and_cleared_by_an_empty_set() {
+    let mut s = session(json!([lin(5, 1, json!({})), lin(6, 1, json!({}))]), json!([1]), 1);
+    let reader = s.reader();
+    assert!(reader.read().overview_place("linux#5").is_none());
+    let changed = op(&mut s, "setPlaces", json!([{ "linux#5": { "dx": 10, "dy": -4.5, "scale": 0.5 }, "linux#6": { "dx": 1 }, "bad": { "dx": 0, "dy": 0, "scale": 0 } }]));
+    assert_eq!(changed["state"].is_null(), false, "a change of places is a change of the state");
+    let place = reader.read().overview_place("linux#5").unwrap();
+    assert_eq!((place.dx, place.dy, place.scale), (10., -4.5, 0.5));
+    assert!(reader.read().overview_place("linux#6").is_none(), "a place without all three numbers is dropped");
+    assert!(reader.read().overview_place("bad").is_none(), "so is one that draws nothing");
+    assert_eq!(op(&mut s, "setPlaces", json!([{ "linux#5": { "dx": 10, "dy": -4.5, "scale": 0.5 }}]))["state"], Value::Null, "the same places change nothing");
+    op(&mut s, "setPlaces", json!([{}]));
+    assert!(reader.read().overview_place("linux#5").is_none());
+}

@@ -13,9 +13,7 @@ client (`server/src/sound/`). With that client, the UI shows and changes:
 
 | | |
 |---|---|
-| ![control center](control-center-sound.png) | ![settings](settings-sound.png) |
 | Volume in Control Center (it changes it in PipeWire: `pactl` reports the same value) | Settings → Sound: outputs, inputs, test and per-app volume (listed while an app plays sound) |
-| ![card](settings-sound-device.png) | |
 | With the VM's HDA card (`audio0: ich9-intel-hda`): output, port (Line Out ↔ Speakers, tested with `pactl`) and microphone with meter | |
 
 ## Why the PulseAudio protocol
@@ -50,6 +48,11 @@ That code was only read to follow the format: it isn't linked or copied.
   socket) and `SET_CLIENT_NAME` ("LordOS", `org.lordos.Server`).
 - **State.** It subscribes to changes of sinks, sources, apps, server and cards, and requests the
   four lists. With each notification it requests only what changed.
+- **Output on session start.** Once the initial replies are complete, the Rust client sends the
+  default output's reported per-channel volumes back to PipeWire. This re-applies the existing
+  level to the device without setting a new default or changing mute or channel balance. If the
+  user changes a sink before this synchronization, that explicit change takes precedence. The
+  same reconciliation runs after a sound-server reconnection.
 - **Notifications to JS.** When something changed and all the replies have arrived, JS is
   notified with a `state` carrying the full state.
 - **Reconnection.** If PipeWire crashes or restarts, `snd_fd()` becomes a timer and it retries
@@ -121,7 +124,8 @@ normally hides them from the microphone list.
 
 - `cargo test -p axia-sound` includes the codec tests: round trip of each tagstruct type,
   property lists, descriptors, truncated packets (none reads outside the buffer) and wrong
-  types.
+  types. The Rust client tests also cover initial output reconciliation, preservation of channel
+  values on reconnect, a late default device and an explicit volume change during startup.
 - `build/sound-cli` (`make -C server build/sound-cli`) is a command-line client over the same
   client (`rust/axia-sound`), against the real PipeWire: `list`, `volume`, `mute`, `default`, `port`, `move`,
   `meter`, `play`, `watch`. `LORD_SND_DEBUG=1` shows every packet.

@@ -77,9 +77,13 @@ pub unsafe extern "C" fn axia_native_app_new_windows(
     (*windows).restore_service().borrow_mut().bind_settings(home.as_deref().unwrap_or(""));
     let mut control = crate::app_control::Controller::new((*windows).clone());
     control.bind_settings(home.as_deref().unwrap_or(""));
+    crate::launcher::powerbox::bind((*windows).catalog_reader(), home.as_deref().unwrap_or(""), &assets);
     (*windows).bind_preference_publications(home.as_deref().unwrap_or(""), &assets);
+    (*windows).bind_disk_watch(home.as_deref().unwrap_or(""));
+    crate::native_view::services::night::bind(home.as_deref().unwrap_or(""));
     (*windows).activate_services();
     (*windows).activate_clock_and_notifications();
+    (*windows).activate_trash();
     Box::into_raw(Box::new(NativeApp::Control(control)))
 }
 #[no_mangle]

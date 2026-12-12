@@ -1,32 +1,10 @@
 // Broker permissions/descriptor transport. All picker UI/state belongs to Rust.
 import { createElement as h, Component } from 'react';
-import { createStore, useStore } from './store.js';
-import { useLocale, appName } from './i18n.js';
-import { getApp } from './windows.js';
+import { useStore } from './store.js';
 import { RustFileDialog } from './rustfiles.js';
-import { filesRequest } from './fileshost.js';
-const queue = createStore([]);
-let sequence = 0;
-globalThis.__lordBrokerPick = (reqid, app, save, suggest) => {
-  queue.set((q) => [...q, { key: ++sequence, reqid, app, save: !!save, suggest: suggest || '' }]);
-};
-globalThis.__axiaPortalPick = (request) => {
-  const native = filesRequest({ op: 'externalPrepare', ...request });
-  queue.set((q) => [...q, { key: ++sequence, external: true, request, native }]);
-};
-globalThis.__axiaPortalClose = (id) => queue.set((q) => q.filter((x) => !x.external || x.request.id !== id));
-function finish(item, path) {
-  queue.set((q) => q.filter((x) => x.key !== item.key));
-  if (item.external) {
-    const paths = path ? (Array.isArray(path) ? path : [path]) : [];
-    try {
-      const { uris } = filesRequest({ op: 'externalUris', paths, save: item.request.mode === 'save', files: item.native.files });
-      lord.portal.pickResult(item.request.id, uris);
-    } catch (error) {
-      lord.portal.pickResult(item.request.id, []);
-      console.log(`File chooser: ${error.message}`);
-    }
-  } else lord.broker.pickResult(item.reqid, path || '');
+import { visiblePowerbox, powerboxRequest } from './nativepowerbox.js';
+function finish(item, effect) {
+  powerboxRequest('effect', { key: item.key, effect });
 }
 // A dialog that breaks while drawing is answered as cancelled: the application that asked must
 // never be left waiting, and the next request must still be able to open.
@@ -37,17 +15,13 @@ class DialogGuard extends Component {
   render() { return this.state.failed ? null : this.props.children; }
 }
 export function Powerbox() {
-  const q = useStore(queue);
-  const { t } = useLocale();
-  const item = q[0];
+  const item = useStore(visiblePowerbox);
   if (!item) return null;
-  const answer = { onPick: (path) => finish(item, path), onClose: () => finish(item, '') };
+  const answer = { onNativeEffect: (effect) => finish(item, effect) };
   // only the pattern's text goes on to Rust, which built it: no JavaScript RegExp in between
-  const dialog = item.external
-    ? h(RustFileDialog, { ...item.native, filter: item.native.filter ? { source: item.native.filter } : null, ...answer })
-    : h(RustFileDialog, { mode: item.save ? 'save' : 'open', name: item.suggest,
-      title: t(item.save ? 'powerbox.saveTitle' : 'powerbox.openTitle', { app: appName(getApp(item.app)) || item.app }), ...answer });
-  return h(DialogGuard, { key: item.key, onFail: () => finish(item, '') }, dialog);
+  const dialog = h(RustFileDialog, { ...item.native, powerboxKey: item.key,
+    filter: item.native.filter ? { source: item.native.filter } : null, ...answer });
+  return h(DialogGuard, { key: item.key, onFail: () => finish(item, { kind: 'cancel' }) }, dialog);
 }
 const inApp = () => typeof lord !== 'undefined' && lord.broker && typeof lord.broker.pick === 'function';
 export async function openFile() {

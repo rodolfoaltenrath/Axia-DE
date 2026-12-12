@@ -219,6 +219,7 @@ version = "0.1.0"
 dependencies = [
  "axia-fs",
  "axia-native",
+ "axia-state",
  "libc",
  "regex",
  "serde",
@@ -466,6 +467,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "axia-platform"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "axia-print"
 version = "0.1.0"
 dependencies = [
@@ -525,6 +533,7 @@ dependencies = [
  "axia-hw",
  "axia-native",
  "axia-netstate",
+ "axia-platform",
  "axia-print",
  "axia-sound",
  "axia-state",

@@ -13,8 +13,8 @@ fn files_surfaces_follow_native_appearance_without_js_theme_requests() {
         for mode in ["light","dark"] { for width in [640,1000] {
             let report=ui::run_ui_with_capture(repo,&kind,&driver,mode,width,"appearance.png",|path|{
                 let pixels=image::open(path).unwrap().into_rgb8();
-                let color=if mode=="light" {[46,52,54]} else {[238,238,236]};
-                let dim=if mode=="light" {[104,108,109]} else {[170,170,170]};
+                let color=if mode=="light" {[29,29,31]} else {[230,230,232]};
+                let dim=if mode=="light" {[107,109,117]} else {[154,156,163]};
                 assert!(pixels.pixels().filter(|p|p.0==color||p.0==dim).count()>20,
                     "native text palette missing: {surface}/{mode}/{width}");
             });

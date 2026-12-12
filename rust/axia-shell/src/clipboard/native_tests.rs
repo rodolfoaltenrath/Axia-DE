@@ -43,6 +43,21 @@ unsafe fn text() -> Vec<u8> {
     CStr::from_ptr(axia_native_text()).to_bytes().to_vec()
 }
 #[test]
+fn session_copy_replaces_sensitive_text_and_invalidates_old_offers() {
+    let _t = Test::new();
+    unsafe {
+        assert!(axia_native_set_text(b"secret".as_ptr(), 6));
+        axia_native_mark(c"passwords".as_ptr(), true);
+    }
+    let previous_epoch = NATIVE.with(|n| n.borrow().epochs[0]);
+    assert!(copy_session_text("/tmp/Olá.txt"));
+    assert_eq!(unsafe { text() }, "/tmp/Olá.txt".as_bytes());
+    assert_eq!(axia_native_text_gen(), 2);
+    assert_eq!(unsafe { CStr::from_ptr(axia_native_origin()) }, c"lordos");
+    assert!(!axia_native_sensitive());
+    assert_eq!(NATIVE.with(|n| n.borrow().epochs[0]), previous_epoch.wrapping_add(1));
+}
+#[test]
 fn text_metadata_unicode_binary_and_channel_generations() {
     let _t = Test::new();
     unsafe {

@@ -482,7 +482,7 @@ fn parse_smartctl(j: &Value, exit: &Value) -> Value {
 }
 
 /// The little summary the Monitor keeps: `{health, reasons, temp, wear, hours, standby, supported, t}`.
-fn summarize(m: &Value, t: &Value) -> Value {
+pub(super) fn summarize(m: &Value, t: &Value) -> Value {
     json!({"health": m["health"], "reasons": m["reasons"], "temp": m["temp"], "wear": if m["wear"].is_object() { m["wear"]["used"].clone() } else { Value::Null },
         "hours": m["hours"], "standby": m["standby"], "supported": m["supported"], "t": t})
 }
@@ -518,6 +518,9 @@ pub fn request(input: &Value) -> Result<Value, &'static str> {
         }
         "summarize" => summarize(&input["model"], &input["t"]),
         "summaryFromOwn" => summary_from_own(&input["own"], &input["t"]),
+        "refreshPlan" => super::smart_refresh::plan(input),
+        "refreshSmartctl" => json!({"summary": super::smart_refresh::smartctl_summary(&input["model"], &input["old"], &input["t"])}),
+        "refreshError" => json!({"summary": super::smart_refresh::error_summary(&input["error"], &input["t"])}),
         _ => return Err("unknown smart command"),
     })
 }

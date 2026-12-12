@@ -224,6 +224,19 @@ fn offset_origin(style: Value, dx: f64, dy: f64) -> Value {
         other => other,
     }
 }
+enum SessionOp { Copy(String), Paste, DragEnd }
+#[cfg(test)]
+thread_local! { static TEST_FILE_DRAG:std::cell::Cell<Option<bool>>=const { std::cell::Cell::new(None) }; }
+#[cfg(test)]
+pub(super) fn test_file_drag(result:Option<bool>) { TEST_FILE_DRAG.with(|state|state.set(result)); }
+fn start_file_drag(paths:&Value,origin:i32,internal_move:bool)->bool {
+    let Some(paths)=paths.as_array().filter(|paths|!paths.is_empty()) else { return false; };
+    let Ok(json)=serde_json::to_vec(paths) else { return false; };
+    if json.len()>1024*1024 { return false; }
+    let Ok(json)=std::ffi::CString::new(json) else { return false; };
+    #[cfg(test)] if let Some(result)=TEST_FILE_DRAG.with(|state|state.get()) { return result; }
+    unsafe { crate::wayland::dnd_protocol::dnd_start_files(json.as_ptr(),origin,i32::from(internal_move))!=0 }
+}
 pub struct Host {
     mount: i32,
     mount_generation: Option<u64>,
@@ -267,6 +280,8 @@ pub struct Host {
     /// A field that asked for the focus (autoFocus) when it was mounted.
     pending_focus: Option<i32>,
     effects: VecDeque<Value>,
+    native_clipboard: bool,
+    session_ops: VecDeque<SessionOp>,
     title: String,
     window_focused: bool,
     window_source: Option<(axia_state::Reader<crate::winmodel::WindowState>, axia_state::Subscription)>,
@@ -351,6 +366,8 @@ impl Host {
             caret_value: String::new(),
             pending_focus: None,
             effects: VecDeque::new(),
+            native_clipboard: false,
+            session_ops: VecDeque::new(),
             title: String::new(),
             window_focused: true,
             window_source: None,
@@ -375,6 +392,50 @@ impl Host {
     }
     pub(super) fn mount_alive(&self) -> bool {
         scene::alive() && self.mount_generation.is_some() && scene::generation(self.mount) == self.mount_generation
+    }
+    /// Only session-owned views may bypass the isolated-app clipboard broker.
+    pub(super) fn bind_session_clipboard(&mut self) {
+        if self.native_clipboard { return; }
+        self.native_clipboard = true;
+        let effects = std::mem::take(&mut self.effects);
+        for effect in effects { self.enqueue_effect(&effect); }
+    }
+    pub(super) fn flush_session_ops(&mut self) {
+        // App callbacks may themselves request more work. Bound it
+        // before returning to the compositor, even for a misbehaving view.
+        let mut remaining = 64;
+        while let Some(op) = self.session_ops.pop_front() {
+            if remaining == 0 { break; }
+            remaining -= 1;
+            match op {
+                SessionOp::Copy(text) => { crate::clipboard::copy_session_text(&text); },
+                SessionOp::Paste => { let text = crate::clipboard::session_text(); self.paste_text(&text); },
+                SessionOp::DragEnd => self.dispatch(&json!(["dragEnd"]),Map::new()),
+            }
+        }
+        self.session_ops.clear();
+    }
+    fn enqueue_effect(&mut self, effect: &Value) {
+        if self.native_clipboard && effect["kind"]=="dragFiles" {
+            if self.mount_alive() && self.session_ops.len()<64 && start_file_drag(&effect["paths"],self.mount,effect["copy"]!=true) {
+                self.session_ops.push_back(SessionOp::DragEnd);
+            }
+            return;
+        }
+        if self.native_clipboard && effect["host"] == true {
+            match effect["kind"].as_str() {
+                Some("copy") => {
+                    if self.session_ops.len() < 64 { self.session_ops.push_back(SessionOp::Copy(effect["text"].as_str().unwrap_or("").to_owned())); }
+                    return;
+                },
+                Some("paste") => {
+                    if self.session_ops.len() < 64 { self.session_ops.push_back(SessionOp::Paste); }
+                    return;
+                },
+                _ => {},
+            }
+        }
+        self.effects.push_back(effect.clone());
     }
     fn theme(&self, key: &str, fallback: &str) -> Value {
         let v = &self.theme_values()[key];
@@ -488,6 +549,35 @@ impl Host {
         }
     }
     /// The source belongs to this JS context; retain its reader, never its FFI pointer.
+    pub(crate) fn bind_display_identify(&mut self, owner: &crate::winmodel::Session) {
+        let weak = owner.downgrade();
+        self.app.set_display_identify(std::rc::Rc::new(move |ids| {
+            let Some(session) = weak.upgrade() else { return false; };
+            let scene = session.shell_scene();
+            let shown = scene.borrow_mut().identify_displays(&session, ids);
+            shown
+        }));
+    }
+    pub(crate) fn bind_display_apply(&mut self, owner: &crate::winmodel::Session) {
+        let weak = owner.downgrade();
+        self.app.set_display_apply(std::rc::Rc::new(move |current, mode| {
+            let Some(session) = weak.upgrade() else { return false; };
+            session.display_confirm_command(&json!({"action":"apply","current":current,"mode":mode}))["ok"] == true
+        }));
+    }
+    pub(crate) fn bind_night_action(&mut self, owner: &crate::winmodel::Session) {
+        let weak = owner.downgrade();
+        self.app.set_night_action(std::rc::Rc::new(move |name, args| {
+            let Some(session) = weak.upgrade() else { return false; };
+            let command = match name {
+                "night.manual" => json!({"action":"manual","on":args[0]}),
+                "night.preview" => json!({"action":"preview","kelvin":args[0]}),
+                "night.tick" => json!({"action":"tick"}),
+                _ => return false,
+            };
+            session.night_command(&command)["ok"] == true
+        }));
+    }
     pub fn bind_window(&mut self, reader: axia_state::Reader<crate::winmodel::WindowState>) {
         let changes = reader.subscribe();
         self.window_source = Some((reader, changes));
@@ -536,7 +626,7 @@ impl Host {
     }
     fn queue(&mut self, reply: &Value) {
         if !reply["effect"].is_null() {
-            self.effects.push_back(reply["effect"].clone());
+            self.enqueue_effect(&reply["effect"]);
         }
         for effect in reply["effects"].as_array().into_iter().flatten() {
             if effect["kind"] == "scrollTo" && effect["host"] == true {
@@ -555,7 +645,7 @@ impl Host {
                     }
                 }
             } else {
-                self.effects.push_back(effect.clone());
+                self.enqueue_effect(effect);
             }
         }
         // "capture": the app follows the pointer wherever it goes (a drag): pointerMove on each move and
@@ -1449,6 +1539,10 @@ impl Host {
         let mut input = Map::new();
         input.insert("cmd".into(), action[0].clone());
         input.insert("key".into(), action[1].clone());
+        // what an action says after its command and key (a menu row: ["menuEvent", item, id])
+        if let Some(rest) = action.as_array().filter(|a| a.len() > 2) {
+            input.insert("rest".into(), Value::Array(rest[2..].to_vec()));
+        }
         input.extend(extra);
         if let Some(info) = &self.pointer_info {
             for (k, v) in info {
@@ -1989,11 +2083,11 @@ impl Host {
             return false;
         }
         if out.paste {
-            self.effects.push_back(json!({"kind":"paste","host":true}));
+            self.enqueue_effect(&json!({"kind":"paste","host":true}));
             return true;
         }
         if let Some(text) = out.copy {
-            self.effects.push_back(json!({"kind":"copy","text":text,"host":true}));
+            self.enqueue_effect(&json!({"kind":"copy","text":text,"host":true}));
         }
         if out.cancel {
             let cancel = find(&mut self.root, self.field).map(|m| m.spec["cancel"].clone()).filter(Value::is_array);

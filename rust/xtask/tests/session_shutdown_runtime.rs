@@ -72,6 +72,10 @@ fn installed_shell_exits_cleanly_with_restored_native_apps() {
     let theme = root.join("themes/default/theme.bundle.js");
     let mut bundle = fs::read(&theme).unwrap();
     bundle.extend_from_slice(b"\nsetTimeout(() => { const sdk = __lordos.require('@lordos/sdk'); sdk.wm.open('forcequit'); sdk.wm.open('appabout', {args:{key:'calculator'}}); }, 700);\n");
+    let pending_display = std::env::var_os("AXIA_TEST_PENDING_DISPLAY").is_some();
+    if pending_display {
+        bundle.extend_from_slice(b"\nsetTimeout(() => { const result=lord.nativeApps.request(JSON.stringify({cmd:'displayConfirmTestStart'})); console.log('display-shutdown-start '+String(result.ok)); }, 1300);\n");
+    }
     fs::write(&theme, &bundle).unwrap();
     // This is a private development installation, without a production manifest.
     fs::remove_file(root.join("code-manifest.json")).unwrap();
@@ -193,8 +197,29 @@ fn installed_shell_exits_cleanly_with_restored_native_apps() {
             status.success(),
             "signal={signal}, {status}:\n{stderr}\n{log}"
         );
-        assert!(!signal || sent, "signal case exited before SIGTERM was sent");
+        assert!(
+            !signal || sent,
+            "signal case exited before SIGTERM was sent"
+        );
         assert!(!stderr.contains("panicked"), "{stderr}");
+        if pending_display {
+            assert!(
+                log.contains("display-shutdown-start true"),
+                "display transaction did not start: {log}"
+            );
+            let apply = log
+                .find("display-confirm-test: 1 1280x720")
+                .expect("new mode was not requested");
+            let revert = log
+                .find("display-confirm-test: 1 1920x1080")
+                .expect("shutdown did not request the original mode");
+            assert!(apply < revert, "shutdown must revert after apply: {log}");
+            assert_eq!(
+                log.matches("display-confirm-test: 1 1920x1080").count(),
+                1,
+                "rollback must occur exactly once: {log}"
+            );
+        }
         for app in apps.into_iter().chain(["forcequit", "appabout"]) {
             assert!(
                 log.contains(&format!("{app} window committed")),

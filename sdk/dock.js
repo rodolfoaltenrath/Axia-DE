@@ -30,8 +30,9 @@ import { t, locale } from './i18n.js';
 import { quitAppGroup } from './appcontrol.js';
 import { restoredIds } from './sessionrestore.jsx';
 import * as fs from './fs.js';
+import { trashBridge } from './nativetrash.js';
 import {
-  parseDockId, toTypedId, normalizePinned, ensureItems, moveItem, pinItem, unpinItem, isLocked, isMovable, cleanActions,
+  parseDockId, toTypedId, normalizePinned, ensureItems, moveItem, pinItem, unpinItem, isLocked, isMovable, cleanActions, orderEntries, recentApps, dragState as rustDragState, dropAction,
   LAUNCHER, LOCKED, FIRST,
 } from './dockmodel.js';
 
@@ -65,7 +66,7 @@ const launcherKey = (id) => {
 // ---- pinned (in ~/.config/axia/settings.json → dockPinned) ----
 
 let themeDefaults = [FIRST, LAUNCHER];
-const dockOpened = new Map();         // running unpinned and pinned groups, in the order they opened
+let dockOpened = [];                 // running unpinned and pinned groups, in the order they opened
 let shownFn = () => true;            // which pinned ids the Dock shows (installed), from the last render
 const fromSettings = () => {
   const raw = settings.get().dockPinned;
@@ -106,34 +107,28 @@ export const dock = {
 // ---- Dock preferences (Settings → Desktop & Dock) ----
 // Stored in settings.json. Left and right are physical sides of the screen, even with a
 // right-to-left language.
-export const DOCK_DEFAULTS = {
-  dockPosition: 'bottom',     // 'bottom' | 'left' | 'right'
-  dockSize: 54,               // px of each icon (36–80)
-  dockMagnify: false,         // opt-in; hover and press feedback work at a fixed size
-  dockMagnifySize: 86,        // px of the largest icon when magnified (more than dockSize)
-  dockAutohide: false,        // hides and comes back when the edge is touched
-  dockRecents: false,         // shows the most recently used apps that aren't pinned
-};
+export const DOCK_DEFAULTS = lord.launcher.request('{"op":"dockPrefs"}');
+const dockPreferenceKeys = Object.keys(DOCK_DEFAULTS);
+let cachedDockInputs, cachedDockPrefs;
 export function dockPrefs(s = settings.get()) {
-  const p = { ...DOCK_DEFAULTS };
-  for (const k of Object.keys(DOCK_DEFAULTS)) if (s[k] !== undefined && s[k] !== null) p[k] = s[k];
-  if (!['bottom', 'left', 'right'].includes(p.dockPosition)) p.dockPosition = 'bottom';
-  p.dockSize = Math.max(36, Math.min(80, Math.round(+p.dockSize) || 54));
-  p.dockMagnifySize = Math.max(p.dockSize, Math.min(128, Math.round(+p.dockMagnifySize) || 86));
-  return p;
+  const values = dockPreferenceKeys.map((key) => s[key]);
+  if (!cachedDockInputs || values.some((value, index) => value !== cachedDockInputs[index])) {
+    const input = { op: 'dockPrefs' };
+    dockPreferenceKeys.forEach((key, index) => { input[key] = values[index]; });
+    cachedDockPrefs = lord.launcher.request(JSON.stringify(input));
+    cachedDockInputs = values;
+  }
+  return { ...cachedDockPrefs };
 }
 
 // Recently used apps (for «Show recent apps»): each app that opens a window moves to the front.
-let openIds = new Set();
+let openIds = [];
 windows.subscribe(() => {
-  const now = new Set();
-  for (const w of windows.get()) if (!(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#'))) now.add(launcherIdOf(w));
-  const fresh = [...now].filter((id) => !openIds.has(id) && !id.startsWith('linux:'));
-  openIds = now;
-  if (!fresh.length) return;
-  const cur = settings.get().dockRecentApps || [];
-  const next = [...fresh, ...cur.filter((x) => !fresh.includes(x))].slice(0, 8);
-  if (next.join('\n') !== cur.join('\n')) settings.set({ dockRecentApps: next });
+  const now = [];
+  for (const w of windows.get()) if (!(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#'))) now.push(launcherIdOf(w));
+  const r = recentApps({ now, previous: openIds, current: settings.get().dockRecentApps || [] });
+  openIds = r.open;
+  if (r.changed) settings.set({ dockRecentApps: r.recents });
 });
 
 // Which launcher app a window belongs to: its LordOS app, or the Linux app from its .desktop.
@@ -190,27 +185,18 @@ export function useDockEntries(defaults = [], opts = {}) {
     windows: ws, pinned: pinned.includes(id), running: ws.length > 0, focused: ws.some((w) => w.id === focused), app: a,
     locked: isLocked(id), movable: isMovable(id),
   });
-  const out = [];
-  for (const id of pinned) {
-    if (id === LAUNCHER) {
-      if (opts.launcher) out.push({ id, kind: 'shell', launcher: true, name: t('shell.menu.apps'), Icon: opts.launcher.Icon, windows: [],
-        pinned: true, running: false, focused: false, locked: true, movable: true, onOpen: opts.launcher.onOpen });
-      continue;
-    }
-    const a = appFor(id);
-    if (!a) continue;                          // pinned but uninstalled: hidden, keeps its place
-    out.push(entry(id, a, groups.get(id) || []));
-  }
-  // an unpinned app keeps its place in the order it opened: wins is the stacking order, which every raise changes
-  for (const id of dockOpened.keys()) if (!groups.has(id)) dockOpened.delete(id);
-  for (const id of groups.keys()) if (!dockOpened.has(id)) dockOpened.set(id, true);
-  for (const id of dockOpened.keys()) if (!pinned.includes(id)) out.push(entry(id, appFor(id), groups.get(id)));
-  if (opts.recents) {
-    const have = new Set(out.map((e) => e.id));
-    const rec = (s.dockRecentApps || []).map((x) => dockIdOf(x)).filter((x) => x && !have.has(x) && appFor(x)).slice(0, opts.recents);
-    for (const id of rec) out.push({ ...entry(id, appFor(id), []), recent: true });
-  }
-  return out;
+  // The order (pinned, running, recent) is Rust's; an unpinned app keeps its place in the order it opened
+  // (wins is the stacking order, which every raise changes).
+  const recent = opts.recents ? (s.dockRecentApps || []).map((x) => dockIdOf(x)).filter(Boolean) : [];
+  const available = [...new Set([...pinned, ...recent])].filter((id) => id !== LAUNCHER && appFor(id));
+  const order = orderEntries({ pinned, available, launcher: !!opts.launcher, groups: [...groups.keys()], opened: dockOpened, recent, recents: opts.recents || 0 });
+  dockOpened = order.opened;
+  return order.entries.map(({ id, state }) => {
+    if (id === LAUNCHER) return { id, kind: 'shell', launcher: true, name: t('shell.menu.apps'), Icon: opts.launcher.Icon, windows: [],
+      pinned: true, running: false, focused: false, locked: true, movable: true, onOpen: opts.launcher.onOpen };
+    const e = entry(id, appFor(id), groups.get(id) || []);
+    return state === 'recent' ? { ...e, recent: true } : e;
+  });
 }
 
 // Opens a Dock item through the existing safe paths only: wm.open / launchPackage(id) /
@@ -337,30 +323,19 @@ export function dockMenu(e, opts = {}) {
 }
 
 // ---- the Trash (always the last Dock item) ----
-// Full or empty, from ~/.local/share/Trash/files: a stat every 2 s while some Dock shows it (its
-// mtime changes when something goes in or out), and the whole list (disks' trashes too) only when
-// it changed or every 30 s. Never a busy loop.
+// Full or empty. The session's Rust watcher (rust/axia-shell/src/session_trash.rs) checks it and publishes
+// a change; no timer runs here. After a drop or emptying, trashCheck(): the answer at once, without waiting.
 export const trashState = createStore({ full: false });
-let trashSubs = 0, trashTimer = 0, trashMtime = null, trashTicks = 0;
-function trashCheck(force) {
-  let m = 0;
-  try { m = fs.stat(`${fs.home()}/.local/share/Trash/files`).mtime || 0; } catch (err) { m = 0; }
-  if (!force && m === trashMtime && trashTicks++ % 15) return;
-  trashMtime = m;
+trashBridge.perform = (effect) => { if (effect.kind === 'trashState' && effect.full !== trashState.get().full) trashState.set({ full: !!effect.full }); };
+function trashCheck() {
   let full = false;
   try { full = fs.trashList().length > 0; } catch (err) { full = false; }
   if (full !== trashState.get().full) trashState.set({ full });
 }
-export function useTrash() {
-  useEffect(() => {
-    if (!trashSubs++) { trashCheck(true); trashTimer = setInterval(() => trashCheck(false), 2000); }
-    return () => { if (!--trashSubs) clearInterval(trashTimer); };
-  }, []);
-  return useStore(trashState);
-}
-export const refreshTrash = () => trashCheck(true);
+export const useTrash = () => useStore(trashState);
+export const refreshTrash = () => trashCheck();
 export const openTrash = () => wm.open('files', { args: { place: 'trash' } });
-export function emptyTrash() { try { fs.emptyTrash(); } finally { trashCheck(true); } }
+export function emptyTrash() { try { fs.emptyTrash(); } finally { trashCheck(); } }
 // Right-click on the Trash. onEmpty: the theme asks first (an in-app confirmation), then calls emptyTrash().
 export function trashMenu({ onEmpty }) {
   return [
@@ -377,7 +352,7 @@ export function trashMenu({ onEmpty }) {
 // and near(x, y) → is the pointer still close to the bar. A Dock item taken more than about 60 px
 // away and held there for REMOVE_HOLD ms shows the remove cue; releasing it then unpins it (a
 // locked item springs back). dockDrag holds what is happening, for the theme to draw.
-const DRAG_START = 6, REMOVE_HOLD = 350;
+const DRAG_START = 6;
 export const dockDrag = createStore(null);   // { id, Icon, x, y, source, over, out, removing, removable }
 export const dockPoof = createStore(null);   // { x, y, Icon, t0 }: the removal animation, drawn by the theme
 let target = null, press = null, holdTimer = 0, endedAt = 0;
@@ -392,15 +367,15 @@ export function beginDockDrag({ id, Icon, x, y, source = 'dock', onStart }) {
 }
 function dragState(x, y) {
   const over = target ? target.hit(x, y) : null;
-  const removable = press.source === 'dock' && dock.isPinned(press.id) && !isLocked(press.id);
-  const out = press.source === 'dock' && !over && !(target && target.near(x, y));
-  if (out && !press.outSince) {
-    press.outSince = Date.now();
+  // the rules (when the remove cue shows) are Rust's; the target and the timer are the theme's and ours
+  const st = rustDragState({ source: press.source, pinned: dock.isPinned(press.id), locked: isLocked(press.id), over, near: !!(target && target.near(x, y)),
+    outSince: press.outSince, now: Date.now() });
+  press.outSince = st.outSince;
+  if (st.armMs != null) {
     clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => { if (press?.started) dockDrag.set(dragState(press.lx, press.ly)); }, REMOVE_HOLD + 10);
-  } else if (!out) press.outSince = 0;
-  const removing = removable && out && Date.now() - press.outSince >= REMOVE_HOLD;
-  return { id: press.id, Icon: press.Icon, x, y, source: press.source, over, out, removing, removable, movable: isMovable(press.id) };
+    holdTimer = setTimeout(() => { if (press?.started) dockDrag.set(dragState(press.lx, press.ly)); }, st.armMs);
+  }
+  return { id: press.id, Icon: press.Icon, x, y, source: press.source, over, out: st.out, removing: st.removing, removable: st.removable, movable: isMovable(press.id) };
 }
 addListener('pointermove', (e) => {
   if (!press) return;
@@ -421,15 +396,10 @@ addListener('pointerup', (e) => {
   const over = target ? target.hit(e.x, e.y) : null;
   const st = dockDrag.get();
   dockDrag.set(null);
-  if (over && over.trash) {
-    if (p.source === 'dock' && dock.unpin(p.id)) dockPoof.set({ x: e.x, y: e.y, Icon: p.Icon, t0: Date.now() });
-    return;
-  }
-  if (over && over.index != null) {
-    if (p.source === 'dock' && dock.isPinned(p.id)) dock.move(p.id, over.index); else dock.pin(p.id, over.index);
-    return;
-  }
-  if (p.source === 'dock' && st?.removing && dock.unpin(p.id)) dockPoof.set({ x: e.x, y: e.y, Icon: p.Icon, t0: Date.now() });
+  const drop = dropAction({ source: p.source, pinned: dock.isPinned(p.id), removing: st?.removing, over });
+  if (drop.action === 'unpin') { if (dock.unpin(p.id)) dockPoof.set({ x: e.x, y: e.y, Icon: p.Icon, t0: Date.now() }); }
+  else if (drop.action === 'move') dock.move(p.id, drop.index);
+  else if (drop.action === 'pin') dock.pin(p.id, drop.index);
 });
 // Escape cancels a drag.
 addListener('keydown', (e) => {
@@ -444,13 +414,23 @@ const loginApps = () => (Array.isArray(settings.get().loginApps) ? settings.get(
 // An assignment is the display's connector ("HDMI-A-1"); one saved before by name still works while
 // that name belongs to a single display.
 const displayKey = (d) => d.connector || d.name;
-function assignedDisplay(v) {
-  if (!v) return null;
-  const byConn = screen.displays.find((x) => x.connector && x.connector === v);
-  if (byConn) return byConn;
-  const byName = screen.displays.filter((x) => x.name === v);
-  return byName.length === 1 ? byName[0] : null;
+let assignedSnapshot = [], assignedCache = new Map();
+export function assignedDisplayIn(displays, value) {
+  if (!value) return null;
+  if (assignedSnapshot.length !== displays.length || displays.some((display, index) =>
+    display.connector !== assignedSnapshot[index].connector || display.name !== assignedSnapshot[index].name)) {
+    assignedSnapshot = displays.map(({ connector, name }) => ({ connector, name }));
+    assignedCache.clear();
+  }
+  if (!assignedCache.has(value)) {
+    const index = lord.launcher.request(JSON.stringify({ op: 'assignedDisplay', value, displays: assignedSnapshot })).index;
+    if (assignedCache.size >= 128) assignedCache.clear();
+    assignedCache.set(value, index);
+  }
+  const index = assignedCache.get(value);
+  return Number.isInteger(index) ? displays[index] || null : null;
 }
+const assignedDisplay = (value) => assignedDisplayIn(screen.displays, value);
 setDisplayAssignment((key) => {
   const d = assignedDisplay((settings.get().appDisplays || {})[key]);
   return d ? d.id : null;

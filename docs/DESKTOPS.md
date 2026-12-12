@@ -67,6 +67,17 @@ minimized ones too: a minimized Linux window that has nothing to draw, such as a
 icon and title (`OverviewPlaceholder`, behind the body, so a last buffer covers it; a LordOS app gets none, its body is translucent). Along the top, a strip with every desktop: a miniature of its windows' frames and icons
 over the wallpaper, since the other desktops' windows aren't drawn. There is no capture of those.
 
+The strip, the title above each window, the outline of the one under the pointer or the keys, and what is
+dragged are one native view (`rust/axia-shell/src/native_view/overview.rs`, `shell:overview`) over the whole
+screen: it takes the pointer, so the windows need no handlers of their own, and it sends back what was
+chosen (`{"kind":"overview","op":…}`: pick, drop, card, add, remove, close, backdrop). It takes the keys too (the arrows and Tab move the
+outline, Enter picks it, Escape closes). `sdk/overview.jsx` keeps the actions; what it shows (the windows, the grid and the strip) is worked
+out by the session (`rust/axia-shell/src/overview_model.rs`, `lord.windowList.call('overview')`). It doesn't style the windows drawn smaller either: it tells
+the session where each one goes (`setOverviewPlaces`) and the session paints the transform on the window's
+node (`window_frame.rs`). Whether it is open is the session's too (`overviewOpen`/`overviewClose`): it
+recomputes when windows, desktops or displays change and tells JS (`overviewState`); only Snap Assist's own
+view is still kept up to date by JS.
+
 - Click a window to go to it; Esc, a click on the wallpaper or the same key closes. Tab, the arrows and Enter work.
 - Click a desktop to show it there; click the one in view to leave. The button at the end adds one; × on a
   hovered desktop closes it.
@@ -175,11 +186,9 @@ over `remote.sock`, with a small Wayland client that logs keys, focus and `confi
 - A Help search and tour step survived switching away and back, with no keys reaching the hidden field.
 - Dock click and app switcher jumping desktops, Move to Desktop, session restore after a stop, a live theme switch.
 
-![Lord Flow](desktops-overview-flow.png)
 
 The Overview in Lord Flow.
 
-![Move to Desktop](desktops-move-menu.png)
 
 **Not checked yet:** X11 windows (VM 116 has no Xwayland), a real monitor or GPU (these sessions compose on the CPU in
 memory), the animation's look (the capture only delivers still frames), a right-to-left language on screen, real trackpad swipes,

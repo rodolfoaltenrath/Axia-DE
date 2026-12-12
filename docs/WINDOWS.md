@@ -6,11 +6,8 @@ and the cursor shows the arrow for each direction.
 
 | | |
 |---|---|
-| ![edges](windows-resize-edges.png) | ![resize](windows-resize.png) |
 | The 8 invisible edges of a window (Chromium with the theme's frame): ↖ ↕ ↗ ↔ ↔ ↙ ↕ ↘ | Resizing from the corner: Chromium redraws at the new size while dragging |
-| ![move](windows-move.png) | ![gtk](windows-gtk-move.png) |
 | Moving a window: move cursor, the Dock stays on top | GTK Demo (own frame, CSD) moved from its bar: axia-server follows `xdg_toplevel.move` in C |
-| ![cursors](windows-resize-cursors.png) | ![app](windows-app-cursor.png) |
 | LordOS cursors (`rust/axia-shell/src/cursor.rs`) at 2x over light and dark backgrounds; the red dot is the hotspot | The I-beam in Chromium's address bar: it asks for it via `cursor-shape-v1` and LordOS draws it |
 
 The screenshots are from VM 118 before CPU cursor-plane support. A hardware cursor is not part of
@@ -268,8 +265,6 @@ wm.beginResize(id, edges)     // edges as in xdg_toplevel.resize: 1 top, 2 botto
   window's lower corners, over another window and over the wallpaper): the rounded corners are clean, no black
   squares.
 
-  ![A dragged window's lower-left corner over another window, Raspberry Pi 5 monitor](drag-corner-pi5-over-window.png)
-  ![A dragged window's lower-right corner over the wallpaper, Raspberry Pi 5 monitor](drag-corner-pi5-over-wallpaper.png)
 - **`LORD_PAINT_VERIFY=N`** in axia-server's environment repaints the whole tree every N-th frame of a
   display into a scratch canvas, without the layer, and writes to stderr how many pixels differ from
   the frame. Use N > 1 to check the partial repaints of the layer: the check repaint also notes where
@@ -282,6 +277,12 @@ zones. They are 6 px outside the frame and 3 px inside. The sides carry
 `ns-resize`/`ew-resize` and the corners (16 px) `nwse-resize`/`nesw-resize`. Both themes use it,
 also for Linux apps with their own frame (CSD): their resize edge is in the shadow, which LordOS
 crops.
+
+The default theme does not compute the frame's look in React any more: it passes
+`frame={{ own, transparent }}` and the session paints the border, radius, shadow and background on
+the window's node (`rust/axia-shell/src/window_frame.rs`), again whenever the window, the focus or the
+profile changes. A theme that passes only `style` (as below) keeps working as before; `frameStyle` is
+the fallback for a host with no session (the app host).
 
 ```jsx
 <WindowShell win={w} onMouseDown={() => wm.focus(w.id)} style={{ borderRadius: 12, overflow: 'hidden', boxShadow }}>

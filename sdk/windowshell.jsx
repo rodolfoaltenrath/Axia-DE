@@ -15,7 +15,7 @@ import { createElement as h, useRef } from 'react';
 import { View } from '@lordos/runtime';
 import { useStore } from './store.js';
 import { wm, fxNodes, windowViews } from './windows.js';
-import { OverviewCover, OverviewPlaceholder, useOverviewPlace } from './overview.jsx';
+import { OverviewPlaceholder, useOverviewPlace } from './overview.jsx';
 
 export const WINDOW_EDGE = 6;     // px of border outside the frame
 const INSIDE = 3;                 // and inside
@@ -39,26 +39,34 @@ const GRIPS = [
   [6, 'nesw-resize', () => ({ left: 0, bottom: 0, width: CORNER, height: CORNER })],
 ];
 
+// frame: { own, transparent } — how the theme frames this window; the session then paints its border, radius,
+// shadow and background on the node (window_frame.rs) and `frameStyle` is only the fallback for a host
+// without a session (the app host). Without `frame` (a third-party theme) `style` is all of it, as before.
 // leaving: the theme's minimize effect is drawing the window on its way out.
-export function WindowShell({ win, style, children, onMouseDown, resizable = true, leaving = false }) {
+const APP_HOST = typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__;
+const planOf = (frame) => 4 | (frame.own ? 1 : 0) | (frame.transparent ? 2 : 0);
+
+export function WindowShell({ win, style, frame = null, frameStyle = null, children, onMouseDown, resizable = true, leaving = false }) {
   const geo = wm.frame(win);
   const tv = useOverviewPlace(win.id);
   const here = useStore(windowViews, (v) => !v.sets.parked.has(win.id));
   const m = resizable && !win.maximized && !tv ? WINDOW_EDGE : 0;
   const inner = useRef(null);
+  const painted = frame && !APP_HOST;
+  const plan = useRef(0);
+  plan.current = frame ? planOf(frame) : 0;
   if (!inner.current) inner.current = (n) => {
-    if (typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__) {
+    if (APP_HOST) {
       if (n && n.id) fxNodes.set(win.id, n.id); else fxNodes.delete(win.id);
-    } else lord.windowList.bindFx(win.id, n?.id || 0);
+    } else lord.windowList.bindFx(win.id, n?.id || 0, plan.current);
   };
   const place = tv ? { transform: `translate(${tv.x - geo.x}px, ${tv.y - geo.y}px) scale(${tv.scale})`, transformOrigin: 'left top' } : null;
   return (
     <View ref={wm.frameRef(win.id, m)} onMouseDown={tv ? undefined : onMouseDown}
       style={{ position: 'absolute', left: geo.x - m, top: geo.y - m, width: geo.w + 2 * m, height: geo.h + 2 * m, display: here && (!win.minimized || tv || leaving) ? 'flex' : 'none', ...(tv ? { pointerEvents: 'box-none' } : null) }}>
-      <View ref={inner.current} style={{ position: 'absolute', left: m, top: m, right: m, bottom: m, ...style, ...(win.maximized && !win.fullscreen ? MAXIMIZED_CORNERS : null), ...place }}>
+      <View ref={inner.current} style={{ position: 'absolute', left: m, top: m, right: m, bottom: m, ...(painted ? null : frameStyle), ...style, ...(!painted && win.maximized && !win.fullscreen ? MAXIMIZED_CORNERS : null), ...(painted ? null : place) }}>
         {tv ? h(OverviewPlaceholder, { win, scale: tv.scale }) : null}
         {children}
-        {tv ? h(OverviewCover, { id: win.id, scale: tv.scale, radius: win.maximized ? 0 : 8 }) : null}
       </View>
       {m > 0 && GRIPS.map(([edges, cursor, at]) => (
         <View key={edges} style={{ position: 'absolute', cursor, ...at(m + INSIDE) }}

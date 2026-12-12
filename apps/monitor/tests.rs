@@ -363,6 +363,24 @@ fn memory_view_highlights_available_and_preserves_actual_free() {
     assert!(!tree.contains("Uint32Array"));
 }
 #[test]
+fn disk_view_displays_each_native_smart_health() {
+    let mut app = App::default();
+    let mut snapshot = fixture();
+    let sample = Arc::make_mut(snapshot.samples.back_mut().unwrap());
+    sample["disk"]["disks"] = json!([
+        {"name":"sda","health":"ok"},
+        {"name":"sdb","health":"warning"},
+        {"name":"sdc","health":"failing"},
+        {"name":"sdd","health":"unknown"}
+    ]);
+    app.snapshot = Arc::new(snapshot);
+    app.tab = Tab::Disks;
+    let tree = ui::tree(&mut app, &json!({})).to_string();
+    for health in ["ok", "warning", "failing", "unknown"] {
+        assert!(tree.contains(&format!("monitor.health.{health}")), "{health}");
+    }
+}
+#[test]
 fn snapshot_publication_keeps_old_readers_alive() {
     let old = Arc::new(fixture());
     let reader = old.clone();

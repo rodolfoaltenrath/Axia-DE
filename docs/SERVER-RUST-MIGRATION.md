@@ -1,5 +1,73 @@
 # Server migration to Rust
 
+## Per-app permission store (2026-11-30)
+
+`rust/axia-codecs/src/permissions.rs` replaces `server/src/sec/perms.c`, retaining
+the C ABI in `perms.h` for the broker, shell and notification consumers. It keeps
+the bounded table, saved state and timestamps, strict JSON parsing, no-follow
+load, temporary-file rename, and existing behavior if saving fails. The table
+is protected by a Rust mutex; its lookup remains linear and bounded, as in C.
+
+Five Rust tests cover mappings, the ABI, persistence/reload/forget, malformed
+JSON, symlinked input, capacity and save failure. A temporary Rust harness
+compared 250 sequences of state changes, listing, file serialization and removal
+with the previous C implementation, ignoring timestamp differences of at most
+one second. The broker passed 58/58 checks, notifications 12/12 and PipeWire
+17/17; desktop actions passed 27/27 and defaults 38/38. The compositor built
+and linked with `GPU=1` in Fedora/WSL. Those consumers and their remaining C
+integration tests are still being migrated; no graphical session was exercised.
+
+## Non-network restriction enforcement (2026-11-30)
+
+`rust/axia-codecs/src/restrictions.rs` replaces `server/src/sec/restrict.c`.
+The broker, notification service, PipeWire guard and shell still use the C ABI
+in `restrict.h`; decisions read the same live firewall store, restrictions beat
+saved permissions, and added camera/microphone restrictions revoke active access.
+The local callback is copied before invocation so it can unregister itself.
+The registered store's existing ownership and thread-affinity rules still apply.
+
+The Rust unit tests cover every mapping and code, store and package boundaries,
+permission precedence, revocation and a reentrant local callback. A temporary
+Rust harness compared 50,000 generated restriction scenarios with the original
+C. The existing broker integration passed 58/58, notifications 12/12, PipeWire
+17/17, desktop actions 27/27 and defaults 38/38. The `axia-doc` regression
+passed 39/39 and the compositor built and linked with `GPU=1` in Fedora/WSL.
+These C integration tests and the rest of those subsystems remain to be migrated;
+no graphical or physical-device session was exercised.
+
+## App identity from cgroups (2026-11-30)
+
+The notification service and PipeWire guard now obtain application identity
+from `rust/axia-codecs/src/appid.rs`; `server/src/sec/appid.c` was removed and
+its ABI remains in `appid.h` for the C callers. The Rust code keeps the exact
+root-owned session prefix, current-UID check, canonical firewall IDs and PID
+status codes, including nested scopes and the first unified cgroup line.
+
+Four Rust tests exercise forged paths, UID and scope limits, proc parsing, buffer
+sizes and the live process. A temporary Rust harness compared 100,000 generated
+cgroup paths and three live or missing PIDs with the original C. The notification
+and PipeWire guard tests passed 12/12 and 17/17 respectively; both test clients
+were linked with the Rust implementation. Their remaining C code and tests are
+still in scope for migration. The full `axia-server` build and link also passed
+with `GPU=1` in Fedora/WSL; no graphical session or physical hardware was tested.
+
+## Document archive path policy (2026-11-30)
+
+`server/src/doc/arcpath.c` and its C regression test were replaced by
+`rust/axia-codecs/src/arcpath.rs`. The document helper links the Rust policy
+through the existing `arcpath.h` ABI; no C implementation remains. The Rust
+tests cover the original path, link, prefix and mode cases, byte-oriented names,
+capacity and depth boundaries, and the ABI. A temporary Rust differential
+harness compared 100,000 generated path/target/mode cases against the original C.
+The rebuilt helper passed all 39 `doc-evil-check` extraction, ZIP and sandbox
+checks as an unprivileged user in Fedora/WSL. Five optional formats and the
+suite's fixed PDF sample were unavailable in that environment.
+
+On invalid paths the Rust function leaves the output buffer untouched; its C
+predecessor could leave an unterminated partial path. Null `arc_under` arguments
+are now refused instead of causing undefined behavior. Existing callers only
+inspect the output on success. The remaining document helper is still C.
+
 Started on 2026-11-11, from commit
 `07b8f0bb489a96cd23bb9f7831bf1c4e74eb0edf`.
 

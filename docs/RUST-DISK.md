@@ -20,8 +20,11 @@ The `disk-*` and `smart-*` actions of the privileged helper (`disk_admin.c`, `sm
 desktop: `server/src/platform/admin.c` is a stub (`admin_known()` is 0, `admin_send()` fails with
 `ENOTSUP`), nothing registered `DISK_ADMIN_ACTIONS`, no build listed those files and the Imager that
 used the `disk_admin_*` API is gone. So the Disks app's format, erase, mount and SMART buttons already
-answer `admin.unavailable`. Nothing outside the folder referenced the files or their symbols, and the
-declarations only they used were removed from `disk.h`. They are in the git history (before commit
+answer `admin.unavailable`. The resident disk-health monitor reads SMART through Rust and UDisks
+without that administrative helper: it runs off the UI thread, requests no interactive
+authorization, and uses `nowakeup` for ATA. It discards stale or replaced-disk replies. The full
+Disks SMART view and administrative actions still need a native backend. Nothing outside the folder
+referenced the files or their symbols, and the declarations only they used were removed from `disk.h`. They are in the git history (before commit
 "Remove the dead disk helper actions") if a replacement for the helper ever needs them.
 
 ## Native Disks app (2026-11-23)
@@ -112,7 +115,7 @@ mount that does not fit the caller's buffer is still counted.
 - `build/disk-test` (`tests/disk_test.c`, in `make test`): the C ABI against this machine's sysfs
   and mountinfo. It asserts relations that hold anywhere, so it also passes on a build container
   with no disks.
-- `build/smartctl-test` is unchanged and now links the Rust helpers.
+- `make -C server test-smartctl` runs the Rust helper and ABI tests.
 
 ## Validation (x86_64, 2026-11-16)
 
@@ -134,7 +137,7 @@ the two fixes were applied to the reference copy so the comparison stayed like f
   makes `lord.disks.list()` throw `SyntaxError: invalid UTF-8 sequence`; the Rust code returns the
   list, with the label `CAF` and U+FFFD.
 - `libaxia_shell.a`, the archive `axia-server` links, exports the 14 `disk_*` and 3 `smartctl_*`
-  functions and no test hook; `build/disk-test` (70 checks on this machine's disk) and
-  `build/smartctl-test` (48 checks) pass linked against it.
+  functions and no test hook; at the time, `build/disk-test` (70 checks on this machine's disk) and
+  the former C smartctl test (48 checks) passed linked against it.
 - Differences found and accepted: after the string, `disk_identity` leaves the blanks it trimmed
   as zeros in the caller's buffer in C and untouched bytes in Rust. Nothing reads past the NUL.

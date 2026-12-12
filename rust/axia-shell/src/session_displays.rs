@@ -3,7 +3,11 @@ use axia_state::{Reader, Store};
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr};
 
-thread_local! { static DISPLAYS: Store<Vec<Value>> = Store::new(Vec::new()); }
+thread_local! {
+    static DISPLAYS: Store<Vec<Value>> = Store::new(Vec::new());
+    static MIRROR: Store<bool> = Store::new(false);
+}
+pub(crate) fn mirror_reader() -> Reader<bool> { MIRROR.with(Store::reader) }
 
 pub(crate) fn reader() -> Reader<Vec<Value>> { DISPLAYS.with(Store::reader) }
 fn normalize(input: &Value) -> Result<Vec<Value>, ()> {
@@ -18,11 +22,14 @@ fn normalize(input: &Value) -> Result<Vec<Value>, ()> {
 }
 pub(crate) fn update(input: &Value) -> Result<bool, ()> {
     let next = normalize(input)?;
-    Ok(DISPLAYS.with(|store| store.update(|current| {
+    let mirror = input["mirror"].as_bool().unwrap_or(false);
+    let changed = DISPLAYS.with(|store| store.update(|current| {
         let changed = *current != next;
         if changed { *current = next; }
         (changed, changed)
-    })))
+    }));
+    let mirror_changed = MIRROR.with(|store| store.set(mirror));
+    Ok(changed || mirror_changed)
 }
 /// The compositor lends a UTF-8 JSON event for this call only. Invalid events preserve the source.
 #[no_mangle]

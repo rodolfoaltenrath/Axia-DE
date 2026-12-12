@@ -46,6 +46,14 @@ impl Controller {
         self.windows.as_ref().and_then(Session::take_service_effects)
     }
     pub fn request(&mut self, input: &Value) -> Value {
+        #[cfg(feature = "disk-watch-test")]
+        if input["cmd"] == "diskHealthTest" {
+            return self.windows.as_ref().map_or_else(|| json!({"error":"app.invalidRequest"}), |session| session.inject_disk_health(input));
+        }
+        #[cfg(feature = "disk-watch-test")]
+        if input["cmd"] == "diskWatchTest" {
+            return self.windows.as_ref().map_or_else(|| json!({"error":"app.invalidRequest"}), |session| session.inject_disk_watch(input));
+        }
         if matches!(input["cmd"].as_str(),Some("captureCommand" | "captureSession" | "captureOutput")) {
             let Some(windows)=&self.windows else { return json!({"error":"app.invalidRequest"}); };
             let service=windows.capture_service();
@@ -54,12 +62,45 @@ impl Controller {
                 else if input["cmd"]=="captureSession" { service.session(input,axia_clock::now()) }
                 else { service.command(windows,input,axia_clock::now(),std::time::Instant::now()) };
         }
-        if matches!(input["cmd"].as_str(),Some("shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus")) {
+        #[cfg(feature = "display-confirm-test")]
+        if input["cmd"] == "displayConfirmTestStart" {
+            let Some(windows) = &self.windows else { return json!({"error":"app.invalidRequest"}); };
+            crate::display_confirm::test_platform(true);
+            return windows.display_confirm_command(&json!({"action":"apply","current":{"id":1,"active":true,"mode":{"w":1920,"h":1080,"refresh":60000},"rotation":0,"scale":100},"mode":{"w":1280,"h":720,"scale":100}}));
+        }
+        if input["cmd"] == "displayConfirmCommand" {
+            let Some(windows) = &self.windows else { return json!({"error":"app.invalidRequest"}); };
+            if !windows.resident() { return json!({"error":"app.invalidRequest"}); }
+            return windows.display_confirm_command(input);
+        }
+        if input["cmd"] == "nightCommand" {
+            let Some(windows) = &self.windows else { return json!({"available":false}); };
+            return windows.night_command(input);
+        }
+        if input["cmd"] == "controlCenter" {
+            let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
+            if !windows.resident() { return json!({"open":false}); }
+            let scene = windows.shell_scene();
+            return scene.borrow_mut().control_command(windows,input);
+        }
+        if input["cmd"] == "powerCommand" {
+            let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
+            let scene = windows.shell_scene();
+            return scene.borrow_mut().power_command(windows,input);
+        }
+        if matches!(input["cmd"].as_str(),Some("shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             match input["cmd"].as_str().unwrap() {
                 "switcherStatus" => return windows.switcher_status(),
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),
-                "shellKeyboard" => return json!({"busy":windows.switcher_reader().read().is_some()}),
+                "displayConfirmStatus" => return windows.shell_scene().borrow().display_confirm_status(),
+                "powerboxStatus" => return windows.shell_scene().borrow().powerbox_status(),
+                "displayIdentifyStatus" => return windows.shell_scene().borrow().identify_status(),
+                "displayIdentify" => {
+                    if !windows.resident() { return json!({"shown":false}); }
+                    return json!({"shown":windows.shell_scene().borrow_mut().identify_displays(windows,&input["ids"])});
+                },
+                "shellKeyboard" => { let scene = windows.shell_scene(); let scene = scene.borrow(); return json!({"busy":windows.display_confirm_open() || windows.switcher_reader().read().is_some() || scene.power_opened() || scene.powerbox_opened() || scene.panel_keyboard()}); },
                 "shellRoot" => {
                     let Some(node) = input["node"].as_i64().and_then(|id|i32::try_from(id).ok()).filter(|_|windows.resident()) else {
                         return json!({"error":"app.invalidRequest"});

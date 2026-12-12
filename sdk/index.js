@@ -42,7 +42,6 @@ import { ClipboardPanel, ClipboardToast, clipboard as clipboardApi } from './cli
 import { SpotlightPanel } from './rustsearch.jsx';
 export { perms, permsRev, requestPermission, markDeviceUse, useIndicators, PrivacyIndicators, PermissionPrompt, registerPrivacySection, privacySections, PERMISSIONS, onPermissionRevoked, micStart, micStop, micLevel } from './privacy.js';
 import { PermissionPrompt } from './privacy.js';
-import { Powerbox } from './powerbox.jsx';
 export { openFile, saveFile, Powerbox } from './powerbox.jsx';
 // documents and printing (M9): PDF, archives, fonts, print dialog and emoji
 export { docAvailable, DocImage, releaseImage, releaseBlob, saveBlob, fontInfo, fontSample, fontGrid, decodeImage, convertImage, makeTextPdf, makeImagePdf, pdfThumb, warmDocs } from './doc.js';
@@ -54,7 +53,6 @@ import { PrintDialog } from './printdialog.jsx';
 import { RestorePrompt, startSessionRestore, markThemeSwitch, logOut } from './sessionrestore.jsx';
 import { askPower, canPower } from './power.jsx';
 export { PowerDialog, powerAsk } from './power.jsx';
-import { EmojiPanel } from './emoji.jsx';
 export { admin } from './admin.js';
 export { videoPrefs, setVideoPrefs, videoHardware, videoError, videoOptimizing, VIDEO_MODES, VIDEO_DEFAULTS } from './video.js';   // docs/VIDEO.md
 import { startVideo } from './video.js';
@@ -71,6 +69,7 @@ export {
   launchDockItem, dockPrefs, DOCK_DEFAULTS, quitApp, DOCK_LAUNCHER, useTrash, trashState, refreshTrash, openTrash, emptyTrash, trashMenu,
   dockDrag, dockPoof, beginDockDrag, registerDockTarget, dockDragJustEnded,
 } from './dock.js';
+export { barPanel, useControlCenter, useNetworkPanel, useTrayPanel, toggleControlCenter, toggleNetworkPanel, toggleTrayPanel, closeBarPanel, closeControlCenter } from './controlcenter.js';
 export { sound, useSound, useSoundPeak, soundState, defaultSink, defaultSource, microphones } from './sound.js';
 export { firewall, firewallState } from './firewall.js';
 export * as netModel from './netmodel.js';        // (0.8.5) Monitor → Network: search tokens, filters, the tree
@@ -100,7 +99,6 @@ export { clockAlarms, clockTimer, timerStart, timerPause, timerResume, timerRese
 export { help } from './help.js';
 import { NotificationBanner } from './nativebanner.js';
 import { startAlarms } from './alarms.js';
-import { startDiskWatch } from './diskwatch.js';
 import { maybeStartTour } from './help.js';
 import { getApp as getAppOf, isLiveSystem as isLiveSystemOf, wm as wmOf, windows as windowsStore } from './windows.js';
 export const windowIcon = (w) => windowIconOf(w, getAppOf);
@@ -145,13 +143,10 @@ export {
   powerProfiles, usePowerProfiles, onPowerProfileResult, bluetooth, useBluetooth, onBluetoothResult, timedate, useTimedate, menuClock, clockPrefs,
   CLOCK_DEFAULTS, applyIdle,
 } from './hardware.jsx';
-import { DisplayConfirm, BluetoothPrompt, startHardware } from './hardware.jsx';
+import { BluetoothPrompt, startHardware } from './hardware.jsx';
 // Settings → Displays: numbering, Identify (a big number on each real display) and magnetic arrangement
-export { identifyDisplays, identifying as identifyingDisplays, IDENTIFY_MS } from './displaysui.jsx';
-import { DisplayIdentify } from './displaysui.jsx';
+export { identifyDisplays, identifying as identifyingDisplays, IDENTIFY_MS } from './displaysui.js';
 export { displayNumbers, snapDisplay, resolveDrop, placementOk as displayPlacementOk, SNAP_PREVIEW_PX } from './winmodel.js';
-// Fans and cooling (axia-fand, docs/FANS.md): Settings → Cooling and Monitor → Cooling
-export { useFan, fanStatus, fanHistory, fanCase, fanControl, refreshFan, coolingVariant, heatColor, CoolingArt, FanCurveChart, formatTemp, FAN_HISTORY } from './cooling.jsx';
 export { DEFAULT_CATEGORIES, defaultFor, defaultInfo, setDefaultFor, resetDefaultFor, candidatesFor, defaultOpenerId, nativeOf, screenshotLauncher } from './defaults.js';
 export { notifyPrefs, appNotifyPrefs, setAppNotifyPrefs, dndActive, NOTIFY_DEFAULTS } from './notify.js';
 
@@ -222,8 +217,7 @@ export function startShell(element) {
   startMail();                          // new-mail notifications and passwords on demand (docs/MAIL.md)
   startReminders();                     // calendar and reminder alarms, with the apps closed
   maybeStartTour();                     // "Welcome to LordOS", the first time
-  startHardware();                      // Night Light, idle timers, battery in the menu bar (hardware.jsx)
-  startDiskWatch();                     // notices when a disk gets too hot or its health gets worse
+  startHardware();                      // idle timers and battery in the menu bar (hardware.jsx)
   startVideo();                         // browser video without hardware decoding (video.js, docs/VIDEO.md)
   startBrowserFrame();                  // "Browsers: tabs in the title bar" left for Chromium to quit (browserframe.js)
   startNetStatus();                     // (0.8.5) the menu bar's network item and the blocklists' daily update
@@ -264,22 +258,19 @@ function LocaleRoot({ children }) {
   return createElement(Fragment, { key: `${lang}|${region}` }, rev ? cloneElement(children, { screenRev: rev }) : children,
     at('floating', FloatingWindows),
     at('overlay', SpotlightPanel),
-    at('popover', ClipboardPanel, EmojiPanel),
+    at('popover', ClipboardPanel),
     at('modal', PrintDialog),
     createElement(RestorePrompt, { key: 'restore' }),
-    at('notification', NotificationBanner, ClipboardToast, DisplayIdentify),
-    at('system', PermissionPrompt, Powerbox, KeyringPrompt, BluetoothPrompt, DisplayConfirm),
+    at('notification', NotificationBanner, ClipboardToast),
+    at('system', PermissionPrompt, KeyringPrompt, BluetoothPrompt),
     at('input', OskPanel, ImeOverlay));
 }
 export { lordosWallpapers, wallpaperSrc, wallpaperThumb, findWallpaper, DEFAULT_WALLPAPER, GREETER_WALLPAPER, WALLPAPER_CATEGORIES } from './wallpapers.js';
 export { appGroup, appMenuItems, runningApps, forceQuit, recentItems, storeUpdates, hideApp, hideOthers, toggleShowDesktop, appSettingsItem } from './appcontrol.js';
 export { windowMenuItems, moveResizeItems } from './windowmenu.js';
 
-export { RustNetworkPanel, NetworkConnectionIcon, NetworkPopover } from './network.jsx';
-export { BackgroundApps } from './tray.jsx';
 
 export { useDockPreviews } from './dockpreviews.jsx';
 
 export { SearchGlyph } from './searchglyph.jsx';
 
-export { BrightnessControl } from './brightness.jsx';

@@ -21,6 +21,8 @@ void   js_anim_done(unsigned id);    /* a native animation ended → __lordAnimD
 void   js_pointer(const char *type, int target, float x, float y, int button);
 void   js_native_view_notify(void);   /* native views have shell effects → __lordNativeView() */
 int    js_search_fd(void);
+int    js_notes_fd(void);
+void   js_notes_dispatch(void);
 void   js_search_dispatch(void);      /* Rust worker completion → session compatibility adapter */
 int    js_mail_fd(void);
 void   js_mail_dispatch(void);

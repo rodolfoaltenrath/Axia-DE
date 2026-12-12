@@ -150,5 +150,44 @@ eq('accepted nonfinite action values survive transport', [Number.isNaN(numericAr
 const protoArgs = cleanActions([{ id: 'proto', label: 'proto', args: Object.fromEntries([['__proto__', null], ['section', 'network']]) }])[0].args;
 eq('plain args preserves legacy prototype assignment', [Object.getPrototypeOf(protoArgs), Object.keys(protoArgs)], [null, ['section']]);
 
+// ---- the order of the shown items ----
+const { orderEntries } = M;
+const order = (o) => { const r = orderEntries({ pinned: [], available: [], groups: [], opened: [], ...o }); return [r.entries.map((e) => `${e.state}:${e.id}`), r.opened]; };
+eq('order: pinned first, an uninstalled one hidden', order({ pinned: ['app:files', 'lpk:gone', 'app:a'], available: ['app:files', 'app:a'] })[0], ['pinned:app:files', 'pinned:app:a']);
+eq('order: the launcher only when the theme draws it', [order({ pinned: ['app:files', 'shell:launcher'], available: ['app:files'] })[0], order({ pinned: ['app:files', 'shell:launcher'], available: ['app:files'], launcher: true })[0]],
+  [['pinned:app:files'], ['pinned:app:files', 'pinned:shell:launcher']]);
+const first = order({ pinned: ['app:files'], available: ['app:files'], groups: ['app:b', 'app:files', 'app:a'] });
+eq('order: running apps in the order they opened', first, [['pinned:app:files', 'opened:app:b', 'opened:app:a'], ['app:b', 'app:files', 'app:a']]);
+eq('order: a raise does not reshuffle them', order({ pinned: ['app:files'], available: ['app:files'], groups: ['app:a', 'app:files', 'app:b', 'app:c'], opened: first[1] }),
+  [['pinned:app:files', 'opened:app:b', 'opened:app:a', 'opened:app:c'], ['app:b', 'app:files', 'app:a', 'app:c']]);
+eq('order: an app that closed is forgotten', order({ pinned: [], groups: ['app:a'], opened: ['app:b', 'app:a'] })[1], ['app:a']);
+eq('order: recents are not pinned, not running and limited', order({ pinned: ['app:files'], available: ['app:files', 'app:a', 'app:b', 'app:c'], groups: ['app:a'],
+  recent: ['app:a', 'app:files', 'app:gone', 'app:b', 'app:c'], recents: 1 })[0], ['pinned:app:files', 'opened:app:a', 'recent:app:b']);
+eq('order: no recents unless asked', order({ pinned: [], available: ['app:a'], recent: ['app:a'] })[0], []);
+
+// ---- recent apps ----
+const { recentApps } = M;
+eq('recent: a new app goes to the front', recentApps({ now: ['files', 'notes'], previous: ['files'], current: ['a', 'notes', 'b'] }),
+  { changed: true, open: ['files', 'notes'], recents: ['notes', 'a', 'b'] });
+eq('recent: at most eight, and a Linux window without a .desktop is skipped', recentApps({ now: ['new', 'linux:foot'], previous: [],
+  current: ['o0', 'o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7'] }).recents, ['new', 'o0', 'o1', 'o2', 'o3', 'o4', 'o5', 'o6']);
+eq('recent: nothing new changes nothing', recentApps({ now: ['a'], previous: ['a', 'b'], current: ['x'] }).changed, false);
+
+// ---- dragging ----
+const { dragState, dropAction } = M;
+const drag = (o) => dragState({ source: 'dock', pinned: true, locked: false, over: null, near: false, outSince: 0, now: 1000, ...o });
+eq('drag: leaving the bar starts the hold and arms the timer', drag({}), { armMs: 360, out: true, outSince: 1000, removable: true, removing: false });
+eq('drag: held 350 ms shows the remove cue', drag({ outSince: 1000, now: 1350 }).removing, true);
+eq('drag: coming back resets the hold', drag({ outSince: 1000, near: true }), { armMs: null, out: false, outSince: 0, removable: true, removing: false });
+eq('drag: a locked item cannot be removed', drag({ locked: true, outSince: 1, now: 5000 }).removing, false);
+eq('drag: an app from the launcher never shows the cue', drag({ source: 'launcher', outSince: 1, now: 5000 }).out, false);
+eq('drag: a drop target under the pointer is not "out"', drag({ over: { index: 1 } }).out, false);
+const drop = (o) => dropAction({ source: 'dock', pinned: true, removing: false, over: null, ...o });
+eq('drop: on the Trash unpins', drop({ over: { trash: true } }), { action: 'unpin', index: null });
+eq('drop: on a slot moves a pinned item', drop({ over: { index: 0 } }), { action: 'move', index: 0 });
+eq('drop: on a slot pins an app from the launcher', drop({ source: 'launcher', over: { index: 2 } }), { action: 'pin', index: 2 });
+eq('drop: held away unpins', drop({ removing: true }), { action: 'unpin', index: null });
+eq('drop: nowhere does nothing', drop({}), { action: 'none', index: null });
+
 console.log(bad ? `dock-model: ${bad} of ${n} failed` : `dock-model: ${n}/${n} ok`);
 process.exit(bad ? 1 : 0);

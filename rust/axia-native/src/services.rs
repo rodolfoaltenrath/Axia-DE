@@ -15,6 +15,8 @@ pub struct Services {
     pub app: fn(&str) -> Option<Box<dyn NativeApp>>,
     pub manifests: fn() -> Value,
     pub measure_text: fn(&str, f64, f64) -> f64,
+    /// A resident SMART reading for the Monitor's disk sampler: (disk identity, summary).
+    pub disk_health: fn(&Value, &Value),
 }
 impl Default for Services {
     fn default() -> Self {
@@ -29,6 +31,7 @@ impl Default for Services {
             app: |_| None,
             manifests: || serde_json::json!([]),
             measure_text: |text, size, _| text.chars().count() as f64 * size * 0.5,
+            disk_health: |_, _| {},
         }
     }
 }
@@ -58,6 +61,12 @@ pub fn measure_text(text: &str, size: f64, weight: f64) -> f64 {
 pub fn release_media(id: i32) {
     if let Some(services) = SERVICES.with(Cell::get) {
         (services.release_media)(id);
+    }
+}
+/// Hands a SMART reading to the Monitor without the Disks app depending on it.
+pub fn disk_health(disk: &Value, summary: &Value) {
+    if let Some(services) = SERVICES.with(Cell::get) {
+        (services.disk_health)(disk, summary);
     }
 }
 pub fn release_image(id: i32) {
@@ -142,6 +151,7 @@ mod tests {
             network: Ok,
             winmodel: |_, _| Ok(Value::Null),
             text_rtl: |_| false,
+            disk_health: |_, _| {},
         });
         assert_eq!(icon_tree("nested", 32.).unwrap()["kind"], "view");
         assert!(icon_tree("missing", 32.).is_none());

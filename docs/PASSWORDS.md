@@ -8,38 +8,25 @@ No gnome-keyring, kwallet, libsecret, libdbus or sd-bus is used by LordOS.
 
 ## Screenshots (VM 116, real `lord-sessiond` session, user `pwtest`)
 
-The current look (polish pass, VM 118) is in [`docs/polish/passwords-comparison.png`](polish/passwords-comparison.png)
+The current look (polish pass, VM 118) is in `docs/polish/passwords-comparison.png`
 with every `passwords-before-*` / `passwords-after-*` shot (light, dark, RTL, minimum size, locked,
 editor, generator, first run); the shots below are from the first version.
 
 | | |
 |---|---|
-| ![Create the vault](passwords-create.png) | ![Unlock with the master password](passwords-unlock.png) |
 | Creating the vault: choose how it unlocks (password, FIDO2 key, key file, password + key file) | Locked vault: one tab per unlock method present in the file |
-| ![Internet item with TOTP](passwords-internet.png) | ![2FA codes](passwords-2fa.png) |
 | An *Internet* item: website, user, hidden password (reveal/copy), live 2FA code with countdown, notes, reminder "change every 90 days" | All 2FA codes with their countdown; the TOTP secret never leaves `axia-vault` |
-| ![Wi-Fi QR](passwords-wifi-qr.png) | ![Identity document with photo](passwords-identity.png) |
 | Wi-Fi: the QR code to join from a phone (`WIFI:T:WPA;S:…;P:…;;`) is generated inside `axia-vault` | *Identity and documents*: encrypted photo attachment previewed (decoded and downscaled inside `axia-vault`) |
-| ![Finance](passwords-finance.png) | ![Card](passwords-card.png) |
 | *Finance*: password and coordinates card revealed on request; the "change every 90 days" reminder is overdue | *Cards*: the list shows only the last 4 digits; number, CVV and PIN stay hidden |
-| ![Servers/SSH](passwords-ssh-key.png) | ![Crypto](passwords-crypto-wallet.png) |
 | *Servers/SSH* with the private key (multi-line hidden field) and host fingerprint | *Crypto*: extra warning about the seed phrase |
-| ![License with its attached file](passwords-software-license.png) | |
 | *Licenses*: the licence key plus the attached licence file, opened from the encrypted attachment | |
-| ![Security report](passwords-security-check.png) | ![Generator](passwords-generator.png) |
 | Security report: weak, reused, old and breached (offline) passwords | Password generator |
-| ![Passphrase generator](passwords-generator-passphrase.png) | ![Import KeePass](passwords-import.png) |
 | Passphrases from the EFF word list (12.9 bits per word) | Importing a real KeePass KDBX 4 file with our own reader: 4 entries, 3 folders become categories |
-| ![Unlock with a USB key file](passwords-unlock-usb-key.png) | ![Unlock with a FIDO2 key](passwords-unlock-security-key.png) |
 | Unlocking with a key file on a USB stick (`/media/pwtest/PENDRIVE`) | Unlocking with a FIDO2 security key (here the software authenticator, see "Testing") |
-| ![Vault settings](passwords-settings.png) | ![USB permission prompt](passwords-security-key-permission.png) |
 | Unlock methods: password, recovery key, FIDO2 key and key file side by side; each wraps the same vault key | Using the security key goes through the system permission prompt (the per-app `usb` permission); only `axia-server` opens `/dev/hidrawN` |
-| ![Chromium offers to save](passwords-browser-save.png) | ![Chromium Safe Storage in the session keyring](passwords-browser-keyring.png) |
 | Chromium (Wayland, `--password-store=gnome-libsecret`) saving a password | …its "Chromium Safe Storage" key lands in our Secret Service, visible in *Session keyring* |
-| ![Chromium autofills after a restart](passwords-browser-autofill.png) | ![Protected window in a capture](passwords-protected-capture.png) |
 | After restarting Chromium it decrypts and autofills the saved login: the key came back from our service | The Passwords window comes out black in LordOS screenshots, recordings and the remote desktop |
 
-| ![Categories tree and tags](passwords-categories.png) | ![The real screen at the same moment](passwords-real-screen.png) |
 |---|---|
 | Main window: user categories as a tree (Trabajo → Clientes, Hogar → Inventario, imported KeePass folders), tags with colours | The real monitor (QEMU screendump) when the black LordOS screenshot above was taken: only captures are blanked |
 
@@ -111,7 +98,6 @@ to a file works) and the "Open Settings" link on VPN items.
 
 | App mode: the system file dialog over the lock screen | App mode: a LordOS screenshot of the app window |
 |---|---|
-| ![Powerbox](passwords-app-file-picker.png) | ![Protected app window](passwords-app-screenshot.png) |
 
 In the in-process fallback the lock and create screens show their file picker inline, under the
 padlock and the title (`passwords-inline-picker.png`), instead of a centred dialog that

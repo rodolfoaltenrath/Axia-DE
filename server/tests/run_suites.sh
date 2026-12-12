@@ -140,7 +140,10 @@ EOF
     run "fsops-test" build/fsops-test
     run "sign-test" build/sign-test
     run "canvas-test" build/canvas-test
-    run "arcpath-test" build/arcpath-test
+    run "arcpath-test (Rust)" cargo test --offline --locked --manifest-path ../rust/Cargo.toml -p axia-codecs --lib arcpath::tests
+    run "appid-test (Rust)" cargo test --offline --locked --manifest-path ../rust/Cargo.toml -p axia-codecs --lib appid::tests
+    run "restrictions-test (Rust)" cargo test --offline --locked --manifest-path ../rust/Cargo.toml -p axia-codecs --lib restrictions::tests
+    run "permissions-test (Rust)" cargo test --offline --locked --manifest-path ../rust/Cargo.toml -p axia-codecs --lib permissions::tests
     run "tp-test" build/tp-test
     # the Dock's pinned-list model (sdk/dockmodel.js)
     # Files model tests are part of test-rust; the former JS suite was removed.
@@ -151,6 +154,9 @@ EOF
     # Desktops: what shows and who has the keyboard (sdk/desktopmodel.js)
     if have node && have cargo; then run "desktop-model-test (sdk/desktopmodel.js)" node tests/desktop_model_test.mjs
     else skip "desktop-model-test" "node and cargo"; fi
+    # sdk/store.js: what a listener is given
+    if have node; then run "store-test (sdk/store.js)" node tests/store_test.mjs
+    else skip "store-test" "node"; fi
     # sdk/windows.js over the real bridge and the Rust window list, in QuickJS (needs esbuild)
     if have node && [ -d ../node_modules/esbuild ] && [ -x build/windows-bridge-host ]; then
         run "windows-bridge-test (sdk/windows.js, js_winmodel.c, winmodel/session.rs)" node tests/windows_bridge_test.mjs
@@ -219,8 +225,8 @@ EOF
         run "media-test sandbox" build/media-test sandbox "$T/tone.wav"
     else skip "media-test" "build/axia-media (FFmpeg -dev packages) and python3"; fi
     # document helper: malicious archives and the confinement
-    if [ -x build/axia-doc ] && [ -x build/doc-test ] && have python3; then run "doc_evil.sh (axia-doc)" sh tests/doc_evil.sh
-    else skip "doc_evil.sh" "build/axia-doc (Poppler and libarchive -dev packages) and python3"; fi
+    if [ -x build/axia-doc ] && have cargo; then run "doc-evil-check (axia-doc)" cargo run --quiet --offline --manifest-path ../rust/Cargo.toml -p xtask -- doc-evil-check
+    else skip "doc-evil-check" "build/axia-doc (Poppler and libarchive -dev packages) and cargo"; fi
     # sandbox: Landlock and seccomp of the running kernel
     if [ -r /sys/kernel/security/lsm ] && grep -q landlock /sys/kernel/security/lsm; then
         run "sandbox-test (app)" build/sandbox-test

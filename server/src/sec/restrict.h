@@ -1,4 +1,4 @@
-/* restrict.h — the firewall's non-network restrictions, enforced where the resource is handed out
+/* restrict.h — ABI for rust/axia-codecs/src/restrictions.rs, enforced where the resource is handed out
  * (docs/FIREWALL.md, "Non-network restrictions", and docs/PRIVACY.md).
  *
  * Settings → Privacy → "Apps' network" lets the owner restrict an app: "no camera", "no

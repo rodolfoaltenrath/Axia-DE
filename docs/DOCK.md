@@ -20,12 +20,9 @@ Everything is applied live, without restarting, and is saved in
 
 | | |
 |---|---|
-| ![settings](dock-settings.png) | ![bottom](dock-bottom.png) |
 | Settings → Desktop & Dock | Bottom (as always), with magnification |
-| ![left](dock-left.png) | ![right](dock-right.png) |
 | On the left: magnification along the vertical axis, name to the side | On the right: the open-app dots go on the outer side |
-| ![menu](dock-right-menu.png) | ![revealed](dock-hidden-revealed.png) |
-| Right click with the Dock on the right: the menu opens inward | Auto-hide: it appears when the pointer reaches the edge (without the Dock: [`dock-hidden.png`](dock-hidden.png)) |
+| Right click with the Dock on the right: the menu opens inward | Auto-hide: it appears when the pointer reaches the edge (without the Dock: `dock-hidden.png`) |
 
 ## Window previews
 
@@ -89,13 +86,9 @@ Every app can go in the Dock: LordOS apps, installed `.lpk` packages and Linux a
 
 | | |
 |---|---|
-| ![reorder](dock-customize-reorder-light.png) | ![reorder, dark](dock-customize-reorder-dark.png) |
 | Dragging Firefox: its neighbours slide aside to show where it lands | The same in dark mode |
-| ![remove](dock-customize-remove-light.png) | ![remove, dark](dock-customize-remove-dark.png) |
 | Dragged out and held: the remove cue | Dark mode |
-| ![poof](dock-customize-poof-dark.png) | ![reset](dock-customize-reset-dark.png) |
 | Released: the «poof» | Settings → Desktop & Dock → Reset Dock to defaults, confirmed in the page |
-| ![left](dock-customize-left.png) | ![rtl](dock-customize-rtl.png) |
 | Reordering with the Dock on the left | Arabic: the bottom Dock reads right to left (Files on the right, the Trash on the left) |
 
 **Adding an app:**
@@ -168,9 +161,7 @@ and the poof. The model is tested by `server/tests/dock_model_test.mjs` (in
 
 | | |
 |---|---|
-| ![settings menu](dock-menu-settings-light.png) | ![settings menu, dark](dock-menu-settings-dark.png) |
 | Right click on Settings: every section, in the sidebar's order (here moved with the keyboard) | Dark mode |
-| ![desktop actions](dock-menu-desktop-actions.png) | |
 | A Linux app's desktop actions (`Actions=` in its `.desktop`) | |
 
 From the top: the app's **quick actions**, its windows (when it runs), the app's own items
@@ -207,9 +198,7 @@ arguments). A Linux app shows its `.desktop`'s desktop actions, run through the 
 
 | | |
 |---|---|
-| ![trash](dock-trash-light.png) | ![trash, dark](dock-trash-dark.png) |
 | The Trash, full, and its menu | Dark mode |
-| ![empty](dock-trash-confirm-light.png) | ![empty, dark](dock-trash-confirm-dark.png) |
 | Empty Trash asks first, in the desktop (never `alert()`) | Dark mode |
 
 - Always the last item, after a separator; empty or full (papers in the basket), light and dark.

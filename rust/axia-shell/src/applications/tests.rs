@@ -1,4 +1,20 @@
 use super::*;
+#[test]
+fn uri_launcher_rejects_invalid_input_before_launching() {
+    assert!(!launch_uri("browser\0bad","https://example.test"));
+    assert!(!launch_uri("browser","https://example.test\0bad"));
+    assert!(!launch_uri("browser","file:///etc/passwd"));
+    assert!(!launch_file("editor\0bad","/tmp/file"));
+    assert!(!launch_file("editor","/tmp/file\0bad"));
+}
+#[test]
+fn category_fallback_matches_specific_types_before_families() {
+    assert_eq!(category_mimes("text/html"),Some(BROWSER_MIMES));
+    assert_eq!(category_mimes("text/x-rust"),Some(TEXT_MIMES));
+    assert_eq!(category_mimes("audio/unknown"),Some(MUSIC_MIMES));
+    assert_eq!(category_mimes("application/pdf"),Some(PDF_MIMES));
+    assert_eq!(category_mimes("application/octet-stream"),None);
+}
 
 #[test]
 fn mime_validation() {
@@ -302,7 +318,7 @@ fn environment_contract_child() {
             c"axia-test".as_ptr(),
         );
     }
-    write(&system.join("beta.desktop"),b"[Desktop Entry]\nType=Application\nName=Beta\nExec=/usr/bin/touch %f\nMimeType=text/plain;\nActions=new;\n[Desktop Action new]\nName=New\nExec=/usr/bin/touch action-marker\n");
+    write(&system.join("beta.desktop"),b"[Desktop Entry]\nType=Application\nName=Beta\nExec=/usr/bin/touch %f\nMimeType=text/plain;application/x-axia-test;\nActions=new;\n[Desktop Action new]\nName=New\nExec=/usr/bin/touch action-marker\n");
     write(&system.join("zeta.desktop"),b"[Desktop Entry]\nType=Application\nName=Zeta\nExec=/usr/bin/true %f\nMimeType=text/plain;\n");
     write(&system.join("hidden.desktop"),b"[Desktop Entry]\nType=Application\nName=Hidden\nExec=/usr/bin/true %f\nMimeType=text/plain;\n");
     write(
@@ -429,10 +445,22 @@ fn environment_contract_child() {
     std::fs::remove_file(config.join("mimeapps.list")).unwrap();
     write(
         &root.join("usr/share/mime/globs2"),
-        b"50:text/plain:*.txt\n",
+        b"50:text/plain:*.txt\n50:text/x-log:*.log\n50:application/x-axia-test:*.axiatest\n",
     );
+    write(&system.join("mimeinfo.cache"),b"[MIME Cache]\ntext/plain=zeta.desktop;beta.desktop;\napplication/x-axia-test=beta.desktop;\n");
     let file = home.join("a ;$(touch injected).txt");
     write(&file, b"hello");
+    assert_eq!(file_opener(file.to_str().unwrap(), |_|None).as_deref(),Some("beta.desktop"));
+    // Category lookup preserves the first configured id, even if it is missing.
+    assert_eq!(file_opener(home.join("report.log").to_str().unwrap(), |_|None).as_deref(),Some("missing.desktop"));
+    assert_eq!(file_opener(home.join("sample.axiatest").to_str().unwrap(), |_|None).as_deref(),Some("beta.desktop"));
+    let system_defaults=root.join("etc/xdg/mimeapps.list");
+    let saved=std::fs::read(&system_defaults).unwrap();
+    write(&system_defaults,b"[Default Applications]\n");
+    assert_eq!(file_opener(file.to_str().unwrap(), |id|Some(id=="editor")).as_deref(),Some("lordos-editor.desktop"));
+    assert_eq!(file_opener(file.to_str().unwrap(), |_|Some(false)).as_deref(),Some("zeta.desktop"));
+    assert_eq!(file_opener(file.to_str().unwrap(), |_|None),None);
+    write(&system_defaults,&saved);
     unsafe {
         assert_eq!(
             launch::apps_launch_with(c"".as_ptr(), cstring(file.as_os_str().as_bytes()).as_ptr()),

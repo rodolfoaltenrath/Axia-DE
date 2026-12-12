@@ -45,7 +45,7 @@ pairing, Sound with a Bluetooth headset, a Linux app's notification and Files' "
 | Date & Time | with Language & Region | `apps/settings/hardware.rs`, `hw/hw.c` (timedated) |
 | Default Apps | with Keyboard and Trackpad | `apps/settings/privacy.rs`, `sdk/defaults.js`, `hw/defaults.c`, `hw/mimeapps.c` |
 | Energy (Battery) | with Privacy | `apps/settings/hardware.rs`, `rust/axia-hw/src/power.rs`, `hw/ppd.c` |
-| Cooling | after Energy | `apps/settings/cooling.rs`, `sdk/cooling.jsx`, `ui/js_fan.c` → `axia-fand` (`server/src/fan/`); see `FANS.md` |
+| Cooling | after Energy | `apps/settings/cooling.rs`, `ui/js_fan.c` → `axia-fand` (`server/src/fan/`); see `FANS.md` |
 | Board firmware | after Cooling, only on a Raspberry Pi 5 (BCM2712: Pi 5, Pi 500, CM5) | `apps/settings/system.rs`, `hw/hw_admin.c` (`rpi-eeprom-status`, `rpi-eeprom-update`) |
 
 Shared pieces: `apps/settings/ui.rs` (a row with a hint, a pop-up button, the page header),
@@ -78,14 +78,14 @@ the time fields keep `direction: 'ltr'`.
  Cooling: lord.fan (ui/js_fan.c) ── /run/lordos/fand.sock ── axia-fand (root service, src/fan)
 ```
 
-Nothing polls. Hotplugged displays, batteries and chargers arrive as kernel uevents (one
+Hotplugged displays, batteries and chargers arrive as kernel uevents (one
 `NETLINK_KOBJECT_UEVENT` socket in the main loop), Bluetooth and power profiles as D-Bus signals,
-idle deadlines go into the main loop's poll timeout, and the Night Light schedule is a JavaScript
-timer that sleeps until the next change (30 s steps only during the 30-minute fade).
+idle deadlines go into the main loop's poll timeout. The resident Rust Night Light scheduler
+reads observable preferences and uses the same loop (30 s steps during the fade and checks at
+most five minutes apart otherwise); no JavaScript timer drives it.
 
 ## Displays
 
-![Displays](settings-displays-dark.png)
 
 - **Outputs and modes.** `kms_outputs()` reads every connector with its modes and EDID blob.
   `rust/axia-codecs/src/edid.rs` parses the base block (vendor, product, serial, name descriptor, size, native
@@ -102,8 +102,6 @@ timer that sleeps until the next change (30 s steps only during the 30-minute fa
   `startShell`, so it works even if Settings is closed) and goes back to the previous mode after
   15 seconds without an answer, as popular desktop systems do.
 
-  ![Keep these display settings](settings-displays-revert.png)
-  ![The same in light mode](settings-displays-revert-light.png)
 - **Saved per display.** "Keep" writes `~/.config/axia/displays.json`:
 
   ```json
@@ -129,14 +127,12 @@ timer that sleeps until the next change (30 s steps only during the 30-minute fa
   which are mapped back (`display_unrotate_point`) when there is one display. A rotated display
   turns the GPU path off.
 
-  ![Rotated 90°](settings-displays-rotated.png)
 - **Scale** (100, 125, 150, 175, 200 %), per display, sharp: the UI is laid out in logical px and
   rasterized at the display's resolution (text, vectors, images, the Terminal, the cursor). The
   menu marks the **recommended** one, from the EDID size (about 110 logical px per inch, never
   less than 1024×600 logical). Linux apps get the exact scale through fractional-scale-v1 (GTK 4,
   Qt 6, Chromium render at it) and legacy ones `wl_output.scale`. See `DISPLAYS.md`.
 
-  ![100 % and 150 % side by side](displays-150.png)
 - **Brightness.** Read from `/sys/class/backlight` (anyone can), written through the closed admin
   action `display-brightness <name> <value>`: the name must be a real backlight under `/sys/devices`
   and the value within `0..max_brightness`. External monitors (DDC/CI) and virtual machines have
@@ -148,17 +144,18 @@ timer that sleeps until the next change (30 s steps only during the 30-minute fa
   each damaged rectangle while copying the frame, and the page says so; the cursor is not tinted
   then, and the GPU path is not tinted (pending: a multiply pass in `gpu.c`).
 
-  ![Night Light applied](settings-night-light.png)
 
   Schedule: off, **sunset to sunrise** or **custom hours**, with a 30-minute fade, plus "Turn on
   now" (until the end of tonight's schedule, or 07:00). Sunrise and sunset come from the Almanac
   for Computers algorithm (`night_sun_times`, within ±4 min of NOAA in the tests) at the
   coordinates of the **chosen time zone** in `/usr/share/zoneinfo/zone1970.tab`. The location is
-  never looked up on the network.
+  never looked up on the network. A slider preview is coalesced by the native service and returns
+  to the scheduled temperature two seconds after the last preview. Temperature application still
+  crosses the compositor's C hardware interface.
 - **Video in the browser.** "Optimize video for this computer" (Automatic, Always, Never) and
   "Lower quality automatically when video stutters": when the hardware can't decode VP9 or AV1,
   the browsers are asked for H.264 (`Video.jsx`, `sdk/video.js`, the closed admin action
-  `video-optimize`). See [VIDEO.md](VIDEO.md).
+  `video-optimize`). See VIDEO.md.
 - **Multiple displays** (`DISPLAYS.md`): extend or mirror, the arrangement edited by dragging the
   displays (they snap next to each other), "Show menu bar on all displays", and what screenshots
   and recording see (main display or all). Each display has its own CRTC,
@@ -167,11 +164,9 @@ timer that sleeps until the next change (30 s steps only during the 30-minute fa
   a dragged display snaps edge to edge and aligns with the others, and a drop never leaves two
   displays overlapping or apart (`DISPLAYS.md`, "Numbers, identify and snapping").
 
-  ![Arrangement](displays-arrangement.png)
 
 ## Bluetooth
 
-![Bluetooth](settings-bluetooth-dark.png)
 
 `hw/bt.c` talks to BlueZ (`bluetoothd`, Debian package `bluez`) on the system bus with our own D-Bus
 client (`vault/dbus.c`, plus `dbus_connect_system()`). One connection for Settings
@@ -193,7 +188,6 @@ and signals dispatched to handlers.
   Calls to the agent from anyone but bluetoothd are refused. A device that went through pairing may
   use its services without asking again.
 
-  ![Pairing request](settings-bluetooth-pairing.png)
 - **Audio.** Headphones and speakers become PipeWire devices through WirePlumber's BlueZ monitor
   (Debian `libspa-0.2-bluetooth`) and appear in Settings → Sound. WirePlumber 0.5 only enables
   Bluetooth for a user whose session is active **on a logind seat**; sessions started by
@@ -208,7 +202,6 @@ and signals dispatched to handlers.
   }
   ```
 
-  ![A Bluetooth headset in Sound](settings-sound-bluetooth-output.png)
 
 Tested with `btvirt -l2` (bluez-test-tools) on VM 118: two virtual controllers on one virtual
 radio. hci1 plays a headset (class 0x240404, discoverable, a `bluetoothctl` agent fed through a
@@ -219,7 +212,6 @@ with real hardware** (no controller in the VMs).
 
 ## Energy (Battery)
 
-![Energy](settings-power-dark.png)
 
 - **Battery.** `rust/axia-hw/src/power.rs` reads `/sys/class/power_supply` (`energy_*`/`power_now` or
   `charge_*`/`current_now`/`voltage_now`): percentage, time to empty or to full (the kernel's
@@ -252,7 +244,6 @@ with real hardware** (no controller in the VMs).
 
 ## Cooling
 
-![Cooling](fans-settings.png)
 
 Fans by temperature, from the first boot, by the root service `axia-fand` (all the details in
 `FANS.md`). The page draws the detected hardware (the fan turns with the real duty and the fins warm
@@ -268,7 +259,6 @@ the peer and reports `canChange`. Monitor has the same view read-only, with a hi
 
 | | | |
 |---|---|---|
-| ![Update available](settings-board-firmware-available.png) | ![Update ready](settings-board-firmware-pending.png) | ![Up to date](settings-board-firmware-uptodate.png) |
 | An update is available | Updated: restart to finish | After the restart |
 
 LordOS's own page for the bootloader in the board's EEPROM, instead of `raspi-config`. It is in the
@@ -283,7 +273,7 @@ sidebar only on a BCM2712 board (`lord.system.info().board === 'pi5'`, from the 
   to keep the power connected. Without `rpi-eeprom` it offers to install it with the package engine.
 
 New bootloader images arrive as updates of the `rpi-eeprom` package, from the LordOS repository
-([UPDATES.md](UPDATES.md), "Raspberry Pi firmware packages") or Raspberry Pi's archive that the
+(UPDATES.md, "Raspberry Pi firmware packages") or Raspberry Pi's archive that the
 image also configures. The work is two closed admin actions:
 
 - **`rpi-eeprom-status`** (anyone, no argument, read-only) runs `/usr/bin/rpi-eeprom-update` with no
@@ -315,7 +305,6 @@ it from LordOS would make dpkg ask about it on every package update (or drop the
 
 ## Notifications
 
-![Notifications](settings-notifications-dark.png)
 
 The main shell applies notification policy in the context-owned Rust service
 (`rust/axia-shell/src/notifications/`). Defaults, app overrides and preference
@@ -364,11 +353,9 @@ write; the SDK revision signal still refreshes the compatibility privacy UI.
   become LordOS banners with the app's icon and actions, and follow the same per-app settings (the
   key is `linux:<desktop id>`, from the `desktop-entry` hint). Body markup is reduced to text.
 
-  ![A notification banner (the test button in Settings; a Linux app's notifications look the same)](settings-notifications-linux-app.png)
 
 ## Date & Time
 
-![Date & Time](settings-date-time-dark.png)
 
 - **Automatic time:** systemd-timesyncd, switched with the closed action `time-ntp on|off`
   (`timedatectl set-ntp`); its state (NTP on, synchronized, available) is read from timedated over
@@ -384,7 +371,6 @@ write; the SDK revision signal still refreshes the compatibility privacy UI.
 
 ## Default Apps
 
-![Default Apps](settings-default-apps-dark.png)
 
 Browser, mail, music, video, images, PDF, text editor, terminal and screenshots. Candidates are
 LordOS's own apps and the Linux apps whose `.desktop` `MimeType` covers the category (terminals:
@@ -456,7 +442,6 @@ since freedesktop has no category for them).
   a missing program), ids outside the launcher's folders, `[Removed]`/`[Added Associations]`,
   going back to automatic, and that `launchWith('')` really opens the chosen app.
 
-  ![Open With](files-open-with-menu.png)
 
 ## Keyboard: On-Screen Keyboard
 

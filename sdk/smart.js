@@ -18,7 +18,7 @@ import { admin } from './admin.js';
 import { createStore, useStore } from './store.js';
 import { settings } from './settings.js';
 import { codeError } from './errors.js';
-import { parseSmartctl, summarize, summaryFromOwn } from './smartparse.js';
+import { parseSmartctl, summaryFromOwn, refreshPlan, refreshSmartctl, refreshError } from './smartparse.js';
 
 export const SMART_PACKAGE = 'smartmontools';
 export const SUMMARY_MS = 5 * 60 * 1000;      // the Monitor asks a disk at most every 5 minutes
@@ -63,26 +63,29 @@ export const smart = {
     const name = disk?.name;
     if (!smartable(name)) return null;
     const old = smartSummaries.get()[name];
-    if (!force && old && old.t && Date.now() - old.t < SUMMARY_MS) return old;
+    const input = { old, now: Date.now(), force: !!force,
+      rotational: !!(disk.rota ?? disk.rotational), awake: !!awake };
+    let plan = refreshPlan(input);
+    if (plan.action === 'cached') return old;
     let s = null;
     try {
-      if (smart.installed()) {
+      plan = refreshPlan({ ...input, installed: smart.installed() });
+      if (plan.action === 'smartctl') {
         const m = await smart.health(name);
-        s = m.standby && old ? { ...old, standby: true, t: Date.now() } : summarize(m);
-      } else if (!(disk.rota ?? disk.rotational) || awake) {
+        s = refreshSmartctl(m, old, Date.now());
+      } else if (plan.action === 'own') {
         let own = null;
         await admin.run('disk-smart', name, (line) => {
           if (line.startsWith('smart ')) { try { own = JSON.parse(line.slice(6)); } catch (e) { /* malformed */ } }
         }, { quiet: true });
         s = summaryFromOwn(own);
-      } else {
-        // a spinning disk with no I/O lately, and no smartmontools to ask without waking it:
-        // read it the next time it is in use (t 0: retried at the next refresh)
-        s = old && old.health !== 'unknown' ? old : { health: 'unknown', reasons: [], temp: null, wear: null, hours: null, standby: false, supported: true, idle: true, t: 0 };
-        if (s === old) return old;
+      } else if (plan.action === 'cached') {
+        return old;
+      } else if (plan.action === 'idle') {
+        s = plan.summary;
       }
     } catch (e) {
-      s = { health: 'unknown', reasons: [], temp: null, wear: null, hours: null, standby: false, supported: false, t: Date.now(), error: e.code || 'disk.smartFailed' };
+      s = refreshError(e.code || 'disk.smartFailed', Date.now());
     }
     if (s) smartSummaries.set((all) => ({ ...all, [name]: s }));
     return s;

@@ -27,7 +27,6 @@
 #include <unistd.h>
 
 void brokersrv_revoke(const char *app, const char *perm) { (void)app; (void)perm; }
-PermState perm_get(const char *app_id, Perm p) { (void)app_id; (void)p; return PERM_ASK; }
 
 static int n, bad;
 #define CHECK(name, cond) do { n++; if (!(cond)) { bad++; printf("✗ %s\n", name); } } while (0)

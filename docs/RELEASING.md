@@ -31,7 +31,7 @@ The releases page is the project's public changelog: every release is documented
 - Bullets are written for users first (what you can do now, what was wrong), then technical detail
   where useful, with links to the docs (`docs/…`).
 - Only what the code and the docs show. Measured numbers come from the test docs
-  ([ISO.md](ISO.md), [RASPBERRY.md](RASPBERRY.md)…).
+  (ISO.md, RASPBERRY.md…).
 - The wording rules apply: a free GNU/Linux distribution based on Debian with its own desktop
   environment; generic names, no commercial brand names; English only.
 
@@ -60,13 +60,13 @@ The releases page is the project's public changelog: every release is documented
    - Send the tree, with both files, to the build VMs (never the key). Build axia-server as a release:
      `make -C server RELEASE=1` (it only runs code signed with the release key, with no development
      mode).
-   - Build the ISO on the build VM (`sudo REQUIRE_SIGNED_CODE=1 tools/iso/build.sh`, [ISO.md](ISO.md)),
+   - Build the ISO on the build VM (`sudo REQUIRE_SIGNED_CODE=1 tools/iso/build.sh`, ISO.md),
      the arm64 ISO (0.8.7; `sudo RELEASE=1 REQUIRE_SIGNED_CODE=1 tools/iso/build-arm64.sh`, in a copy of the same
      signed tree, because it compiles `server/build` for aarch64),
      (the first release that ships it also adds arm64 to the ISO card in `web/src/home.html` and the file name in
      `web/lib/imager-guide.mjs`, and to README's downloads; they stay amd64 until the file exists)
      the Raspberry Pi 5 image (`sudo RELEASE=1 REQUIRE_SIGNED_CODE=1 tools/rpi/build-img.sh`,
-     [RASPBERRY.md](RASPBERRY.md)) and the `.deb` for amd64 and arm64
+     RASPBERRY.md) and the `.deb` for amd64 and arm64
      (`REQUIRE_SIGNED_CODE=1 tools/iso/mkdeb.sh`), plus (0.8.7) `lordos-disk-formats_<version>_<arch>.deb` on each architecture (`tools/iso/mkdeb-diskformats.sh <folder>`, the Store's Disk Formats item, published with `lordos` and never inside the images),
      and the one `lordos-hwdata_<date>_all.deb` for both
      (`REQUIRE_SIGNED_CODE=1 tools/iso/mkdeb-hwdata.sh <folder>`; the ISO and image builds make it too and install
@@ -75,7 +75,7 @@ The releases page is the project's public changelog: every release is documented
      `code-manifest.sig` in `/usr/lib/lordos/` and runs `axia-server --check-code` on the staged tree:
      the package is not built if a bundle changed after signing or the signature is missing. A bundle
      rebuilt after signing means signing again. An update with a fourth number may ship without a
-     new ISO (0.8.4.1 did: the 0.8.4 ISO stayed the current one, see [ISO.md](ISO.md)).
+     new ISO (0.8.4.1 did: the 0.8.4 ISO stayed the current one, see ISO.md).
    - Copy them, and `tools/install/install.sh` as `install.sh`, into one release folder (with
      `lordos-hwdata_<date>_all.deb`: `install.sh` installs it from the release together with `lordos`, since a
      Debian system has no LordOS repository yet).
@@ -90,7 +90,7 @@ The releases page is the project's public changelog: every release is documented
    lines joined, its "Verifying" part replaced by the footer) plus a fixed footer: the downloads
    table, the verification steps and links to lordos.org, the paper, the docs and the security
    page. Read it once before publishing.
-7. **The APT repository** (what installed systems update from; [UPDATES.md](UPDATES.md)). On the
+7. **The APT repository** (what installed systems update from; UPDATES.md). On the
    maintainer's Mac, where the archive key lives (never on a VM):
 
    ```sh
@@ -122,7 +122,7 @@ The releases page is the project's public changelog: every release is documented
    `verify live` must pass **before** any release whose package carries `lordos.sources` is
    published: otherwise `apt update` fails on every system that installs it. A change between
    versions that is not just new files (a unit to enable, a renamed setting, a config to convert)
-   is a migration in `packaging/migrations/` or `sdk/settings.js` ([UPDATES.md](UPDATES.md),
+   is a migration in `packaging/migrations/` or `sdk/settings.js` (UPDATES.md,
    "Migrations"), never a manual step in the release notes.
 8. **Results.** Collect the evidence on each test machine with `cargo xtask collect-results <machine>` (the
    release test VMs, the Raspberry Pi 5 with a monitor), fill in each README's conditions, commit
@@ -137,7 +137,7 @@ The releases page is the project's public changelog: every release is documented
 
    Leave out `--prerelease` only for a version without a suffix. The Debian installer
    (`install.sh`) finds betas too: `releases/latest` skips pre-releases, so it falls back to the
-   newest release of any kind ([INSTALL-DEBIAN.md](INSTALL-DEBIAN.md)).
+   newest release of any kind (INSTALL-DEBIAN.md).
 10. **Check:** download from the release page and run the verification commands from the notes;
    run `curl -fsSL https://lordos.org/install.sh | sh` on a clean Debian 13; update the website if
    it names the current version.

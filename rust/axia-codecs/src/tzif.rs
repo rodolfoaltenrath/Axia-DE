@@ -563,3 +563,7 @@ mod tests {
         assert!(lookup(&f[..30], 0).is_none() && lookup(b"nope", 0).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "tzif_migration_tests.rs"]
+mod migration_tests;

@@ -14,7 +14,7 @@ first time and the user decides. See also [SIGNING.md](SIGNING.md) (signed packa
 | Our own sandbox (`server/src/sec/sandbox.c`): Landlock + seccomp (TSYNC) + cgroup + no capabilities | **done** (`build/sandbox-test`: 13/13 app, 13/13 with network) |
 | Hardened variant for decoding helpers (`sandbox_apply_helper`, axia-media and axia-doc) | **done** (`build/sandbox-test helper`: 17/17) |
 | Sandbox (`build/sandbox-test`) | **13/13→14/14 app**, 14/14 with network, 17/17 helper |
-| Per-app permissions with system-drawn prompts, stored where the app can't write (`server/src/sec/perms.c`) | **done** |
+| Per-app permissions with system-drawn prompts, stored where the app can't write (`rust/axia-codecs/src/permissions.rs`) | **done** |
 | Prompts drawn by the system (including those an isolated app requests through the broker), Settings → Privacy, green/orange dots | **done** |
 | Per-app cgroup (`app-lordos-lpk-<id>.scope`, `app-lordos-<id>.scope`) with limits, in the session's delegated subtree | **done**, tested with `lord-sessiond` and `Delegate=yes` |
 | **Root-owned app scopes**: an app can't move itself to another cgroup (`lord-sessiond` places each process, see [Root-owned app scopes](#root-owned-app-scopes)) | **done**, tested on VM 122 (the `systemd-run --user` escape is now closed by the `user@` union, see there and `docs/FIREWALL.md`) |
@@ -90,15 +90,11 @@ axia-server (session, compositor)                    axia-server --app evil (iso
   `assets/app-host.bundle.js`) brings React, the runtime and `@lordos/sdk`; drawing `lord.*` is
   local and the rest goes through the broker (`ui/js_broker.c`).
 
-![The malicious app in its own process: every attempt blocked](privacy-rogue-process.png)
 
 | | |
 |---|---|
-| ![light mode, violet accent, live](privacy-app-light.png) | ![the same app in Arabic (RTL), live](privacy-app-arabic.png) |
 | The theme switched to light and to the user's accent: the isolated app follows at once | Switching the session to Arabic mirrors the app and retranslates it, without restarting it |
-| ![powerbox: dialog drawn by the system](privacy-file-picker.png) | ![app menus in the system bar](privacy-app-menu.png) |
 | Opening a file: axia-server draws the dialog; the app gets only the fd | The isolated app's menus in the system menu bar |
-| ![revoking closes the microphone](privacy-revoke.png) | ![app stopped: the compositor doesn't change](privacy-app-stopped.png) |
 | Denying the microphone turns it off at once (recording stopped, the dot went away) | With the app hung (SIGSTOP) the desktop responds just the same |
 
 ### The broker (`sec/broker.h`, `sec/brokersrv.c`, `ui/js_broker.c`)
@@ -168,13 +164,11 @@ reads with its own cursor and **never touches `rpos`**, the server frees the spa
 detects overruns (`wpos - cursor > size`) and reads only the most recent data. The app never opens
 PipeWire nor sees the device fd. `lord.broker.micLevel()` returns the RMS (0..1).
 
-![live microphone level in the isolated app](privacy-microphone-level.png)
 
 Tested on VM 122: with real audio coming in through the capture, the recorder's level bar moves;
 on pressing "Stop" or on **Denying** the permission in Settings, axia-server's `source-output`
 disappears and the bar and the orange dot go off.
 
-![denying the microphone closes the capture](privacy-microphone-revoked.png)
 
 ## The sandbox (`server/src/sec/sandbox.c`)
 
@@ -353,7 +347,7 @@ development) the apps run without a scope, with a warning.
 - **Where they are stored:** per user, in `~/.config/axia/permisos.json`, a file the app **can't
   write**: it is on the `lord.fs` deny list (`js_sys.c` `resolve_target` and `Rust files core`
   `fsops_protected`), like `settings.json`, and outside what Landlock lets the app process see.
-  The state is handled by `server/src/sec/perms.c`; the lookup is O(1).
+  The state is handled by `rust/axia-codecs/src/permissions.rs`; the table is bounded to 512 apps.
 - **Manifest:** an app declares `permissions`. The installer and the Store show them, and an app
   can't obtain a permission it didn't declare (for example, `network` is only granted if it is
   declared **and** allowed).
@@ -379,7 +373,6 @@ Permissions: `files`, `clipboard`, `notifications`, `network`, `camera`, `microp
 
 | | |
 |---|---|
-| ![prompt requested by an isolated app](privacy-prompt-broker.png) | ![microphone in use](privacy-indicator-broker.png) |
 | The legitimate test app (`tests/lpk-legit`), in its own process, asks for the microphone: the system draws the prompt | After "Allow": it records and the orange dot appears; the decision stays in `permisos.json` |
 
 ### Settings → Privacy
@@ -389,7 +382,6 @@ with its apps and an Allow / Ask / Deny control (`apps/settings/privacy.rs`). Th
 its own section (see connections per app, locate them on the map) through
 `registerPrivacySection({ id, order, Component })` from `@lordos/sdk`, without touching the page.
 
-![Settings → Privacy](privacy-settings.png)
 
 ### Camera and microphone indicators
 
@@ -400,7 +392,6 @@ through `globalThis.__lordos.monitorDevices`.
 
 | | |
 |---|---|
-| ![prompt](privacy-prompt.png) | ![indicator](privacy-indicator-microphone.png) |
 | System prompt (camera) | Orange dot with the app recording |
 
 ## Performance (VM 122, 4 vCPU, CPU without GPU)
@@ -415,7 +406,7 @@ through `globalThis.__lordos.monitorDevices`.
 - The compositor never waits for an app or the broker: the broker socket and the Wayland
   connection are served in the main `poll` only when there is data. With the app stopped, the
   window keeps its last frame and the rest of the desktop responds normally
-  (![app stopped](privacy-app-stopped.png)).
+  ().
 - Permission checks are O(1) (`perm_get`, in-memory table).
 - The high paint time (≈50 ms) comes from this VM's CPU path when moving the mouse with QMP; it is
   the same with or without isolated apps.
@@ -432,7 +423,7 @@ through `globalThis.__lordos.monitorDevices`.
 | `sdk/powerbox.jsx` | the open/save dialog (powerbox) and `fs.openFile`/`fs.saveFile` |
 | `server/src/sec/sandbox.c` | Landlock + seccomp + network + no_new_privs + capabilities; `sandbox_apply_helper` |
 | `server/src/sec/cgroup.c` | per-app scopes and delegation of the session subtree |
-| `server/src/sec/perms.c` | per-app permissions, `permisos.json` |
+| `rust/axia-codecs/src/permissions.rs` | per-app permissions, `permisos.json` |
 | `server/src/ui/js_sec.c` | `lord.perms`, `lord.sign` and `lord.broker.resolve` |
 | `sdk/privacy.js` | prompts, indicators, `registerPrivacySection`, `requestPermission` |
 | `server/src/remote/cgsup.c` | the root placement service on `/run/lordos/cgroup.sock` (child of `lord-sessiond`) |
@@ -461,7 +452,7 @@ into the app in front.
 
 Check: `server/tests/keyfocus/shellkeys.sh` runs `cargo xtask keylag-client` (a Wayland window that
 counts `wl_keyboard.key` presses) while keys are typed; with the search open it must count 0 (see
-[ISO.md](ISO.md), release test 0.8.2).
+ISO.md, release test 0.8.2).
 
 ## System apps in their own process (0.8.2)
 
@@ -493,14 +484,10 @@ with the apps closed. Notifications, Dock grouping and quick actions (Mail's **N
 several windows (a compose window is a second window of the same process), the system menu bar,
 theme, language and RTL, and Monitor and the firewall all work as for any isolated app.
 
-| ![Mail in its own process](isolated-apps-mail.png) | ![Saving an attachment: the system's dialog](isolated-apps-powerbox.png) |
 |---|---|
 | Mail in its own process: remote images held back, a deceptive link flagged, an attachment | Saving an attachment: the system draws the dialog; Mail gets one fd |
-| ![Monitor: each app is its own process](isolated-apps-monitor.png) | ![Monitor: scope and restrictions of Calendar](isolated-apps-monitor-detail.png) |
 | Monitor lists Mail, Calendar and Contacts as their own processes, with their names and icons | Calendar's scope and its restrictions (Landlock, seccomp, own cgroup) |
-| ![A firewall restriction on Mail](isolated-apps-firewall.png) | ![The notification opens the message](isolated-apps-notification.png) |
 | Settings → Privacy → Restricted apps → Mail (`lpk:mail`) "no access to your files": attaching is refused | With Mail closed, the new-mail notification's **Open** starts Mail on that message |
-| ![Contacts opens a new message in Mail](isolated-apps-contacts-to-mail.png) | |
 | Contacts → an email address: the session opens Mail's new message (`BOP_SYS_OPEN`) | |
 
 ### How it works
@@ -658,7 +645,6 @@ isolated from the rest; tracked for a later version.
 
 | |
 |---|
-| ![protected](xwayland-protected.png) |
 | From XTerm, with Passwords open behind it: `xwd -root` fails, the X window tree holds only XTerm, and the keylogger test run while typing into Passwords saw 0 keys |
 
 ## Root-owned app scopes
@@ -717,7 +703,6 @@ $ mkdir <own scope>/sub                         Permission denied
 == net after: curl: (7) Failed to connect to example.com port 443   (the rule still applies)
 ```
 
-![The scope escape attempts fail](isolation-scope.png)
 
 Also tested: the `.lpk` app, `axia-media` (`app-lordos-media.scope`) and Linux apps are placed
 by `lord-sessiond`; `systemctl restart lordos` twice with the session alive (the new
@@ -793,7 +778,6 @@ process is gone within 0.5 s). While previewing, the app process uses ~1–2 % C
 
 | | |
 |---|---|
-| ![camera preview inside the isolated app](isolation-camera.png) | ![camera revoked](isolation-camera-revoked.png) |
 | The preview in `tests/lpk-legit` (its own process), with the green dot | After «Deny» in Settings: the stream stopped, the dot is gone |
 
 Not tested: a hostile app sending forged or flooded ACKs (the JS API only acknowledges frames it
@@ -820,7 +804,6 @@ own process, so the app opens and closes windows with the usual SDK:
   menus go to every window of the app, and «New window» in the Dock reaches the running process
   through the broker (`window` event) instead of launching a second process.
 
-![two windows of one isolated app, the Dock menu lists both](isolation-windows.png)
 
 Tested on VM 122 with `tests/lpk-legit`: «New window» from the app and from the Dock menu, the Dock
 menu listing every window, closing a window, focus and input in each one.
@@ -849,7 +832,6 @@ synchronous RPC (`js_broker_pending`), events are NUL-terminated before `JS_Pars
   `kb_set()` inside the sandbox failed, because Landlock hides `/usr/share/X11/xkb`
   (`xkbcommon: ERROR … rules 'evdev'`); the broker now only moves the active group.
 
-![an isolated app's menu open in the system menu bar](appmode-menu.png)
 
 Tested in headless sessions on VM 116 (`axia-server --headless` as `lord`, real pointer and keys
 through the remote desktop socket): the app's menu opens from the menu bar and its

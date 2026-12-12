@@ -61,8 +61,6 @@ if (typeof globalThis !== 'undefined') {
         osk.appField(data.app, !!data.on, data.y, data.h);      // only a hint; sdk/osk.js
       } else if (kind === 'menu') {
         if (typeof globalThis.__lordApplyAppMenus === 'function') globalThis.__lordApplyAppMenus(data.app);
-      } else if (kind === 'pick') {
-        if (typeof globalThis.__lordBrokerPick === 'function') globalThis.__lordBrokerPick(data.reqid, data.app, data.save, data.suggest);
       } else if (kind === 'mailopen' || kind === 'launch') {
         // an isolated system app asked the session to open an attachment or another app; axia-server
         // checked it (sec/brokermail.c), sdk/sysopen.js does it

@@ -1,6 +1,8 @@
 //! Arquivos: one Rust application and filesystem service for browser and dialogs.
 mod address;
+mod art;
 mod compat;
+mod details;
 mod external;
 mod ffi;
 mod model;
@@ -10,6 +12,7 @@ mod native_resources;
 pub use axia_fs::operations;
 mod pdf_thumbnails;
 pub use axia_fs::policy;
+mod skin;
 mod thumbnails;
 pub use axia_fs::trash;
 mod udisks;
@@ -19,8 +22,21 @@ mod volumes;
 
 pub use native_app::FilesView;
 pub use ffi::{bind_native_appearance, Appearance};
+pub use external::{prepare as prepare_external_dialog, uris as external_dialog_uris};
 pub use model::natural_cmp;
 pub use native_resources::discard_result as discard_native_result;
+
+/// Start and collect volume jobs without the shell's JavaScript transport.
+pub fn start_volume(action: &str, device: &str) -> serde_json::Value {
+    ffi::request(&serde_json::json!({"op":"volumeStart","action":action,"device":device}))
+}
+pub fn poll_volume(job: u64) -> serde_json::Value {
+    ffi::request(&serde_json::json!({"op":"volumePoll","job":job}))
+}
+pub fn abandon_volume(job: u64) { udisks::abandon(job); }
+pub fn volume_ready(job: u64) -> bool { udisks::ready(job) }
+pub fn volume_wake_fd() -> i32 { udisks::wake_fd() }
+pub fn volume_wake_ack() { udisks::wake_ack(); }
 
 pub use axia_fs::{io_error, Result};
 

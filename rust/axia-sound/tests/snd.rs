@@ -126,7 +126,7 @@ fn serve(mut s: UnixStream, log: Log, pushed: Arc<Mutex<VecDeque<Vec<u8>>>>) {
                     w.str(Some("source.mic"));
                 }),
                 PA_CMD_GET_SINK_INFO_LIST => reply(tag, |w| {
-                    device(w, 36, "sink.main", "Built-in \"Audio\"", &[PA_VOLUME_NORM, PA_VOLUME_NORM / 2], false, 40, &[("analog-output-speaker", "Speakers", 100, 2), ("analog-output-headphones", "Headphones", 50, 1), ("hdmi", "HDMI", 10, 0)], "analog-output-speaker");
+                    device(w, 36, "sink.main", "Built-in \"Audio\"", &[43908, 21954], false, 40, &[("analog-output-speaker", "Speakers", 100, 2), ("analog-output-headphones", "Headphones", 50, 1), ("hdmi", "HDMI", 10, 0)], "analog-output-speaker");
                     device(w, 37, "sink.hdmi", "", &[PA_VOLUME_NORM], true, PA_INVALID_INDEX, &[], "");
                 }),
                 PA_CMD_GET_SOURCE_INFO_LIST => reply(tag, |w| {
@@ -201,8 +201,10 @@ fn the_client_builds_the_state_sends_commands_and_reads_the_meter() {
     let (log, pushed): (Log, Arc<Mutex<VecDeque<Vec<u8>>>>) = (Arc::default(), Arc::default());
     let (l2, p2) = (log.clone(), pushed.clone());
     std::thread::spawn(move || {
-        let (s, _) = listener.accept().unwrap();
-        serve(s, l2, p2);
+        for _ in 0..2 {
+            let (s, _) = listener.accept().unwrap();
+            serve(s, l2.clone(), p2.clone());
+        }
     });
 
     assert_eq!(snd_start(), 0);
@@ -217,8 +219,8 @@ fn the_client_builds_the_state_sends_commands_and_reads_the_meter() {
     let sinks = state["sinks"].as_array().unwrap();
     assert_eq!(sinks.len(), 2);
     assert_eq!(sinks[0]["description"], "Built-in \"Audio\"");
-    assert_eq!(sinks[0]["volume"], serde_json::json!([1.0, 0.5]));
-    assert_eq!(sinks[0]["level"], 1.0);
+    assert_eq!(sinks[0]["volume"], serde_json::json!([0.67, 0.335]));
+    assert_eq!(sinks[0]["level"], 0.67);
     assert_eq!((sinks[0]["icon"].as_str(), sinks[0]["formFactor"].as_str(), sinks[0]["bus"].as_str()), (Some("audio-card-pci"), Some("headphones"), Some("usb")));
     assert_eq!((sinks[0]["default"].as_bool(), sinks[1]["default"].as_bool()), (Some(true), Some(false)));
     assert_eq!(sinks[0]["monitor"], 40);
@@ -243,6 +245,19 @@ fn the_client_builds_the_state_sends_commands_and_reads_the_meter() {
     assert_eq!(commands(&log, PA_CMD_SET_CLIENT_NAME).len(), 1);
     assert_eq!(commands(&log, PA_CMD_SUBSCRIBE).len(), 1);
 
+    // Startup re-applies exactly what the server reported for the default output,
+    // including its channel balance, without changing mute or other devices.
+    pump(|| commands(&log, PA_CMD_SET_SINK_VOLUME).len() == 1);
+    let startup = commands(&log, PA_CMD_SET_SINK_VOLUME);
+    let mut r = Reader::new(&startup[0]);
+    assert_eq!((r.u32(), r.str()), (36, None));
+    let mut initial = [0u32; PA_CHANNELS_MAX];
+    let channels = r.cvol(&mut initial);
+    assert_eq!(&initial[..channels as usize], &[43908, 21954]);
+    assert!(!r.err && r.eof());
+    assert!(commands(&log, PA_CMD_SET_SINK_MUTE).is_empty());
+    assert!(commands(&log, PA_CMD_SET_SOURCE_VOLUME).is_empty());
+
     // commands: volume (the last value is repeated for the missing channels), level, mute, default, port, move
     assert_eq!(unsafe { snd_set_volume(SND_SINK, 36, [0.5].as_ptr(), 1) }, 0);
     assert_eq!(snd_set_level(SND_SINK, 36, 0.8), 0);
@@ -256,7 +271,7 @@ fn the_client_builds_the_state_sends_commands_and_reads_the_meter() {
     assert_eq!(snd_set_mute(9, 1, 1), -1);
     pump(|| commands(&log, PA_CMD_MOVE_SINK_INPUT).len() == 1);
     let vol_cmds = commands(&log, PA_CMD_SET_SINK_VOLUME);
-    assert_eq!(vol_cmds.len(), 2);
+    assert_eq!(vol_cmds.len(), 3);
     let decode = |b: &[u8]| {
         let mut r = Reader::new(b);
         let index = r.u32();
@@ -266,8 +281,8 @@ fn the_client_builds_the_state_sends_commands_and_reads_the_meter() {
         assert!(!r.err && r.eof());
         (index, v[..n as usize].to_vec())
     };
-    assert_eq!(decode(&vol_cmds[0]), (36, vec![PA_VOLUME_NORM / 2, PA_VOLUME_NORM / 2]));
-    assert_eq!(decode(&vol_cmds[1]), (36, vec![52429, 26214]));
+    assert_eq!(decode(&vol_cmds[1]), (36, vec![PA_VOLUME_NORM / 2, PA_VOLUME_NORM / 2]));
+    assert_eq!(decode(&vol_cmds[2]), (36, vec![52429, 26214]));
     let mute = commands(&log, PA_CMD_SET_SINK_INPUT_MUTE);
     let mut r = Reader::new(&mute[0]);
     assert_eq!((r.u32(), r.bool()), (51, true));
@@ -318,6 +333,15 @@ fn the_client_builds_the_state_sends_commands_and_reads_the_meter() {
 
     snd_stop();
     assert_eq!(snd_fd(), -1);
+    EVENTS.lock().unwrap().clear();
+    assert_eq!(snd_start(), 0);
+    pump(|| {
+        report();
+        commands(&log, PA_CMD_SET_SINK_VOLUME).len() == 4
+    });
+    let after_restart = commands(&log, PA_CMD_SET_SINK_VOLUME);
+    assert_eq!(decode(&after_restart[3]), (36, vec![43908, 21954]));
+    snd_stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

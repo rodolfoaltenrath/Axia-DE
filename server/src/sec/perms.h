@@ -1,16 +1,16 @@
-/* perms.h — per-app permissions with system-drawn prompts (see perms.c and docs/PRIVACY.md).
+/* perms.h — per-app permissions (rust/axia-codecs/src/permissions.rs and docs/PRIVACY.md).
  *
  * Each permission of each app has a state: ask (the first time), allowed or denied.
  * Decisions are stored per user in ~/.config/axia/permisos.json, a file that
  * apps can NOT write (it's on lord.fs's deny list, like settings.json). The
  * broker (and, while apps run in the same context, the system SDK) looks it up here:
- * the lookup is O(1) over an in-memory table. */
+ * the lookup uses a bounded in-memory table. */
 #ifndef LORD_SEC_PERMS_H
 #define LORD_SEC_PERMS_H
 
 #include <stddef.h>
 
-/* The permissions an app can declare and request. The order is perms.c's. */
+/* The permissions an app can declare and request, in the order stored by Rust. */
 typedef enum {
     PERM_FILES = 0,     /* open/save through the system dialog (powerbox) */
     PERM_CLIPBOARD,     /* read the clipboard */
@@ -32,7 +32,7 @@ const char *perm_name(Perm p);              /* "microphone", "camera"... */
 int         perm_from_name(const char *s);  /* -1 if it doesn't exist */
 int         perm_declarable(const char *s); /* can it be declared in the manifest? */
 
-/* Saved state (O(1)); PERM_ASK if there's no decision. */
+/* Saved state; PERM_ASK if there's no decision. */
 PermState perm_get(const char *app_id, Perm p);
 /* Saves a decision (and persists it in permisos.json). Revoking = PERM_ASK or PERM_DENY. */
 int perm_set(const char *app_id, Perm p, PermState state);

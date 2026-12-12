@@ -1,4 +1,4 @@
-/* appid.h — which app a process belongs to, by its cgroup (the launcher's root-owned scopes,
+/* appid.h — Rust implementation in axia-codecs: which app a process belongs to, by its cgroup (the launcher's root-owned scopes,
  * sec/cgroup.h): ".../lordos-session-<uid>/app-lordos-<id>.scope[/...]" → "desktop:<id>",
  * "app-lordos-lpk-<id>.scope" → "lpk:<id>" (fw_app_canon). Used by the notification server and the
  * PipeWire guard to apply the firewall's restrictions to Linux apps. */

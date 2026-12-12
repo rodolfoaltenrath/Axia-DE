@@ -23,6 +23,14 @@ pub mod mdns;
 #[cfg(not(feature = "secure-memory"))]
 mod lanaddr;
 #[cfg(not(feature = "secure-memory"))]
+pub mod arcpath;
+#[cfg(all(not(feature = "secure-memory"), target_os = "linux"))]
+pub mod appid;
+#[cfg(all(not(feature = "secure-memory"), target_os = "linux"))]
+pub mod restrictions;
+#[cfg(all(not(feature = "secure-memory"), target_os = "linux"))]
+pub mod permissions;
+#[cfg(not(feature = "secure-memory"))]
 mod rconnect;
 // Disks' SMART, System Information's SMBIOS and hwdata ids, and the Night Light math.
 #[cfg(not(feature = "secure-memory"))]
@@ -37,11 +45,15 @@ mod vt;
 #[cfg(not(feature = "secure-memory"))]
 mod disk;
 #[cfg(not(feature = "secure-memory"))]
+pub use disk::list_snapshot_json as disk_list_snapshot_json;
+#[cfg(not(feature = "secure-memory"))]
+pub use disk::DiskWatchLease;
+#[cfg(not(feature = "secure-memory"))]
 mod smbios;
 #[cfg(not(feature = "secure-memory"))]
 pub mod ids;
 #[cfg(not(feature = "secure-memory"))]
-mod night;
+pub mod night;
 #[cfg(not(feature = "secure-memory"))]
 pub mod edid;
 // The strict JSON reader (server/src/sec/json.h).

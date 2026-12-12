@@ -5,18 +5,18 @@ import {
   startShell, View, Text, Image, screen, ThemeProvider, useSettings, useWindows, useStore, configureWindows, getApp, wm, addListener, t as tr,
   RustLauncher, launchApp, useDockEntries, dockActivate, dockMenu, dockPrefs, DOCK_LAUNCHER,
   useTrash, openTrash, emptyTrash, trashMenu, ConfirmDialog,
-  DesktopWidgets, registerGestureActions, screenDisplays, mainDisplay, settings, Layer, PowerDialog,
+  DesktopWidgets, registerGestureActions, screenDisplays, mainDisplay, settings, Layer,
   findWallpaper, wallpaperSrc, useShortcuts, hideApp, hideOthers,
   toggleShowDesktop, appSettingsItem, flowDesktopKeys, flowGrabs, desktopSwipe, OverviewBackdrop, OverviewChrome,
-  openOverview, closeOverview, toggleOverview, whenAnimDone, nativeAnim, snapPreview,
+  openOverview, closeOverview, toggleOverview, whenAnimDone, nativeAnim, snapPreview, useControlCenter, toggleControlCenter, closeControlCenter,
 } from '@lordos/sdk';
 import { apps } from '@lordos/apps';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { makeTheme } from './tokens.js';
 import { MenuBar } from './components/MenuBar.jsx';
-import { Dock, LaunchpadIcon, dockThickness } from './components/Dock.jsx';
+import { Dock, LaunchpadIcon } from './components/Dock.jsx';
 import { Window } from './components/Window.jsx';
-import { ControlCenter } from './components/ControlCenter.jsx';
+import { workAreaFor } from './workarea.js';
 import { Menu } from '../../sdk/menu.jsx';
 
 const MENU_H = 28;
@@ -27,16 +27,6 @@ const DOCK_ORDER = ['files', DOCK_LAUNCHER, 'terminal', 'calculator', 'settings'
 // so maximized and new windows don't end up under the Dock.
 // Several displays (docs/DISPLAYS.md): the menu bar and the Dock go on the main one; the menu bar
 // also on the others with Settings → Displays → "Show menu bar on all displays".
-function workAreaFor(p, d, menuAll) {
-  const bar = d.main || menuAll ? MENU_H : 0;
-  const a = { x: d.x, y: d.y + bar, w: d.w, h: d.h - bar };
-  if (!d.main || p.dockAutohide) return a;
-  const k = dockThickness(p.dockSize);
-  if (p.dockPosition === 'left') { a.x += k; a.w -= k; }
-  else if (p.dockPosition === 'right') a.w -= k;
-  else a.h -= k;
-  return a;
-}
 const areaFn = (d) => { const s = settings.get(); return workAreaFor(dockPrefs(s), d, !!s.menuBarAllDisplays); };
 
 // chrome: borders (1 + 1) and title bar (40 + 1 separator) of Window.jsx's frame
@@ -106,7 +96,7 @@ function App() {
   const { windows, mounted, focused } = useWindows();
   const preview = useStore(snapPreview);
   const [launchpad, setLaunchpad] = useState(false);
-  const [control, setControl] = useState(null);         // the display whose menu bar opened it
+  const control = useControlCenter();                   // the panel is a Rust scene view of the session
   const [context, setContext] = useState(null);
   const [dockCtx, setDockCtx] = useState(null);
   const [trashCtx, setTrashCtx] = useState(null);         // where the Trash's menu opens
@@ -124,7 +114,7 @@ function App() {
   // F4 opens the app launcher; ❖ too, but only if released without being used in a shortcut.
   const toggleLauncher = () => { closeOverview(); setLaunchpad((v) => !v); };
   useShortcuts({ grabs: flowGrabs(), table: flowTable(toggleLauncher), onSuperTap: toggleLauncher, appsPaste: true });
-  useEffect(() => addListener('keydown', (e) => { if (e.key === 'Escape') { setControl(null); setContext(null); } }), []);
+  useEffect(() => addListener('keydown', (e) => { if (e.key === 'Escape') { closeControlCenter(); setContext(null); } }), []);
 
   // Trackpad: a 3-finger swipe up opens the app launcher (4 fingers: the overview) and down closes
   // them; left/right switch desktops, or windows with only one desktop. See docs/TRACKPAD.md.
@@ -165,8 +155,8 @@ function App() {
             by themselves (sdk/menu.jsx). */}
         <Layer name="menubar">
           {bars.map((d) => (
-            <MenuBar key={d.id + ':' + d.x} t={t} height={MENU_H} focused={focused} controlCenter={!!control} area={d}
-              onLaunchpad={() => setLaunchpad(true)} onControlCenter={() => setControl((v) => (v ? null : d))} />
+            <MenuBar key={d.id + ':' + d.x} t={t} height={MENU_H} focused={focused} controlCenter={control} area={d}
+              onLaunchpad={() => setLaunchpad(true)} onControlCenter={() => toggleControlCenter(d, MENU_H)} />
           ))}
         </Layer>
         <Layer name="dock">
@@ -186,10 +176,7 @@ function App() {
               onCancel={() => setAskEmpty(false)} onOk={() => { setAskEmpty(false); emptyTrash(); }} />
           </Layer>
         )}
-        {/* Restart… and Shut Down… (sdk/power.jsx): inside the ThemeProvider, so it takes the theme's colors */}
-        <Layer name="modal"><PowerDialog /></Layer>
         <OverviewChrome />
-        {control && <Layer name="popover"><ControlCenter t={t} top={MENU_H} area={control} onClose={() => setControl(null)} /></Layer>}
         {context && (
           <Menu x={context.x} y={context.y} onClose={() => setContext(null)} items={[
             { label: tr('shell.desktop.wallpaper'), onClick: () => wm.open('settings', { args: { section: 'wallpaper' } }) },

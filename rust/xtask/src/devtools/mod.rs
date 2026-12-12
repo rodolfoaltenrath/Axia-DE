@@ -14,6 +14,8 @@
 //!   cargo xtask copr-publish [--packages DIR] [--report FILE] [--build-id N]
 //!   cargo xtask desktop-check [--require-gpu] | clipboard-x11-check | dock-bench
 //!   cargo xtask gen-wallpapers SOURCE-DIR
+//!   cargo xtask media-cpu SECONDS [UID] (Linux; default UID 1000)
+//!   cargo xtask doc-evil-fixtures DIRECTORY | doc-evil-check | doc-test HELPER COMMAND (Linux)
 //!   cargo xtask network-tray-check
 //!   cargo xtask keylag-client
 //!   cargo xtask keylag [SECONDS] | keylag-inject [COUNT [INTERVAL_MS]]
@@ -30,6 +32,13 @@ mod brand_gen;
 mod controls_font;
 mod copr;
 mod desktop_check;
+mod doc_evil;
+#[cfg(target_os = "linux")]
+mod doc_wire;
+#[cfg(target_os = "linux")]
+mod doc_test;
+#[cfg(target_os = "linux")]
+mod doc_evil_check;
 mod emoji;
 mod errcheck;
 mod i18n;
@@ -38,6 +47,7 @@ mod keylag_client;
 mod lbfonts;
 mod lpk;
 mod manifest;
+mod media_cpu;
 mod monitor_data;
 mod net_tray;
 mod ojson;
@@ -66,12 +76,18 @@ pub fn dispatch(repo: &Path, command: &str, args: &[String]) -> Option<crate::Re
         "gen-emoji" => emoji::execute(repo, args),
         "gen-brand" => brand_gen::execute(repo, args),
         "copr-publish" => copr::execute(repo, args),
+        "doc-evil-fixtures" => doc_evil::execute(args),
+        #[cfg(target_os = "linux")]
+        "doc-evil-check" => doc_evil_check::execute(repo, args),
+        #[cfg(target_os = "linux")]
+        "doc-test" => doc_test::execute(args),
         "desktop-check" => desktop_check::execute(repo, args),
         "dock-bench" => desktop_check::dock_bench(repo, args),
         "clipboard-x11-check" => desktop_check::x11_check(repo, args),
         "gen-wallpapers" => wallpapers::execute(repo, args),
         "keylag-client" => keylag_client::execute(repo, args),
         "network-tray-check" => net_tray::execute(repo, args),
+        "media-cpu" => media_cpu::execute(args),
         "keylag" => keylag::keylag(args),
         "keylag-inject" => keylag::keylag_inject(args),
         "qmp-input" => vm::qmp_input(args),

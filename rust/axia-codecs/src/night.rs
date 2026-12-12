@@ -4,7 +4,12 @@
 //! network. C ABI of server/src/hw/night.h. The operations follow the C in the same
 //! order (no fused multiply-add), so results are the same bits.
 use crate::lanparse::cstr;
-use std::ffi::{c_char, c_int};
+use std::{
+    ffi::{c_char, c_int},
+    io::Read,
+    path::Path,
+    sync::OnceLock,
+};
 
 const NIGHT_K_MAX: i32 = 6500;
 const PI: f64 = 3.141_592_653_589_793_238_46;
@@ -168,7 +173,66 @@ pub fn zone_coords(tab: &[u8], zone: &[u8]) -> Option<(f64, f64)> {
     None
 }
 
+// The compositor and native scheduler share the same bounded zone table. A
+// failed read is not cached, so a later tzdata installation can be observed.
+fn load_zone_table(paths: &[&Path]) -> Option<Vec<u8>> {
+    for path in paths {
+        if let Ok(file) = std::fs::File::open(path) {
+            let mut bytes = Vec::new();
+            let _ = file.take(65_535).read_to_end(&mut bytes);
+            if !bytes.is_empty() {
+                if let Some(end) = bytes.iter().position(|&byte| byte == 0) {
+                    bytes.truncate(end);
+                }
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+fn system_zone_table() -> Option<&'static [u8]> {
+    static TABLE: OnceLock<Vec<u8>> = OnceLock::new();
+    if let Some(table) = TABLE.get() {
+        return Some(table);
+    }
+    let bytes = load_zone_table(&[
+        Path::new("/usr/share/zoneinfo/zone1970.tab"),
+        Path::new("/usr/share/zoneinfo/zone.tab"),
+    ])?;
+    let _ = TABLE.set(bytes);
+    TABLE.get().map(Vec::as_slice)
+}
+fn sun_for_table(tab: &[u8], zone: &[u8], year: i32, month: i32, day: i32) -> Option<(f64, f64)> {
+    let (lat, lon) = zone_coords(tab, zone)?;
+    sun_times(year, month, day, lat, lon)
+}
+/// Sunrise and sunset in UTC minutes for a zone from the system tzdata table.
+pub fn sun_for_zone(zone: &[u8], year: i32, month: i32, day: i32) -> Option<(f64, f64)> {
+    sun_for_table(system_zone_table()?, zone, year, month, day)
+}
+
 // ---- C ABI ----
+
+/// Compositor ABI for sunrise and sunset using the selected time zone.
+/// # Safety
+/// `zone` is null or a valid C string; `rise` and `set` point to writable doubles.
+#[no_mangle]
+pub unsafe extern "C" fn display_sun(
+    zone: *const c_char,
+    year: c_int,
+    month: c_int,
+    day: c_int,
+    rise: *mut f64,
+    set: *mut f64,
+) -> c_int {
+    if zone.is_null() || rise.is_null() || set.is_null() {
+        return -1;
+    }
+    let Some(table) = system_zone_table() else { return -1 };
+    let Some((lat, lon)) = zone_coords(table, cstr(zone)) else { return -1 };
+    // Retain the existing ABI's partial output when only one event is available.
+    night_sun_times(year, month, day, lat, lon, rise, set)
+}
 
 /// # Safety
 /// The outs are valid pointers.
@@ -270,6 +334,179 @@ unsafe fn coords_out((lat, lon, ok): (Option<f64>, Option<f64>, bool), plat: *mu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::CString;
+
+    #[test]
+    fn zone_table_fallback_limit_and_terminator() {
+        let dir = std::env::temp_dir().join(format!("axia-zone-table-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("first");
+        let second = dir.join("second");
+        assert!(load_zone_table(&[&first, &second]).is_none());
+        std::fs::write(&first, []).unwrap();
+        std::fs::write(&second, b"fallback\0ignored").unwrap();
+        assert_eq!(load_zone_table(&[&first, &second]).unwrap(), b"fallback");
+        std::fs::write(&first, vec![b'x'; 70_000]).unwrap();
+        assert_eq!(load_zone_table(&[&first, &second]).unwrap().len(), 65_535);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn solar_zone_lookup_and_abi_failures() {
+        let table = b"GB\t+513030-0000731\tEurope/London\nUS\t+404251-0740023\tAmerica/New_York\nSJ\t+7800+01600\tArctic/Longyearbyen\n";
+        let (rise, set) = sun_for_table(table, b"Europe/London", 2026, 6, 21).unwrap();
+        assert!((rise - 223.0).abs() < 4.0 && (set - 1221.0).abs() < 4.0);
+        assert!(sun_for_table(table, b"America/New_York", 2026, 6, 21).is_some());
+        assert!(sun_for_table(table, b"Arctic/Longyearbyen", 2026, 6, 21).is_none());
+        assert!(sun_for_table(table, b"Mars/Olympus", 2026, 6, 21).is_none());
+        let missing = CString::new("Mars/Olympus").unwrap();
+        let (mut rise, mut set) = (12.0, 34.0);
+        unsafe {
+            assert_eq!(display_sun(missing.as_ptr(), 2026, 6, 21, &mut rise, &mut set), -1);
+            assert_eq!(display_sun(std::ptr::null(), 2026, 6, 21, &mut rise, &mut set), -1);
+            assert_eq!(display_sun(missing.as_ptr(), 2026, 6, 21, std::ptr::null_mut(), &mut set), -1);
+        }
+        assert_eq!((rise, set), (12.0, 34.0));
+    }
+
+    #[test]
+    fn temperature_and_gamma_abi() {
+        let (mut r, mut g, mut b) = (0.0, 0.0, 0.0);
+        unsafe { night_temp_rgb(6500, &mut r, &mut g, &mut b) };
+        assert_eq!((r, g, b), (1.0, 1.0, 1.0));
+        unsafe { night_temp_rgb(3400, &mut r, &mut g, &mut b) };
+        assert!(r == 1.0 && g < 1.0 && b < g && b > 0.4);
+        let warm = (g, b);
+        unsafe { night_temp_rgb(2700, &mut r, &mut g, &mut b) };
+        assert!(g < warm.0 && b < warm.1);
+        unsafe { night_temp_rgb(100, &mut r, &mut g, &mut b) };
+        assert_eq!((r, g, b), temp_rgb(1000));
+        assert_eq!(b, 0.0);
+
+        let (mut red, mut green, mut blue) = ([0; 256], [0; 256], [0; 256]);
+        unsafe {
+            night_ramp(
+                256,
+                1.0,
+                0.5,
+                0.25,
+                1.0,
+                red.as_mut_ptr(),
+                green.as_mut_ptr(),
+                blue.as_mut_ptr(),
+            )
+        };
+        assert_eq!((red[0], green[0], blue[0]), (0, 0, 0));
+        assert_eq!((red[255], green[255], blue[255]), (65535, 32768, 16384));
+        assert_eq!(red[128], (128.0_f64 / 255.0 * 65535.0 + 0.5) as u16);
+        unsafe {
+            night_ramp(
+                256,
+                1.0,
+                1.0,
+                1.0,
+                0.5,
+                red.as_mut_ptr(),
+                green.as_mut_ptr(),
+                blue.as_mut_ptr(),
+            )
+        };
+        assert_eq!(red[255], 32768);
+        unsafe {
+            night_ramp(
+                1,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                red.as_mut_ptr(),
+                green.as_mut_ptr(),
+                blue.as_mut_ptr(),
+            )
+        };
+        assert_eq!(red[0], 65535);
+    }
+
+    #[test]
+    fn schedule_and_sun_abi() {
+        for (now, expected) in [
+            (720, 0.0),
+            (1320, 0.0),
+            (1335, 0.5),
+            (1380, 1.0),
+            (180, 1.0),
+            (405, 0.5),
+            (420, 0.0),
+        ] {
+            assert_eq!(night_amount(now, 1320, 420, 30), expected);
+        }
+        assert_eq!(night_amount(180, 1320, 420, 0), 1.0);
+        assert_eq!(night_amount(180, 600, 600, 30), 0.0);
+        assert_eq!(night_amount(-60, 1320, 420, 0), 1.0);
+        for (month, lat, lon, expected_rise, expected_set) in [
+            (6, 51.5074, -0.1278, 223.0, 1221.0),
+            (6, -34.6037, -58.3816, 660.0, 1250.0),
+            (12, 35.6762, 139.6503, 1307.0, 452.0),
+        ] {
+            let (mut rise, mut set) = (0.0, 0.0);
+            assert_eq!(
+                unsafe { night_sun_times(2026, month, 21, lat, lon, &mut rise, &mut set) },
+                0
+            );
+            assert!(
+                (rise - expected_rise).abs() < 4.0 && (set - expected_set).abs() < 4.0,
+                "{rise} {set}"
+            );
+        }
+        let (mut rise, mut set) = (0.0, 0.0);
+        assert_eq!(
+            unsafe { night_sun_times(2026, 6, 21, 78.22, 15.65, &mut rise, &mut set) },
+            -1
+        );
+    }
+
+    #[test]
+    fn coordinates_and_zone_lookup_abi() {
+        let (mut lat, mut lon) = (0.0, 0.0);
+        for (input, expected_lat, expected_lon) in [
+            ("-3436-05827", -34.6, -58.45),
+            ("+404251-0740023", 40.714167, -74.006389),
+            ("+4230+00131", 42.5, 1.0 + 31.0 / 60.0),
+        ] {
+            let input = CString::new(input).unwrap();
+            assert_eq!(
+                unsafe { night_parse_coords(input.as_ptr(), &mut lat, &mut lon) },
+                0
+            );
+            assert!((lat - expected_lat).abs() < 1e-5 && (lon - expected_lon).abs() < 1e-5);
+        }
+        for input in ["+4290+00131", "4230+00131", "+4230"] {
+            let input = CString::new(input).unwrap();
+            assert_ne!(
+                unsafe { night_parse_coords(input.as_ptr(), &mut lat, &mut lon) },
+                0
+            );
+        }
+        let tab = CString::new("# comment\nAD\t+4230+00131\tEurope/Andorra\nAR\t-3436-05827\tAmerica/Argentina/Buenos_Aires\tBuenos Aires\nUS\t+404251-0740023\tAmerica/New_York\tEastern\n").unwrap();
+        for (zone, expected) in [
+            ("America/New_York", true),
+            ("America/Argentina/Buenos_Aires", true),
+            ("America/New", false),
+            ("Mars/Olympus", false),
+        ] {
+            let zone = CString::new(zone).unwrap();
+            assert_eq!(
+                unsafe { night_zone_coords(tab.as_ptr(), zone.as_ptr(), &mut lat, &mut lon) } == 0,
+                expected
+            );
+            if expected && zone.to_bytes() == b"America/New_York" {
+                assert!(lat > 40.7 && lon < -74.0);
+            }
+            if expected && zone.to_bytes() == b"America/Argentina/Buenos_Aires" {
+                assert!(lat < -34.0);
+            }
+        }
+    }
 
     #[test]
     fn math() {
@@ -286,7 +523,10 @@ mod tests {
         let tab = b"#c\nAR\t-3436-05827\tAmerica/Argentina/Buenos_Aires\tmost\n";
         assert!(zone_coords(tab, b"America/Argentina/Buenos_Aires").is_some());
         let (rise, set) = sun_times(2026, 6, 21, -34.6, -58.45).unwrap();
-        assert!(rise > 600.0 && rise < 700.0 && set > 1200.0 && set < 1300.0, "{rise} {set}");
+        assert!(
+            rise > 600.0 && rise < 700.0 && set > 1200.0 && set < 1300.0,
+            "{rise} {set}"
+        );
         assert!(sun_times(2026, 6, 21, 80.0, 0.0).is_none());
     }
 }

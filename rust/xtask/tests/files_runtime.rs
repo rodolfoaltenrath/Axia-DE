@@ -15,17 +15,25 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
         let kind = format!("files_{appearance}");
         let driver = DRIVER
             .replace("@APPEARANCE@", appearance)
-            .replace("@KIND@", &kind);
+            .replace("@KIND@", &kind)
+            .replace("@VIDEO@", &include_bytes!("fixtures/files-thumbnail.mp4").iter().map(u8::to_string).collect::<Vec<_>>().join(","));
         for mode in ["light", "dark"] {
             for width in [640u32, 1000] {
-                let report = ui::run_ui_with_capture(
+                let report = ui::run_ui_with_home_and_capture(
                     repo,
                     &kind,
                     &driver,
                     mode,
                     width,
                     "files.png",
+                    24,
+                    |home| {
+                        std::fs::write(home.join(".config/mimeapps.list"), "[Default Applications]\ntext/plain=lordos-editor.desktop;\n").unwrap();
+                    },
                     |path| {
+                        let video=image::open(format!("{}.video.png",path.display())).unwrap().into_rgb8();
+                        let video_red=video.enumerate_pixels().filter(|(x,y,p)|*x>width/3 && (210..480).contains(y) && p[0]>180 && p[1]<80 && p[2]<80).count();
+                        assert!(video_red>5000,"video preview was not painted: {appearance}/{mode}/{width}, {video_red} red pixels");
                         let pixels = image::open(path).unwrap().into_rgb8();
                         let ink = pixels
                             .enumerate_pixels()
@@ -66,9 +74,18 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "created",
                     "renamed",
                     "bytesKept",
+                    "pathCopiedNatively",
                     "listView",
                     "pdfThumbnail",
                     "pdfPreview",
+                    "nativeDocuments",
+                    "nativeArchiveList",
+                    "nativeArchiveExtract",
+                    "nativeArchiveCreate",
+                    "nativeArchivePreview",
+                    "nativeVideoThumbnail",
+                    "nativeVideoPreview",
+                    "nativeFileOpener",
                     "previewClosed",
                     "zoomCached",
                     "preferencesMigrated",
@@ -84,8 +101,8 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "pickerSave",
                     "pickerFolder",
                     "hotplug",
-                    "mounted",
-                    "ejected",
+                    "nativeDiskWatch",
+                    "mountRejected",
                     "menusPublished",
                     "menusStable",
                     "closed",
@@ -98,7 +115,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                 }
                 assert_eq!(
                     report["volumeCalls"],
-                    serde_json::json!(["mount", "release"])
+                    serde_json::json!([])
                 );
                 let rect = report["fileRect"].as_array().unwrap();
                 assert!(
@@ -128,26 +145,33 @@ import {enableShellLayers} from '@ROOT@/sdk/layers.js';
 import {FilePicker} from '@ROOT@/sdk/filepicker.jsx';
 import {t} from '@ROOT@/sdk/i18n.js';
 import {media} from '@ROOT@/sdk/media.js';
+import {archive} from '@ROOT@/sdk/archive.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const home=lord.fs.home(),base=home+'/files-integration',devicePath=home+'/files-device';
-let handle=0,iconHandle=0,transferId=0,transferWindow=null,setTransfer,show,facts=[],legacyCreates=0,menuUpdates=0,setPicker,pickerId=0,reactDialogs=0;const results=[],volumeCalls=[],choices=[];
+let handle=0,iconHandle=0,transferId=0,transferWindow=null,setTransfer,show,facts=[],legacyCreates=0,menuUpdates=0,setPicker,pickerId=0,reactDialogs=0,clipboardCalls=0,diskWatchCalls=0;const results=[],volumeCalls=[],choices=[],openedFiles=[];
 const mount=lord.nativeViews.mount,unmount=lord.nativeViews.unmount,result=lord.nativeViews.result,request=lord.files.request,setMenus=wm.setMenus;
+const docUtil=lord.doc.util,docCalls=[];lord.doc.util=(op,...args)=>{if(op==='pdfthumb'||op==='fontrender')docCalls.push(op);return docUtil(op,...args);};
+ const mediaThumb=lord.media.thumb;let thumbCalls=0;lord.media.thumb=(...args)=>{thumbCalls++;return mediaThumb(...args);};
+ const mediaPlay=lord.media.play;let playCalls=0;lord.media.play=(...args)=>{playCalls++;return mediaPlay(...args);};
+const setClipboard=lord.clipboard.set;lord.clipboard.set=(...args)=>{clipboardCalls++;return setClipboard(...args);};
 // the browser, its icon, the dialogs and the transfer window are all native Files views, told apart by their arguments
 lord.nativeViews.mount=(node,app,text,...source)=>{const id=mount(node,app,text,...source);if(app==='files'){const facts=JSON.parse(text);if(facts.icon)iconHandle=id;else if(facts.args?.transferOwner)transferId=id;else if(facts.args?.dialog)pickerId=id;else handle=id;}return id;};
 lord.nativeViews.unmount=id=>{if(id===handle)handle=0;if(id===iconHandle)iconHandle=0;if(id===pickerId)pickerId=0;if(id===transferId)transferId=0;return unmount(id);};
 lord.nativeViews.result=(id,value)=>{results.push(value);return result(id,value);};
-// Only disk facts and volume replies are simulated. No real host disk is changed.
+// Only disk facts are simulated. The deliberately nonexistent device cannot name a real disk.
+// Any legacy JavaScript volume request is recorded and fails the test.
 lord.files.request=raw=>{const input=JSON.parse(raw);if(input.op==='create'){if(input.mode==='browser')legacyCreates++;else reactDialogs++;}
- if(input.op==='volumeStart'){volumeCalls.push(input.action);facts=input.action==='mount'?disk(true):[];return{job:input.action==='mount'?1:2};}
- if(input.op==='volumePoll')return{done:true,result:input.job===1?devicePath:null};
+ if(input.op==='volumeStart'){volumeCalls.push(input.action);return{error:'files.deviceUnavailable'};}
  return request(raw);};
 lord.disks.list=()=>facts;
+const diskWatch=lord.disks.watch;lord.disks.watch=(...args)=>{diskWatchCalls++;return diskWatch(...args);};
 wm.setMenus=(...args)=>{menuUpdates++;return setMenus(...args);};
-const open=wm.open;wm.open=(id,options)=>{const win=open.call(wm,id,options);if(options?.args?.transferOwner)transferWindow={id:win,args:options.args};return win;};
-const disk=mounted=>[{name:'sdb',removable:true,transport:'usb',system:false,partitions:[{name:'sdb1',fstype:'exfat',label:'USB integration',mountpoint:mounted?devicePath:''}]}];
+const open=wm.open;wm.open=(id,options)=>{if(id==='editor'){openedFiles.push(options?.args?.path);return 'editor-test';}const win=open.call(wm,id,options);if(options?.args?.transferOwner)transferWindow={id:win,args:options.args};return win;};
+const fakeDisk='axia-test-'+('x'.repeat(100));
+const disk=mounted=>[{name:fakeDisk,removable:true,transport:'usb',system:false,partitions:[{name:fakeDisk,fstype:'exfat',label:'USB integration',mountpoint:mounted?devicePath:''}]}];
 const app=nativeApp(lord.nativeApps.request(JSON.stringify({cmd:'catalog'})).find(app=>app.id==='files'));
-configureWindows({apps:[app],workArea:{x:0,y:0,w:@WIDTH@,h:700}});
+configureWindows({apps:[app,{id:'editor',name:'Editor',Component:()=>null}],workArea:{x:0,y:0,w:@WIDTH@,h:700}});
 settings.set({language:'en',mode:'@MODE@',nativeAppearance:'@APPEARANCE@',effects:false,filesNativeView:false,reduceMotion:true});
 const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});
 const winId=wm.open('files',{args:{path:base}});
@@ -196,6 +220,11 @@ async function run(){
  }finally{lord.appearance.request=themeRequest;lord.settings.glassMaterial=glass;}
  lord.fs.mkdir('files-integration');lord.fs.mkdir('files-integration/Folder');lord.fs.write('files-integration/Folder/inner.txt','inner bytes');
  lord.fs.write('files-integration/report.txt','preserved report bytes');lord.fs.mkdir('files-device');lord.fs.write('files-device/note.txt','Private simulated USB contents');
+ lord.fs.write('files-integration/video.mp4',new Uint8Array([@VIDEO@]).buffer);
+ await archive.create([base+'/Folder/inner.txt'],base+'/sample.zip');
+ const arcList=lord.doc.arcList,arcExtract=lord.doc.arcExtract,arcCreate=lord.doc.arcCreate;let archiveCalls=0,extractCalls=0,createCalls=0;
+ lord.doc.arcList=(...args)=>{archiveCalls++;return arcList(...args);};lord.doc.arcExtract=(...args)=>{extractCalls++;return arcExtract(...args);};
+ lord.doc.arcCreate=(...args)=>{createCalls++;return arcCreate(...args);};
  // A known visible mark proves that the document pixels reached the scene.
  // This fixture needs neither fonts nor a second PDF generation service.
  const stream='0.85 0.1 0.1 rg 50 150 300 300 re f\n0.1 0.2 0.85 rg 150 540 100 40 re f\n0.1 0.8 0.2 rg 150 20 100 40 re f\n';
@@ -204,7 +233,25 @@ async function run(){
  const xref=pdf.length;pdf+='xref\n0 5\n0000000000 65535 f \n'+offsets.slice(1).map(offset=>String(offset).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n'+xref+'\n%%EOF\n';lord.fs.write('files-integration/preview.pdf',pdf);
  show(true);await until(()=>visible('report.txt'));await sleep(100);
  const nativeBrowser=!!handle,noReactBrowser=legacyCreates===0,iconNative=!!iconHandle,listed=visible('report.txt')&&visible('Folder');
+ const nativeVideoThumbnail=await until(()=>{try{return lord.fs.list('.cache/axia/thumbs').some(e=>e.name.endsWith('.png'));}catch{return false;}})&&thumbCalls===0&&!results.some(value=>value.kind==='videoThumbnail');
+ click('video.mp4');act(['preview']);await sleep(700);
+ const videoImage=lord.media.screenshot('screenshots');const videoSaved=await media.saveImage(videoImage,@IMAGE@+'.video.png');media.close(videoImage);
+ const nativeVideoPreview=!!videoSaved?.ok&&playCalls===0&&!results.some(value=>value.kind==='mediaPreview');
+ act(['cancelDialog']);await sleep(100);
  const fileRect=lord.getLayout(find('report.txt'));
+ click('report.txt');act(['compress']);
+ const archiveCreated=await until(()=>visible('Archive.zip'));await sleep(100);
+ click('Archive.zip');await sleep(40);click('Archive.zip');
+ const nativeArchiveCreate=archiveCreated&&await until(()=>visible('report.txt')&&!visible('sample.zip'))&&createCalls===0&&!results.some(value=>value.kind==='archiveCreate');
+ act(['back']);await until(()=>visible('sample.zip'));
+ click('sample.zip');act(['extract']);
+ const nativeArchiveExtract=await until(()=>{try{return lord.fs.read('files-integration/sample/inner.txt')==='inner bytes';}catch{return false;}})&&extractCalls===0&&!results.some(value=>value.kind==='archiveExtract');
+ click('sample.zip');await sleep(40);click('sample.zip');
+ const nativeArchiveList=await until(()=>visible('inner.txt')&&!visible('report.txt'))&&archiveCalls===0&&!results.some(value=>value.kind==='archiveList');
+ click('inner.txt');act(['preview']);
+ const nativeArchivePreview=await until(()=>text().includes('inner bytes'))&&extractCalls===0&&!results.some(value=>value.kind==='archivePreview');
+ act(['cancelDialog']);
+ act(['back']);await until(()=>visible('report.txt'));
  click('Folder');await sleep(40);click('Folder');const navigated=await until(()=>visible('inner.txt')&&!find('report.txt'));
  act(['back']);const back=await until(()=>visible('report.txt'));
  act(['query'],{value:'report'});await until(()=>visible('report.txt')&&!find('preview.pdf'));const filtered=visible('report.txt')&&!find('preview.pdf');act(['query'],{value:''});await until(()=>visible('preview.pdf'));
@@ -215,12 +262,16 @@ async function run(){
  click('report.txt');await sleep(100);act(['rename']);act(['dialogText'],{value:'renamed.txt'});act(['submit']);const renamed=await until(()=>visible('renamed.txt')&&!find('report.txt'));
  const bytesKept=lord.fs.read('files-integration/renamed.txt')==='preserved report bytes';
  act(['view','list']);await sleep(130);const listView=visible('renamed.txt')&&lord.getLayout(find('renamed.txt'))[3]<fileRect[3];act(['view','icons']);await until(()=>visible('preview.pdf'));
- const thumb=await until(()=>results.some(value=>value.kind==='pdfThumbnail'&&value.result?.id));const pdfThumbnail=thumb;
- const thumbnails=results.filter(value=>value.kind==='pdfThumbnail').length;act(['zoom',1.5]);await sleep(130);act(['zoom',1]);await sleep(130);const zoomCached=results.filter(value=>value.kind==='pdfThumbnail').length===thumbnails;
- click('preview.pdf');await sleep(100);act(['preview']);const pdfPreview=await until(()=>results.some(value=>value.kind==='documentPreview'&&value.result?.id));await sleep(100);
+ const pdfThumbnail=await until(()=>lord.doc.stats().imageBytes>0);
+ const thumbnailBytes=lord.doc.stats().imageBytes;act(['zoom',1.5]);await sleep(130);act(['zoom',1]);await sleep(130);const zoomCached=lord.doc.stats().imageBytes===thumbnailBytes;
+ click('preview.pdf');await sleep(100);act(['preview']);const pdfPreview=await until(()=>lord.doc.stats().imageBytes>thumbnailBytes);await sleep(100);
+ const nativeDocuments=docCalls.length===0&&!results.some(value=>value.kind==='pdfThumbnail'||value.kind==='documentPreview');
  const image=lord.media.screenshot('screenshots');const saved=await media.saveImage(image,@IMAGE@);media.close(image);
  act(['cancelDialog']);await sleep(100);const previewClosed=visible('preview.pdf')&&!find('Cancel');
  const menuCount=menuUpdates;act(['scroll',20]);await sleep(120);act(['scroll',0]);await sleep(120);const menusPublished=menuCount>0,menusStable=menuCount===menuUpdates;
+ const mimeGuess=lord.mime.guess;let mimeCalls=0;lord.mime.guess=(...args)=>{mimeCalls++;return mimeGuess(...args);};
+ click('renamed.txt');await sleep(40);click('renamed.txt');
+ const nativeFileOpener=await until(()=>openedFiles.includes(base+'/renamed.txt'))&&mimeCalls===0;lord.mime.guess=mimeGuess;
  // each dialog: wait for its listing, answer it as the user would, and see it go away with the choice
  // (a folder dialog lists folders only)
  const dialog=async(props,action,expected)=>{setPicker(props);const listed=props.mode==='folder'?'Created folder':'renamed.txt';
@@ -232,7 +283,8 @@ async function run(){
  const pickerFolder=await dialog({mode:'folder',start:base},['choose'],base);
  const nativeDialogs=reactDialogs===0;
  // copy and paste: the shell opens the transfer window, which shows the job and dismisses it
- click('renamed.txt');await sleep(100);act(['copy']);click('Folder');await sleep(40);click('Folder');await until(()=>visible('inner.txt'));act(['paste']);
+ click('renamed.txt');await sleep(100);act(['copyPath']);const pathCopiedNatively=lord.clipboard.get()===base+'/renamed.txt'&&clipboardCalls===0&&lord.clipboard.state().origin==='lordos'&&!lord.clipboard.state().sensitive;
+ act(['copy']);click('Folder');await sleep(40);click('Folder');await until(()=>visible('inner.txt'));act(['paste']);
  const transferOpened=await until(()=>!!transferWindow);if(transferOpened)setTransfer(transferWindow);
  const transferText=()=>transferId?lord.nativeViews.text(transferId)||'':'';
  const transferDone=await until(()=>transferText().includes('100%'))&&wm.get(transferWindow?.id)?.title===t('files.transfer.title')
@@ -242,11 +294,11 @@ async function run(){
   for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x+w/2,y+height/2),x+w/2,y+height/2,0);__lordEvent(type,target,x+w/2,y+height/2,0);globalThis.__lordNativeView();}
   transferDismissed=await until(()=>transferText().includes(t('files.transfer.empty')));}
  setTransfer(null);await until(()=>!transferId);act(['back']);await until(()=>visible('renamed.txt'));
- facts=disk(false);globalThis.__lordDisks('change');const hotplug=await until(()=>text().includes('USB integration'));
- act(['volumeOpen','sdb1']);const mounted=await until(()=>visible('note.txt')&&wm.get(winId)?.title==='files-device');
- act(['volumeRelease','sdb1']);const ejected=await until(()=>!text().includes('USB integration')&&wm.get(winId)?.title!=='files-device');
+ facts=disk(false);lord.nativeViews.action(handle,{action:['disks'],extra:{disks:facts}});const hotplug=await until(()=>text().includes('USB integration'));const nativeDiskWatch=diskWatchCalls===0;
+ const failed=()=>['The drive is no longer available.', 'Could not complete the drive operation.', 'Access to the drive was not authorized.'].some(message=>text().includes(message));
+ act(['volumeOpen',fakeDisk]);const mountRejected=await until(failed);
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,listView,pdfThumbnail,pdfPreview,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,mounted,ejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,nativeArchiveExtract,nativeArchiveCreate,nativeArchivePreview,nativeVideoThumbnail,nativeVideoPreview,nativeFileOpener,mimeCalls,openedFiles,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;

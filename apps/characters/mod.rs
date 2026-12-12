@@ -4,7 +4,8 @@ mod data;
 mod tests;
 mod ui;
 use crate::native_view::{i18n::I18n, NativeApp};
-use data::{bare, data, key, with_tone, BLOCKS};
+use data::{key, with_tone, BLOCKS};
+pub use data::{bare, data};
 use serde_json::{json, Value};
 pub struct App {
     pub tab: String,
@@ -61,6 +62,10 @@ impl NativeApp for App {
     }
 }
 impl App {
+    /// The language names and searches are in (the shell's picker sets it; the window gets it from `sync`).
+    pub fn set_language(&mut self, lang: &str) {
+        self.lang = lang.into();
+    }
     pub fn rtl(&mut self) -> bool {
         let lang = self.lang.clone();
         self.i18n

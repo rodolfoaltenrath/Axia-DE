@@ -22,11 +22,8 @@ The LordOS disk utility, like GNOME Disks.
 
 | | |
 |---|---|
-| ![disks](disks.png) | ![health](disks-smart.png) |
 | The system disk and its partitions (protected: no format, erase or unmount) | Health of the SATA disk: our own SMART over SG_IO, with the attributes |
-| ![format](disks-format.png) | ![erase](disks-confirm.png) |
 | Format: FAT32, exFAT, ext4 or NTFS (if `mkfs.ntfs` is present), with the label | The confirmation says what gets erased and asks to type the disk name |
-| ![bootable usb](disks-boot-usb.png) | ![verified](disks-boot-usb-verified.png) |
 | Create a bootable USB: copying, with "Cancel" | Copied and verified (SHA-256 by reading the disk back); the image's partition shows up on its own |
 
 ### How it is built
@@ -157,7 +154,7 @@ We chose to read it with our own code:
 | SATA / ATA (`sd*`, `hd*`) | `SG_IO` with **ATA PASS-THROUGH (16)** (`0x85`). Three commands: **SMART READ DATA** (`B0h/D0h`, PIO data-in, 1 sector); **READ THRESHOLDS** (`D1h`); **RETURN STATUS** (`DAh`, non-data, with `ck_cond`). The last one is read from the "ATA Status Return" descriptor (`09h`) of the sense data: LBA mid/high `4Fh/C2h` = good, `F4h/2Ch` = threshold exceeded |
 | NVMe (`nvme*`) | `NVME_IOCTL_ADMIN_CMD`: Get Log Page `02h` (SMART / Health Information), 512 bytes |
 
-The parsing (`rust/axia-codecs/src/smart.rs`, tested in `tests/smart_test.c`):
+The parsing (`rust/axia-codecs/src/smart.rs`, tested in `rust/axia-codecs/src/smart_migration_tests.rs`):
 
 - **ATA:**
   - the 30 attributes of 12 bytes, with their 48-bit raw value and their threshold;
@@ -192,9 +189,7 @@ Over USB, many adapters don't pass ATA PASS-THROUGH, and the app explains that. 
 
 | | |
 |---|---|
-| ![smart dark](disks-smart-dark.png) | ![smart light](disks-smart-light.png) |
 | The full report through smartmontools, dark | The same, light |
-| ![install](disks-smart-install.png) | ![self-test](disks-smart-selftest.png) |
 | First use: "Install smartmontools" (an administrator) | A short self-test running, with its progress |
 
 Our own reader (above) stays: it needs nothing installed and gives the basic health. The rest — the
@@ -248,7 +243,7 @@ so 0.8.2 uses it instead of growing our own:
   self-tests, the health command, a virtio-scsi disk, a USB gadget with an unknown bridge and the
   `-d sat` retry, a started test) and, in the same schema with edited values, a worn SSD, a failing
   disk, a running self-test, a disk in standby and NVMe drives (healthy, and failing with a test
-  running). `build/smartctl-test` checks the names (48 cases) and the compaction.
+  running). `make -C server test-smartctl` checks device names, compaction and the C ABI in Rust.
 
 **smartd:** the package also brings Debian's `smartd` monitoring daemon. Its maintainer script
 enables `smartmontools.service`, which starts at the next boot (on VM 119 it was enabled but not
@@ -273,7 +268,7 @@ and runs `systemctl start smartmontools`.
 ### How to test it
 
 ```sh
-make -C server build/smart-test && ./server/build/smart-test   # `make -C server test` runs it too
+make -C server test-smart   # `make -C server test` runs it too
 make -C server build/disk-cli
 ./server/build/disk-cli list                         # the same as lord.disks.list()
 sudo ./server/build/disk-cli -u lord -n disk-format 'sdc\nexfat\nPendrive'   # -n: as a non-administrator
@@ -347,11 +342,8 @@ home folder needs no root, so no new action was added to `admin.c`.
 
 | | |
 |---|---|
-| ![settings](backup-settings.png) | ![progress](backup-progress.png) |
 | Settings: destination (the user's mounted disks or a folder), schedule, battery and exclusions | "Back Up Now": progress by files and bytes, with Pause and Stop |
-| ![browse](backup-browse.png) | ![restored](backup-restored.png) |
 | Backups by date and the tree of each one | Restoring a deleted file: session notification when done |
-| ![encryption](backup-encryption.png) | ![locked](backup-locked.png) |
 | Turning on encryption for a new destination | Encrypted and locked destination: a wrong passphrase is rejected |
 
 
@@ -631,9 +623,7 @@ thread work.
 
 | | |
 |---|---|
-| ![my logs](logs.png) | ![system](logs-system.png) |
 | My logs: the user's journal, read as the user (164 entries in 5 ms) | System, 24 h, through `logs-system` (lord is in `sudo` but not in `adm`): 3000 entries in 109 ms, with the detail of an entry |
-| ![search](logs-search.png) | ![live](logs-live.png) |
 | Search "lord-netd": its DHCP renewals every ~4.5 min (T1 of a 10 min lease) | Live: `logger` lines sent over ssh after the view opened (7 and 8) appear without reloading |
 
 Export of the "lord-netd" view: `~/Documentos/Registros-20261018-035235.txt`, 203 lines.
@@ -661,7 +651,7 @@ its widget tree and input bypass React, while the shell supplies the window fram
 The process time zone is never touched to compute another city's time: `setenv("TZ")` would change
 the `Date` of the whole theme (the bar, the other apps). Instead:
 
-- `server/src/ui/tzif.c` reads the TZif files in `/usr/share/zoneinfo` (RFC 8536, versions 1 to 4:
+- `rust/axia-codecs/src/tzif.rs` reads the TZif files in `/usr/share/zoneinfo` (RFC 8536, versions 1 to 4:
   the 64-bit block, binary search for the transition, and the footer with the POSIX TZ rule for
   dates after the last transition) and evaluates POSIX rules (`CET-1CEST,M3.5.0,M10.5.0/3`, `Jn`,
   `n`, `Mm.w.d`, negative or >24 h times, `<+0545>` names).
@@ -670,12 +660,13 @@ the `Date` of the whole theme (the bar, the other apps). Instead:
   and index in the file is checked before reading.
 - **JS:** `lord.time.zoneOffset(zone, unixSeconds)` → `{ offset, abbr, dst }` or `null`
   (`server/src/ui/js_help.c`, which adds it to the `lord.time` object created by `js_sys.c`).
-- **Test** (`make -C server test` → `build/tzif-test`, `tests/tzif_test.c`): POSIX rules at known
+- **Test** (`make -C server test-tzif`, `rust/axia-codecs/src/tzif_migration_tests.rs`): POSIX rules at known
   instants (Europe, Australia, the US, Nepal, zones without DST), a TZif v2 built inside the test
   with **every truncated prefix** (each must fail without over-reading) and an invalid type index,
   and a comparison against glibc (`localtime_r` with `TZ`) in 24 tricky zones (Lord Howe, Chatham,
   Casablanca, Gaza, Santiago, Kathmandu, St Johns…) every ~3 days from 1970 to 2045:
-  **216,168 instants, 0 differences** on VM 119.
+  **216,168 instants, 0 differences** on VM 119. Each zone runs in its own process to isolate
+  libc’s process-wide `TZ` state; the comparison skips when tzdata is unavailable.
 
 ### Alarms with the app closed (`rust/axia-clock/src/`)
 
@@ -765,7 +756,6 @@ dismissNotification(id);
 
 | | |
 |---|---|
-| ![world clock](clock-world.png) | ![alarm](clock-alarm.png) |
 | World clock with several cities | The alarm rings with Clock closed: notification with Stop and Snooze, ⏰ in the bar |
 
 ## Help (`apps/help`)
@@ -840,9 +830,7 @@ Users, the system apps, and where help is), with "Skip", "Back" and "Next".
 
 | | |
 |---|---|
-| ![welcome](help-welcome.png) | ![article](help-article.png) |
 | "Welcome to LordOS" on first login | An article opened from Search, with links to other articles |
-| ![spotlight](help-in-search.png) | |
 | Search finds Help articles | |
 
 ### Pending

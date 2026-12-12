@@ -105,7 +105,7 @@ minificado segundo o metafile, não memória residente ou tamanho do módulo iso
 | [sdk/desktops.js](../sdk/desktops.js) | sim | 4012 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
 | [sdk/disks.js](../sdk/disks.js) | sim | 595 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
 | [sdk/diskwatch.js](../sdk/diskwatch.js) | sim | 2547 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
-| [sdk/displaysui.jsx](../sdk/displaysui.jsx) | sim | 1445 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
+| [sdk/displaysui.js](../sdk/displaysui.js) | sim | 1445 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
 | [sdk/doc.js](../sdk/doc.js) | sim | 3046 | Base/exports compartilhados dos apps |
 | [sdk/dock.js](../sdk/dock.js) | sim | 9917 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
 | [sdk/dockmodel.js](../sdk/dockmodel.js) | sim | 2105 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |

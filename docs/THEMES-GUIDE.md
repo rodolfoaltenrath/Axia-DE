@@ -218,6 +218,9 @@ A session starts on an empty desktop: a theme opens no window of its own at star
 Build every frame on **`<WindowShell win={w} style={…} onMouseDown={() => wm.focus(w.id)}>`**
 (`sdk/windowshell.jsx`). It positions the window, marks the node for the C side (`wm.frameRef`), and
 adds invisible resize edges on 4 sides and 4 corners (6 px outside, 3 px inside) with their cursors.
+The default theme passes `frame={{ own, transparent }}` instead of the look and lets the session paint
+the border, radius, shadow and background (`window_frame.rs`); a theme that gives `style` as above is
+still honoured.
 Inside it:
 
 - a title bar whose `onMouseDown` calls **`wm.beginMove(w.id)`**. Moving and resizing are then done
@@ -298,8 +301,9 @@ There are no ready-made panels in the SDK: each theme draws its own from SDK sto
 - **Control Center / quick settings:** `Toggle`, `Slider`, `Segmented`; `useSound`, `sound`,
   `defaultSink`; `useBluetooth`; `useBattery`, `BatteryGlyph`; `nightActive`, `setNightManual`;
   `notifyPrefs`, `dndActive` (Do Not Disturb); `NowPlayingTile`; `useCpuUsage`, `useSystemInfo`;
-  `keyboard.label(keyboard.active())`, `keyboard.next()`. See
-  `themes/default/components/ControlCenter.jsx`.
+  `keyboard.label(keyboard.active())`, `keyboard.next()`. The default theme's Control Center is
+  not React: the session draws it (`rust/axia-shell/src/native_view/control_center.rs`) and the
+  theme only calls `toggleControlCenter(display, barHeight)` from its menu bar button.
 - **Status area:** `<StatusItems color={…} />` (items apps register with `registerStatusItem`, such
   as the network item) and `<PrivacyIndicators />` (camera, microphone, screen in use).
 - **Notifications:** banners are drawn by the SDK (`NotificationBanner`, placed by `startShell`);
@@ -372,7 +376,7 @@ Linux apps. A slow theme makes the whole desktop slow.
 - **No React render per frame.** Moving and resizing windows is already in C. To animate, change one
   style with **`lord.setStyle(ref.current.id, 'opacity' | 'rotate' | 'scaleX' | …, value)`** from a timer or
   `requestAnimationFrame` (the `ScrollView` thumb fade in `sdk/components.jsx`, the fans in
-  `sdk/cooling.jsx`); stop the loop when the animation ends or the surface is hidden, and don't start
+  `apps/sysinfo/scene.jsx`); stop the loop when the animation ends or the surface is hidden, and don't start
   it with reduce motion. `lord.setStyle` takes the engine's own keys (`rotate` in degrees, `scaleX`,
   `scaleY`), not a CSS `transform` string: an unknown key changes nothing and is logged once.
 - **`transform` scale and rotate are cheap**: the subtree is painted once into a cached raster and
@@ -480,7 +484,7 @@ than what built-in code gets. None of that exists yet.
 
 **Where themes live.** Installed: `/usr/lib/lordos/themes/<id>/` (`theme.json`, `theme.bundle.js`,
 `assets/`), next to `/usr/lib/lordos/code-manifest.json`; the development VMs also use
-`/usr/local/lib/lordos` ([VM-SETUP.md](VM-SETUP.md), step 22). The list of themes is the folder that
+`/usr/local/lib/lordos` (VM-SETUP.md, step 22). The list of themes is the folder that
 holds the running theme's folder (`themes_root` in `js_sys.c`); there is no per-user themes folder.
 
 **Trying one in a development session** (a development build of `axia-server`, see the table
@@ -488,7 +492,7 @@ above):
 
 1. Put the theme in `themes/<id>` of your LordOS tree and run `cargo xtask build-theme <id>` (or
    `npm run build`).
-2. Copy the tree to the VM and build `axia-server` as in [VM-SETUP.md](VM-SETUP.md), step 6 (`themes/`
+2. Copy the tree to the VM and build `axia-server` as in VM-SETUP.md, step 6 (`themes/`
    and `assets/` with `server/`). Copy `code-manifest.json` too, or none at all: a stale manifest
    refuses the new bundle.
 3. Start it and choose the theme in **Settings → Appearance → Desktop style**. Passing
@@ -517,7 +521,7 @@ installed: it is the fallback (`start_theme` in `main.c`).
 
 ## 5. Checklist before sharing a theme
 
-Check each item on a real session and take a screenshot ([VM-SETUP.md](VM-SETUP.md), `screendump`):
+Check each item on a real session and take a screenshot (VM-SETUP.md, `screendump`):
 
 - **Both kinds of window:** LordOS apps (the Terminal for a transparent one, Settings, Files) and
   Linux apps with and without their own frame (`args.csd`), including the window menu from a right

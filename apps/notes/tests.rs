@@ -540,3 +540,120 @@ fn native_appearance_invalidates_retained_sidebar_without_copying_the_plan() {
     assert!(tree.to_string().contains("#abcdef"));
     assert!(!app.sidebar_tree.tree("sidebar").unwrap().to_string().contains("#13579b"));
 }
+
+#[test]
+fn shared_session_invalidations_reach_each_window_and_coalesce() {
+    let home = Home::new();
+    let mut first = app_at(&home);
+    let mut second = app_at(&home);
+    assert!(!first.invalidated());
+    assert!(!second.invalidated());
+    first.command("new", &json!({}), 2000);
+    let slug = first.note().unwrap().slug;
+    assert!(first.invalidated());
+    assert!(second.invalidated());
+    store::with(home.path(), |s| {
+        s.update(&slug, &json!({"body":"# Shared note"}), true, 2001);
+        s.update(&slug, &json!({"color":"blue"}), false, 2002);
+    });
+    let sync = json!({"cmd":"sync","args":{"__nativeOwner":9,"__nativeWindow":"notes#2"},"context":{}});
+    second.request_at(&sync, 2003);
+    assert!(!second.invalidated());
+    assert!(first.invalidated(), "one subscriber must not consume another's notice");
+    assert_eq!(second.note().unwrap().body, "# Shared note");
+    first.request_at(&sync, 2004);
+    assert!(!first.invalidated());
+    store::with(home.path(), |s| { let _ = s.get("missing"); });
+    assert!(!first.invalidated(), "reads do not publish changes");
+    assert!(!second.invalidated());
+}
+
+#[test]
+fn background_worker_signals_load_changes_and_saves_without_idle_polling() {
+    fn ready(fd: i32, timeout: i32) -> bool {
+        let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        assert!(unsafe { libc::poll(&mut poll, 1, timeout) } >= 0);
+        poll.revents & libc::POLLIN != 0
+    }
+    let home = Home::new();
+    let input = json!({"home":home.path(),"screen":{"width":800,"height":600}});
+    assert_eq!(store::background_fd(), -1);
+    assert_eq!(store::background(&input)["events"], true);
+    let fd = store::background_fd();
+    assert!(fd >= 0);
+    assert!(ready(fd, 5000), "initial load must wake the poll loop");
+    store::background_ack();
+    store::background(&input);
+    // Applying the loaded revision also signals consumers; coalesce it.
+    store::background_ack();
+    assert!(!ready(fd, 0));
+    assert!(store::background_wait(crate::clock::now()).is_none());
+
+    let now = crate::clock::now();
+    let slug = store::with(home.path(), |s| s.create("# Desktop".into(), "yellow", true, now).unwrap());
+    assert!(ready(fd, 5000), "a change wakes the widget adapter");
+    store::background_ack();
+    let snapshot = store::background(&input);
+    assert_eq!(snapshot["widgets"][0]["id"], slug);
+    store::with(home.path(), |s| s.update(&slug, &json!({"body":"# Changed"}), true, now));
+    assert_eq!(store::background_wait(now), Some(600.));
+    store::background_tick(now + 599);
+    assert_eq!(store::background_wait(now + 599), Some(1.));
+    store::background_tick(now + 600);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        store::background_ack();
+        store::background(&input);
+        if !store::with(home.path(), |s| s.saving()) { break; }
+        assert!(std::time::Instant::now() < deadline, "save completion must wake the loop");
+        assert!(ready(fd, 5000));
+    }
+    store::background_ack();
+    assert!(!ready(fd, 0));
+    assert!(store::background_wait(now + 600).is_none());
+    let body = fs::read_to_string(home.0.join("Notes").join(&slug).join("nota.md")).unwrap();
+    assert!(body.contains("# Changed"));
+}
+
+#[test]
+fn widget_revisions_only_change_for_visible_membership_or_layout() {
+    let home = Home::new();
+    session_ready(home.path());
+    let mut input = json!({"home":home.path(),"screen":{"width":800,"height":600}});
+    let first = store::background(&input);
+    let mut revision = first["revision"].as_u64().unwrap();
+    input["revision"] = json!(revision);
+    let mut initial = libc::pollfd { fd: store::background_fd(), events: libc::POLLIN, revents: 0 };
+    assert_eq!(unsafe { libc::poll(&mut initial, 1, 5000) }, 1, "worker load signal");
+    store::background_ack();
+    store::with(home.path(), |s| s.pause_storage(true));
+    let slug = store::with(home.path(), |s| s.create("# Hidden".into(), "yellow", false, 1000).unwrap());
+    assert_eq!(store::background(&input)["same"], true, "hidden notes do not alter the widget list");
+    store::with(home.path(), |s| s.update(&slug, &json!({"body":"# Edited", "pinned":true, "x":200}), true, 2000));
+    assert_eq!(store::background(&input)["same"], true, "hidden geometry and text stay local");
+    store::with(home.path(), |s| s.update(&slug, &json!({"desktop":true}), false, 2001));
+    let shown = store::background(&input);
+    assert_eq!(shown["widgets"][0]["id"], slug);
+    assert_eq!(shown["widgets"][0]["pinned"], true);
+    assert_eq!(shown["widgets"][0]["rect"]["left"], 200.);
+    revision = shown["revision"].as_u64().unwrap();
+    input["revision"] = json!(revision);
+    store::background_ack();
+    store::with(home.path(), |s| s.update(&slug, &json!({"body":"# More text", "color":"blue"}), true, 2002));
+    assert_eq!(store::background(&input)["same"], true, "content is rendered by the native card");
+    let fd = store::background_fd();
+    let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    assert_eq!(unsafe { libc::poll(&mut poll, 1, 0) }, 0, "content-only edits do not wake the widget adapter");
+    store::with(home.path(), |s| s.update(&slug, &json!({"x":250, "pinned":false}), false, 2003));
+    let moved = store::background(&input);
+    assert_eq!(moved["widgets"][0]["rect"]["left"], 250.);
+    assert_eq!(moved["widgets"][0]["pinned"], false);
+    input["revision"] = moved["revision"].clone();
+    store::with(home.path(), |s| s.update(&slug, &json!({"desktop":false}), false, 2004));
+    let hidden = store::background(&input);
+    assert_eq!(hidden["widgets"], json!([]));
+    input["revision"] = hidden["revision"].clone();
+    store::with(home.path(), |s| s.delete(&slug).unwrap());
+    assert_eq!(store::background(&input)["same"], true, "deleting a hidden note leaves widgets unchanged");
+    store::with(home.path(), |s| s.pause_storage(false));
+}

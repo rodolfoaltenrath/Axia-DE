@@ -17,6 +17,22 @@ mod menu;
 pub(crate) use menu::measure as measure_text;
 mod menubar;
 mod desktop_hud;
+mod display_identify;
+mod modal_files;
+mod files_effects;
+mod files_disks;
+mod files_documents;
+mod files_thumbnails;
+mod files_playback;
+mod files_network;
+mod display_confirm_view;
+mod control_center;
+mod control_center_live;
+mod network_panel;
+mod emoji_panel;
+mod overview;
+mod panel_nodes;
+mod tray_panel;
 mod notifications;
 mod clock;
 mod window_menu;
@@ -27,6 +43,7 @@ mod shell_icons;
 mod titlebar;
 mod switcher;
 pub(crate) mod shell_scene;
+mod shell_power;
 mod shell_input;
 #[cfg(test)]
 mod switcher_tests;
@@ -71,6 +88,7 @@ pub(super) fn install_services() {
         app, manifests: crate::native_apps::manifests, measure_text,
         desktop_facts: crate::applications::desktop_facts,
         desktop_generation: crate::applications::desktop_generation,
+        disk_health: axia_app_monitor::publish_disk_health,
     });
 }
 #[cfg(not(test))]
@@ -132,6 +150,7 @@ pub(crate) fn app(id: &str) -> Option<Box<dyn NativeApp>> {
         crate::native_apps::editor::ID => Some(Box::new(crate::editor_app::App::default())),
         crate::native_apps::mail::ID => Some(Box::new(crate::mail_app::App::default())),
         "shell:tree" => Some(Box::new(tree::Tree::default())),
+        "shell:overview" => Some(Box::new(overview::Overview::default())),
         "shell:launcher" => Some(Box::new(launcher::LauncherView::default())),
         "shell:titlebar" => Some(Box::new(titlebar::TitleBar::default())),
         "shell:menubar" => Some(Box::new(menubar::MenuBar::default())),
@@ -192,6 +211,7 @@ fn with_host<T>(handle: u32, f: impl FnOnce(&mut Host) -> T) -> Option<T> {
         return None;
     }
     let out = f(&mut host);
+    host.flush_session_ops();
     let owner = with(|r| r.owned.get(&handle).and_then(crate::winmodel::WeakSession::upgrade));
     if let Some(owner) = owner {
         if let Some(Value::Array(effects)) = host.take() { owner.queue_service_effects(effects); }
@@ -202,7 +222,8 @@ fn with_host<T>(handle: u32, f: impl FnOnce(&mut Host) -> T) -> Option<T> {
 pub(crate) fn reset_compositions() {
     for handle in handles() { with_host(handle, |host| host.reset_composition()); }
 }
-fn register_host(host: Host, owner: Option<crate::winmodel::WeakSession>) -> u32 {
+fn register_host(mut host: Host, owner: Option<crate::winmodel::WeakSession>) -> u32 {
+    if owner.is_some() { host.bind_session_clipboard(); }
     let handle = with(|r| {
         r.next = r.next.checked_add(1).expect("native view handle exhausted");
         let handle = r.next;
@@ -270,6 +291,7 @@ pub unsafe extern "C" fn axia_view_mount_session(
 }
 unsafe fn mount(node: i32, id: &str, facts: *const c_char,
     owner: Option<crate::winmodel::Session>, native_locale: bool) -> u32 {
+    let facts = json(facts);
     let windows=owner.as_ref().map(crate::winmodel::Session::reader);
     let (assets, home) = with(|r| (r.assets.clone(), r.home.clone()));
     if matches!(id, "clock" | "shell:clock-status") && owner.is_some() {
@@ -280,7 +302,20 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
             session.notification_service().borrow_mut().bind_settings(home.as_deref().unwrap_or(""));
         }
     }
-    let app = if id == "shell:titlebar" {
+    let app = if id == "files" && facts["args"]["dialog"]["nativeFrame"] == true {
+        let files: Box<dyn NativeApp> = if native_locale && owner.is_some() {
+            Box::new(files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default())).with_session(owner.as_ref().unwrap()))
+        } else { Box::new(crate::files::FilesView::default()) };
+        let mut dialog = modal_files::ModalFiles::new(files);
+        if native_locale && owner.is_some() {
+            if let Some(key) = facts["args"]["dialog"]["powerboxKey"].as_u64().filter(|key|crate::launcher::powerbox::is_visible(*key)) {
+                dialog = dialog.with_powerbox(key);
+            }
+        }
+        Some(Box::new(dialog) as Box<dyn NativeApp>)
+    } else if id == "files" && native_locale && owner.is_some() && facts["icon"].is_null() {
+        Some(Box::new(files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default())).with_session(owner.as_ref().unwrap())) as Box<dyn NativeApp>)
+    } else if id == "shell:titlebar" {
         owner.clone().map(|session| Box::new(if native_locale {
             titlebar::TitleBar::with_session(session)
         } else { titlebar::TitleBar::with_windows(session.reader()) }) as Box<dyn NativeApp>).or_else(|| app(id))
@@ -311,9 +346,11 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
     } else if id == "shell:clock-status" {
         owner.as_ref().map(|_| Box::new(clock::Status::default()) as Box<dyn NativeApp>)
     } else if id == "shell:power" {
-        owner.as_ref().map(|_| Box::new(crate::power::dialog::View::default()) as Box<dyn NativeApp>)
+        owner.as_ref().map(|session| Box::new(if native_locale {
+            crate::power::dialog::View::with_displays(session, services::displays::reader())
+        } else { crate::power::dialog::View::default() }) as Box<dyn NativeApp>)
     } else if id == "shell:restore" {
-        owner.map(|session| Box::new(crate::session_restore::View::new(session)) as Box<dyn NativeApp>)
+        owner.as_ref().cloned().map(|session| Box::new(crate::session_restore::View::new(session)) as Box<dyn NativeApp>)
     } else { app(id) };
     let Some(app) = app else {
         return 0;
@@ -321,8 +358,11 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
     if !crate::runtime::native::exists(node) {
         return 0;
     }
-    let facts = json(facts);
     let mut host = Host::new(node, app, &assets, home.as_deref());
+    if native_locale && owner.is_some() { host.bind_session_clipboard(); }
+    if native_locale && id == "settings" && facts["icon"].is_null() {
+        if let Some(owner) = owner.as_ref() { host.bind_display_identify(owner); host.bind_display_apply(owner); host.bind_night_action(owner); }
+    }
     if native_locale && facts["icon"].is_null() { host.bind_locale(home.as_deref().unwrap_or(""), &assets); }
     if facts["windowId"].as_str().is_some_and(|id| !id.is_empty()) && facts["icon"].is_null() {
         if let Some(reader) = windows { host.bind_window(reader); }
@@ -341,6 +381,7 @@ pub extern "C" fn axia_view_unmount(handle: u32) {
 /// app's own thread-local service has already been destroyed.
 #[no_mangle]
 pub extern "C" fn axia_view_shutdown() {
+    crate::launcher::powerbox::reset();
     let hosts = with(|r| { r.owned.clear(); std::mem::take(&mut r.hosts) });
     // App close callbacks must run outside the registry borrow, as on unmount.
     // Keep the handle sequence: a stale JS callback must never target a new host.
@@ -508,18 +549,32 @@ pub unsafe extern "C" fn axia_view_ime_key(key: *const crate::keyboard::KeyInfo)
 }
 #[no_mangle]
 pub extern "C" fn axia_view_tick(now: f64) {
+    files_documents::pump();
     crate::settings::tick();
     crate::locale::tick();
+    crate::notes_app::store::background_tick(axia_native::clock::now());
     services::tick(std::time::Instant::now());
     for handle in handles() {
         if !with(|r| r.owned.contains_key(&handle)) { with_host(handle, |h| h.tick(now)); }
     }
 }
+/// Request rollback before the compositor releases its display devices.
+/// # Safety
+/// The callback context is borrowed from the live compositor for this call.
+#[no_mangle]
+pub unsafe extern "C" fn axia_session_prepare_display_shutdown(
+    context: *mut libc::c_void, fd: libc::c_int,
+    pending: Option<unsafe extern "C" fn(*mut libc::c_void) -> libc::c_int>,
+    dispatch: Option<unsafe extern "C" fn(*mut libc::c_void)>,
+    resync: Option<unsafe extern "C" fn(*mut libc::c_void)>,
+) -> i32 {
+    crate::display_shutdown::prepare(context, fd, pending, dispatch, resync)
+}
 /// Milliseconds until a view or resident settings need a tick, or -1.
 #[no_mangle]
 pub extern "C" fn axia_view_timeout(now: f64) -> f64 {
     if crate::locale::pending() {return 0.;}
-    let preferences = [crate::settings::timeout(), services::timeout(std::time::Instant::now())]
+    let preferences = [crate::settings::timeout(), services::timeout(std::time::Instant::now()), crate::notes_app::store::background_wait(axia_native::clock::now()),files_documents::fallback()]
         .into_iter().flatten().reduce(f64::min).unwrap_or(-1.);
     let views = with(|r| {
         r.hosts
@@ -537,10 +592,27 @@ pub extern "C" fn axia_view_timeout(now: f64) -> f64 {
         preferences.min(views)
     }
 }
+/// Wake the compatibility widget mount only when Notes changes or its worker completes.
+#[no_mangle]
+pub extern "C" fn axia_notes_background_fd() -> i32 { crate::notes_app::store::background_fd() }
+#[no_mangle]
+pub extern "C" fn axia_notes_background_ack() { crate::notes_app::store::background_ack(); }
+#[no_mangle]
+pub extern "C" fn axia_volume_jobs_fd() -> i32 { crate::files::volume_wake_fd() }
+#[no_mangle]
+pub extern "C" fn axia_volume_jobs_ack() { crate::files::volume_wake_ack(); }
+#[no_mangle]
+pub extern "C" fn axia_files_network_fd() -> i32 { files_network::fd() }
+#[no_mangle]
+pub extern "C" fn axia_files_network_ack() { files_network::ack(); }
+#[no_mangle]
+pub extern "C" fn axia_files_doc_fd() -> i32 { files_documents::fd() }
+#[no_mangle]
+pub extern "C" fn axia_files_doc_ack() { files_documents::ack(); }
 /// Effects are waiting for the shell (it calls `__lordNativeView`).
 #[no_mangle]
 pub extern "C" fn axia_view_pending() -> i32 {
-    i32::from(services::pending() || with(|r| r.hosts.values().any(Host::pending)))
+    i32::from(crate::launcher::powerbox::pending() || services::pending() || with(|r| r.hosts.values().any(Host::pending)))
 }
 
 #[cfg(test)]

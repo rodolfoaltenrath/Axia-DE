@@ -1,6 +1,7 @@
 //! Rust services embedded in the existing C compositor.
 //! Window-system objects and the React UI retain their existing interfaces.
 mod anim;
+use axia_platform as _; // standalone platform ABI
 #[cfg(test)]
 use axia_clock as clock;
 use axia_backup as _; // the C ABI of server/src/backup/backup.h lives in its crate
@@ -36,12 +37,18 @@ use axia_app_calendar as calendar_app;
 mod native_apps_host;
 mod app_control;
 mod capture;
+mod display_confirm;
+mod display_shutdown;
 mod clock_settings;
 mod window_memory;
 mod session_restore;
 mod desktop_session;
 mod desktop_animation;
+mod overview_model;
+mod window_frame;
 mod notifications;
+mod smart_udisks;
+mod smart_worker;
 mod settings;
 mod locale;
 #[path = "../../../server/src/app/mod.rs"]

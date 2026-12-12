@@ -9,22 +9,33 @@ use std::collections::{BTreeMap, VecDeque};
 mod swipe;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Node(i32, u64);
+pub(super) struct Node(pub(super) i32, u64);
 impl Node {
-    fn bind(id: i32) -> Option<Self> { scene::generation(id).map(|generation| Self(id,generation)) }
-    fn live(self) -> bool { scene::generation(self.0) == Some(self.1) }
+    pub(super) fn bind(id: i32) -> Option<Self> { scene::generation(id).map(|generation| Self(id,generation)) }
+    pub(super) fn live(self) -> bool { scene::generation(self.0) == Some(self.1) }
 }
 
 #[cfg(test)]
 #[path = "shell_scene_tests.rs"]
 mod tests;
-struct Mount { nonce: u64, handle: u32, node: Node }
+pub(super) struct Mount { pub(super) nonce: u64, pub(super) handle: u32, pub(super) node: Node }
 impl Drop for Mount {
     fn drop(&mut self) {
         if super::VIEWS.try_with(|_|()).is_ok() { super::axia_view_unmount(self.handle); }
         if scene::alive() && self.node.live() { scene::destroy(self.node.0); }
     }
 }
+/// The panels that hang from the menu bar. Only one is open at a time.
+#[derive(Clone,Copy,PartialEq)]
+enum Panel { Control, Network, Tray, Emoji }
+impl Panel {
+    fn name(self) -> &'static str { match self { Panel::Control => "control", Panel::Network => "network", Panel::Tray => "tray", Panel::Emoji => "emoji" } }
+    /// The panel with a field to type into takes the keyboard from the application underneath.
+    fn types(self) -> bool { matches!(self, Panel::Network | Panel::Emoji) }
+}
+/// The open bar panel: its mount, whether it is still open (the view clears it) and the display
+/// rectangle it was opened on (it closes when that display goes away).
+struct Control { which: Panel, mount: Mount, open: std::rc::Rc<std::cell::Cell<bool>>, area: [f64; 4] }
 pub(crate) struct Service {
     owner: WeakSession,
     root: Option<Node>,
@@ -33,6 +44,15 @@ pub(crate) struct Service {
     changes: Subscription,
     mounted: Option<Mount>,
     hud: Option<Mount>,
+    identify: Option<(Mount, std::rc::Rc<std::cell::Cell<bool>>)>,
+    display_confirm: Option<Mount>,
+    control: Option<Control>,
+    playing: super::control_center_live::Playing,
+    powerbox: Option<Mount>,
+    displays: Reader<Vec<Value>>,
+    display_changes: Subscription,
+    display_keys: std::collections::BTreeSet<i32>,
+    power: super::shell_power::Service,
     swipe: swipe::Swipe,
     pending: VecDeque<(u64, Value)>,
     input: super::shell_input::Input,
@@ -43,8 +63,10 @@ impl Service {
         let opening = owner.switcher_reader();
         let changes = opening.subscribe();
         let home = super::resource_roots().1.unwrap_or_default();
+        let displays = super::services::displays::reader();
+        let display_changes = displays.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
-            opening, changes, mounted: None, hud: None, swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
+            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
             commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
     fn root_live(&self) -> bool {
@@ -54,11 +76,18 @@ impl Service {
         let Some((root,generation)) = scene::root().filter(|(root,_)| *root == id) else { return false; };
         let next = Node(root,generation);
         if self.root == Some(next) { return true; }
-        if self.root.is_some() { self.cancel(owner); }
+        self.clear_powerbox(owner);
+        if self.root.is_some() { self.cancel(owner); self.power.reset_root(owner); }
         self.hud = None;
+        self.identify = None;
+        self.display_confirm = None;
+        self.close_control(owner);
+        self.display_keys.clear();
         self.swipe.reset();
         self.layers.clear();
         self.root = Some(next);
+        crate::launcher::powerbox::native_mount((root,generation));
+        if self.power.opened() { owner.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]); }
         self.ensure_hud(owner);
         true
     }
@@ -81,9 +110,249 @@ impl Service {
         let handle = super::register_host(host,Some(self.owner.clone()));
         self.hud = Some(Mount { nonce:0,handle,node });
     }
+    pub(crate) fn power_opened(&self) -> bool { self.root_live() && self.power.opened() }
+    pub(crate) fn powerbox_opened(&self) -> bool { self.root_live() && crate::launcher::powerbox::native_key().is_some() }
+    pub(crate) fn powerbox_status(&self) -> Value {
+        let mount = self.powerbox.as_ref().filter(|mount| self.root_live() && mount.node.live());
+        json!({"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0),"key":mount.map(|mount|mount.nonce)})
+    }
+    fn clear_powerbox(&mut self, owner: &Session) {
+        if let Some(mount) = self.powerbox.take() {
+            owner.queue_service_effects(vec![json!({"kind":"nativeFilesUnmount","handle":mount.handle}),json!({"kind":"shellKeyboard"})]);
+        }
+    }
+    fn sync_powerbox(&mut self, owner: &Session) {
+        let key = crate::launcher::powerbox::native_key();
+        if self.powerbox.as_ref().is_some_and(|mount|Some(mount.nonce)!=key || !mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle))) {
+            self.clear_powerbox(owner);
+        }
+        let Some(key) = key else { self.display_changes.take(); return; };
+        if let Some(mount) = &self.powerbox {
+            if self.display_changes.take().is_some() { Self::place_powerbox(mount.node.0,&self.displays.read()); }
+            return;
+        }
+        let item = crate::launcher::powerbox::native_head();
+        if item["key"].as_u64() != Some(key) { return; }
+        let cancel = || { crate::launcher::powerbox::answer(key,&json!({"kind":"cancel"})); };
+        let (Some(layer),Some(popover),Some(modal),Some(tooltip)) = (self.layer(100),self.layer(50),self.layer(60),self.layer(80)) else { cancel(); return; };
+        let id = scene::create(scene::VIEW);
+        let Some(node) = Node::bind(id) else { scene::destroy(id); cancel(); return; };
+        Self::place_powerbox(id,&self.displays.read());
+        self.display_changes.take();
+        if !scene::insert(layer,id,0) { scene::destroy(id); cancel(); return; }
+        let (assets,home) = super::resource_roots();
+        let files = super::files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default())).with_session(owner);
+        let dialog = super::modal_files::ModalFiles::new(Box::new(files)).with_powerbox(key);
+        let mut host = Host::new(id,Box::new(dialog),&assets,home.as_deref());
+        host.bind_session_clipboard();
+        host.bind_locale(home.as_deref().unwrap_or(""),&assets);
+        let mut dialog = item["native"].clone();
+        dialog["nativeFrame"] = json!(true);
+        dialog["powerboxKey"] = json!(key);
+        host.facts(json!({"focused":true,"keyboard":true,"args":{"mode":dialog["mode"],"dialog":dialog},"layers":{"popover":popover,"modal":modal,"tooltip":tooltip}}));
+        let handle = super::register_host(host,None);
+        self.powerbox = Some(Mount {nonce:key,handle,node});
+        owner.queue_service_effects(vec![json!({"kind":"nativeFilesMount","handle":handle,"node":id}),json!({"kind":"shellKeyboard"})]);
+    }
+    fn place_powerbox(id: i32, displays: &[Value]) {
+        use scene::Prop::{Num,Str};
+        let main = displays.iter().find(|display|display["main"] == true).or_else(||displays.first());
+        let number = |key|main.and_then(|display|display[key].as_f64());
+        let props = [("position",Str("absolute".into())),("left",Num(number("x").unwrap_or(0.))),
+            ("top",Num(number("y").unwrap_or(0.))),
+            ("width",number("w").map_or_else(||Str("100%".into()),Num)),
+            ("height",number("h").map_or_else(||Str("100%".into()),Num))];
+        scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+    }
+    pub(crate) fn power_allows(&self, effect: &Value) -> bool {
+        self.generation().is_some_and(|generation| effect["scene"].as_u64()==Some(generation))
+            && effect["nonce"].as_u64().is_some_and(|nonce|self.power.allows(nonce))
+    }
+    pub(crate) fn power_command(&mut self, owner: &mut Session, input: &Value) -> Value {
+        match input["action"].as_str() {
+            Some("status") => self.power.status(),
+            Some("ask") => {
+                let Some(action) = input["power"].as_str().filter(|action|matches!(*action,"reboot"|"poweroff")) else { return json!({"error":"app.invalidRequest"}); };
+                if !self.root_live() { return json!({"opened":false}); }
+                let opened = self.power.ask(owner,action);
+                if opened { self.cancel(owner); }
+                json!({"opened":opened})
+            },
+            Some("claim") => {
+                let Some(nonce) = input["nonce"].as_u64() else { return json!({"error":"app.invalidRequest"}); };
+                if !self.root_live() { return json!({"allowed":false}); }
+                let reply = self.power.claim(nonce);
+                if reply["allowed"] == true { self.power.checkpoint(nonce,owner.power_checkpoint()); }
+                reply
+            },
+            Some("result") => {
+                let (Some(nonce),Some(ok)) = (input["nonce"].as_u64(),input["ok"].as_bool()) else { return json!({"error":"app.invalidRequest"}); };
+                let reply = self.power.result(nonce,ok,input["why"].as_str().unwrap_or("unavailable"));
+                if reply["resume"] == true && self.power.take_checkpoint(nonce) { owner.power_resume(); }
+                reply
+            },
+            _ => json!({"error":"app.invalidRequest"}),
+        }
+    }
+    /// The commands of the menu bar's panels: `open` (with the display rectangle, the bar height and,
+    /// for the network panel, the right edge of its icon), `close`, `status` and `playing` (what the
+    /// playing app published for the Control Center; null withdraws it).
+    pub(crate) fn control_command(&mut self, owner: &mut Session, input: &Value) -> Value {
+        match input["action"].as_str() {
+            Some("status") => {
+                let mount = self.control.as_ref().filter(|_| self.control_open()).map(|control| &control.mount);
+                json!({"open":mount.is_some(),"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0)})
+            },
+            Some("playing") => {
+                *self.playing.borrow_mut() = if input["info"].is_object() { input["info"].clone() } else { Value::Null };
+                json!({})
+            },
+            Some("close") => { self.close_control(owner); json!({"open":false}) },
+            Some("open") => {
+                let rect = ["x","y","w","h"].map(|key| input["area"][key].as_f64().filter(|n| n.is_finite()));
+                let top = input["top"].as_f64().filter(|n| n.is_finite() && (0. ..=200.).contains(n));
+                let (Some(top), [Some(x),Some(y),Some(w),Some(h)]) = (top, rect) else { return json!({"error":"app.invalidRequest"}); };
+                if w < 1. || h <= top { return json!({"error":"app.invalidRequest"}); }
+                let which = match input["panel"].as_str() { Some("network") => Panel::Network, Some("tray") => Panel::Tray, Some("emoji") => Panel::Emoji, _ => Panel::Control };
+                let caret = ['x','y','h'].map(|key| input["caret"][key.to_string()].as_f64().filter(|n| n.is_finite()));
+                let caret = if let [Some(x),Some(y),Some(h)] = caret { Some([x,y,h]) } else { None };
+                let anchor = input["anchor"].as_f64().filter(|n| n.is_finite()).unwrap_or(x + w);
+                json!({"open":self.open_control(owner,which,[x,y,w,h],top,anchor - x,caret)})
+            },
+            _ => json!({"error":"app.invalidRequest"}),
+        }
+    }
+    fn control_open(&self) -> bool {
+        self.root_live() && self.control.as_ref().is_some_and(|control| control.open.get() && control.mount.node.live())
+    }
+    pub(crate) fn panel_keyboard(&self) -> bool {
+        self.control_open() && self.control.as_ref().is_some_and(|control| control.which.types())
+    }
+    fn open_control(&mut self, owner: &mut Session, which: Panel, area: [f64; 4], top: f64, anchor: f64, caret: Option<[f64; 3]>) -> bool {
+        if !self.root_live() { return false; }
+        self.close_control(owner);
+        let Some(layer) = self.layer(50) else { return false; };
+        let id = scene::create(scene::VIEW);
+        let Some(node) = Node::bind(id) else { scene::destroy(id); return false; };
+        use scene::Prop::{Num,Str};
+        // below the bar: a click on the part of the display it leaves free closes the panel
+        let props = [("position",Str("absolute".into())),("left",Num(area[0])),("top",Num(area[1] + top)),
+            ("width",Num(area[2])),("height",Num(area[3] - top))];
+        scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+        if !scene::insert(layer,id,0) { scene::destroy(id); return false; }
+        let (assets,home) = super::resource_roots();
+        let open = std::rc::Rc::new(std::cell::Cell::new(true));
+        let mut host = match which {
+            Panel::Control => {
+                let sources = super::control_center_live::Live::new(home.as_deref().unwrap_or(""),self.playing.clone(),owner.downgrade());
+                Host::new(id,Box::new(super::control_center::View::new(Box::new(sources),area[2],area[3] - top,open.clone())),&assets,home.as_deref())
+            },
+            Panel::Tray => {
+                let view = super::tray_panel::View::new(Box::new(super::tray_panel::Live),area[2],anchor,(area[0],area[1] + top),open.clone());
+                Host::new(id,Box::new(view),&assets,home.as_deref())
+            },
+            Panel::Emoji => {
+                let live = super::emoji_panel::Live::new(owner.downgrade(),home.as_deref().unwrap_or(""));
+                let caret = caret.map(|[x,y,h]| [x - area[0], y - area[1] - top, h]);
+                Host::new(id,Box::new(super::emoji_panel::View::new(Box::new(live),(area[2],area[3] - top),caret,open.clone())),&assets,home.as_deref())
+            },
+            Panel::Network => {
+                let live = super::network_panel::Live::new(owner.downgrade());
+                Host::new(id,Box::new(super::network_panel::View::new(Box::new(live),area[2],anchor,area[3] - top,open.clone())),&assets,home.as_deref())
+            },
+        };
+        host.bind_locale(home.as_deref().unwrap_or(""),&assets);
+        // the tray has menus and names that show beside an icon: they go in the layers above the panel
+        let tooltip = if which == Panel::Tray { self.layer(80) } else { None };
+        match tooltip {
+            Some(tooltip) => host.facts(json!({"focused":true,"layers":{"popover":layer,"tooltip":tooltip}})),
+            None => host.facts(json!({"focused":true})),
+        }
+        let handle = super::register_host(host,Some(owner.downgrade()));
+        self.control = Some(Control { which, mount: Mount { nonce:0,handle,node }, open, area });
+        let mut effects = vec![Self::announce(which,true)];
+        if which.types() { effects.push(json!({"kind":"shellKeyboard"})); }
+        owner.queue_service_effects(effects);
+        true
+    }
+    /// What the bar hears when a panel opens or closes.
+    fn announce(which: Panel, open: bool) -> Value {
+        match which {
+            Panel::Control => json!({"kind":"controlCenter","action":"state","open":open}),
+            Panel::Emoji => json!({"kind":"emojiPanel","action":"state","open":open}),
+            Panel::Network | Panel::Tray => json!({"kind":"barPanel","panel":which.name(),"action":"state","open":open}),
+        }
+    }
+    /// Takes the panel down; the bar button hears about it through the `state` effect.
+    fn close_control(&mut self, owner: &Session) {
+        if let Some(control) = self.control.take() {
+            let mut effects = vec![Self::announce(control.which,false)];
+            if control.which.types() { effects.push(json!({"kind":"shellKeyboard"})); }
+            owner.queue_service_effects(effects);
+        }
+    }
+    fn sync_control(&mut self, owner: &Session) {
+        let Some(control) = &self.control else { return; };
+        // a session that has not been told about its displays has the one the bar was drawn on
+        let on_display = { let known = self.displays.read();
+            known.is_empty() || known.iter().any(|d| ["x","y","w","h"].iter().zip(control.area)
+                .all(|(key,n)| d[*key].as_f64().is_some_and(|v| (v - n).abs() < 1.))) };
+        let stale = !control.open.get() || !control.mount.node.live() || !on_display
+            || !super::with(|registry|registry.hosts.contains_key(&control.mount.handle));
+        if stale { self.close_control(owner); return; }
+        super::with_host(control.mount.handle,|host|host.tick(super::now_ms()));
+    }
     pub(crate) fn hud_status(&self) -> Value {
         let mount = self.hud.as_ref().filter(|mount|self.root_live() && mount.node.live());
         json!({"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0)})
+    }
+    pub(crate) fn identify_displays(&mut self, owner: &Session, ids: &Value) -> bool {
+        if !self.root_live() || ids.as_array().is_some_and(|ids| ids.len() > 16) { return false; }
+        let alive = std::rc::Rc::new(std::cell::Cell::new(true));
+        let Some(view) = super::display_identify::Identify::new(super::services::displays::reader(), super::services::displays::mirror_reader(), ids, alive.clone()) else { return false; };
+        let Some(layer) = self.layer(70) else { return false; };
+        let id = scene::create(scene::VIEW);
+        let Some(node) = Node::bind(id) else { scene::destroy(id); return false; };
+        use scene::Prop::{Num,Str};
+        let props = [("position",Str("absolute".into())),("left",Num(0.)),("top",Num(0.)),
+            ("width",Num(0.)),("height",Num(0.)),("pointerEvents",Str("none".into()))];
+        scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+        if !scene::insert(layer,id,0) { scene::destroy(id); return false; }
+        let (assets,home) = super::resource_roots();
+        let mut host = Host::new(id,Box::new(view),&assets,home.as_deref());
+        host.facts(json!({"focused":true}));
+        let handle = super::register_host(host,Some(owner.downgrade()));
+        self.identify = Some((Mount { nonce:0, handle, node }, alive));
+        true
+    }
+    pub(crate) fn identify_status(&self) -> Value {
+        let mount = self.identify.as_ref().filter(|(mount,alive)|self.root_live() && alive.get() && mount.node.live());
+        json!({"handle":mount.map_or(0,|(mount,_)|mount.handle),"node":mount.map_or(0,|(mount,_)|mount.node.0)})
+    }
+    pub(crate) fn display_confirm_status(&self) -> Value {
+        let mount = self.display_confirm.as_ref().filter(|mount|self.root_live() && mount.node.live());
+        json!({"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0)})
+    }
+    fn sync_display_confirm(&mut self, owner: &Session) {
+        if !owner.display_confirm_open() { self.display_confirm = None; return; }
+        if self.display_confirm.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle))) { self.display_confirm = None; }
+        if self.display_confirm.is_none() {
+            let Some(layer) = self.layer(100) else { return; };
+            let id = scene::create(scene::VIEW);
+            let Some(node) = Node::bind(id) else { scene::destroy(id); return; };
+            use scene::Prop::{Num,Str};
+            let props = [("position",Str("absolute".into())),("left",Num(0.)),("top",Num(0.)),("width",Num(0.)),("height",Num(0.)),("pointerEvents",Str("box-none".into()))];
+            scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+            if !scene::insert(layer,id,0) { scene::destroy(id); return; }
+            let (assets,home) = super::resource_roots();
+            let view = super::display_confirm_view::View::new(owner.downgrade(),super::services::displays::reader());
+            let mut host = Host::new(id,Box::new(view),&assets,home.as_deref());
+            host.bind_locale(home.as_deref().unwrap_or(""),&assets);
+            host.facts(json!({"focused":true}));
+            let handle = super::register_host(host,Some(owner.downgrade()));
+            self.display_confirm = Some(Mount {nonce:0,handle,node});
+        }
+        if let Some(mount) = &self.display_confirm { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
     }
     pub(crate) fn show_desktop_hud(&mut self, owner: &Session) {
         self.ensure_hud(owner);
@@ -103,7 +372,7 @@ impl Service {
     pub(crate) fn generation(&self) -> Option<u64> { self.root.filter(|_|self.root_live()).map(|root|root.1) }
     pub(crate) fn swipe(&mut self, owner: &mut Session, phase: i32, fingers: i32, dx: f64, dy: f64) -> bool {
         let Some(generation) = self.generation() else { self.swipe.reset(); return false; };
-        if self.opening.read().is_some() { self.swipe.reset(); return true; }
+        if owner.display_confirm_open() || self.opening.read().is_some() || self.power.opened() || self.powerbox_opened() { self.swipe.reset(); return true; }
         if let Some(gesture) = self.swipe.event(phase,fingers,dx,dy) {
             if matches!(gesture.direction,"left"|"right") {
                 let reply = owner.desktop_service().borrow().swipe(owner,gesture.direction=="left");
@@ -148,6 +417,25 @@ impl Service {
     }
     pub(crate) fn key(&mut self, owner: &mut Session, code: i32, value: i32, key: &str, flags: i32, enabled: bool) -> i32 {
         if !self.root_live() { return 0; }
+        let display_open = owner.display_confirm_open();
+        if (0..=767).contains(&code) && (0..=2).contains(&value) {
+            let claimed = if value == 0 { self.display_keys.remove(&code) || display_open }
+                else if display_open { self.display_keys.insert(code); true } else { self.display_keys.contains(&code) };
+            if claimed {
+                if display_open && value == 0 { self.power.claim_key(code, value); }
+                if display_open && value == 1 {
+                    let action = match key { "Enter" => Some("keep"), "Escape" => Some("revert"), _ => None };
+                    if let Some(action) = action { owner.display_confirm_command(&json!({"action":action})); }
+                }
+                return 1 | if super::shell_input::Input::modifier(code) {2} else {0};
+            }
+        }
+        if self.power.claim_key(code,value) {
+            if value != 0 && self.power.opened() { self.power.key(owner,key,self.root.unwrap().1); }
+            return 1 | if super::shell_input::Input::modifier(code) {2} else {0};
+        }
+        if self.powerbox_opened() { return 0; }
+        if value == 1 && key == "Escape" && self.control_open() { self.close_control(owner); return 1; }
         self.sync_input(owner);
         let nonce = self.opening.read().as_ref().map(|opening|opening.nonce);
         use super::shell_input::{Claim,Input};
@@ -195,14 +483,28 @@ impl Service {
         self.sync_input(owner);
         if !self.root_live() {
             self.cancel(owner);
+            self.power.reset_root(owner);
             self.hud = None;
+            self.identify = None;
+            self.display_confirm = None;
+            self.close_control(owner);
+            self.clear_powerbox(owner);
+            if let Some(root) = self.root { crate::launcher::powerbox::native_unmount((root.0,root.1)); }
+            self.display_keys.clear();
             self.swipe.reset();
             self.root = None;
             self.layers.clear();
             return;
         }
+        self.sync_display_confirm(owner);
+        self.sync_control(owner);
+        self.sync_powerbox(owner);
+        let power_layer = if self.power.opened() { self.layer(60) } else { None };
+        self.power.tick(owner,power_layer,self.root.unwrap().1);
         self.ensure_hud(owner);
         if let Some(mount) = &self.hud { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
+        if let Some((mount, _)) = &self.identify { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
+        if self.identify.as_ref().is_some_and(|(mount,alive)|!alive.get() || !mount.node.live() || !super::with(|r|r.hosts.contains_key(&mount.handle))) { self.identify = None; }
         self.changes.take();
         let nonce = self.opening.read().as_ref().map(|opening| opening.nonce);
         if self.mounted.as_ref().is_some_and(|mount| Some(mount.nonce)!=nonce || !mount.node.live()
@@ -237,6 +539,13 @@ impl Service {
         } else { self.pending.clear(); }
     }
     pub(crate) fn pending(&self) -> bool {
-        self.root.is_some() && (self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
+        let active = self.owner.upgrade().is_some_and(|owner|owner.display_confirm_open());
+        let display_pending = active != self.display_confirm.is_some()
+            || self.display_confirm.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
+        let powerbox_pending = crate::launcher::powerbox::native_key() != self.powerbox.as_ref().map(|mount|mount.nonce)
+            || self.powerbox.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
+        let control_pending = self.control.as_ref().is_some_and(|control|!control.open.get() || !control.mount.node.live()
+            || !super::with(|registry|registry.hosts.contains_key(&control.mount.handle)));
+        self.root.is_some() && (control_pending || powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
     }
 }

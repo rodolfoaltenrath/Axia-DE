@@ -2122,6 +2122,16 @@ static void usage(const char *argv0) {
 static pthread_t loop_thread;
 static void forward_stop(int sig) { pthread_kill(loop_thread, sig); }
 
+static int shutdown_flip_pending(void *ctx) { return any_flip_pending(ctx); }
+static void shutdown_flip_dispatch(void *ctx) {
+    Server *s = ctx; Kms *heads[OUT_MAX]; int n = 0;
+    for (int i = 0; i < OUT_MAX; i++) if (s->out[i].on && s->out[i].kms.fd >= 0) heads[n++] = &s->out[i].kms;
+    if (n) kms_dispatch_heads(heads, n);
+}
+static void shutdown_display_resync(void *ctx) {
+    if (display_take_resync()) outputs_apply(ctx);
+}
+
 int main(int argc, char **argv) {
     struct sigaction pipe_sa = { .sa_handler = on_sigpipe };
     sigemptyset(&pipe_sa.sa_mask);
@@ -2489,6 +2499,8 @@ int main(int argc, char **argv) {
         n += nhw;
         int clipboard_fd = axia_clipboard_fd();
         if (clipboard_fd >= 0) pfd[n++] = (struct pollfd){ clipboard_fd, POLLIN, 0 };
+        int notes_fd = js_notes_fd(), notesbase = notes_fd >= 0 ? n : -1;
+        if (notesbase >= 0) pfd[n++] = (struct pollfd){ notes_fd, POLLIN, 0 };
         int search_fd = js_search_fd(), searchbase = search_fd >= 0 ? n : -1;
         if (searchbase >= 0) pfd[n++] = (struct pollfd){ search_fd, POLLIN, 0 };
         int mail_fd = js_mail_fd(), mailbase = mail_fd >= 0 ? n : -1;
@@ -2505,6 +2517,12 @@ int main(int argc, char **argv) {
         if (doc_base >= 0) pfd[n++] = (struct pollfd){ doc_fd, POLLIN, 0 };
         int vault_fd = js_vault_fd(), vault_base = vault_fd >= 0 ? n : -1;
         if (vault_base >= 0) pfd[n++] = (struct pollfd){ vault_fd, POLLIN, 0 };
+        int volume_fd = axia_volume_jobs_fd(), volumebase = volume_fd >= 0 ? n : -1;
+        if (volumebase >= 0) pfd[n++] = (struct pollfd){ volume_fd, POLLIN, 0 };
+        int net_fd = axia_files_network_fd(), netbase = net_fd >= 0 ? n : -1;
+        if (netbase >= 0) pfd[n++] = (struct pollfd){ net_fd, POLLIN, 0 };
+        int files_doc_fd = axia_files_doc_fd(), docbase = files_doc_fd >= 0 ? n : -1;
+        if (docbase >= 0) pfd[n++] = (struct pollfd){ files_doc_fd, POLLIN, 0 };
         if (poll(pfd, n, wait) < 0 && errno != EINTR) { perror("poll"); break; }
         loop_wake = mono_ns();                  /* LordBench's frame phases: the next frame starts from here */
         loop_wake_flip = 0;
@@ -2532,6 +2550,7 @@ int main(int argc, char **argv) {
             }
         }
         if (pfd[1].revents & POLLIN) break;
+        if (notesbase >= 0 && (pfd[notesbase].revents & POLLIN)) js_notes_dispatch();
         if (searchbase >= 0 && (pfd[searchbase].revents & POLLIN)) js_search_dispatch();
         if (mailbase >= 0 && (pfd[mailbase].revents & POLLIN)) js_mail_dispatch();
         if (pim_alarm_base >= 0 && (pfd[pim_alarm_base].revents & POLLIN)) js_pim_alarm_dispatch();
@@ -2540,6 +2559,9 @@ int main(int argc, char **argv) {
         if (print_base >= 0 && (pfd[print_base].revents & POLLIN)) js_print_dispatch();
         if (doc_base >= 0 && (pfd[doc_base].revents & POLLIN)) js_doc_dispatch();
         if (vault_base >= 0 && (pfd[vault_base].revents & POLLIN)) js_vault_dispatch();
+        if (volumebase >= 0 && (pfd[volumebase].revents & POLLIN)) axia_volume_jobs_ack();
+        if (netbase >= 0 && (pfd[netbase].revents & POLLIN)) axia_files_network_ack();
+        if (docbase >= 0 && (pfd[docbase].revents & POLLIN)) axia_files_doc_ack();
         int lost[INPUT_MAX_DEVICES], nlost = 0;
         for (int i = 0; i < s.input.count; i++) {
             if (pfd[2 + i].revents & POLLIN) input_dispatch(&s.input, i, on_input, &s);
@@ -2560,7 +2582,7 @@ int main(int argc, char **argv) {
         if (abase >= 0 && pfd[abase].revents) admin_dispatch(js_admin_event);
         if (wbase >= 0 && pfd[wbase].revents) wl_dispatch();
         if (nbase >= 0 && pfd[nbase].revents) net_dispatch(js_net_event);
-        if (dkbase >= 0 && pfd[dkbase].revents && disk_watch_dispatch()) js_disk_event("change");
+        if (dkbase >= 0 && pfd[dkbase].revents && disk_watch_dispatch() && disk_watch_legacy()) js_disk_event("change");
         if (sbase >= 0 && pfd[sbase].revents) snd_dispatch();
         if (pbase >= 0 && pfd[pbase].revents) portal_dispatch();
         if (bkbase >= 0 && pfd[bkbase].revents) backup_dispatch(js_backup_event);
@@ -2593,6 +2615,9 @@ int main(int argc, char **argv) {
     }
 
     js_before_exit();                     /* what is open goes to settings.json, marked clean */
+    /* The Rust service rolls back before DRM is released; callbacks lend the live server. */
+    axia_session_prepare_display_shutdown(&s, s.headless ? -1 : K0(&s)->fd,
+        shutdown_flip_pending, shutdown_flip_dispatch, shutdown_display_resync);
     wl_close_all(LOGOUT_CLOSE_MS);        /* the apps close as if the user did it, before wl_stop() */
     if (s.renders)
         fprintf(stderr, "axia-server: %ld frames, %ld UI renders, layout %.2f ms, paint %.2f ms (average)\n",

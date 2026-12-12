@@ -24,7 +24,7 @@ RUST_NATIVE_LIBS := -Wl,--gc-sections $(shell pkg-config --libs gio-2.0) -lxkbco
 rust_sources = $(wildcard $(1)/*.rs) $(foreach d,$(wildcard $(1)/*/),$(call rust_sources,$(patsubst %/,%,$(d))))
 RUST_INPUTS := $(RUST_MANIFEST) ../rust/Cargo.lock ../rust/axia-shell/Cargo.toml $(call rust_sources,../rust/axia-shell/src) $(call rust_sources,../apps) $(call rust_sources,src/app) ../rust/native_apps.rs ../.cargo/config.toml
 RUST_INPUTS += $(wildcard ../rust/axia-shell/src/*.css ../assets/vscode/axia-window-controls/*)
-RUST_INPUTS += $(foreach crate,$(wildcard ../rust/axia-native ../rust/axia-state ../rust/axia-fs ../rust/axia-clock ../rust/axia-app-*),$(crate)/Cargo.toml $(call rust_sources,$(crate)/src))
+RUST_INPUTS += $(foreach crate,$(wildcard ../rust/axia-hw ../rust/axia-platform ../rust/axia-native ../rust/axia-state ../rust/axia-fs ../rust/axia-clock ../rust/axia-sound ../rust/axia-app-*),$(crate)/Cargo.toml $(call rust_sources,$(crate)/src))
 RUST_INPUTS += ../rust/axia-print/Cargo.toml $(call rust_sources,../rust/axia-print/src)
 RUST_INPUTS += $(CODEC_INPUTS)
 RUST_INPUTS += ../assets/emoji.json
@@ -86,10 +86,10 @@ QJS_OBJ := $(patsubst %,build/qjs/%.o,quickjs libregexp libunicode cutils dtoa)
 MON_SRC := src/ui/js_monitor.c src/ui/js_nativeview.c
 # Media (src/media, docs/MEDIA.md): only the axia-server side. Only axia-media links FFmpeg.
 MEDIA_SRC := src/media/media.c src/media/hwdec.c src/media/mview.c src/media/capture.c src/media/annot.c src/media/maudio.c src/media/mpulse.c src/media/proto.c src/ui/js_media.c
-SEC_SRC := src/sec/sign.c src/sec/pkgstate.c src/sec/perms.c src/sec/cgroup.c src/sec/sandbox.c src/sec/brokersrv.c src/sec/brokercam.c src/sec/brokerkr.c src/sec/brokermail.c src/sec/restrict.c src/sec/appid.c src/sec/pwguard.c src/sec/codesig.c
+SEC_SRC := src/sec/sign.c src/sec/pkgstate.c src/sec/cgroup.c src/sec/sandbox.c src/sec/brokersrv.c src/sec/brokercam.c src/sec/brokerkr.c src/sec/brokermail.c src/sec/pwguard.c src/sec/codesig.c
 # App mode: axia-server --app <id> runs an .lpk app as an isolated Wayland client (src/app)
 APP_SRC := src/ui/js_app_host.c src/ui/js_broker.c src/ui/js_brokercam.c src/ui/js_brokermail.c
-SRC := src/main.c src/kms.c src/gpu/gpu.c src/canvas.c src/users/admin_rescue.c src/users/homedirs.c src/wl/wl.c src/wl/xwm.c \
+SRC := src/main.c src/kms.c src/gpu/gpu.c src/canvas.c src/users/admin_rescue.c src/wl/wl.c src/wl/xwm.c \
        src/ui/text.c \
        src/ui/paint.c src/ui/js.c src/ui/js_timers.c src/ui/js_anim.c src/ui/js_sys.c src/ui/js_term.c src/ui/js_wasm.c src/ui/js_sound.c src/ui/js_net.c src/ui/otf.c src/ui/fonts.c \
        src/ui/unicode.c src/ui/bidi.c src/ui/shape.c src/ui/shape_indic.c src/ui/shape_syl.c src/ui/shape_khmer.c src/ui/shape_myanmar.c src/ui/shape_use.c src/ui/textlayout.c \
@@ -158,7 +158,7 @@ build/wl-fullscreen-test: tests/wl_fullscreen_test.c src/wl/wl.c $(HDR) $(RUST_L
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections $(TEST_DOUBLES) -o $@ $< $(RUST_LIB) $(RUST_NATIVE_LIBS) -lwayland-server -ldl -lpthread -lm
 	./$@ || { rm -f $@; exit 1; }
 
-test-platform: build/ui-damage-test build/glass-damage-test build/wl-preview-test build/media-preview-test build/portal-files-test build/fsops-test build/battery-refresh-test build/host-power-test build/glass-renderer-test build/seat-test build/platform-admin-test build/keygrab-test build/switcher-ffi-test build/snap-ffi-test build/shadow-ffi-test build/winmodel-ffi-test build/wl-input-region-test build/cpu-cursor-test build/kms-cursor-test $(if $(filter 1,$(SKIP_RUST_TESTS)),,test-rust)
+test-platform: build/ui-damage-test build/glass-damage-test build/wl-preview-test build/media-preview-test build/portal-files-test build/fsops-test build/battery-refresh-test build/host-power-test build/glass-renderer-test build/seat-test test-platform-admin build/keygrab-test build/switcher-ffi-test build/snap-ffi-test build/shadow-ffi-test build/winmodel-ffi-test build/wl-input-region-test build/cpu-cursor-test build/kms-cursor-test $(if $(filter 1,$(SKIP_RUST_TESTS)),,test-rust)
 	./build/wl-fullscreen-test
 	./build/wl-activation-test
 	./build/ui-damage-test
@@ -176,7 +176,6 @@ else
 	$(CARGO) test --manifest-path $(RUST_MANIFEST) --target-dir $(abspath $(RUST_TARGET_DIR)) --locked --offline --test image_runtime -- --ignored --nocapture
 endif
 	./build/seat-test
-	./build/platform-admin-test
 	./build/switcher-ffi-test
 	./build/snap-ffi-test
 	./build/shadow-ffi-test
@@ -198,7 +197,7 @@ build/battery-refresh-test: tests/battery_refresh_test.c src/hw/hw.c src/platfor
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 build/portal-files-test: tests/portal_files_test.c src/ui/portal_files.c src/ui/portal_files.h src/vault/dbus.c $(RUST_LIB)
 	# Keep transport calls visible to --wrap; RPM LTO can inline the real bus functions.
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -Wl,--wrap=dbus_send,--wrap=dbus_reply,--wrap=dbus_error -o $@ $< src/ui/portal_files.c src/vault/dbus.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -Wl,--wrap=dbus_send,--wrap=dbus_reply,--wrap=dbus_error,--wrap=axia_powerbox_portal_open,--wrap=axia_powerbox_portal_close -o $@ $< src/ui/portal_files.c src/vault/dbus.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 build/media-preview-test: tests/media_preview_test.c src/media/mview.c src/media/media_int.h src/canvas.c $(RUST_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/media/mview.c src/canvas.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 build/host-power-test: tests/host_power_test.c src/platform/power.c src/platform/power.h src/vault/dbus.c $(RUST_LIB)
@@ -273,9 +272,9 @@ build/windows-bridge-host: tests/windows_bridge/host.c src/ui/js_winmodel.c src/
 build/seat-test: tests/seat_test.c src/platform/seat.c src/platform/seat.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(WARN) -D_GNU_SOURCE -DLORD_LIBSEAT $(shell pkg-config --cflags libseat) -Isrc -o $@ tests/seat_test.c src/platform/seat.c
-build/platform-admin-test: tests/platform_admin_test.c src/platform/admin.c src/admin.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(WARN) -D_GNU_SOURCE -Isrc -o $@ tests/platform_admin_test.c src/platform/admin.c
+.PHONY: test-platform-admin
+test-platform-admin:
+	$(CARGO) test --manifest-path $(RUST_MANIFEST) --target-dir $(abspath $(RUST_TARGET_DIR)) --locked --offline -p axia-platform
 ALL += build/axia-server
 # Session startup is a small independent Rust crate; it does not pull the shell.
 SESSION_INPUTS := ../rust/axia-session/Cargo.toml $(wildcard ../rust/axia-session/src/*.rs) $(RUST_MANIFEST) ../rust/Cargo.lock ../.cargo/config.toml
@@ -351,9 +350,9 @@ all: $(ALL)
 # every prerequisite of `test` is done, tests/run_suites.sh runs them (a few seconds) and fails if any
 # fails; a suite whose tool or data isn't installed says "skipped: needs X". `make test-full` adds the
 # helpers (axia-media, axia-doc), the sandbox (Landlock kernel) and the HarfBuzz comparison.
-test: build/vt-dump build/shape-test build/bidi-test build/ime-test build/thbrk-test build/wasm-test build/wasm-js-test build/fsops-test build/sign-test build/canvas-test build/arcpath-test build/tp-test build/media-test
+test: build/vt-dump build/shape-test build/bidi-test build/ime-test build/thbrk-test build/wasm-test build/wasm-js-test build/fsops-test build/sign-test build/canvas-test build/tp-test build/media-test
 	@sh tests/run_suites.sh
-test-full: test build/sandbox-test build/doc-test $(filter build/axia-media build/axia-doc,$(ALL))
+test-full: test build/sandbox-test $(filter build/axia-media build/axia-doc,$(ALL))
 	@sh tests/run_suites.sh full
 SHAPE_SRC := src/ui/otf.c src/ui/shape.c src/ui/shape_indic.c src/ui/shape_syl.c src/ui/shape_khmer.c src/ui/shape_myanmar.c src/ui/shape_use.c src/ui/unicode.c
 build/shape-test: tests/shape_test.c $(SHAPE_SRC) $(HDR)
@@ -401,11 +400,14 @@ test-timers: build/timer-order-test
 build/timer-order-test: tests/timer_order_test.c tests/timer_js_baseline.h src/ui/js_prelude.h src/ui/js_timers.c src/ui/js_timers.h src/scheduler_ffi.h $(QJS_OBJ) $(RUST_LIB)
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/timer_order_test.c src/ui/js_timers.c $(QJS_OBJ) $(RUST_LIB) $(RUST_NATIVE_LIBS) -lm -lpthread
-test: build/tzif-test
-build/tzif-test: tests/tzif_test.c src/ui/tzif.h $(CODEC_LIB)
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/tzif_test.c $(CODEC_LIB) $(CODEC_NATIVE_LIBS)
-	./$@ || { rm -f $@; exit 1; }
+.PHONY: test-night
+test test-platform: test-night
+test-night:
+	$(CARGO) test --offline --locked --manifest-path $(RUST_MANIFEST) -p axia-codecs --lib night::
+.PHONY: test-tzif
+test: test-tzif
+test-tzif:
+	cargo test --offline --locked --manifest-path ../rust/Cargo.toml -p axia-codecs --lib tzif::
 # journal reader (Logs): normal and compact synthetic files, LZ4 and XZ, broken and
 # truncated files; `build/journal-test dump <file>` dumps JSON to compare with journalctl
 test: build/journal-test
@@ -417,7 +419,7 @@ build/journal-test: tests/journal_test.c src/logs/journal.h $(CODEC_LIB)
 test: build/dnsmap-test build/broker-restrict-test
 # the firewall's non-network restrictions in the real broker code (docs/FIREWALL.md); open() is
 # wrapped so a fake /dev/video9 can be opened
-BROKER_RESTRICT_SRC := src/sec/brokersrv.c src/sec/brokercam.c src/sec/restrict.c src/sec/perms.c \
+BROKER_RESTRICT_SRC := src/sec/brokersrv.c src/sec/brokercam.c \
                        src/fw/fwmap.c src/media/proto.c
 build/broker-restrict-test: tests/broker_restrict_test.c $(BROKER_RESTRICT_SRC) $(wildcard src/sec/*.h src/fw/*.h src/media/*.h) $(CODEC_LIB)
 	@mkdir -p build
@@ -431,8 +433,7 @@ build/brokermail-test: tests/brokermail_test.c src/sec/brokermail.c $(wildcard s
 	./$@ || { rm -f $@; exit 1; }
 # tests/launch_cli.c: the real Linux app launcher outside the desktop, for tests/fwlinux/files.sh
 # (built by `make test`, run by that script in the VM)
-LAUNCH_CLI_SRC := src/sec/cgroup.c src/sec/sandbox.c \
-                  src/sec/restrict.c src/fw/fwmap.c
+LAUNCH_CLI_SRC := src/sec/cgroup.c src/sec/sandbox.c src/fw/fwmap.c
 test: build/launch-cli
 build/launch-cli: tests/launch_cli.c $(LAUNCH_CLI_SRC) src/apps.h $(wildcard src/sec/*.h src/fw/*.h src/hw/*.h)
 	@mkdir -p build
@@ -451,7 +452,7 @@ build/defaults-test: tests/defaults_test.c $(LAUNCH_CLI_SRC) src/apps.h $(wildca
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/defaults_test.c $(LAUNCH_CLI_SRC) $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
 	./$@ || { rm -f $@; exit 1; }
 # tests/notifyd_cli.c: the real notification server on a private bus, for tests/fwlinux/notify.sh
-NOTIFYD_CLI_SRC := src/hw/notifyd.c src/sec/appid.c src/hw/jbuf.c src/vault/dbus.c src/sec/restrict.c src/fw/fwmap.c
+NOTIFYD_CLI_SRC := src/hw/notifyd.c src/hw/jbuf.c src/vault/dbus.c src/fw/fwmap.c
 test: build/notifyd-cli build/notifyd-test
 build/notifyd-test: tests/notifyd_test.c $(NOTIFYD_CLI_SRC) $(wildcard src/hw/*.h src/sec/*.h src/fw/*.h src/vault/*.h) $(CODEC_LIB)
 	@mkdir -p build
@@ -462,7 +463,7 @@ build/notifyd-cli: tests/notifyd_cli.c $(NOTIFYD_CLI_SRC) $(wildcard src/hw/*.h 
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/notifyd_cli.c $(NOTIFYD_CLI_SRC) $(FW_LINK)
 # tests/pwguard_cli.c: the PipeWire guard against the session's PipeWire, for tests/fwlinux/mic.sh;
 # tests/pwguard_test.c: its POD reader and node classes
-PWGUARD_SRC := src/sec/pwguard.c src/sec/appid.c src/sec/restrict.c src/fw/fwmap.c
+PWGUARD_SRC := src/sec/pwguard.c src/fw/fwmap.c
 test: build/pwguard-cli build/pwguard-test
 build/pwguard-cli: tests/pwguard_cli.c $(PWGUARD_SRC) $(wildcard src/sec/*.h src/fw/*.h) $(CODEC_LIB)
 	@mkdir -p build
@@ -710,15 +711,11 @@ clean:
 	rm -rf build
 
 # ---- documents (M9) ----
-LD_SRC := src/doc/helper.c src/doc/h_pdf.c src/doc/h_arc.c src/doc/h_font.c src/doc/h_make.c src/doc/wire.c src/doc/arcpath.c \
+LD_SRC := src/doc/helper.c src/doc/h_pdf.c src/doc/h_arc.c src/doc/h_font.c src/doc/h_make.c src/doc/wire.c \
           src/sec/sandbox.c src/sec/cgroup.c
 LD_PKGS := poppler-glib libarchive cairo-pdf cairo-ft freetype2 fontconfig
 build/axia-doc: $(LD_SRC) $(CODEC_LIB) $(wildcard src/doc/*.h) src/sec/sandbox.h src/sec/cgroup.h src/sec/json.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 $(shell pkg-config --cflags $(LD_PKGS)) -o $@ $(LD_SRC) $(CODEC_LIB) $(shell pkg-config --libs $(LD_PKGS)) -lm $(CODEC_NATIVE_LIBS)
-# rules for extracting without leaving the folder (tests/arcpath_test.c)
-build/arcpath-test: tests/arcpath_test.c src/doc/arcpath.c src/doc/arcpath.h
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/arcpath_test.c src/doc/arcpath.c
 # (0.8.5) the components' network connectors (src/sec/netconn.c) and what they need, for the tests
 NETCONN_SRC := src/sec/netconn.c src/sec/cgroup.c src/fw/fwmap.c
 # the connectors: requests, sockets, the real connector process and its fail-closed start
@@ -727,11 +724,6 @@ build/netconn-test: tests/netconn_test.c $(NETCONN_SRC) src/sec/netconn.h src/se
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/netconn_test.c $(NETCONN_SRC) -lpthread $(FW_LINK)
 	./$@ || { rm -f $@; exit 1; }
-# axia-doc end to end: malicious archives, PDF and the lockdown (needs build/axia-doc)
-build/doc-test: tests/doc_test.c src/doc/wire.c $(wildcard src/doc/*.h) $(CODEC_LIB)
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/doc_test.c src/doc/wire.c $(FW_LINK)
-
 # Passwords and the system keyring (docs/PASSWORDS.md): rules in mk/vault*.mk
 include $(sort $(wildcard mk/*.mk))
 
@@ -741,19 +733,13 @@ $(HW_OBJ) $(LAN_SRV_OBJ) $(LB_SRV_OBJ) $(MAILC_OBJ) $(VC_OBJ) build/obj/outputs.
 build/axia-bench: build/gen/profile.h
 
 
-# SMART parsers (ATA and NVMe) of the Disks app: hand-built data, healthy/warning/failing
-test: build/smart-test
-build/smart-test: tests/smart_test.c src/disk/disk.h $(CODEC_LIB)
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/smart_test.c $(CODEC_LIB) -lm $(CODEC_NATIVE_LIBS)
-	./$@ || { rm -f $@; exit 1; }
-# smart-* actions (smartmontools): which device names are accepted, JSON compaction and LOG pieces;
-# Disk SMART helper tests (Monitor sensor coverage is in Rust).
-test: build/smartctl-test
-build/smartctl-test: tests/smartctl_test.c src/disk/disk.h $(CODEC_LIB)
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/smartctl_test.c $(CODEC_LIB) -lm $(CODEC_NATIVE_LIBS)
-	./$@ || { rm -f $@; exit 1; }
+# SMART parser and smartctl helper tests run in Rust, including their C ABI.
+.PHONY: test-smart test-smartctl
+test: test-smart test-smartctl
+test-smart:
+	$(CARGO) test --offline --locked --manifest-path $(RUST_MANIFEST) -p axia-codecs --lib smart::
+test-smartctl:
+	$(CARGO) test --offline --locked --manifest-path $(RUST_MANIFEST) -p axia-codecs --lib smartctl::
 # Disks without root: the C ABI of src/disk/disk.h (list, tools, SMART-independent helpers, watch) against
 # this machine's /sys, udev database and mountinfo. The Rust unit tests cover the parsers on synthetic trees.
 test: build/disk-test
@@ -768,12 +754,11 @@ build/admin-rescue-test: tests/admin_rescue_test.c src/users/admin_rescue.c src/
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/admin_rescue_test.c src/users/admin_rescue.c
 	./$@ || { rm -f $@; exit 1; }
-# user folders (src/users/homedirs.c): languages, user-dirs.dirs, no overwriting, no symlinks
-test: build/homedirs-test
-build/homedirs-test: tests/homedirs_test.c src/users/homedirs.c src/users/homedirs.h
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/homedirs_test.c src/users/homedirs.c
-	./$@ || { rm -f $@; exit 1; }
+# User folders: languages, xdg files, no overwriting and no followed symlinks.
+.PHONY: test-homedirs
+test: test-homedirs
+test-homedirs:
+	$(CARGO) test --offline --locked --manifest-path $(RUST_MANIFEST) -p axia-platform --lib homedirs::
 # hardware video decoding probe (src/media/hwdec.c, docs/VIDEO.md): virtual GPUs and virtual machines
 test: build/hwdec-test
 build/hwdec-test: tests/hwdec_test.c src/media/hwdec.c src/media/hwdec.h src/media/media_int.h src/media/proto.c src/media/proto.h

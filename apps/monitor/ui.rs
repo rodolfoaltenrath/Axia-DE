@@ -484,7 +484,12 @@ fn disks(app: &mut App, snapshot: &worker::Snapshot, last: &Value, c: &Context<'
             ),
             cell(json!(rate(n(&disk["read"]))), json!(110)),
             cell(json!(rate(n(&disk["write"]))), json!(110)),
-            dim(key("monitor.health.unknown")),
+            dim(key(match disk["health"].as_str() {
+                Some("ok") => "monitor.health.ok",
+                Some("warning") => "monitor.health.warning",
+                Some("failing") => "monitor.health.failing",
+                _ => "monitor.health.unknown",
+            })),
         ]);
         r["events"] = json!({"onClick":["disk",name]});
         rows.push(r);
@@ -568,7 +573,6 @@ fn disks(app: &mut App, snapshot: &worker::Snapshot, last: &Value, c: &Context<'
             "diskAlerts",
             app.prefs["diskAlerts"] != false,
         ),
-        dim(key("monitor.health.unknown")),
     ]));
     out
 }

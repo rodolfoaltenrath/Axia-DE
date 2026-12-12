@@ -1,4 +1,9 @@
 {
+  "menu.details": "Panel de detalles",
+  "details.dimensions": "Dimensiones",
+  "details.fileSize": "Tamaño de los archivos",
+  "details.hint": "Selecciona un archivo para ver su vista previa y sus detalles.",
+  "kind.font": "Fuente",
   "rust.manageVolume": "{name} (administrar)",
   "rust.devices": "Dispositivos",
   "rust.refresh": "Actualizar carpeta",

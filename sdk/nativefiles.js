@@ -55,8 +55,7 @@ export function filesEffect(effect, { handle, winId, node, act }) {
     case 'terminal': wm.open('terminal', { new: true, args: { cwd: effect.path } }); return;
     case 'clipboardText': clipboard.set(effect.text); return;
     case 'openPath': {
-      const mime = lord.mime?.guess(effect.path) || 'application/octet-stream';
-      const desktop = effect.app || defaultOpenerId(mime) || effect.fallback;
+      const desktop = effect.app || defaultOpenerId(lord.mime?.guess(effect.path) || 'application/octet-stream') || effect.fallback;
       const native = nativeOf(desktop);
       if (native && getApp(native)) wm.open(native, { new: true, args: { path: effect.path } });
       else if (!lord.apps.launchWith((desktop || '').replace(/\.desktop$/, ''), effect.path)) result({ error: 'files.openFailed' });

@@ -5,6 +5,10 @@
 // reads (settings, theme, services, catalog), binds its window state and runs shell effects:
 // opening apps, saving settings, firewall calls, the clipboard and the window title.
 import { version as reactVersion, createElement as h, useEffect, useLayoutEffect, useRef, useState, useMemo, memo } from 'react';
+import { powerBridge } from './nativepower.js';
+import { refreshPowerbox } from './nativepowerbox.js';
+import { displayConfirmBridge } from './nativedisplay.js';
+import { publishDiskHealth } from './nativediskhealth.js';
 import { View, screen, onScreenChange, shellHasKeyboard, onShellKeyboard, refreshShellKeyboard, layerContainer } from '@lordos/runtime';
 import { LAYERS, shellLayers } from './layers.js';
 import { filesEffect } from './nativefiles.js';
@@ -13,6 +17,10 @@ import { launcherBridge } from './nativelauncher.js';
 import { treeOwners } from './nativetree.js';
 import { notificationBridge } from './nativenotifications.js';
 import { clockBridge } from './nativeclock.js';
+import { trashBridge } from './nativetrash.js';
+import { controlBridge } from './nativecontrol.js';
+import { overviewBridge } from './nativeoverview.js';
+import { emojiBridge } from './nativeemoji.js';
 import { captureBridge } from './nativecapture.js';
 import { settingsBridge } from './nativesettings.js';
 import { localeBridge } from './nativelocale.js';
@@ -59,6 +67,7 @@ export function addRunner(handle, run) { runners.set(handle, run); return () => 
 let drainingServices = false;
 globalThis.__lordNativeView = () => {
   if (!appHost && !drainingServices) {
+    refreshPowerbox();
     drainingServices = true;
     try {
       for (let n = 0, list; n < 64 && (list = lord.nativeApps?.takeServices?.()); n++)
@@ -67,8 +76,17 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'localeState') localeBridge.perform?.(effect);
           else if (effect.kind === 'sessionRestore') restoreBridge.perform?.(effect);
           else if (effect.kind === 'clockReply') clockBridge.perform?.(effect);
+          else if (effect.kind === 'trashState') trashBridge.perform?.(effect);
+          else if (effect.kind === 'controlCenter' || effect.kind === 'barPanel') controlBridge.perform?.(effect);
+          else if (effect.kind === 'emojiPanel') emojiBridge.perform?.(effect);
+          else if (effect.kind === 'overviewState') overviewBridge.perform?.(effect);
+          else if (effect.kind === 'powerSend') powerBridge.perform?.(effect);
+          else if (effect.kind === 'displayConfirmState') displayConfirmBridge.perform?.(effect);
+          else if (effect.kind === 'diskHealthNative') publishDiskHealth(effect);
           else if (effect.kind === 'capturePipeline') captureBridge.perform?.(effect);
           else if (effect.kind === 'shellKeyboard') refreshShellKeyboard();
+          else if (effect.kind === 'nativeFilesMount') runners.set(effect.handle, runner(effect.handle, { id: 'files' }, 0, () => effect.node));
+          else if (effect.kind === 'nativeFilesUnmount') runners.delete(effect.handle);
           else if (effect.kind === 'switcher') { if (effect.reply) applyNativeWindowState(effect.reply); }
           else if (effect.kind === 'windowModel') applyNativeWindowState(effect.reply);
           else if (effect.kind === 'shellGesture') gestureBridge.perform?.(effect);
@@ -218,7 +236,7 @@ function NativeInputs(props) {
     region: props.region || '', winId: win.id, windowSource,
     focused: windowSource ? undefined : win.focused !== false, windowMode: win.mode });
 }
-const NativeBridge = memo(function NativeBridge({ manifest, args, style, mountRef, handleRef, stateSource, theme, lang, region, dir, localeRevision, winId, windowSource, focused, windowMode, onEffect }) {
+const NativeBridge = memo(function NativeBridge({ manifest, args, style, protected: isProtected, mountRef, handleRef, stateSource, theme, lang, region, dir, localeRevision, winId, windowSource, focused, windowMode, onEffect }) {
   const effectHandler = useRef(onEffect);
   effectHandler.current = onEffect;
   const preferences = useStore(appHost && manifest.settings ? preferenceFacts : emptyFactsStore);
@@ -270,7 +288,7 @@ const NativeBridge = memo(function NativeBridge({ manifest, args, style, mountRe
   const json = `{${parts.join(',')}}`;
   useLayoutEffect(() => {
     const m = mounted.current;
-    if (!appHost && manifest.catalogSource === 'native') syncNativeCatalog();
+    if (!appHost && (manifest.catalogSource === 'native' || manifest.id === 'files')) syncNativeCatalog();
     const source = stateSource || windowSource || (appHost ? null : lord.windowList);
     m.handle = ref.current ? (source ? lord.nativeViews.mount(ref.current.id, manifest.id, json, source)
       : lord.nativeViews.mount(ref.current.id, manifest.id, json)) : 0;
@@ -278,7 +296,7 @@ const NativeBridge = memo(function NativeBridge({ manifest, args, style, mountRe
     if (!m.handle) return undefined;
     runners.set(m.handle, runner(m.handle, manifest, winId, () => ref.current?.id || 0, effect => effectHandler.current?.(effect)));
     const sendDisks = () => lord.nativeViews.action(m.handle, { action: ['disks'], extra: { disks: disks.list() } });
-    const stopDisks = manifest.id === 'files' ? disks.watch(sendDisks) : null;
+    const stopDisks = manifest.id === 'files' && (appHost || !source) ? disks.watch(sendDisks) : null;
     if (stopDisks) sendDisks();
     const syncFocus = () => lord.nativeViews.focus(m.handle, !!ownsKeyboard());
     const stopText = onTextField(syncFocus), stopShell = onShellKeyboard(syncFocus);
@@ -294,5 +312,5 @@ const NativeBridge = memo(function NativeBridge({ manifest, args, style, mountRe
     lord.nativeViews.facts(m.handle, json);
     globalThis.__lordNativeView();
   });
-  return h(View, { ref, style: [{ flex: 1 }, style] });
+  return h(View, { ref, protected: isProtected, style: [{ flex: 1 }, style] });
 });

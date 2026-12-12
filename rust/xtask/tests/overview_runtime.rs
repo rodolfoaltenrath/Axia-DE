@@ -1,0 +1,115 @@
+//! The Overview with real windows: they are drawn smaller in a grid under a strip of desktops, a
+//! click on one goes to it and closes the Overview, the arrows and Enter do the same, Escape closes it,
+//! and dragging one onto the strip's add button moves it to a new desktop. The windows are found and
+//! pressed through the real scene, so this holds however the Overview and the window nodes are built.
+#![cfg(target_os = "linux")]
+#[path = "support/ui.rs"]
+mod ui;
+use std::path::Path;
+
+#[test]
+#[ignore = "requires built axia-server/axia-media and npm ci"]
+fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light", "dark"] {
+        let mut full = None;
+        let report = ui::run_ui_with_capture(repo, "overview", &DRIVER.replace("@SHOT@", "full"), mode, 1000, "overview.png", |path| {
+            // AXIA_CAPTURE_DIR keeps the capture, to look at or to compare two builds
+            if let Some(dir) = std::env::var_os("AXIA_CAPTURE_DIR") {
+                std::fs::copy(path, Path::new(&dir).join(format!("overview-{mode}.png"))).unwrap();
+            }
+            full = Some(image::open(path).unwrap().into_rgb8());
+        });
+        for flag in [
+            "drawn", "opened", "placed", "smaller", "inside", "strip", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
+            "dragMoves", "newDesktop", "saved",
+        ] {
+            assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
+        }
+        // the Overview drew the windows smaller; closing it gives them back exactly as they were
+        let mut shots = Vec::new();
+        for variant in ["never", "closed"] {
+            let mut shot = None;
+            let report = ui::run_ui_with_capture(repo, "overview", &DRIVER.replace("@SHOT@", variant), mode, 1000, "overview.png", |path| {
+                shot = Some(image::open(path).unwrap().into_rgb8());
+            });
+            assert_eq!(report["saved"], true, "{mode}/{variant}: {report}");
+            shots.push(shot.unwrap());
+        }
+        assert!(shots[0] == shots[1], "{mode}: the windows look different after the Overview closed");
+        // and while it is open the windows have left where they were: the third one stood at (640, 200),
+        // 340 x 230, and below its title row (y 215) that place is now backdrop, not window
+        let (full, never) = (full.unwrap(), &shots[0]);
+        let (mut differ, mut total) = (0u32, 0u32);
+        for y in 215..430 {
+            for x in 640..980 {
+                total += 1;
+                differ += u32::from(full.get_pixel(x, y) != never.get_pixel(x, y));
+            }
+        }
+        assert!(differ * 2 > total, "{mode}: the windows must be drawn smaller, not where they were ({differ} of {total} pixels differ)");
+    }
+}
+
+const DRIVER: &str = r#"
+import {createElement as h} from 'react';
+import {render,View,Text} from '@lordos/runtime';
+import {Window} from '@ROOT@/themes/default/components/Window.jsx';
+import {configureWindows,wm,useWindows,getApp,desktopList,activeDesktop,onActiveDesktop} from '@ROOT@/sdk/windows.js';
+import {openOverview,closeOverview,overview,OverviewBackdrop,OverviewChrome} from '@ROOT@/sdk/overview.jsx';
+import {settings,useSettings} from '@ROOT@/sdk/settings.js';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
+const Body=()=>h(View,{style:{flex:1,padding:20}},h(Text,{style:{fontSize:14}},'Window body'));
+configureWindows({apps:[{id:'probe',name:'Probe',Component:Body,minSize:[180,120]}],workArea:{x:10,y:28,w:980,h:650},chrome:{w:2,h:43}});
+settings.set({language:'en',nativeAppearance:'axia',effects:false,titleBarNativeView:false,reduceMotion:true,mode:'@MODE@'});
+const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});
+const ids=[];
+for(const[title,x,y]of[['One',60,120],['Two',360,160],['Three',640,200]]){const id=wm.open('probe',{new:true,frame:{x,y,w:340,h:230}});wm.setTitle(id,title);ids.push(id);}
+function App(){useSettings();const{mounted,focused}=useWindows();return h(ThemeProvider,{tokens:theme},h(View,{style:{width:1000,height:700,backgroundColor:theme.windowBg}},
+ h(OverviewBackdrop),mounted.map(win=>h(Window,{key:win.id,win,app:getApp(win.id),t:theme,focused:win.id===focused})),h(OverviewChrome)));}
+render(h(App));
+const pointer=(type,node,x,y)=>{const target=lord.nativeViews.pointer(type,node,x,y,0);__lordEvent(type,target,x,y,0);globalThis.__lordNativeView();};
+const click=async(x,y)=>{const node=lord.nativeViews.hitTest(x,y);pointer('down',node,x,y);pointer('up',node,x,y);await sleep(150);};
+const key=async(k)=>{__lordKey(1,1,k,'',k,0);__lordKey(1,0,k,'',k,0);await sleep(60);};
+const centre=(p,id)=>{const f=wm.frame(wm.get(id));return[p.x+f.w*p.scale/2,p.y+f.h*p.scale/2];};
+async function run(){
+ const drawn=await until(()=>ids.every(id=>wm.get(id)));await sleep(400);
+ wm.focus(ids[0]);await sleep(100);
+ if("@SHOT@"!=="full"){
+  // the windows with no Overview, or after one was opened and closed: they must look the same
+  if("@SHOT@"==="closed"){openOverview();await until(()=>!!overview.get());await sleep(400);closeOverview();await sleep(500);}
+  const image=lord.media.screenshot("screenshots"),saved=await media.saveImage(image,@IMAGE@);media.close(image);
+  console.log("overview-observation "+JSON.stringify({drawn,saved:!!saved?.ok}));
+  return;
+ }
+ openOverview();const opened=await until(()=>!!overview.get());await sleep(500);
+ const o=overview.get();
+ const placed=o.list.length===3&&ids.every(id=>o.places.has(id));
+ const smaller=ids.every(id=>{const p=o.places.get(id);return p.scale>0&&p.scale<1;});
+ const inside=ids.every(id=>{const p=o.places.get(id),f=wm.frame(wm.get(id));return p.x>=o.area.x-1&&p.y>=o.area.y&&p.x+f.w*p.scale<=o.area.x+o.area.w+1&&p.y+f.h*p.scale<=o.area.y+o.area.h+1;});
+ const strip=!!o.strip&&o.strip.cards.length===1&&!!o.strip.add;
+ const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
+ // a click on the second window goes to it and closes the Overview
+ let[x,y]=centre(o.places.get(ids[1]),ids[1]);await click(x,y);
+ const clickFocuses=wm.focused()===ids[1];const clickCloses=!overview.get();
+ // the arrows and Enter pick the next window
+ openOverview();await until(()=>!!overview.get());await sleep(300);
+ await key('ArrowRight');await key('Enter');
+ const keysFocus=wm.focused()!==ids[1]&&!overview.get();
+ openOverview();await until(()=>!!overview.get());await sleep(300);await key('Escape');const escapeCloses=!overview.get();
+ // dragging the first window onto the add button gives it a desktop of its own
+ openOverview();await until(()=>!!overview.get());await sleep(400);
+ const p=overview.get().places.get(ids[0]),add=overview.get().strip.add;
+ [x,y]=centre(p,ids[0]);const before=desktopList.get().length;
+ const node=lord.nativeViews.hitTest(x,y);pointer('down',node,x,y);pointer('move',0,x+10,y+10);pointer('move',0,add.x+add.w/2,add.y+add.h/2);pointer('up',0,add.x+add.w/2,add.y+add.h/2);
+ await sleep(300);
+ const newDesktop=desktopList.get().length===before+1;const dragMoves=!onActiveDesktop(wm.get(ids[0]));
+ closeOverview();
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,saved:!!saved?.ok}));
+}
+setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
+"#;

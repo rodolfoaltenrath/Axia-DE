@@ -36,6 +36,9 @@ enum Tag {
 }
 pub struct App {
     jobs: Jobs<Tag>,
+    display_identify: Option<std::rc::Rc<dyn Fn(&Value) -> bool>>,
+    display_apply: Option<std::rc::Rc<dyn Fn(&Value, &Value) -> bool>>,
+    night_action: Option<std::rc::Rc<dyn Fn(&str, &Value) -> bool>>,
     effects: VecDeque<Value>,
     i18n: RefCell<I18n>,
     theme: std::rc::Rc<Value>,
@@ -73,6 +76,9 @@ impl Default for App {
     fn default() -> Self {
         Self {
             jobs: Jobs::default(),
+            display_identify: None,
+            display_apply: None,
+            night_action: None,
             effects: VecDeque::new(),
             i18n: RefCell::new(I18n::default()),
             theme: std::rc::Rc::new(json!({})),
@@ -109,6 +115,9 @@ impl Default for App {
     }
 }
 impl NativeApp for App {
+    fn set_display_identify(&mut self, action: std::rc::Rc<dyn Fn(&Value) -> bool>) { self.display_identify = Some(action); }
+    fn set_display_apply(&mut self, action: std::rc::Rc<dyn Fn(&Value, &Value) -> bool>) { self.display_apply = Some(action); }
+    fn set_night_action(&mut self, action: std::rc::Rc<dyn Fn(&str, &Value) -> bool>) { self.night_action = Some(action); }
     fn uses_native_appearance(&self) -> bool { true }
     fn set_native_appearance(&mut self, theme: std::rc::Rc<Value>) { self.theme = theme; }
     fn set_native_appearance_catalogs(&mut self, wallpapers: &'static Value, accents: &'static Value) {
@@ -415,6 +424,27 @@ impl App {
             .enqueue(Tag::Read(self.epoch), "desktop.read", json!([requests]));
     }
     fn call(&mut self, name: &str, args: Value, after: Value) {
+        if name == "display.identify" {
+            if let Some(action) = self.display_identify.clone() {
+                let shown = action(&args[0]);
+                self.after(&after, &json!(shown), &json!([]));
+                return;
+            }
+        }
+        if name == "display.apply" {
+            if let Some(action) = self.display_apply.clone() {
+                let applied = action(&args[0], &args[1]);
+                self.after(&after, &json!(applied), &json!([]));
+                return;
+            }
+        }
+        if matches!(name,"night.manual" | "night.preview" | "night.tick") {
+            if let Some(action) = self.night_action.clone() {
+                let ok = action(name, &args);
+                self.after(&after, &json!(ok), &json!([]));
+                return;
+            }
+        }
         self.jobs
             .enqueue(Tag::Call(after), "desktop.call", json!([name, args]));
     }

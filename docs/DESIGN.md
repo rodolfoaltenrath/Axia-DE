@@ -9,7 +9,7 @@ the SDK as `spacing`, `typeScale` and `controlSize`.
 The first pass (Calculator, Text Editor, Notes, Photos, PDF Viewer and Fonts) and the second one
 (Terminal, Store, Monitor, Player, Screenshots, Camera, Voice Recorder, Scanner, Emoji & Symbols
 with the system emoji picker, About and the Installer) are documented with before/after
-screenshots in [`docs/polish/`](polish/), as is the third (Settings page by page, Files, Terminal
+screenshots in `docs/polish/`, as is the third (Settings page by page, Files, Terminal
 Preferences and the Store's remaining pages), and the fourth (the system apps: Disks, Backups, Logs,
 Clock and Help), as is the fifth (Mail, Calendar, Contacts and Reminders) and the last one (Passwords).
 
@@ -208,7 +208,6 @@ content, no strip reserved, never over the text, the strip takes the pointer onl
 the faded opacity, RTL). Screenshots: `scrollbars-network-{light,dark}-{hidden,scrolling}.png`,
 `scrollbars-settings-{light,dark}.png`.
 
-![Monitor → Network while scrolling](scrollbars-network-light-scrolling.png)
 
 ## Robustness checklist
 

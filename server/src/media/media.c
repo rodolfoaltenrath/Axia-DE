@@ -325,6 +325,11 @@ MediaSrc *media_src_get(int id) {
     return NULL;
 }
 
+/* Opaque source accessors for the native Files preview host. */
+void media_player_attach_audio(MediaSrc *s, MAudio *audio) { if (s) s->audio = audio; }
+void media_player_attach_process(MediaSrc *s, int sock, pid_t pid) { if (s) { s->sock = sock; s->pid = pid; } }
+int media_player_id(const MediaSrc *s) { return s ? s->id : 0; }
+
 void media_src_damage(MediaSrc *s) {
     Node *n = s->node ? node_get(s->node) : NULL;
     /* only the node's box (not the shadow margin): that way a new frame falls inside it (media_cover_node) */
@@ -547,6 +552,7 @@ static void job_free(Job *j) {
 }
 
 static void thumb_done(const char *key, int ok);
+extern void axia_files_thumbnail_done(const char *source, const char *output);
 
 static void job_finish(Job *j, int status, int fd) {
     char esc[PATH_MAX * 2 + 8], res[MP_PAYLOAD_MAX * 2 + 8];
@@ -556,6 +562,7 @@ static void job_finish(Job *j, int status, int fd) {
         ok = ok && !media_finish_output(j->tmp, j->dst, 1);
         if (!ok && j->tmp) unlink(j->tmp);
         thumb_done(j->dst, ok);
+        axia_files_thumbnail_done(j->params ? j->params : "", ok && j->dst ? j->dst : "");
         media_json_str(esc, sizeof esc, j->params ? j->params : "");
         media_json_str(res, sizeof res, ok ? j->dst : "");
         media_event(0, "thumb", "{\"src\":%s,\"thumb\":%s}", esc, res);

@@ -170,6 +170,8 @@ struct State {
     server_version: Vec<u8>,
     default_sink: Vec<u8>,
     default_source: Vec<u8>,
+    // Once per connection, reapply the default output's reported channel levels.
+    restore_output: bool,
     sinks: Vec<Dev>,
     sources: Vec<Dev>,
     inputs: Vec<Stream>,
@@ -202,6 +204,7 @@ impl State {
             server_version: vec![],
             default_sink: vec![],
             default_source: vec![],
+            restore_output: false,
             sinks: vec![],
             sources: vec![],
             inputs: vec![],
@@ -541,6 +544,7 @@ impl State {
     }
 
     fn after_connected(&mut self) {
+        self.restore_output = true;
         let (mut w, tag) = self.cmd_begin(PA_CMD_SUBSCRIBE);
         w.u32(PA_SUB_MASK_SINK | PA_SUB_MASK_SOURCE | PA_SUB_MASK_SINK_INPUT | PA_SUB_MASK_SOURCE_OUTPUT | PA_SUB_MASK_SERVER | PA_SUB_MASK_CARD);
         self.cmd_send(w, tag, Kind::Ack, PA_CMD_SUBSCRIBE, 0);
@@ -618,6 +622,7 @@ impl State {
             }
         }
         self.connected = false;
+        self.restore_output = false;
         self.sinks.clear();
         self.sources.clear();
         self.inputs.clear();
@@ -1017,6 +1022,18 @@ impl State {
 
     /// What `snd_events` has to report: the state if it changed and every reply has arrived, and the peak.
     fn events(&mut self) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+        if self.connected && self.restore_output && self.info_pending <= 0 {
+            if let Some(sink) = self.sinks.iter().find(|sink| sink.name == self.default_sink && sink.ch > 0) {
+                let index = sink.index;
+                let volumes = sink.vol[..sink.ch as usize].to_vec();
+                self.restore_output = false;
+                let (mut w, tag) = self.cmd_begin(PA_CMD_SET_SINK_VOLUME);
+                w.u32(index);
+                w.str(None);
+                w.cvol(&volumes);
+                self.cmd_send(w, tag, Kind::Ack, PA_CMD_SET_SINK_VOLUME, index);
+            }
+        }
         if self.fd >= 0 && !self.out.is_empty() && self.flush_out() != 0 {
             self.disconnect("write error");
         }
@@ -1052,6 +1069,10 @@ impl State {
         let Some((ch, _)) = self.find_vol(kind, index) else { return -1 };
         if ch == 0 {
             return -1;
+        }
+        if kind == SND_SINK {
+            // An explicit change wins over the startup reconciliation.
+            self.restore_output = false;
         }
         // fewer values: the last one is repeated
         let vol: Vec<u32> = (0..ch as usize).map(|i| to_vol(v[i.min(v.len() - 1)])).collect();
@@ -1400,4 +1421,51 @@ pub unsafe extern "C" fn snd_play(name: *const c_char) -> c_int {
         return -1;
     }
     state().play(CStr::from_ptr(name).to_bytes())
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_volume_change_wins_before_startup_reconciliation() {
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let mut state = State::new();
+        state.fd = socket.into_raw_fd();
+        state.connected = true;
+        state.restore_output = true;
+        state.default_sink = b"output".to_vec();
+        let mut sink = Dev { index: 4, name: b"output".to_vec(), ch: 2, ..Dev::default() };
+        sink.vol[..2].copy_from_slice(&[43908, 21954]);
+        state.sinks.push(sink);
+        assert_eq!(state.set_volume(SND_SINK, 4, &[0.4]), 0);
+        state.events();
+        assert!(!state.restore_output);
+        assert_eq!(state.pend.iter().filter(|p| p.what == PA_CMD_SET_SINK_VOLUME).count(), 1);
+        state.stop();
+    }
+
+    #[test]
+    fn reconciliation_waits_for_the_default_output() {
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let mut state = State::new();
+        state.fd = socket.into_raw_fd();
+        state.connected = true;
+        state.restore_output = true;
+        state.default_sink = b"output".to_vec();
+        state.events();
+        assert!(state.restore_output);
+        let mut sink = Dev { index: 7, name: b"output".to_vec(), ch: 2, ..Dev::default() };
+        sink.vol[..2].copy_from_slice(&[43908, 21954]);
+        state.sinks.push(sink);
+        state.info_pending = 1;
+        state.events();
+        assert!(state.restore_output);
+        state.info_pending = 0;
+        state.events();
+        state.events();
+        assert!(!state.restore_output);
+        assert_eq!(state.pend.iter().filter(|p| p.what == PA_CMD_SET_SINK_VOLUME).count(), 1);
+        state.stop();
+    }
 }

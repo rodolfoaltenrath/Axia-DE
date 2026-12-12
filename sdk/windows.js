@@ -94,6 +94,8 @@ export const desktopList = readOnly(listStore, 'desktopList', 'createDesktop/clo
 // The overview shows this desktop's minimized windows too (sdk/overview.jsx turns it on).
 export const overviewShowing = { get: () => overviewOn.get(), subscribe: (fn) => overviewOn.subscribe(fn), set: (on) => { run('setOverview', !!on); } };
 const overviewOn = createStore(false);
+// Where the Overview draws each window smaller, { id: { dx, dy, scale } }: the session paints the transform.
+export const setOverviewPlaces = (places) => { run('setPlaces', places || {}); };
 // What the theme draws, from Rust: { visible, mounted, front, top, hidden, parked, placeholder, desk }
 // (ids; desk: desktop → the ids on it, picture-in-picture on all of them).
 const NO_VIEWS = { visible: [], mounted: [], front: null, top: null, hidden: [], parked: [], placeholder: [], desk: {} };
@@ -177,6 +179,20 @@ function run(op, ...args) {
   }
   if (r.state) apply(r.state);
   return r.result;
+}
+// The session's own Overview (overview_model.rs): 'overviewOpen' (an app id or null) and 'overviewClose' also
+// answer with what it shows now, null when it is closed.
+export function sessionOverview(op, app = null) {
+  if (typeof lord === 'undefined' || !lord.windowList) return null;
+  let r;
+  try {
+    r = JSON.parse(lord.windowList.call(op, JSON.stringify([facts(), app])));
+  } catch (e) {
+    console.error(`windows: ${op}:`, e && e.message ? e.message : e);
+    return null;
+  }
+  if (r.state) apply(r.state);
+  return r.overview ?? null;
 }
 // Native session commands mutate the same owner and return its usual delta.
 // No mirror list is sent back into Rust to decide which windows to change.

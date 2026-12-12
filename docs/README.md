@@ -1,122 +1,118 @@
-# LordOS documentation
+# Axia DE documentation
 
-LordOS is a free GNU/Linux distribution based on Debian 13, with its own desktop environment:
-a display server and Wayland compositor written in C, its own interface engine, and native apps.
-This folder documents how it works, how to build it and how to verify it. Start with the
-[paper](PAPER.md) for the big picture, or [ARCHITECTURE.md](ARCHITECTURE.md) for the technical map.
-
-Website: [lordos.org](https://lordos.org) · Brand kit: [LORDOS-BRAND.md](LORDOS-BRAND.md)
+Axia DE is a Wayland desktop for Fedora with its own compositor, shell and native apps, being rewritten
+in Rust. This folder documents how it works and how the migration is going. Some pages were written
+for the earlier LordOS distribution (C server, React/JS shell) and still describe that design; the
+Rust pages and the roadmap say what has already replaced it.
 
 ## Start here
 
 | Document | What it covers |
 |---|---|
-| [SHORTCUTS.md](SHORTCUTS.md) | The shortcut dispatcher, the keys kept from apps, ❖ as Ctrl and the app switcher |
-| [PAPER.md](PAPER.md) | The project paper: vision, architecture, security model, performance, roadmap |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Components, processes, dependencies and platforms |
-| [ROADMAP.md](ROADMAP.md) | Milestones, what is done and what comes next |
-| [DESIGN.md](DESIGN.md) | Design guide for LordOS apps |
-| [LORDOS-BRAND.md](LORDOS-BRAND.md) | Logo, colours, typography and the Lumo mascot |
+| [STANDALONE.md](STANDALONE.md) | Axia DE as an independent desktop on Fedora |
+| [ROADMAP-SHELL-RUST.md](ROADMAP-SHELL-RUST.md) | The Rust migration: phases, what is done and what is next |
+| [RUST.md](RUST.md) | Rust in Axia DE: crates, boundaries and decisions |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Components and processes (historical: written before the Rust migration) |
+| [SHORTCUTS.md](SHORTCUTS.md) | The shortcut dispatcher and the app switcher |
+| [DESIGN.md](DESIGN.md) | Design guide for apps |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Known problems and fixes |
 
-## Install and build
+## Build, release and tooling
 
 | Document | What it covers |
 |---|---|
-| [ISO.md](ISO.md) | The live and installable ISO for 64-bit PCs: building, booting, final test results |
-| [RASPBERRY.md](RASPBERRY.md) | The Raspberry Pi 5 image, our kernel with Landlock, boot switch files |
-| [IMAGER.md](IMAGER.md) | LordOS Imager: writing LordOS to cards and sticks, in LordOS and on other computers, and the first-run file |
-| [INSTALL-DEBIAN.md](INSTALL-DEBIAN.md) | Installing LordOS on an existing Debian 13 with one command |
-| [VM-SETUP.md](VM-SETUP.md) | The development VM, step by step |
-| [UPDATES.md](UPDATES.md) | Updating an installed system in place from the signed APT repository, and migrations |
-| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Known problems and how to fix them (for example a modified system component) |
-| [RELEASING.md](RELEASING.md) | How a release is made: changelog, tag, build, sign, SBOM and the GitHub release notes |
-| [../CHANGELOG.md](../CHANGELOG.md) | What changed in each version (also the body of each GitHub release) |
+| [RUST-BUILD.md](RUST-BUILD.md) | Build boundaries and memory |
+| [XTASK.md](XTASK.md) | Development tools: `cargo xtask` |
+| [REPOSITORY.md](REPOSITORY.md) | The independent repository |
+| [COPR-UPDATES.md](COPR-UPDATES.md) | Updates through Copr |
+| [FEDORA-LIVE.md](FEDORA-LIVE.md) | Fedora Live image with Axia DE |
+| [RELEASING.md](RELEASING.md) | How a release is made |
+| [COMPLIANCE.md](COMPLIANCE.md) | Licence compliance and the SBOM |
+| [RESULTS.md](RESULTS.md) | Versioned measurements |
+| [../CHANGELOG.md](../CHANGELOG.md) | What changed in each version |
+
+## Rust migration
+
+| Document | What it covers |
+|---|---|
+| [NATIVE-SHELL.md](NATIVE-SHELL.md) | The native shell |
+| [NATIVE-APP-MIGRATION.md](NATIVE-APP-MIGRATION.md) | Migrating apps from JSX/JS to compiled Rust apps |
+| [NATIVE-VIEW-PERFORMANCE.md](NATIVE-VIEW-PERFORMANCE.md) | Native view updates |
+| [ROADMAP-AXIA-LIBS.md](ROADMAP-AXIA-LIBS.md) | `axia-libs`, the common interface of native apps |
+| [RUST-APP-MODELS.md](RUST-APP-MODELS.md), [RUST-APP-MODE.md](RUST-APP-MODE.md) | App models and the isolated app mode |
+| [STATE-RUST.md](STATE-RUST.md), [RUNTIME-MEMORY.md](RUNTIME-MEMORY.md) | Observable state and runtime caches |
+| [SERVER-RUST-MIGRATION.md](SERVER-RUST-MIGRATION.md) | Server (C) to Rust |
+| [SHELL-RUST-BASELINE.md](SHELL-RUST-BASELINE.md), [SHELL-RUST-API-INVENTORY.md](SHELL-RUST-API-INVENTORY.md), [SDK-RUST-ASSESSMENT.md](SDK-RUST-ASSESSMENT.md), [RUST-PROFILE-COMPARISON.md](RUST-PROFILE-COMPARISON.md), [LPK-SDK-BOUNDARY.md](LPK-SDK-BOUNDARY.md) | Phase 0 reports of the shell migration |
+| [PLANO-DIVISAO-AXIA-SHELL.md](PLANO-DIVISAO-AXIA-SHELL.md) | Plan to split `axia-shell` and stop the build running out of memory |
+| [WLROOTS.md](WLROOTS.md) | Decision on wlroots |
+
+Per-area Rust pages: [RUST-CODECS.md](RUST-CODECS.md), [RUST-CRYPTO.md](RUST-CRYPTO.md),
+[RUST-DESKTOP-MATERIALS.md](RUST-DESKTOP-MATERIALS.md), [RUST-DISK.md](RUST-DISK.md),
+[RUST-MAIL.md](RUST-MAIL.md), [RUST-NETPERM.md](RUST-NETPERM.md), [RUST-PDF.md](RUST-PDF.md),
+[RUST-PHOTOS.md](RUST-PHOTOS.md), [RUST-PLAYER.md](RUST-PLAYER.md), [RUST-REMINDERS.md](RUST-REMINDERS.md),
+[RUST-SCREENSHOTS.md](RUST-SCREENSHOTS.md), [RUST-SESSION.md](RUST-SESSION.md),
+[RUST-SETTINGS.md](RUST-SETTINGS.md), [RUST-SYSINFO.md](RUST-SYSINFO.md),
+[RUST-TERMINAL.md](RUST-TERMINAL.md), [RUST-VT.md](RUST-VT.md), [RUST-WASM.md](RUST-WASM.md).
 
 ## Desktop and display
 
 | Document | What it covers |
 |---|---|
-| [WAYLAND.md](WAYLAND.md) | Linux apps (GTK, Qt, browsers) on our Wayland compositor |
-| [WINDOWS.md](WINDOWS.md) | Moving and resizing windows, the Window menu, cursors |
+| [WAYLAND.md](WAYLAND.md) | Linux apps on the compositor |
+| [WINDOWS.md](WINDOWS.md) | Moving and resizing windows, cursors |
 | [DISPLAYS.md](DISPLAYS.md) | Several displays and HiDPI |
 | [GPU.md](GPU.md) | GPU composition, dmabuf and the CPU path |
-| [DOCK.md](DOCK.md) | Dock and taskbar |
+| [DOCK.md](DOCK.md), [DOCK-PREVIEWS.md](DOCK-PREVIEWS.md) | Dock, taskbar and live previews |
 | [DESKTOPS.md](DESKTOPS.md) | Desktops and Overview |
-| [ON-SCREEN-KEYBOARD.md](ON-SCREEN-KEYBOARD.md) | The on-screen keyboard, for a computer with no physical keyboard |
-| [THEMES-GUIDE.md](THEMES-GUIDE.md) | How to build a LordOS appearance (theme): anatomy, tokens, frames, building, verified code, testing |
-| [LAYERS.md](LAYERS.md) | The desktop's stacking order: what is drawn and clicked above what |
-| [SPOTLIGHT.md](SPOTLIGHT.md) | Search and the advanced clipboard |
+| [LAYERS.md](LAYERS.md) | The stacking order |
+| [ON-SCREEN-KEYBOARD.md](ON-SCREEN-KEYBOARD.md) | The on-screen keyboard |
+| [THEMES-GUIDE.md](THEMES-GUIDE.md) | How to build a theme |
+| [SPOTLIGHT.md](SPOTLIGHT.md), [CLIPBOARD.md](CLIPBOARD.md) | Search and the clipboard |
+| [FILE-DRAG.md](FILE-DRAG.md) | File drag and drop |
 | [TRACKPAD.md](TRACKPAD.md) | Touchpads, gestures and touchscreens |
-| [SESSIONS.md](SESSIONS.md) | Login screen, sessions, user switching, boot splash hand-off |
-| [LANGUAGES.md](LANGUAGES.md) | Languages, regions, complex scripts, input methods, error messages |
+| [SESSIONS.md](SESSIONS.md) | Login screen and sessions |
+| [LANGUAGES.md](LANGUAGES.md) | Languages, regions and input methods |
 
 ## Privacy and security
 
 | Document | What it covers |
 |---|---|
-| [PRIVACY.md](PRIVACY.md) | App isolation, permissions, and what is isolated today |
-| [FIREWALL.md](FIREWALL.md) | Per-app firewall, restrictions, domain rules and blocklists (0.8.5) |
-| [SIGNING.md](SIGNING.md) | Package signing, trust levels and release signing |
-| [IMMUTABLE.md](IMMUTABLE.md) | Design study: an immutable edition with A/B system images (0.8.2, experimental prototype) |
-| [SECURITY-REVIEW-0.8.0.md](SECURITY-REVIEW-0.8.0.md) | Security review before 0.8.0-beta: every finding and its status |
-| [PASSWORDS.md](PASSWORDS.md) | Passwords and the system keyring |
-| [COMPLIANCE.md](COMPLIANCE.md) | Licence compliance, the SBOM, and the standards our processes align with |
+| [PRIVACY.md](PRIVACY.md) | App isolation and permissions |
+| [FIREWALL.md](FIREWALL.md) | The per-app firewall |
+| [SIGNING.md](SIGNING.md) | Package and release signing |
+| [PASSWORDS.md](PASSWORDS.md) | Passwords and the keyring |
 | [../SECURITY.md](../SECURITY.md) | How to report a vulnerability |
-| [../CONTRIBUTING.md](../CONTRIBUTING.md), [../CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | How to contribute, and the code of conduct |
 
 ## Apps
 
 | Document | What it covers |
 |---|---|
 | [NATIVE-APPS.md](NATIVE-APPS.md) | Installable native apps (`.lpk`) |
-| [PACKAGES.md](PACKAGES.md) | Debian packages and the Store: our package engine, HTTPS downloads (0.8.5), the AI and Commercial catalogs |
+| [APP-AUDIT.md](APP-AUDIT.md) | Which Fedora apps can stand in for ours |
 | [WASM.md](WASM.md) | WebAssembly apps |
-| [FILES.md](FILES.md) | Files |
+| [FILES.md](FILES.md), [ROADMAP-FILES.md](ROADMAP-FILES.md) | Files |
 | [TERMINAL.md](TERMINAL.md) | Terminal |
 | [EDITOR.md](EDITOR.md) | Text Editor |
 | [NOTES.md](NOTES.md) | Notes |
 | [DOCUMENTS.md](DOCUMENTS.md) | PDFs, archives, fonts and emoji |
 | [PRINTING.md](PRINTING.md) | Printing and scanning |
 | [MEDIA.md](MEDIA.md) | Photos, Player, Screenshots, Camera and Recorder |
-| [VIDEO.md](VIDEO.md) | Video in the browser without hardware decoding (H.264 instead of VP9/AV1) |
 | [MAIL.md](MAIL.md) | Mail, Calendar, Contacts and Reminders |
-| [MONITOR.md](MONITOR.md) | Monitor: usage, processes, network map and connections, firewall, disk health, cooling |
+| [MONITOR.md](MONITOR.md) | Monitor |
 | [SYSTEM.md](SYSTEM.md) | Disks, Backups, Logs, Clock and Help |
-| [VIRTUALIZATION.md](VIRTUALIZATION.md) | Machines, the virtualization app: plan (MVP from 0.8.8) |
-| [FLATPAK.md](FLATPAK.md) | Flatpak and Flathub: a design review, not planned for any release |
+| [STORE.md](STORE.md) | Axia Store |
 
 ## System and hardware
 
 | Document | What it covers |
 |---|---|
-| [SETTINGS.md](SETTINGS.md) | Settings hardware pages: displays, Bluetooth, energy, cooling, notifications, date and time, default apps |
-| [NETWORK.md](NETWORK.md) | Networking and VPNs |
+| [SETTINGS.md](SETTINGS.md) | Settings hardware pages |
 | [SOUND.md](SOUND.md) | Sound (PipeWire) |
-| [FANS.md](FANS.md) | Fan control on the Raspberry Pi 5 and PCs |
-| [BENCHMARK.md](BENCHMARK.md) | System Information (0.8.5), LordBench and hardware reports: design and status |
+| [FANS.md](FANS.md) | Fan control |
+| [FEDORA-NETWORK-TRAY.md](FEDORA-NETWORK-TRAY.md) | Network and background applications on Fedora |
+| [BENCHMARK.md](BENCHMARK.md) | System Information, LordBench and hardware reports |
 
-## Measurements and validation
+## Assets
 
-| Document | What it covers |
-|---|---|
-| [PAPER-VALIDATION.md](PAPER-VALIDATION.md) | Each claim of the paper, how it is checked and its state |
-| [RESULTS.md](RESULTS.md) | Versioned results: measurements per version and machine, with the commands that produced them |
-
-## Images and assets
-
-| Folder | What it holds |
-|---|---|
-| [screenshots/](screenshots/) | Curated English screenshots, and `gallery.json` for the website gallery |
-| [brand/](brand/) | Logo, icons, mascot and colours (see [brand/README.md](brand/README.md)) |
-| [boot/](boot/) | Boot menu and splash screenshots |
-| [iso-final/](iso-final/) | Screenshots of the final ISO test |
-| [polish/](polish/) | Before and after screenshots of the visual polish pass |
-| [packs/](packs/) | Sample language pack and script test text |
-| [imager/](imager/) | Screenshots of LordOS Imager (native app and desktop app) |
-| [qa/](qa/) | Screenshots of the app-by-app QA pass (see [VM-SETUP.md](VM-SETUP.md)) |
-
-## Research notes
-
-| Document | What it covers |
-|---|---|
-| [HANDWIRED_NOTES.md](HANDWIRED_NOTES.md) | Research notes on a related UI project |
+[screenshots/](screenshots/) holds the two screenshots shown in the repository README;
+[packs/](packs/) holds a sample language pack and script test text.

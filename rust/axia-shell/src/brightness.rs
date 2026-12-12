@@ -144,7 +144,7 @@ fn service() -> &'static Service {
         Service { state, pending, tx }
     })
 }
-fn request(v: Value) -> Value {
+pub(crate) fn request(v: Value) -> Value {
     let s = service();
     match v["op"].as_str().unwrap_or("") {
         "set" => {
