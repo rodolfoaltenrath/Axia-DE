@@ -660,11 +660,17 @@ views nativas lerem direto, sem JSON.
       `eventfd` de propriedade Rust no poll do compositor. O adaptador JS drena
       a fila quando acordado, sem os intervalos de 12 ms e 500 ms; respostas,
       erros e assinaturas anteriores à primeira entrega permanecem suportados.
-      O descritor dos aplicativos isolados é separado, e hosts sem a capacidade
-      continuam com o fallback anterior. Dois testes Rust exercitam concorrência
+      O broker dos aplicativos isolados usa descritor separado, e hosts sem a
+      capacidade continuam com o fallback anterior. Dois testes Rust exercitam concorrência
       e rearme; integração headless com `axia-maild` real cobriu 43 pedidos,
       eventos, erro, assinante tardio, ociosidade e nova resposta após repouso.
-      Uma segunda prova simula o fallback do host isolado. Modelos, filas e transporte
+      A montagem dos fragmentos e a fila local dos quatro apps isolados agora
+      pertencem ao Rust; o loop do app entrega lotes completos mesmo quando
+      chegaram durante uma chamada síncrona. Sem os timers de 12 ms e 500 ms,
+      os quatro processos reais passaram com `axia-maild`, incluindo restrições
+      por app, isolamento de respostas, evento e assinante tardio. Testes Rust
+      cobrem limites, lotes parciais, UTF-8 fragmentado e rearme; hosts antigos
+      conservam o fallback, também simulado. Modelos, filas do broker e transporte
       JSON ainda precisam migrar; este item permanece aberto.
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
       `diskwatch.js`, `hardware.jsx`).

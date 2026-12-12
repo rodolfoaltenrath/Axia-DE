@@ -850,6 +850,16 @@ void js_vault_app_dispatch(void) {
     drain_jobs();
 }
 
+extern int axia_mail_app_pending(void);
+extern void axia_mail_app_ack(void);
+int js_mail_app_pending(void) { return ctx ? axia_mail_app_pending() : 0; }
+void js_mail_app_dispatch(void) {
+    if (!ctx) return;
+    axia_mail_app_ack();
+    JS_FreeValue(ctx, call_global("__lordMailReady", 0, NULL));
+    drain_jobs();
+}
+
 void js_pointer(const char *type, int target, float x, float y, int button) {
     /* A native view handles its own nodes; JS gets the event on the view's mount node. */
     target = axia_view_pointer(type, target, x, y, button);

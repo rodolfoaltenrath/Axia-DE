@@ -28,9 +28,8 @@
 
 #define BIG_REQ (120 * 1024)       /* larger requests go in a memfd ("reqm") */
 
-/* the batch being received ('C' chunks until 'F') and the complete items waiting for poll() */
-static char *part, *ready;
-static size_t part_n, part_cap, ready_n, ready_cap;
+extern void axia_mail_app_chunk(const char *, size_t);
+extern char *axia_mail_app_poll(void);
 
 static int append(char **b, size_t *n, size_t *cap, const char *s, size_t len) {
     if (*n + len + 1 > *cap) {
@@ -49,15 +48,7 @@ static int append(char **b, size_t *n, size_t *cap, const char *s, size_t len) {
 }
 
 void js_brokermail_chunk(const char *data, size_t len) {
-    if (!len || (data[0] != 'C' && data[0] != 'F')) return;
-    if (append(&part, &part_n, &part_cap, data + 1, len - 1)) { part_n = 0; return; }
-    if (data[0] == 'C') return;
-    /* a whole batch: "[item,item…]" → the items join the ready list */
-    if (part_n >= 2 && part[0] == '[' && part[part_n - 1] == ']' && part_n > 2) {
-        if (ready_n) append(&ready, &ready_n, &ready_cap, ",", 1);
-        append(&ready, &ready_n, &ready_cap, part + 1, part_n - 2);
-    }
-    part_n = 0;
+    axia_mail_app_chunk(data, len);
 }
 
 static int verb_rpc(const char *verb, const char *rest, size_t rl, const int *fds, int nfds, int *st, char **out, uint32_t *ol) {
@@ -131,15 +122,9 @@ static JSValue f_request(JSContext *c, JSValueConst t, int argc, JSValueConst *a
 
 static JSValue f_poll(JSContext *c, JSValueConst t, int argc, JSValueConst *argv) {
     (void)t; (void)argc; (void)argv;
-    if (!ready_n) return JS_NULL;
-    char *s = malloc(ready_n + 3);
+    char *s = axia_mail_app_poll();
     if (!s) return JS_NULL;
-    s[0] = '[';
-    memcpy(s + 1, ready, ready_n);
-    s[ready_n + 1] = ']';
-    s[ready_n + 2] = 0;
-    size_t n = ready_n + 2;
-    ready_n = 0;
+    size_t n = strlen(s);
     JSValue v = JS_ParseJSON(c, s, n, "<mail>");
     free(s);
     if (JS_IsException(v)) { JS_FreeValue(c, JS_GetException(c)); return JS_NULL; }
@@ -284,5 +269,6 @@ void js_brokermail_register(JSContext *c, JSValue lord, const char *app_id) {
     JSValue o = JS_NewObject(c);
     JS_SetPropertyFunctionList(c, o, mail_funcs, sizeof mail_funcs / sizeof mail_funcs[0]);
     JS_SetPropertyStr(c, o, "appMode", JS_TRUE);
+    JS_SetPropertyStr(c, o, "eventDriven", JS_TRUE);
     JS_SetPropertyStr(c, lord, "mail", o);
 }

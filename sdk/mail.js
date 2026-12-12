@@ -40,7 +40,7 @@ export const closeFileFd = (f) => { if (f && typeof f === 'object' && f.fd >= 0)
 const waiting = new Map();
 const listeners = new Set();
 let fast = null, slow = null;
-const eventDriven = () => has() && lord.mail.eventDriven === true && !lord.mail.appMode;
+const eventDriven = () => has() && lord.mail.eventDriven === true;
 
 function dispatch(m) {
   if (m.type === 'evt') {

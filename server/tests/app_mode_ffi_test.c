@@ -160,6 +160,8 @@ int js_broker_pending(void) {return 0;}
 void js_broker_poll(void) {abort();}
 int js_vault_app_fd(void) {return -1;}
 void js_vault_app_dispatch(void) {abort();}
+int js_mail_app_pending(void) {return 0;}
+void js_mail_app_dispatch(void) {abort();}
 void js_broker_app_event(const char *kind,const char *json,size_t len) {assert(!strcmp(kind,"appwindow")&&len&&memmem(json,len,"key",3));events++;}
 static void script(const char *source) {JSValue v=JS_Eval(context,source,strlen(source),"fixture",JS_EVAL_TYPE_GLOBAL);if(JS_IsException(v)){JSValue ex=JS_GetException(context);const char *s=JS_ToCString(context,ex);fprintf(stderr,"fixture: %s\n",s);abort();}JS_FreeValue(context,v);}
 int js_init_app(const char *host,const char *id) {

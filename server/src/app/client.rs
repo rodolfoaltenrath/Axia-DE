@@ -23,6 +23,8 @@ extern "C" {
     fn js_broker_poll();
     fn js_vault_app_fd() -> i32;
     fn js_vault_app_dispatch();
+    fn js_mail_app_pending() -> i32;
+    fn js_mail_app_dispatch();
     fn js_init_app(bundle: *const c_char, id: *const c_char) -> i32;
     fn js_app_recovery() -> i32;
     fn js_shutdown();
@@ -928,6 +930,9 @@ unsafe fn run(id: &CStr, bundle: &CStr, fonts: &CStr) -> i32 {
                 break;
             }
         }
+        if js_mail_app_pending() != 0 {
+            js_mail_app_dispatch();
+        }
         let cache_wait = paint_cache_tick(now());
         if cache_wait >= 0. && (delay < 0. || cache_wait < delay) {
             delay = cache_wait;
@@ -990,7 +995,7 @@ unsafe fn run(id: &CStr, bundle: &CStr, fonts: &CStr) -> i32 {
             },
         ];
         let n = fds.len() as libc::nfds_t;
-        let wait = if js_broker_pending() != 0 {
+        let wait = if js_broker_pending() != 0 || js_mail_app_pending() != 0 {
             0
         } else if delay < 0. {
             100

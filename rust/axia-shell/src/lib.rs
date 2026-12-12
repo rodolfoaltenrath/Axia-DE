@@ -73,6 +73,7 @@ mod evdev;
 mod key_latency;
 mod input_method;
 mod doc_events;
+mod mail_app_queue;
 mod mail_wake;
 mod vault_wake;
 mod net_status;

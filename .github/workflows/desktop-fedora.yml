@@ -748,6 +748,19 @@ jobs:
           name: axia-vault-isolated-ready
           path: ${{ runner.temp }}/axia-vault-isolated-ready
           if-no-files-found: warn
+      - name: Isolated mail and PIM readiness
+        if: matrix.gpu == 1
+        env:
+          AXIA_MAIL_ISOLATED_READY_OUTPUT: ${{ runner.temp }}/axia-mail-isolated-ready
+        run: |
+          cargo test --manifest-path rust/Cargo.toml -p axia-shell --locked --offline --lib mail_app_queue::tests
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test mail_isolated_ready_runtime -- --ignored --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-mail-isolated-ready
+          path: ${{ runner.temp }}/axia-mail-isolated-ready
+          if-no-files-found: warn
       - name: Verify private session idle budgets
         if: matrix.gpu == 1
         env:
