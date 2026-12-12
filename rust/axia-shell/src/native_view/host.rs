@@ -69,9 +69,9 @@ struct Mounted {
     key: String,
     node: i32,
     /// Button label; scroll content and thumb; field text, caret and placeholder.
-    parts: [i32; 6],
-    raw: [Value; 7],
-    props: [Props; 7],
+    parts: [i32; 7],
+    raw: [Value; 8],
+    props: [Props; 8],
     label: String,
     /// A field's placeholder as shown.
     aux: Option<String>,
@@ -88,7 +88,7 @@ struct Mounted {
     /// Its "tooltip" as text (a view or a text).
     tip: Option<String>,
     /// A field's texts as shown: before the selection, the selection, after it.
-    parts_text: [String; 3],
+    parts_text: [String; 4],
     offset: f64,
     children: Vec<Mounted>,
     revision: Option<u64>,
@@ -100,7 +100,7 @@ impl Mounted {
             kind,
             key,
             node: 0,
-            parts: [0; 6],
+            parts: [0; 7],
             raw: Default::default(),
             props: Default::default(),
             label: String::new(),
@@ -279,6 +279,10 @@ pub struct Host {
     hover: i32,
     pressed: i32,
     field: i32,
+    composition: Option<Box<crate::input_method::NativeComposition>>,
+    preedit: String,
+    ime_popup: i32,
+    ime_popup_style: Props,
     /// A shell overlay (emoji picker, clipboard history) will type here: its focus and clicks leave
     /// the text alone.
     held: bool,
@@ -296,6 +300,9 @@ impl Drop for Host {
             return;
         }
         scene::set_capture_protected(self.mount, false);
+        if self.ime_popup != 0 && scene::within(self.ime_popup, self.mount) {
+            scene::destroy(self.ime_popup);
+        }
         for m in self.tip_view.drain(..) {
             m.destroy();
         }
@@ -355,6 +362,10 @@ impl Host {
             hover: 0,
             pressed: 0,
             field: 0,
+            composition: None,
+            preedit: String::new(),
+            ime_popup: 0,
+            ime_popup_style: Props::default(),
             held: false,
             caret_on: true,
             next_blink: None,
@@ -504,6 +515,7 @@ impl Host {
         self.render_epoch = self.render_epoch.wrapping_add(1);
         let mut changed = false;
         if !focused {
+            self.reset_composition();
             if !self.held { self.app.blur(); }
             self.double_press = 0;
             self.last_click = (0, 0.);
@@ -657,8 +669,15 @@ impl Host {
         let tree = std::slice::from_ref(&reply["tree"]);
         self.root = self.reconcile(self.mount, old, tree);
         self.index();
+        if self.composition.is_some() && find(&mut self.root, self.field).is_none_or(|m| m.spec["secure"] == true) {
+            self.clear_composition();
+            self.restyle(self.field);
+        }
         if let Some(node) = self.pending_focus.take() {
             self.focus(node);
+        }
+        if self.ime_popup != 0 && scene::parent(self.ime_popup) == self.mount && scene::next_sibling(self.ime_popup) != 0 {
+            scene::insert(self.mount, self.ime_popup, 0);
         }
     }
     fn key_of(v: &Value, i: usize) -> String {
@@ -784,8 +803,8 @@ impl Host {
         let parts: &[i32] = match kind {
             Kind::Button => &[scene::TEXT],
             Kind::Scroll => &[scene::VIEW, scene::VIEW],
-            // before the selection, a caret, the selection, a caret, after it, the placeholder
-            Kind::Input => &[scene::TEXT, scene::VIEW, scene::TEXT, scene::VIEW, scene::TEXT, scene::TEXT],
+            // before, composition, caret, selection, caret, after, placeholder
+            Kind::Input => &[scene::TEXT, scene::TEXT, scene::VIEW, scene::TEXT, scene::VIEW, scene::TEXT, scene::TEXT],
             _ => &[],
         };
         for (i, k) in parts.iter().enumerate() {
@@ -1024,6 +1043,7 @@ impl Host {
         let value = self.i18n.caption(&m.spec["value"]);
         if focused && value != self.caret_value {
             // another value than the one the caret is for (the app changed it): at its end
+            self.clear_composition();
             self.caret = value.chars().count();
             self.anchor = self.caret;
             self.caret_value = value.clone();
@@ -1054,22 +1074,24 @@ impl Host {
         let plain = |on: bool| json!({"fontSize":size,"color":text,"whiteSpace":"nowrap","display":shown(on)});
         let blink = if self.caret_on { accent.clone() } else { json!("transparent") };
         let caret_node = |on: bool| json!({"width":1.5,"height":size+3.,"marginLeft":1,"backgroundColor":blink,"display":shown(on)});
+        let composing = focused && !self.preedit.is_empty() && m.spec["secure"] != true;
         m.style(1, plain(!before.is_empty()));
-        m.style(2, caret_node(focused && caret == a));
-        m.style(3, json!({"fontSize":size,"color":"#ffffff","backgroundColor":accent,"whiteSpace":"nowrap","display":shown(!sel.is_empty())}));
-        m.style(4, caret_node(focused && b > a && caret == b));
-        m.style(5, plain(!after.is_empty()));
-        m.style(6, json!({"fontSize":size,"color":self.theme("textDim","#999999"),"whiteSpace":"nowrap","display":shown(value.is_empty())}));
-        for (slot, text) in [(0, before), (1, sel), (2, after)] {
+        m.style(2, json!({"fontSize":size,"color":text,"whiteSpace":"nowrap","borderBottomWidth":1,"borderBottomColor":accent,"display":shown(composing)}));
+        m.style(3, caret_node(focused && (composing || caret == a)));
+        m.style(4, json!({"fontSize":size,"color":"#ffffff","backgroundColor":accent,"whiteSpace":"nowrap","display":shown(!composing && !sel.is_empty())}));
+        m.style(5, caret_node(focused && !composing && b > a && caret == b));
+        m.style(6, plain(!after.is_empty()));
+        m.style(7, json!({"fontSize":size,"color":self.theme("textDim","#999999"),"whiteSpace":"nowrap","display":shown(value.is_empty() && !composing)}));
+        for (slot, part, text) in [(0, 0, before), (1, 1, if composing {self.preedit.clone()} else {String::new()}), (2, 3, sel), (3, 5, after)] {
             if m.parts_text[slot] != text {
-                scene::set_label(m.parts[slot * 2], &text);
+                scene::set_label(m.parts[part], &text);
                 m.parts_text[slot] = text;
             }
         }
         m.label = value;
         let placeholder = self.i18n.caption(&m.spec["placeholder"]);
         if m.aux.as_deref() != Some(placeholder.as_str()) {
-            scene::set_label(m.parts[5], &placeholder);
+            scene::set_label(m.parts[6], &placeholder);
             m.aux = Some(placeholder);
         }
     }
@@ -1366,6 +1388,7 @@ impl Host {
         if node == self.field {
             return;
         }
+        self.clear_composition();
         let old = std::mem::replace(&mut self.field, node);
         if node != 0 {
             // the caret at the end, or the selection the field asked for (select: [from, to], selectAll)
@@ -1789,6 +1812,75 @@ impl Host {
         let m = find(&mut self.root, self.field)?;
         Some(m.label.clone())
     }
+    fn clear_composition(&mut self) {
+        self.composition = None;
+        self.preedit.clear();
+        if self.ime_popup != 0 {
+            if self.mount_alive() && scene::within(self.ime_popup, self.mount) {
+                scene::destroy(self.ime_popup);
+            }
+            self.ime_popup = 0;
+            self.ime_popup_style = Props::default();
+        }
+    }
+    pub(super) fn reset_composition(&mut self) {
+        if self.composition.is_some() || !self.preedit.is_empty() || self.ime_popup != 0 {
+            self.clear_composition();
+            self.restyle(self.field);
+        }
+    }
+    /// Returns None without a native field; Some(false) lets a shortcut continue.
+    pub(super) fn ime_key(&mut self, key: &crate::keyboard::KeyInfo) -> Option<bool> {
+        if self.update_model_focus() { self.sync(); }
+        if self.field == 0 || !self.owns_text_input() { return None; }
+        if find(&mut self.root, self.field).is_none_or(|m| m.spec["secure"] == true) {
+            self.clear_composition();
+            return Some(false);
+        }
+        if self.composition.is_none() && !crate::input_method::enabled() { return Some(false); }
+        let update = self.composition.get_or_insert_with(Default::default).key(key);
+        self.preedit = update.preedit;
+        if !update.committed.is_empty() { self.paste_text(&update.committed); }
+        self.restyle(self.field);
+        self.show_ime_candidates(&update.candidates, update.selected);
+        Some(update.consumed)
+    }
+    fn show_ime_candidates(&mut self, candidates: &[String], selected: usize) {
+        if candidates.is_empty() {
+            if self.ime_popup != 0 {
+                scene::destroy(self.ime_popup);
+                self.ime_popup = 0;
+                self.ime_popup_style = Props::default();
+            }
+            return;
+        }
+        let (Some((x, y, _, h)), Some((mx, my, mw, mh))) = (scene::frame(self.field), scene::frame(self.mount)) else { return; };
+        if self.ime_popup == 0 {
+            self.ime_popup = scene::create(scene::TEXT);
+            if self.ime_popup == 0 { return; }
+            scene::insert(self.mount, self.ime_popup, 0);
+        }
+        if scene::next_sibling(self.ime_popup) != 0 { scene::insert(self.mount, self.ime_popup, 0); }
+        let first = selected / 9 * 9;
+        let label = candidates.iter().enumerate().skip(first).take(9).map(|(i, s)| {
+            if i == selected { format!("[{} {}]", i - first + 1, s) } else { format!("{} {}", i - first + 1, s) }
+        }).collect::<Vec<_>>().join("   ");
+        scene::set_label(self.ime_popup, &label);
+        let available = (mw as f64 - 8.).max(32.);
+        let measured = super::measure_text(&label, 15., 400.) + 20.;
+        let width = measured.clamp(32., available);
+        let left = ((x-mx) as f64).clamp(4., (mw as f64-width-4.).max(4.));
+        let height = (measured / width).ceil() * 21. + 10.;
+        let below = (y-my+h+4.) as f64;
+        let top = if below + height <= mh as f64 - 4. { below } else { (y-my) as f64 - height - 4. };
+        let style = style::normalize(&json!({"position":"absolute","left":left,
+            "top":top.max(4.), "width":width, "maxWidth":available,
+            "paddingHorizontal":8,"paddingVertical":5,"borderRadius":6,"borderWidth":1,
+            "borderColor":self.theme("separator","#555555"),"backgroundColor":self.theme("windowBg","#222222"),
+            "color":self.theme("text","#ffffff"),"fontSize":15,"whiteSpace":"normal","pointerEvents":"none"}));
+        scene::set_style(self.ime_popup, &style::diff(&self.ime_popup_style, &style));
+        self.ime_popup_style = style;
+    }
     pub fn owns_text_input(&self) -> bool {
         (self.field != 0 || self.app.text_input()) && self.effective_focus() && self.icon_mode().is_none()
     }
@@ -2031,3 +2123,45 @@ impl Host {
 #[cfg(test)]
 #[path = "scroll_tests.rs"]
 mod scroll_tests;
+
+#[cfg(test)]
+mod ime_tests {
+    use super::*;
+
+    struct Field;
+    impl NativeApp for Field {
+        fn request(&mut self, input: &Value) -> Value {
+            if input["cmd"] == "sync" {
+                json!({"tree":{"kind":"input","value":"","autoFocus":true}})
+            } else { json!({}) }
+        }
+    }
+
+    #[test]
+    fn candidate_popup_follows_selection_pages_and_is_destroyed_on_focus_loss() {
+        let mount = scene::create(scene::VIEW);
+        unsafe { let node = crate::runtime::node_get(mount); (*node).w = 640.; (*node).h = 400.; }
+        let mut host = Host::new(mount, Box::new(Field), "", None);
+        host.facts(json!({}));
+        unsafe { let field = crate::runtime::node_get(host.field); (*field).ax = 610.; (*field).ay = 380.; (*field).w = 30.; (*field).h = 20.; }
+        let candidates: Vec<_> = (0..12).map(|i| format!("候補{i}")).collect();
+        host.show_ime_candidates(&candidates, 10);
+        assert_ne!(host.ime_popup, 0);
+        let text = scene::gather_text(host.ime_popup);
+        assert!(text.contains("1 候補9"));
+        assert!(text.contains("[2 候補10]"));
+        assert!(!text.contains("候補0"));
+        let popup = host.ime_popup;
+        unsafe {
+            let style = (*crate::runtime::node_get(popup)).s;
+            assert!(style.pos[0].v + style.width.v <= 636., "candidate popup fits to the left of the screen edge");
+            assert!(style.pos[1].v < 380., "candidate popup flips above a field near the bottom");
+        }
+        host.facts(json!({"changed":true}));
+        assert_eq!(scene::next_sibling(popup), 0, "a redraw keeps the candidates above the app");
+        host.window_focus(false);
+        assert_eq!(host.ime_popup, 0);
+        assert!(!scene::exists(popup));
+        drop(host); scene::destroy(mount);
+    }
+}

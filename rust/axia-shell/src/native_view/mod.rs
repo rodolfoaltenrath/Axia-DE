@@ -199,6 +199,9 @@ fn with_host<T>(handle: u32, f: impl FnOnce(&mut Host) -> T) -> Option<T> {
     with(|r| r.hosts.insert(handle, host));
     Some(out)
 }
+pub(crate) fn reset_compositions() {
+    for handle in handles() { with_host(handle, |host| host.reset_composition()); }
+}
 fn register_host(host: Host, owner: Option<crate::winmodel::WeakSession>) -> u32 {
     let handle = with(|r| {
         r.next = r.next.checked_add(1).expect("native view handle exhausted");
@@ -483,6 +486,22 @@ fn route_key(key: String, chr: String, flags: i32, code: i32, base: String, repe
     for handle in handles {
         if with_host(handle, |h| h.key_event(&key, &chr, flags, &facts)) == Some(true) {
             return 1;
+        }
+    }
+    0
+}
+/// 0: no native field, 1: consumed, 2: native field passed the key through.
+/// A native field uses its own composition and must not also run the legacy IME.
+#[no_mangle]
+pub unsafe extern "C" fn axia_view_ime_key(key: *const crate::keyboard::KeyInfo) -> i32 {
+    let Some(key) = key.as_ref() else { return 0; };
+    for handle in handles().into_iter().rev() {
+        if with_host(handle, |h| h.owns_text_input()) == Some(true) {
+            return match with_host(handle, |h| h.ime_key(key)).flatten() {
+                Some(true) => 1,
+                Some(false) => 2,
+                None => 0,
+            };
         }
     }
     0

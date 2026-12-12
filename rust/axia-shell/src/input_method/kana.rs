@@ -5,6 +5,7 @@ use super::{
     tables::{FUNCTION_WORDS, ROMAJI},
     text, KeyInfo, Output, Ui,
 };
+use std::sync::Arc;
 const MAX_SEGMENTS: usize = 24;
 const SEG_CANDIDATES: usize = 24;
 #[derive(Default)]
@@ -19,7 +20,7 @@ struct Segment {
 pub(super) struct Kana {
     kana: Vec<u8>,
     pending: Vec<u8>,
-    dict: Option<Skk>,
+    dict: Option<Arc<Skk>>,
     tried: bool,
     segments: Vec<Segment>,
     focused: usize,
@@ -67,7 +68,7 @@ impl Kana {
     #[cfg(test)]
     pub(super) fn for_test(data: Option<Vec<u8>>) -> Self {
         Self {
-            dict: data.map(Skk::parse),
+            dict: data.map(|data| Arc::new(Skk::parse(data))),
             tried: true,
             ..Self::default()
         }
@@ -75,9 +76,17 @@ impl Kana {
     pub(super) fn load(&mut self) -> bool {
         if !self.tried {
             self.tried = true;
-            self.dict = dictionary::load(dictionary::SKK_NAMES).map(Skk::parse);
+            self.dict = dictionary::load(dictionary::SKK_NAMES).map(|data| Arc::new(Skk::parse(data)));
         }
         self.dict.is_some()
+    }
+    pub(super) fn share_dictionary(&mut self, source: &Self) {
+        self.dict = source.dict.clone();
+        self.tried = source.tried;
+    }
+    #[cfg(test)]
+    pub(super) fn shares_dictionary(&self, other: &Self) -> bool {
+        self.dict.as_ref().zip(other.dict.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
     }
     pub(super) fn empty(&self) -> bool {
         self.kana.is_empty() && self.pending.is_empty()

@@ -8,7 +8,7 @@ mod tables;
 use crate::keyboard::KeyInfo;
 use std::{
     ffi::{c_char, c_int, CStr},
-    sync::{Mutex, MutexGuard, OnceLock},
+    sync::{atomic::{AtomicU64, Ordering}, Mutex, MutexGuard, OnceLock},
 };
 
 const MAX_CANDIDATES: usize = 64;
@@ -145,6 +145,50 @@ struct Ime {
     kana: kana::Kana,
     pinyin: pinyin::Pinyin,
 }
+
+/// Independent composition for a native field. The selected engine is shared
+/// with the session, but text and focus never cross into the legacy JS IME.
+#[derive(Default)]
+pub(crate) struct NativeComposition {
+    ime: Ime,
+    revision: u64,
+}
+
+pub(crate) struct CompositionUpdate {
+    pub consumed: bool,
+    pub committed: String,
+    pub preedit: String,
+    pub candidates: Vec<String>,
+    pub selected: usize,
+}
+
+impl NativeComposition {
+    pub(crate) fn key(&mut self, key: &KeyInfo) -> CompositionUpdate {
+        let source = ime();
+        let engine = source.engine;
+        let revision = ENGINE_REVISION.load(Ordering::Relaxed);
+        if self.ime.engine != engine || self.revision != revision {
+            self.ime.reset();
+            self.ime.engine = engine;
+            self.ime.kana.share_dictionary(&source.kana);
+            self.ime.pinyin.share_dictionary(&source.pinyin);
+            self.revision = revision;
+        }
+        drop(source);
+        self.ime.set_context(true);
+        let mut output = Output { bytes: Vec::new(), cap: 512 };
+        let consumed = self.ime.key(key, &mut output);
+        let state = &self.ime.state;
+        CompositionUpdate {
+            consumed,
+            committed: String::from_utf8_lossy(&output.bytes).into_owned(),
+            preedit: String::from_utf8_lossy(text(&state.preedit)).into_owned(),
+            candidates: state.cand[..state.ncand.max(0) as usize]
+                .iter().map(|c| String::from_utf8_lossy(text(c)).into_owned()).collect(),
+            selected: state.sel.max(0) as usize,
+        }
+    }
+}
 impl Ime {
     fn set_context(&mut self, on: bool) {
         if self.context && !on {
@@ -232,6 +276,7 @@ impl Ime {
     }
 }
 static IME: OnceLock<Mutex<Ime>> = OnceLock::new();
+static ENGINE_REVISION: AtomicU64 = AtomicU64::new(0);
 fn ime() -> MutexGuard<'static, Ime> {
     IME.get_or_init(|| {
         Mutex::new(Ime {
@@ -242,6 +287,7 @@ fn ime() -> MutexGuard<'static, Ime> {
     .lock()
     .unwrap()
 }
+pub(crate) fn enabled() -> bool { ime().engine != Engine::Off }
 /// # Safety
 /// `name` must be null or a valid NUL-terminated engine name.
 #[no_mangle]
@@ -252,7 +298,12 @@ pub unsafe extern "C" fn ime_set(name: *const c_char) -> c_int {
         CStr::from_ptr(name).to_bytes()
     };
     let name = name.to_vec();
-    ime().set(&name)
+    let result = ime().set(&name);
+    if result >= 0 {
+        ENGINE_REVISION.fetch_add(1, Ordering::Relaxed);
+        crate::native_view::reset_compositions();
+    }
+    result
 }
 #[no_mangle]
 pub extern "C" fn ime_current() -> *const c_char {
@@ -271,6 +322,7 @@ pub extern "C" fn ime_context(on: c_int) {
 #[no_mangle]
 pub extern "C" fn ime_reset() {
     ime().reset();
+    crate::native_view::reset_compositions();
 }
 /// # Safety
 /// `key` must point to a readable KeyInfo; `out` holds `size` writable bytes (may

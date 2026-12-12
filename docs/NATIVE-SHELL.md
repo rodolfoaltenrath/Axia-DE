@@ -638,3 +638,21 @@ do app Arquivos, 106 do host nativo, 47 leves do xtask, dois contratos LPK,
 integração dos apps compilados e os oito cenários de Arquivos passaram.
 Três testes dependentes do ambiente do crate Arquivos ficaram ignorados;
 não houve novo RPM completo nem medição em hardware físico.
+
+## Entrada de texto com IME nos campos nativos
+
+Os campos `input` do host recebem as teclas do compositor antes do adaptador
+legado e mantêm sua própria composição. O texto provisório aparece sublinhado
+no campo e só a confirmação altera o valor do aplicativo. A lista de
+candidatos fica junto ao campo, com paginação pelo motor e ajuste às bordas.
+Trocar o foco, alterar externamente o valor ou mudar o mecanismo descarta a
+composição. Campos seguros passam as teclas sem entregá-las ao IME. As cópias
+independentes do estado dividem os dicionários imutáveis por referência.
+
+`rust/xtask/tests/ime_runtime.rs` usa teclas físicas via XKB, os dicionários de
+teste e o compositor real para coreano, japonês e chinês. Rust verifica os
+resultados e as capturas claro/escuro em 640/1000 px; o driver alcança os
+adaptadores existentes. O CI GPU=1 executa esse teste e guarda as imagens.
+Os editores com desenho próprio de texto, o destaque dos segmentos japoneses
+e a validação física ainda precisam de trabalho; a caixa geral do roadmap
+continua aberta.

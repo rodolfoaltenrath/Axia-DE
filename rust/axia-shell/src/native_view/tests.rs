@@ -1209,6 +1209,53 @@ fn a_native_field_edits_at_the_caret_and_starts_with_the_selection_it_asks_for()
 }
 
 #[test]
+fn native_field_composition_is_transient_and_follows_focus_and_selection() {
+    struct Form(Rc<RefCell<String>>, bool);
+    impl NativeApp for Form {
+        fn request(&mut self, input: &Value) -> Value {
+            match input["cmd"].as_str().unwrap_or("") {
+                "sync" => json!({"tree":{"kind":"input","value":self.0.borrow().clone(),"autoFocus":true,"select":[0,3],"secure":self.1}}),
+                "query" => { *self.0.borrow_mut() = input["key"].as_str().unwrap_or("").into(); json!({}) },
+                _ => json!({}),
+            }
+        }
+    }
+    fn key(c: u8) -> crate::keyboard::KeyInfo {
+        let mut key = crate::keyboard::KeyInfo::default();
+        key.key[0] = c; key.chr[0] = c; key
+    }
+    unsafe { crate::input_method::ime_set(c"hangul".as_ptr()); }
+    let value = Rc::new(RefCell::new("old.txt".to_owned()));
+    let mount = scene::create(scene::VIEW);
+    let mut host = Host::new(mount, Box::new(Form(value.clone(), false)), "", None);
+    host.facts(json!({}));
+    for c in b"gks" { assert_eq!(host.ime_key(&key(*c)), Some(true)); }
+    assert!(host.text().contains('한'), "composition is visible in the field");
+    assert_eq!(&*value.borrow(), "old.txt", "preedit is never sent to the app");
+    let mut enter = crate::keyboard::KeyInfo::default();
+    enter.key[..5].copy_from_slice(b"Enter");
+    assert_eq!(host.ime_key(&enter), Some(false), "Hangul commits and passes Enter through");
+    assert_eq!(&*value.borrow(), "한.txt", "commit replaces the original selection");
+    assert_eq!(host.ime_key(&key(b'g')), Some(true));
+    *value.borrow_mut() = "new value".into();
+    host.facts(json!({"updated":true}));
+    assert!(!host.text().contains('ㅎ'), "an external value change discards stale composition");
+    assert_eq!(host.ime_key(&key(b'g')), Some(true));
+    host.window_focus(false);
+    host.window_focus(true);
+    assert!(!host.text().contains('ㅎ'), "losing focus discards the uncommitted composition");
+    drop(host); scene::destroy(mount);
+
+    let mount = scene::create(scene::VIEW);
+    let mut secure = Host::new(mount, Box::new(Form(value, true)), "", None);
+    secure.facts(json!({}));
+    assert_eq!(secure.ime_key(&key(b'g')), Some(false));
+    assert!(!secure.text().contains('ㅎ'), "secure fields never enter the input method");
+    drop(secure); scene::destroy(mount);
+    unsafe { crate::input_method::ime_set(c"".as_ptr()); }
+}
+
+#[test]
 fn secure_native_fields_mask_unicode_and_never_copy_secrets() {
     struct Form(Rc<RefCell<String>>);
     impl NativeApp for Form {

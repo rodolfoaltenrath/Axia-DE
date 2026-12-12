@@ -1,7 +1,7 @@
 use super::{
     append, character, dictionary, drop_last, text, KeyInfo, Output, Ui, MAX_CANDIDATES, PAGE,
 };
-use std::{cmp::Ordering, ops::Range};
+use std::{cmp::Ordering, ops::Range, sync::Arc};
 struct Entry {
     text: Range<usize>,
     key: Range<usize>,
@@ -100,7 +100,7 @@ impl Dictionary {
     }
 }
 pub(super) struct Pinyin {
-    dict: Option<Dictionary>,
+    dict: Option<Arc<Dictionary>>,
     tried: bool,
     raw: Vec<u8>,
     acc: Vec<u8>,
@@ -121,7 +121,7 @@ impl Pinyin {
     #[cfg(test)]
     pub(super) fn for_test(data: Option<Vec<u8>>) -> Self {
         Self {
-            dict: data.map(Dictionary::parse),
+            dict: data.map(|data| Arc::new(Dictionary::parse(data))),
             tried: true,
             ..Self::default()
         }
@@ -129,7 +129,7 @@ impl Pinyin {
     pub(super) fn load(&mut self) -> (bool, bool) {
         if !self.tried {
             self.tried = true;
-            self.dict = dictionary::load(dictionary::PINYIN_NAMES).map(Dictionary::parse);
+            self.dict = dictionary::load(dictionary::PINYIN_NAMES).map(|data| Arc::new(Dictionary::parse(data)));
         }
         (
             self.dict.is_some(),
@@ -137,6 +137,14 @@ impl Pinyin {
                 .as_ref()
                 .is_some_and(|dict| !dict.entries.is_empty()),
         )
+    }
+    pub(super) fn share_dictionary(&mut self, source: &Self) {
+        self.dict = source.dict.clone();
+        self.tried = source.tried;
+    }
+    #[cfg(test)]
+    pub(super) fn shares_dictionary(&self, other: &Self) -> bool {
+        self.dict.as_ref().zip(other.dict.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
     }
     pub(super) fn reset_text(&mut self) {
         self.raw.clear();

@@ -669,6 +669,19 @@ jobs:
           name: axia-idle
           path: ${{ runner.temp }}/axia-idle/
           if-no-files-found: warn
+      - name: Native text fields with Korean, Japanese and Chinese input
+        if: matrix.gpu == 1
+        env:
+          AXIA_IME_OUTPUT: ${{ runner.temp }}/axia-ime
+        run: |
+          dnf install -y google-noto-sans-cjk-fonts
+          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test ime_runtime -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.gpu == 1
+        with:
+          name: axia-ime
+          path: ${{ runner.temp }}/axia-ime
+          if-no-files-found: warn
   rpm:
     needs: [desktop, runtime-memory]
     runs-on: ubuntu-latest

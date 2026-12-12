@@ -72,6 +72,24 @@ fn named(name: &[u8], shift: bool) -> KeyInfo {
 }
 
 #[test]
+fn independent_compositions_share_dictionaries_without_sharing_input() {
+    let mut first = instance(b"kana", true);
+    let mut second = Ime::default();
+    second.kana.share_dictionary(&first.kana);
+    second.pinyin.share_dictionary(&first.pinyin);
+    assert!(first.kana.shares_dictionary(&second.kana));
+    assert!(first.pinyin.shares_dictionary(&second.pinyin));
+    second.engine = Engine::Kana;
+    second.set_context(true);
+    feed(&mut first, b"nihongo_");
+    assert!(text(&second.state.preedit).is_empty());
+    feed(&mut second, b"nihongo_");
+    assert_eq!(text(&second.state.preedit), "日本語".as_bytes());
+    second.reset();
+    assert_eq!(text(&first.state.preedit), "日本語".as_bytes());
+}
+
+#[test]
 fn korean_compounds_and_backspace_match_frozen_legacy_examples() {
     for (input, expected) in [(b"gksrmf^".as_slice(), "한글"), (b"rhkrtk^", "곽사")] {
         let mut ime = instance(b"hangul", false);

@@ -858,11 +858,15 @@ void js_key(int code, int value) {
     int to_app = wl_key(code, value, &k);                       /* the focused Wayland app */
     if (to_app == 1) { drain_jobs(); return; }
     if (value && !to_app) {
-        char commit[512];
-        int used = ime_key(&k, commit, sizeof commit);
-        if (commit[0]) ime_commit(commit);
-        if (ime_changed()) ime_event();
-        if (used) { drain_jobs(); return; }
+        int native_ime = axia_view_ime_key(&k);
+        if (native_ime == 1) { js_native_view_notify(); drain_jobs(); return; }
+        if (!native_ime) {
+            char commit[512];
+            int used = ime_key(&k, commit, sizeof commit);
+            if (commit[0]) ime_commit(commit);
+            if (ime_changed()) ime_event();
+            if (used) { drain_jobs(); return; }
+        }
     }
     int flags = k.shift | k.ctrl << 1 | k.alt << 2 | k.altgr << 3 | k.meta << 4 | k.caps << 5 | k.dead << 6 | (to_app == 2) << 7;
     char named[32];

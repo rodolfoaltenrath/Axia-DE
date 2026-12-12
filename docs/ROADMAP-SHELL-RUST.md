@@ -670,8 +670,16 @@ adaptador fino para os `.lpk`; os despertares ociosos caem na tabela da Fase 0.
 
 Antes, completar os widgets de `native_view/`. Lacunas conhecidas:
 
-- [ ] Composição do IME no campo de texto (o texto em composição ainda não é
-      mostrado; o confirmado entra normalmente).
+- [ ] Composição do IME nos campos e editores nativos.
+      **Avanço parcial:** os campos `input` do host nativo têm composição
+      própria, candidatos, confirmação e descarte ao perder foco. Dicionários
+      são compartilhados com o motor da sessão; campos seguros não entram no
+      IME. A caixa permanece aberta para editores que desenham o próprio texto,
+      destaque de segmentos e validação física. Em Fedora 44 passaram 749
+      testes da shell (sete ignorados), testes adicionais de posicionamento e
+      alteração externa do valor, build GPU=1 e quatro cenários headless com
+      coreano, japonês e chinês; o render headless usa CPU. Capturas em
+      `build/validation/native-ime-final2`; detalhes em `NATIVE-SHELL.md`.
 - [ ] Arrastar e soltar entre views.
 - [ ] Navegação por teclado e anel de foco.
 - [ ] Listas virtualizadas.
