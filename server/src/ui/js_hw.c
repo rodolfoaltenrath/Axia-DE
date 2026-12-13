@@ -442,7 +442,20 @@ static JSValue f_hwinfo_scan(JSContext *c, JSValueConst t, int argc, JSValueCons
     return json_or_null(c, hwscan_json(hwscan_root()));
 }
 
-static const JSCFunctionListEntry hwinfo_funcs[] = { JS_CFUNC_DEF("scan", 0, f_hwinfo_scan) };
+extern char *hw_suggest_json(const char *input);
+static JSValue f_hwinfo_suggest(JSContext *c, JSValueConst t, int argc, JSValueConst *argv) {
+    (void)t;
+    if (!argc) return JS_NULL;
+    size_t len = 0;
+    const char *input = JS_ToCStringLen(c, &len, argv[0]);
+    if (!input) return JS_EXCEPTION;
+    char *result = len <= 4 * 1024 * 1024 && !memchr(input, 0, len) ? hw_suggest_json(input) : NULL;
+    JS_FreeCString(c, input);
+    return json_or_null(c, result);
+}
+static const JSCFunctionListEntry hwinfo_funcs[] = {
+    JS_CFUNC_DEF("scan", 0, f_hwinfo_scan), JS_CFUNC_DEF("suggest", 1, f_hwinfo_suggest)
+};
 
 /* ---- lord.sysinfo (System Information, docs/BENCHMARK.md) ---- */
 

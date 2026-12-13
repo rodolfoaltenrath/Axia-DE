@@ -177,7 +177,7 @@ minificado segundo o metafile, não memória residente ou tamanho do módulo iso
 | [sdk/sound.js](../sdk/sound.js) | sim | 711 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
 | [sdk/statusitems.js](../sdk/statusitems.js) | sim | 419 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
 | [sdk/store.js](../sdk/store.js) | sim | 360 | Base/exports compartilhados dos apps |
-| [sdk/suggestengine.js](../sdk/suggestengine.js) | sim | 4412 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
+| [rust/axia-hw/src/suggest.rs](../rust/axia-hw/src/suggest.rs) | não | — | Motor de sugestões migrado para Rust; o adaptador de sessão consulta a ABI nativa |
 | [sdk/suggestions.js](../sdk/suggestions.js) | sim | 2630 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |
 | [sdk/sysopen.js](../sdk/sysopen.js) | sim | 1362 | Base/exports compartilhados dos apps |
 | [sdk/system.js](../sdk/system.js) | sim | 1203 | Candidato a separar a responsabilidade da sessão; compatibilidade atual compartilhada |

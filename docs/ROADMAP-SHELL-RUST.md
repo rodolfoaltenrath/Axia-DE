@@ -819,7 +819,16 @@ views nativas lerem direto, sem JSON.
       simulado. Não foi medida redução de consumo em hardware físico. Os demais
       modelos e a interface do painel continuam pendentes.
 - [ ] Sugestões, atualizações e `smart.js`, conforme o inventário da Fase 0
-      (parte está indisponível no Fedora).
+      (parte está indisponível no Fedora). O motor de sugestões de hardware
+      agora pertence ao Rust: condições, pacotes, dispositivos USB, firmware,
+      prioridades, dispensas e novidades. O adaptador coleta fatos da API de
+      pacotes e verifica planos; a persistência, varredura e notificações ainda
+      usam a camada existente. O módulo e os testes JavaScript de regras foram
+      removidos. Testes Rust verificam 59 casos capturados da implementação
+      anterior, integridade dos dados, traduções e ABI; a sessão headless usa
+      fatos e pacotes simulados para conferir planos, dispensa e novidades.
+      O backend de pacotes Debian e hardware real não foram validados no Fedora;
+      hosts sem a nova capacidade não oferecem essas sugestões.
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,
       outros adaptadores restantes): trocar por eventos empurrados do Rust.
       Impressão e scanner também entregam conclusões por `eventfd` do worker Rust;

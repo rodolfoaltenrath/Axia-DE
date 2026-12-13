@@ -168,8 +168,8 @@ EOF
     if have node && have cargo; then run "smart-parse-test (Rust model + sdk/smartparse.js)" node tests/smart_parse_test.mjs
     else skip "smart-parse-test" "node and cargo"; fi
     # the Store's "Suggested for your computer" rules (assets/store/suggestions.json)
-    if have node; then run "suggest-engine-test (sdk/suggestengine.js)" node tests/suggest_engine_test.mjs
-    else skip "suggest-engine-test" "node"; fi
+    if have cargo; then run "suggest-engine-test (Rust hardware rules)" cargo test --manifest-path ../rust/Cargo.toml -p axia-hw suggest
+    else skip "suggest-engine-test" "cargo"; fi
     # the overlay scroll bar's model (sdk/scrollbar.js): geometry, thumb hit-test and drag, fade timing
     if have node; then run "scrollbar-model-test (sdk/scrollbar.js)" node tests/scrollbar_model_test.mjs
     else skip "scrollbar-model-test" "node"; fi

@@ -619,7 +619,7 @@ void hw_act_firmware_missing(const AdminReq *r, const char *arg, size_t len) {
     int k = hwscan_fw_missing("", log, n, m, HWSCAN_FW_MAX);
     free(log);
     for (int i = 0; i < k; i++)
-        admin_say("LOG", "fw %s %s", m[i].file, m[i].driver[0] ? m[i].driver : "-");   /* i18n-ok: protocol line parsed by sdk/suggestengine.js */
+        admin_say("LOG", "fw %s %s", m[i].file, m[i].driver[0] ? m[i].driver : "-");   /* i18n-ok: protocol line parsed by rust/axia-hw/src/suggest.rs */
     admin_ok("hw.firmwareChecked", NULL);
 }
 

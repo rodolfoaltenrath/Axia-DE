@@ -717,6 +717,9 @@ jobs:
           name: axia-pim-alarm
           path: ${{ runner.temp }}/axia-pim-alarm
           if-no-files-found: warn
+      - name: Store suggestions native policy
+        if: matrix.gpu == 1
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test suggestions_runtime -- --ignored --nocapture
       - name: Network indicator native sampling
         if: matrix.gpu == 1
         env:

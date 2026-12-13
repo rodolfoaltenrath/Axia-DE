@@ -260,3 +260,21 @@ pub unsafe extern "C" fn brf_chromium_state(cfg: *const c_char, on: *mut c_int, 
 pub unsafe extern "C" fn brf_result_json(chromium: *const BrfResult, firefox: *const BrfResult) -> *mut c_char {
     malloc_bytes(brframe::result_json(&*chromium, &*firefox).as_bytes())
 }
+
+/// Evaluate Store suggestion policy across the existing JSON compatibility boundary.
+/// The returned allocation belongs to the C caller.
+#[no_mangle]
+pub unsafe extern "C" fn hw_suggest_json(input: *const c_char) -> *mut c_char {
+    if input.is_null() { return std::ptr::null_mut(); }
+    let Ok(request) = serde_json::from_slice::<serde_json::Value>(CStr::from_ptr(input).to_bytes()) else { return std::ptr::null_mut(); };
+    let output = match request["op"].as_str() {
+        Some("evaluate") => {
+            let blocked: Vec<String> = request["blocked"].as_array().into_iter().flatten().filter_map(|v|v.as_str().map(str::to_owned)).collect();
+            serde_json::json!(crate::suggest::evaluate(&request["data"], &request["facts"], &request["info"], &request["dismissed"], &blocked))
+        },
+        Some("firmware") => serde_json::json!(crate::suggest::firmware_from_log(&request["lines"])),
+        Some("fresh") => serde_json::json!(crate::suggest::fresh(&request["list"], &request["notified"])),
+        _ => return std::ptr::null_mut(),
+    };
+    match serde_json::to_vec(&output) { Ok(bytes) => malloc_bytes(&bytes), Err(_) => std::ptr::null_mut() }
+}

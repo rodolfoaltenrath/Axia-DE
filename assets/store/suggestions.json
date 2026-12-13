@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "Store -> Discover, 'Suggested for your computer': which Debian packages to offer for the detected hardware (sdk/suggestengine.js, docs/PACKAGES.md). Texts live in assets/locales/<lang>/store.json under suggest.<id>.*. Every package named here is checked against the package index before it is offered.",
+  "about": "Store -> Discover, 'Suggested for your computer': which Debian packages to offer for the detected hardware (rust/axia-hw/src/suggest.rs, docs/PACKAGES.md). Texts live in assets/locales/<lang>/store.json under suggest.<id>.*. Every package named here is checked against the package index before it is offered.",
   "rules": [
     {
       "id": "vmwareTools",

@@ -1,5 +1,5 @@
 //! Read-only hardware facts for the Store's "Suggested for your computer" (apps/store,
-//! sdk/suggestengine.js, assets/store/suggestions.json; see docs/PACKAGES.md).
+//! rust/axia-hw/src/suggest.rs, assets/store/suggestions.json; see docs/PACKAGES.md).
 //!
 //! Everything here reads world-readable kernel files without root: DMI strings
 //! (/sys/class/dmi/id), the device tree model (/proc/device-tree), PCI and USB IDs and their drivers

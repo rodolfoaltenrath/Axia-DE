@@ -15,6 +15,7 @@ mod ffi;
 pub mod hwscan;
 pub mod power;
 pub mod smart;
+pub mod suggest;
 mod smart_refresh;
 pub mod uevent;
 

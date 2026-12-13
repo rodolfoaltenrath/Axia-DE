@@ -9,7 +9,7 @@
 //   unseenSuggestions()     installable ones not looked at yet (the badge)
 //
 // Detection only reads the kernel's hardware files; the rules are data
-// (assets/store/suggestions.json, sdk/suggestengine.js). Nothing is sent anywhere and nothing is
+// (assets/store/suggestions.json, rust/axia-hw/src/suggest.rs). Nothing is sent anywhere and nothing is
 // installed without the user: Install goes through the Store's plan and pkg-install.
 import { createStore } from './store.js';
 import { settings } from './settings.js';
@@ -17,10 +17,9 @@ import { admin } from './admin.js';
 import { notify } from './notify.js';
 import { t } from './i18n.js';
 import { wm } from './windows.js';
-import { evaluate, firmwareFromLog, fresh } from './suggestengine.js';
 import DATA from '../assets/store/suggestions.json';
 
-const has = () => typeof lord !== 'undefined' && !!lord.hwinfo && !!lord.pkg;
+const has = () => typeof lord !== 'undefined' && typeof lord.hwinfo?.suggest === 'function' && !!lord.pkg;
 const pkgReady = () => has() && lord.pkg.available();
 
 export const SUGGEST_DEFAULTS = { dismissed: [], notified: [], seen: [] };
@@ -36,10 +35,29 @@ const info = (name) => { try { return lord.pkg.info(name); } catch (e) { return 
 // an installable card only when its plan can be made (a dependency may live in a component that
 // isn't enabled: nvidia-driver needs contrib as well as non-free)
 const plannable = (names) => { try { return !!lord.pkg.plan({ install: names }).ok; } catch (e) { return true; } };
+// Rust owns matching, grouping and ordering. The JS compatibility layer only
+// supplies package facts and evaluates the proposed installation plans.
+const policy = (input) => lord.hwinfo.suggest(JSON.stringify(input));
+function evaluate(data, detected, { dismissed }) {
+  const names = new Set([
+    ...data.rules.flatMap((rule) => rule.packages || []),
+    ...Object.values(data.usb?.vendors || {}).flatMap((vendor) => [...(vendor.printer || []), ...(vendor.scanner || [])]),
+    ...(data.usb?.ippUsb || []), ...(data.firmware?.map || []).map((item) => item.package),
+  ]);
+  const packages = Object.fromEntries([...names].map((name) => [name, info(name)]));
+  const request = { op: 'evaluate', data, facts: detected, info: packages, dismissed };
+  const proposed = policy(request) || [];
+  const blocked = proposed.filter((entry) => entry.state === 'install' && !plannable(entry.install)).map((entry) => entry.id);
+  return blocked.length ? policy({ ...request, blocked }) || [] : proposed;
+}
+const firmwareFromLog = (lines) => policy({ op: 'firmware', lines }) || [];
+const fresh = (list, notified) => has() ? policy({ op: 'fresh', list, notified }) || []
+  : (Array.isArray(list) ? list : []).filter((entry) => (entry.state === 'install' || entry.state === 'setup') && !(Array.isArray(notified) && notified.includes(entry.id)));
+
 
 export function reevaluate() {
   if (!facts || !pkgReady()) { suggestions.set({ list: [], ready: !!facts }); return []; }
-  const list = evaluate(DATA, facts, { info, check: plannable, dismissed: prefs().dismissed });
+  const list = evaluate(DATA, facts, { dismissed: prefs().dismissed });
   suggestions.set({ list, fixture: !!facts.fixture, ready: true });
   return list;
 }
