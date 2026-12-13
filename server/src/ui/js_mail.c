@@ -37,7 +37,7 @@
 #define MAIL_REQ_MAX (24u << 20)
 extern int axia_mail_wake_fd(void);
 extern void axia_mail_wake_signal(void);
-extern char *axia_pim_alarm_request(const char *input);
+extern char *axia_pim_alarm_request(const char *input, const char *home);
 extern void axia_pim_alarm_free(char *output);
 
 static const char *arg_str(JSContext *c, int argc, JSValueConst *argv, int i, size_t *len) {
@@ -133,7 +133,7 @@ static JSValue f_alarm_schedule(JSContext *c, JSValueConst t, int argc, JSValueC
     size_t len = 0;
     const char *input = arg_str(c, argc, argv, 0, &len);
     if (!input || len > MAIL_REQ_MAX) { if (input) JS_FreeCString(c, input); return JS_NULL; }
-    char *output = axia_pim_alarm_request(input);
+    char *output = axia_pim_alarm_request(input, getenv("HOME"));
     JS_FreeCString(c, input);
     if (!output) return JS_NULL;
     JSValue result = JS_ParseJSON(c, output, strlen(output), "<pim-alarm>");

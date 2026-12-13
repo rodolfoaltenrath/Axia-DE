@@ -797,9 +797,15 @@ views nativas lerem direto, sem JSON.
       IPv6 e encapsulados) e seus testes agora são Rust. O agendamento de
       alarmes PIM, lista, adiamentos, deduplicação e prazos também pertencem ao
       Rust; um timerfd CLOCK_BOOTTIME integrado ao poll substitui o timer JS
-      durante operação normal, com fallback se o descritor falhar. O adaptador
-      ainda consulta o helper, persiste a confirmação e apresenta notificações.
-      Modelos e demais transportes ainda precisam migrar; este item permanece aberto.
+      durante operação normal, com fallback se o descritor falhar. A confirmação
+      dos alarmes também é mesclada e gravada pelo perfil Rust, sem depender do
+      espelho de settings ou aceitar dados antigos do adaptador; configurações
+      não relacionadas são preservadas. Testes Rust cobrem perfis, inicialização,
+      deduplicação e gravação pendente; a sessão headless com o helper real
+      verificou gravação em disco, sincronização do espelho, ausência de escrita
+      JS e repetição com espelho antigo, além do adiamento e fallback do timer.
+      O adaptador ainda consulta o helper e apresenta notificações. Modelos e
+      demais transportes ainda precisam migrar; este item permanece aberto.
 - [ ] Rede, discos e hardware: modelos e vigilância (`netmodel.js`,
       `hardware.jsx`; a vigilância de discos já é residente em Rust).
       **Avanço parcial:** o indicador de tráfego tem amostragem de `/proc/net/dev`,

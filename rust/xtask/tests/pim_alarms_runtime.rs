@@ -20,6 +20,9 @@ fn native_pim_alarms_ring_once_persist_and_snooze() {
         "savedEvent",
         "ring",
         "persisted",
+        "onDisk",
+        "mirrored",
+        "noJsWrites",
         "deduplicated",
         "snoozed",
         "saved",
@@ -81,7 +84,9 @@ const until=async fn=>{for(let i=0;i<160;i++){if(fn())return true;await sleep(50
 render(h(View,{style:{width:640,height:700,backgroundColor:'#e8e8e8'}}));
 async function run(){
  const native=typeof lord.mail.alarmSchedule==='function',calls=[];
- let jsInitialTimers=0, timerWakes=0;
+ let jsInitialTimers=0, timerWakes=0, jsPimWrites=0;
+ const settingsState=lord.settings.state;
+ lord.settings.state=(input)=>{if(input?.cmd==='patch'&&input.patch?.pimAlarms)jsPimWrites++;return settingsState(input);};
  const oldTimeout=globalThis.setTimeout;
  globalThis.setTimeout=(fn,ms,...args)=>{if(ms===1500)jsInitialTimers++;return oldTimeout(fn,ms,...args);};
  const original=lord.mail.alarmSchedule;
@@ -97,15 +102,22 @@ async function run(){
  const priorWakes=timerWakes;
  const ring=await until(()=>notifyHistory.get().some(n=>n.title==='PIM alarm fixture'));
  const timerWake=timerWakes>priorWakes;
- const persisted=Object.keys(settings.get().pimAlarms?.fired||{}).some(k=>k.startsWith(`${cal}|rust-alarm-fixture|`));
+ const hasFired=state=>Object.keys(state.pimAlarms?.fired||{}).some(k=>k.startsWith(`${cal}|rust-alarm-fixture|`));
+ const persisted=hasFired(settingsState({cmd:'snapshot'}).state);
+ const onDisk=await until(()=>{try{return hasFired(JSON.parse(lord.settings.load()||'{}'));}catch(_){return false;}});
+ const mirrored=await until(()=>hasFired(settings.get()));
+ const oldGet=settings.get;
+ settings.get=()=>({...oldGet(),pimAlarms:{fired:{}}});
  await mailRequest('cal-update',{id:cal,name:'PIM alarm fixture updated'});await sleep(700);
+ settings.get=oldGet;
+ const noJsWrites=jsPimWrites===0;
  const hits=notifyHistory.get().filter(n=>n.title==='PIM alarm fixture');
  const deduplicated=hits.length===1;
  const notice=hits[0],snooze=notice?.actions?.find(a=>a.id==='snooze');
  if(snooze)runAction(notice,snooze);
  const snoozed=await until(()=>calls.some(c=>c.cmd==='snooze'))&&calls.some(c=>c.cmd==='arm'&&c.result?.wait<=60000);
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
- console.log('pim_alarm-observation '+JSON.stringify({native,nativeTimer,timerWake,noJsTimer,savedEvent,ring,persisted,deduplicated,snoozed,saved:!!saved?.ok}));
+ console.log('pim_alarm-observation '+JSON.stringify({native,nativeTimer,timerWake,noJsTimer,savedEvent,ring,persisted,onDisk,mirrored,noJsWrites,deduplicated,snoozed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('pim_alarm driver: '+(error.stack||error))),100);
 "#;

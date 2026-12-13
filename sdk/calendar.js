@@ -21,7 +21,6 @@ import { useEffect, useState } from 'react';
 import { createStore, useStore } from './store.js';
 import { mailRequest, onMailEvent } from './mail.js';
 import { notify, dismissNotification } from './notify.js';
-import { settings } from './settings.js';
 import { t, formatTime } from './i18n.js';
 import { wm, getApp } from './windows.js';
 
@@ -96,9 +95,8 @@ function applyDeadline(result) {
 
 function arm() {
   if (timer) { clearTimeout(timer); timer = null; }
-  const result = schedule('arm', { fired: settings.get().pimAlarms?.fired || {} });
-  if (!result) return;
-  if (result.fired) settings.set({ pimAlarms: { ...(settings.get().pimAlarms || {}), fired: result.fired } });
+  const result = schedule('arm');
+  if (!result || result.error) return;
   for (const alarm of result.due || []) ring(alarm);
   applyDeadline(result);
 }
