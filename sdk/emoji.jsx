@@ -149,12 +149,19 @@ function closePanel() {
   command({ action: 'close' });
   globalThis.__lordNativeView?.();
 }
-// What the picker says: it opened or closed, a choice, or "More…".
+// What the picker says: it opened or closed, a choice, or "More…". A choice arrives while the panel
+// still has the keyboard: it is typed when the session says the panel closed, which is also when the
+// window gets its focus back (insert() itself waits for the rest of that batch of effects).
+let picked = null;
 emojiBridge.perform = (effect) => {
   if (effect.action === 'state') {
     shown = !!effect.open;
-    if (!shown) release();
-  } else if (effect.action === 'pick') emoji.insert(effect.text, target);
+    if (shown) return;
+    const text = picked;
+    picked = null;
+    if (text == null) release();
+    else emoji.insert(text, target);
+  } else if (effect.action === 'pick') picked = effect.text;
   else if (effect.action === 'more') wm.open('characters');
 };
 // ❖. and ❖⌃Space: the keys are in sdk/shortcuts.js.

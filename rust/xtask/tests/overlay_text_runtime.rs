@@ -25,7 +25,7 @@ import {AppWindowContext} from '@ROOT@/sdk/components.jsx';
 import {ThemeProvider} from '@ROOT@/sdk/theme.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
 import {enableShellLayers} from '@ROOT@/sdk/layers.js';
-import {emoji,EmojiPanel,panel} from '@ROOT@/sdk/emoji.jsx';
+import {emoji} from '@ROOT@/sdk/emoji.jsx';
 import {settings} from '@ROOT@/sdk/settings.js';
 import {clipboard,clipboardHistory,clipboardPanel,ClipboardPanel,toggleClipboardPanel} from '@ROOT@/sdk/clipboard.js';
 import {media} from '@ROOT@/sdk/media.js';
@@ -42,21 +42,24 @@ const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});
 const id=wm.open('characters');
 enableShellLayers();
 render(h(ThemeProvider,{tokens:theme},h(View,{style:{width:1000,height:700,backgroundColor:theme.windowBg}},
- h(AppWindowContext.Provider,{value:{id,args:{},focused:true}},h(View,{style:{width:900,height:600}},h(app.Component))),h(EmojiPanel),h(ClipboardPanel))));
+ h(AppWindowContext.Provider,{value:{id,args:{},focused:true}},h(View,{style:{width:900,height:600}},h(app.Component))),h(ClipboardPanel))));
 // a field is found by its value, or by its placeholder while it is empty
 const field=value=>handle?lord.nativeViews.findText(handle,value):0;
 const key=(name,chr='')=>{__lordKey(0,1,name,chr,name,0);__lordKey(0,0,name,'',name,0);globalThis.__lordNativeView();};
 const type=async text=>{for(const chr of text){key(chr,chr);await sleep(30);}};
+// the picker is a scene view of the session: what it shows is asked to the host
+const picker=()=>lord.nativeApps.request(JSON.stringify({cmd:'controlCenter',action:'status'})).handle;
+const drive=fn=>until(()=>{globalThis.__lordNativeView?.();return fn();});
 async function run(){
  await until(()=>!!field('Search emoji'));await sleep(150);
  const [x,y,w,height]=lord.getLayout(field('Search emoji'));
  for(const kind of ['down','up']){const px=x+w/2,py=y+height/2,target=lord.nativeViews.pointer(kind,lord.nativeViews.hitTest(px,py),px,py,0);__lordEvent(kind,target,px,py,0);globalThis.__lordNativeView();}
  await sleep(100);await type('zz');const typed=await until(()=>!!field('zz'));
- emoji.open();const opened=panel.get();await sleep(200);
+ emoji.open();const opened=await drive(()=>picker()>0);await sleep(300);
  await type('pizza');await sleep(200);
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
  key('Enter');
- const inserted=await until(()=>!!field('zz🍕'));const closed=!panel.get();
+ const inserted=await until(()=>!!field('zz🍕'));const closed=await drive(()=>picker()===0);
  // opened again and given up: typing goes on in the same field
  await sleep(150);emoji.open();await sleep(200);key('Escape');await sleep(250);await type('q');
  const returned=await until(()=>!!field('zz🍕q'));
