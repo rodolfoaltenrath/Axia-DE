@@ -2218,6 +2218,9 @@ impl Host {
         }
     }
     pub fn deadline(&self) -> Option<f64> {
+        // tick() leaves icons alone, so nothing would ever consume their pending changes: a wake-up
+        // for one would be asked for again at once, forever.
+        if self.icon_mode().is_some() { return None; }
         if self.appearance.as_ref().is_some_and(|source| source.pending()) || self.preferences.as_ref().is_some_and(|(_, changes)| changes.pending()) || self.locale.as_ref().is_some_and(|source| source.pending()) || self.app.invalidated() || self.window_source.as_ref().is_some_and(|(_, changes)| changes.pending()) { return Some(0.); }
         [
             self.next_sync,

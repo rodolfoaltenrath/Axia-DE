@@ -1983,3 +1983,23 @@ fn notes_host_wakes_for_another_native_view_without_waiting_for_refresh() {
     drop(host);
     scene::destroy(mount);
 }
+
+#[test]
+fn an_icon_never_asks_to_be_woken_for_changes_it_will_not_consume() {
+    // tick() skips icons; an app that stays invalidated (Notes, Force Quit: a change to their store
+    // is only consumed by a sync) kept the compositor polling with a zero timeout.
+    struct Stale;
+    impl NativeApp for Stale {
+        fn request(&mut self, _: &Value) -> Value { json!({"tree":{"kind":"view"}}) }
+        fn invalidated(&self) -> bool { true }
+        fn pixels(&self, _: &str) -> Option<(usize, usize, &[u8])> { None }
+    }
+    let mount = scene::create(scene::VIEW);
+    let mut host = Host::new(mount, Box::new(Stale), "", None);
+    host.facts(json!({"icon":32}));
+    assert_eq!(host.deadline(), None);
+    host.facts(json!({}));
+    assert_eq!(host.deadline(), Some(0.), "a window does consume it, on its next tick");
+    drop(host);
+    scene::destroy(mount);
+}
