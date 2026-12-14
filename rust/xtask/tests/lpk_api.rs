@@ -272,7 +272,8 @@ import path from 'node:path';
 import { build } from 'esbuild';
 const root = process.argv[1], reports = [];
 for (const appHost of [false, true]) {
-  const result = await build({ entryPoints: [path.join(root, 'sdk/index.js'),path.join(root, 'themes/default/components/Window.jsx'),path.join(root,'sdk/nativeapps.js')], outdir: '.lpk-contract', bundle: true, write: false,
+  // The theme imports the menu directly; it is not exported by sdk/index.js.
+  const result = await build({ entryPoints: [path.join(root, 'sdk/index.js'),path.join(root, 'sdk/menu.jsx'),path.join(root, 'themes/default/components/Window.jsx'),path.join(root,'sdk/nativeapps.js')], outdir: '.lpk-contract', bundle: true, write: false,
     minify: true, format: 'esm', jsx: 'automatic', metafile: true,
     external: ['react', 'react/jsx-runtime', '@lordos/runtime'],
     alias: { '@lordos/sdk': path.join(root, 'sdk/index.js') },

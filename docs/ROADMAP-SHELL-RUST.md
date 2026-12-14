@@ -863,8 +863,8 @@ views nativas lerem direto, sem JSON.
       O transporte, o estado e o processo auxiliar do cofre continuam pendentes.
       Os casos de temperatura, gama, horários solares, transição noturna e
     coordenadas passaram do teste C de hardware para testes Rust da ABI em
-    `axia-codecs`; `make test` e `test-platform` executam `test-night` mesmo
-    quando a suíte Rust geral é desativada. A transação de modo de tela,
+    `axia-codecs`; `make test` e `test-platform` executam `test-night`; com
+    `SKIP_RUST_TESTS=1` (o `%check` do RPM) ele fica a cargo do CI de desktop. A transação de modo de tela,
     incluindo prazo monotônico e reversão, roda no serviço residente Rust; a
     confirmação é montada na cena nativa; a transação sobrevive à troca do
     controlador e solicita reversão no encerramento antes de liberar o DRM. O
