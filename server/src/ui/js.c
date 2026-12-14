@@ -356,7 +356,25 @@ static JSValue f_text_edit(JSContext *c, JSValueConst this_val, int argc, JSValu
     return v;
 }
 
+/* Pure network-list policy is available in the session and isolated app hosts. */
+extern char *axia_monitor_netmodel(const char *input);
+extern void axia_monitor_reply_free(char *reply);
+static JSValue f_network_model(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if (!argc || !JS_IsString(argv[0])) return JS_ThrowTypeError(c, "networkModel requires JSON");
+    size_t len = 0;
+    const char *input = JS_ToCStringLen(c, &len, argv[0]);
+    if (!input) return JS_EXCEPTION;
+    char *output = len <= 4 * 1024 * 1024 && !memchr(input, 0, len) ? axia_monitor_netmodel(input) : NULL;
+    JS_FreeCString(c, input);
+    if (!output) return JS_NULL;
+    JSValue result = JS_ParseJSON(c, output, strlen(output), "<network-model>");
+    axia_monitor_reply_free(output);
+    return result;
+}
+
 static const JSCFunctionListEntry lord_funcs[] = {
+    JS_CFUNC_DEF("networkModel", 1, f_network_model),
     JS_CFUNC_DEF("css", 1, f_css),
     JS_CFUNC_DEF("textEdit", 1, f_text_edit),
     JS_CFUNC_DEF("createNode", 1, f_create_node),

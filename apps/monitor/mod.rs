@@ -9,6 +9,7 @@ mod fan;
 mod geo;
 mod history;
 mod memory;
+pub mod net_model;
 mod metrics;
 mod paint;
 mod processes;

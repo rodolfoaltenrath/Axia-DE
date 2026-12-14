@@ -720,6 +720,9 @@ jobs:
       - name: Store suggestions native policy
         if: matrix.gpu == 1
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test suggestions_runtime -- --ignored --nocapture
+      - name: Native network model in session and isolated app
+        if: matrix.gpu == 1
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test network_model_runtime -- --ignored --nocapture
       - name: Network indicator native sampling
         if: matrix.gpu == 1
         env:

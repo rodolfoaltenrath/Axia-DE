@@ -817,7 +817,15 @@ views nativas lerem direto, sem JSON.
       Testes Rust cobriram contadores, histórico e reinício; sessão headless cobriu
       ativação, sinalização com painel solicitado, parada e rearme, além do fallback
       simulado. Não foi medida redução de consumo em hardware físico. Os demais
-      modelos e a interface do painel continuam pendentes.
+      modelos e a interface do painel continuam pendentes. As regras de busca,
+      endereços CIDR, filtros, agrupamento e normalização da lista de rede do
+      Monitor agora estão em Rust. A API compartilhada funciona também em apps
+      isolados e preserva referências aos fluxos e os callbacks de regras e
+      países; ordenação por locale, descritores e operações pequenas continuam
+      no adaptador JS. A suíte Node anterior foi substituída por testes Rust
+      com 65 casos derivados da suíte de 43 verificações da referência;
+      regressões adicionais cobrem IPv6 mapeado e espaços Unicode. Uma sessão
+      headless e um app isolado real verificam a ponte, callbacks e referências.
 - [ ] Sugestões, atualizações e `smart.js`, conforme o inventário da Fase 0
       (parte está indisponível no Fedora). O motor de sugestões de hardware
       agora pertence ao Rust: condições, pacotes, dispositivos USB, firmware,
@@ -1447,3 +1455,4 @@ mostraram.
 | 2026-11-30 | Fase 2: política de atualização SMART | Árvore de trabalho | A política de cache, seleção do leitor, repouso e preservação de resultados e erros passou ao modelo Rust; o SDK ainda executa as leituras e mantém seu armazenamento. O Makefile agora acompanha mudanças em axia-hw ao reconstruir a shell. Passaram 11 testes de hardware, 793 da shell, nove contratos LPK e três integrações headless com leituras simuladas. A coleta física e o transporte administrativo seguem pendentes. |
 | 2026-11-30 | Fase 2: leitura SMART residente via UDisks | Árvore de trabalho | Quando o backend administrativo retorna `admin.unavailable`, um worker Rust consulta o UDisks sem autenticação interativa; ATA usa `nowakeup` e dados essenciais ausentes não viram saúde positiva. O resultado é descartado se a identidade registrada do disco mudar, os alertas forem desativados ou houver leitura mais recente. O NVMe físico foi lido com sucesso também pelo serviço residente; ATA e repouso físico ainda não foram testados. Passaram 797 testes da shell (nove ignorados), nove contratos LPK, build Fedora CPU e três integrações headless. A tela SMART completa e o transporte JS/administrativo continuam pendentes. |
 | 2026-11-30 | Fase 2: vigilância SMART diretamente em Rust | Árvore de trabalho | O agendamento residente agora envia discos diretamente ao worker UDisks, removendo `diskwatch.js` e os comandos/efeitos de leitura pelo JavaScript. Uma ponte de compatibilidade ainda publica resumos ao SDK; dados ausentes são reportados como saúde desconhecida. Passaram 797 testes da shell (nove ignorados), nove contratos LPK, build Fedora CPU, três cenários headless normais e dois simulados. A leitura do NVMe físico pela fila nativa passou; ATA e repouso físico continuam sem teste. |
+| 2026-12-13 | Fase 2: modelo da rede do Monitor em Rust | Commit desta linha | Busca, CIDR, filtros, agrupamento e normalização da lista de rede em Rust, pela ponte `lord.networkModel` na sessão e nos apps isolados; suíte Node substituída por casos Rust. `lpk_api` (9), testes do Monitor (48), `network_model_runtime` no compositor e `make check` GPU=1 passaram em contêiner Fedora 44. Sem medição física; o item de rede, discos e hardware continua aberto. |

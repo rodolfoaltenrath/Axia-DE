@@ -173,9 +173,9 @@ EOF
     # the overlay scroll bar's model (sdk/scrollbar.js): geometry, thumb hit-test and drag, fade timing
     if have node; then run "scrollbar-model-test (sdk/scrollbar.js)" node tests/scrollbar_model_test.mjs
     else skip "scrollbar-model-test" "node"; fi
-    # (0.8.5) Monitor → Network's model (sdk/netmodel.js): search tokens, filters, the tree, sorting
-    if have node; then run "netmodel-test (sdk/netmodel.js)" node tests/netmodel_test.mjs
-    else skip "netmodel-test" "node"; fi
+    # Monitor → Network search, CIDR, filters and grouping in Rust.
+    if have cargo; then run "netmodel-test (Rust network model)" cargo test --manifest-path ../rust/Cargo.toml -p axia-app-monitor net_model
+    else skip "netmodel-test" "cargo"; fi
     if have node && have cargo && [ -d ../node_modules/esbuild ]; then
         run "native-pdf-services (document sessions, raster release and streamed search)" node tests/native_pdf_services_test.mjs
         run "native-terminal-services (events, session lifetime, close guard and effects)" node tests/native_terminal_services_test.mjs
