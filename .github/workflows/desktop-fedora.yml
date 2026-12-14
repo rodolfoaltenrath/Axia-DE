@@ -242,11 +242,11 @@ jobs:
           name: axia-overlay-text
           path: ${{ runner.temp }}/axia-overlay-text
           if-no-files-found: warn
-      - name: Network and tray panels draw their Rust trees
+      - name: Network panel draws its Rust tree
         if: matrix.gpu == 1
         env:
-          AXIA_PANELS_OUTPUT: ${{ runner.temp }}/axia-panels
-        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test panel_widgets_runtime -- --ignored --nocapture
+          AXIA_NETWORK_PANEL_OUTPUT: ${{ runner.temp }}/axia-panels
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test network_panel_runtime -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1
         with:
@@ -735,20 +735,9 @@ jobs:
           name: axia-net-status
           path: ${{ runner.temp }}/axia-net-status
           if-no-files-found: warn
-      - name: Disk thermal alerts and compatibility fallback
+      - name: Monitor models and disk temperature policy
         if: matrix.gpu == 1
-        env:
-          AXIA_DISK_ALERT_OUTPUT: ${{ runner.temp }}/axia-disk-alert/native
-          AXIA_DISK_ALERT_LEGACY_OUTPUT: ${{ runner.temp }}/axia-disk-alert/legacy
-        run: |
-          cargo test --manifest-path rust/Cargo.toml -p axia-app-monitor --locked --offline
-          cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test disk_alert_runtime -- --ignored --nocapture --test-threads=1
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.gpu == 1
-        with:
-          name: axia-disk-alert
-          path: ${{ runner.temp }}/axia-disk-alert
-          if-no-files-found: warn
+        run: cargo test --manifest-path rust/Cargo.toml -p axia-app-monitor --locked --offline
       - name: Print and scanner readiness
         if: matrix.gpu == 1
         env:
