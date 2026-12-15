@@ -143,14 +143,7 @@ pub fn symbol(name: &str, size: f64, color: &str) -> Option<Value> {
 /// The colour each place keeps in the sidebar.
 fn place_color(name: &str) -> &'static str {
     match name {
-        "home" => "#f09a52",
-        "user" => "#70aaff",
-        "desktop" => "#35b8d6",
-        "downloads" => "#58bf7a",
-        "documents" => "#5c97f0",
-        "pictures" => "#c07ae0",
-        "music" => "#2fc2ad",
-        "videos" => "#e8727c",
+        "home" | "user" | "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos" | "apps" | "network" => "#53b5f4",
         _ => "#9a9ca3",
     }
 }

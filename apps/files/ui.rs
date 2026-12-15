@@ -121,8 +121,33 @@ pub fn icon(name: &str, size: f64) -> Value {
     };
     let mut children = Vec::new();
     if folder {
-        children.push(view(json!({"position":"absolute","left":size*0.1,"top":size*0.13,"width":size*0.38,"height":size*0.25,"borderRadius":size*0.06,"backgroundColor":"#85ceff"}),vec![]));
-        children.push(view(json!({"position":"absolute","left":size*0.08,"top":size*0.29,"width":size*0.84,"height":size*0.59,"borderRadius":size*0.07,"backgroundColor":base}),vec![]));
+        children.push(view(json!({"position":"absolute","left":size*0.08,"top":size*0.16,"width":size*0.42,"height":size*0.27,"borderRadius":size*0.08,"backgroundColor":"#67c2fa"}),vec![]));
+        children.push(view(json!({"position":"absolute","left":size*0.08,"top":size*0.27,"width":size*0.84,"height":size*0.60,"borderRadius":size*0.08,"backgroundColor":"#267fc3"}),vec![]));
+        children.push(view(json!({"position":"absolute","left":size*0.08,"top":size*0.30,"width":size*0.84,"height":size*0.54,"borderRadius":size*0.07,"backgroundColor":"#55b3f1"}),vec![]));
+        children.push(view(json!({"position":"absolute","left":size*0.13,"top":size*0.31,"width":size*0.72,"height":(size*0.025).max(1.),"borderRadius":size*0.02,"backgroundColor":"#91d6ff"}),vec![]));
+    } else if matches!(name, "file-text" | "file-sheet" | "file-presentation") {
+        let (background, ink) = match name {
+            "file-sheet" => ("#34c765", "#ffffff"),
+            "file-presentation" => ("#ff922e", "#ffffff"),
+            _ => ("#e4e7ec", "#aeb8c6"),
+        };
+        children.push(view(json!({"position":"absolute","left":size*0.19,"top":size*0.08,"width":size*0.60,"height":size*0.82,"borderRadius":size*0.06,"backgroundColor":background}),vec![]));
+        children.push(view(json!({"position":"absolute","left":size*0.57,"top":size*0.08,"width":size*0.22,"height":size*0.22,"borderBottomLeftRadius":size*0.04,"backgroundColor":if name=="file-text"{"#c5ceda"}else{"rgba(255,255,255,0.32)"}}),vec![]));
+        if name == "file-sheet" {
+            for y in [0.43, 0.54, 0.65] {
+                children.push(view(json!({"position":"absolute","left":size*0.30,"top":size*y,"width":size*0.38,"height":(size*0.035).max(1.),"backgroundColor":ink}),vec![]));
+            }
+            for x in [0.30, 0.48, 0.66] {
+                children.push(view(json!({"position":"absolute","left":size*x,"top":size*0.43,"width":(size*0.035).max(1.),"height":size*0.26,"backgroundColor":ink}),vec![]));
+            }
+        } else if name == "file-presentation" {
+            children.push(view(json!({"position":"absolute","left":size*0.30,"top":size*0.40,"width":size*0.36,"height":size*0.36,"borderRadius":size*0.18,"backgroundColor":"rgba(255,255,255,0.85)"}),vec![]));
+            children.push(view(json!({"position":"absolute","left":size*0.48,"top":size*0.39,"width":size*0.19,"height":size*0.18,"backgroundColor":background}),vec![]));
+        } else {
+            for y in [0.42, 0.53, 0.64, 0.75] {
+                children.push(view(json!({"position":"absolute","left":size*0.29,"top":size*y,"width":if y==0.75 {size*0.25} else {size*0.38},"height":(size*0.04).max(1.),"borderRadius":size*0.02,"backgroundColor":ink}),vec![]));
+            }
+        }
     } else if name == "drive" {
         children.push(view(json!({"position":"absolute","left":size*0.08,"top":size*0.2,"width":size*0.84,"height":size*0.63,"borderRadius":size*0.12,"backgroundColor":"#a2aab9"}),vec![]));
         children.push(view(json!({"position":"absolute","left":size*0.18,"top":size*0.62,"width":size*0.64,"height":size*0.06,"backgroundColor":"#596677"}),vec![]));
@@ -204,7 +229,34 @@ pub(super) fn entry_icon(s: &Session, e: &Entry, size: f64, thumb: bool) -> Valu
             return json!({"type":"image","src":path,"style":{"width":size,"height":size,"objectFit":"contain","borderRadius":4}});
         }
     }
-    icon_ref(if e.dir { "folder" } else { "file" }, size)
+    icon_ref(if e.dir { "folder" } else { file_icon(&e.name) }, size)
+}
+fn file_icon(name: &str) -> &'static str {
+    let extension = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("").to_ascii_lowercase();
+    match extension.as_str() {
+        "ods" | "xls" | "xlsx" | "xlsm" | "csv" => "file-sheet",
+        "odp" | "ppt" | "pptx" => "file-presentation",
+        _ if !extension.is_empty() && kind(name) == "text" => "file-text",
+        _ => "file",
+    }
+}
+
+#[cfg(test)]
+mod file_icon_tests {
+    use super::*;
+
+    #[test]
+    fn documents_get_type_specific_icons_and_media_keep_their_fallback() {
+        for (name, expected) in [("notas.txt", "file-text"), ("orcamento.ODS", "file-sheet"),
+            ("dados.csv", "file-sheet"), ("slides.pptx", "file-presentation"),
+            ("foto.png", "file"), ("manual.pdf", "file"), ("csv", "file")] {
+            assert_eq!(file_icon(name), expected, "{name}");
+        }
+        for name in ["folder", "file-text", "file-sheet", "file-presentation"] {
+            let tree = icon(name, 64.);
+            assert!(tree["children"].as_array().is_some_and(|items| !items.is_empty()));
+        }
+    }
 }
 fn side_item(s: &Session, text: Value, command: Value, selected: bool, kind: &str) -> Value {
     let traditional = s.theme["nativeStyle"] == "adwaita";
