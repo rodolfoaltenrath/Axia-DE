@@ -432,6 +432,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "axia-libs"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "axia-mail"
 version = "0.1.0"
 dependencies = [
@@ -442,6 +449,7 @@ dependencies = [
 name = "axia-native"
 version = "0.1.0"
 dependencies = [
+ "axia-libs",
  "image",
  "libc",
  "regex",

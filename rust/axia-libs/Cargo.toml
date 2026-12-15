@@ -1,0 +1,9 @@
+[package]
+name = "axia-libs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Reusable visual foundations for native Axia applications"
+
+[dependencies]
+serde_json = "1"

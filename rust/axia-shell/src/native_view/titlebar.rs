@@ -56,16 +56,15 @@ impl TitleBar {
         let title = merge(
             json!({"position":"absolute","left":0,"right":0,"top":0,"lineHeight":height,"textAlign":"center","fontSize":13,
                 "fontWeight":600,"color":if focused {&tokens["text"]} else {&tokens["textDim"]},
-                "pointerEvents":"none","whiteSpace":"nowrap","paddingHorizontal":80}),
+                "pointerEvents":"none","whiteSpace":"nowrap","paddingHorizontal":100}),
             &chrome.map_or(Value::Null, |c| c["title"].clone()),
         );
-        let group_hot = !self.hot.is_empty();
         static LIGHTS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
         let controls = if native {
             chrome.map(|plan| &plan["buttons"]).unwrap_or_else(|| LIGHTS.get_or_init(|| json!([
-                {"key":"close","color":"#ff5f57","glyph":"×"},
                 {"key":"min","color":"#febc2e","glyph":"−"},
-                {"key":"max","color":"#28c840","glyph":"+"}
+                {"key":"max","color":"#28c840","glyph":"□"},
+                {"key":"close","color":"#ff5f57","glyph":"×"}
             ])))
         } else { &args["controls"] };
         let lights: Vec<Value> = controls
@@ -75,16 +74,20 @@ impl TitleBar {
             .iter()
             .map(|c| {
                 let key = c["key"].as_str().unwrap_or("");
+                let hot = self.hot == key;
+                let hover_color = c["color"].as_str().unwrap_or(match key {
+                    "close" => "#ff5f57", "min" => "#febc2e", "max" => "#28c840", _ => "transparent",
+                });
                 let (style, glyph) = match chrome {
                     Some(plan) => {
-                        let style = if self.hot == key { merge(plan["button"].clone(), &plan["buttonHover"]) } else { plan["button"].clone() };
-                        let glyph = merge(plan["glyph"].clone(), &json!({"color":if focused {&tokens["text"]} else {&tokens["textDim"]}}));
+                        let style = if hot { merge(plan["button"].clone(), &json!({"backgroundColor":hover_color})) } else { plan["button"].clone() };
+                        let glyph = merge(plan["glyph"].clone(), &json!({"color":if hot {json!("#1d1d1f")} else if focused {tokens["text"].clone()} else {tokens["textDim"].clone()}}));
                         (style, Some(glyph))
                     }
                     None => (
-                        json!({"width":13,"height":13,"borderRadius":7,"alignItems":"center","justifyContent":"center",
-                            "backgroundColor":if focused || group_hot {c["color"].clone()} else {tokens["lightOff"].clone()}}),
-                        group_hot.then(|| json!({"fontSize":11,"fontWeight":700,"lineHeight":13,"color":"rgba(0,0,0,0.6)"})),
+                        json!({"width":24,"height":24,"borderRadius":6,"alignItems":"center","justifyContent":"center",
+                            "backgroundColor":if hot {hover_color} else {"transparent"}}),
+                        Some(json!({"fontSize":16,"fontWeight":500,"lineHeight":22,"color":if hot {json!("#1d1d1f")} else if focused {tokens["text"].clone()} else {tokens["textDim"].clone()}})),
                     ),
                 };
                 json!({"kind":"view","key":key,"style":style,
@@ -96,7 +99,7 @@ impl TitleBar {
         let controls_style = chrome
             .map(|c| c["controls"].clone())
             .filter(Value::is_object)
-            .unwrap_or_else(|| json!({"flexDirection":"row","gap":8,"paddingVertical":6}));
+            .unwrap_or_else(|| json!({"position":"absolute","right":8,"top":8,"flexDirection":"row","gap":4,"alignItems":"center"}));
         json!({"kind":"view","key":"titlebar","style":header,
             // onClick only so the host sends the press (it goes to the nearest view that takes clicks)
             "events":{"onClick":["noop"],"onMouseDown":["drag"],"onDoubleClick":["max"]},
@@ -241,8 +244,8 @@ mod tests {
         assert_eq!(title["style"]["color"], "#fff");
         let lights = tree["children"][1]["children"].as_array().unwrap();
         assert_eq!(lights.len(), 2);
-        assert_eq!(lights[0]["style"]["backgroundColor"], "#ff5f57", "a focused window shows its colors");
-        assert!(lights[0]["children"].as_array().unwrap().is_empty(), "and no glyph until the pointer is over them");
+        assert_eq!(lights[0]["style"]["backgroundColor"], "transparent");
+        assert_eq!(lights[0]["children"][0]["label"], "×");
         assert_eq!(sync(&mut app, args(Value::Null, true))["same"], true);
     }
     #[test]
@@ -250,15 +253,15 @@ mod tests {
         let mut app = TitleBar::default();
         let tree = sync(&mut app, args(Value::Null, false))["tree"].clone();
         assert_eq!(tree["children"][0]["style"]["color"], "#888");
-        assert_eq!(tree["children"][1]["children"][0]["style"]["backgroundColor"], "#555");
-        act(&mut app, "hot", json!("*"));
+        assert_eq!(tree["children"][1]["children"][0]["style"]["backgroundColor"], "transparent");
+        act(&mut app, "hot", json!("close"));
         let tree = sync(&mut app, args(Value::Null, false))["tree"].clone();
         let light = &tree["children"][1]["children"][0];
-        assert_eq!(light["style"]["backgroundColor"], "#ff5f57", "hovering the group lights them");
+        assert_eq!(light["style"]["backgroundColor"], "#ff5f57", "only the hovered control receives its color");
         assert_eq!(light["children"][0]["label"], "×");
         act(&mut app, "hot", json!(""));
         let tree = sync(&mut app, args(Value::Null, false))["tree"].clone();
-        assert!(tree["children"][1]["children"][0]["children"].as_array().unwrap().is_empty());
+        assert_eq!(tree["children"][1]["children"][0]["children"][0]["label"], "×");
     }
     #[test]
     fn a_chrome_plan_styles_the_header_and_hovers_one_button() {
@@ -273,7 +276,7 @@ mod tests {
         assert_eq!(first["children"][0]["style"]["fontSize"], 12, "with a plan the glyph is always there");
         act(&mut app, "hot", json!("close"));
         let tree = sync(&mut app, args(chrome, true))["tree"].clone();
-        assert_eq!(tree["children"][1]["children"][0]["style"]["backgroundColor"], "#333");
+        assert_eq!(tree["children"][1]["children"][0]["style"]["backgroundColor"], "#ff5f57");
         assert_eq!(tree["children"][1]["children"][1]["style"], json!({"width":24}), "only the hovered one");
     }
     #[test]
@@ -297,16 +300,42 @@ mod tests {
                 assert_eq!(close["children"][0]["label"], "×");
                 if appearance == "adwaita" {
                     assert_eq!(lights[0]["key"], "min");
-                    assert_eq!(close["style"]["backgroundColor"], theme["hover"]);
+                    assert_eq!(close["style"]["backgroundColor"], "#ff5f57");
                 } else {
-                    assert_eq!(lights[0]["key"], "close");
+                    assert_eq!(lights[0]["key"], "min");
                     assert_eq!(tree["style"]["backgroundColor"], "#112233");
                     assert_eq!(close["style"]["backgroundColor"], "#ff5f57");
                 }
+                assert_eq!(lights.iter().map(|light| light["key"].as_str().unwrap()).collect::<Vec<_>>(), vec!["min", "max", "close"]);
+                assert_eq!(tree["children"][1]["style"]["right"], 8);
                 app.set_native_appearance(theme);
                 assert_eq!(sync(&mut app, stale.clone())["same"], true);
                 assert_eq!(app.hot, "close");
                 assert_eq!(act(&mut app, "act", json!("close"))["effects"][0]["key"], "close");
+            }
+        }
+    }
+    #[test]
+    fn each_control_has_a_visible_symbol_and_its_own_hover_color() {
+        for appearance in ["axia", "adwaita"] {
+            let theme = std::rc::Rc::new(crate::native_style::files_theme(&json!({
+                "mode":"dark","nativeAppearance":appearance,"text":"#ffffff","textDim":"#aaaaaa"
+            })));
+            let mut app = TitleBar::default();
+            app.set_native_appearance(theme);
+            for (key, glyph, color) in [("close", "×", "#ff5f57"), ("min", "−", "#febc2e"), ("max", "□", "#28c840")] {
+                act(&mut app, "hot", json!(key));
+                let tree = sync(&mut app, args(Value::Null, true))["tree"].clone();
+                let controls = tree["children"][1]["children"].as_array().unwrap();
+                for control in controls {
+                    assert!(control["children"][0]["label"].is_string());
+                    if control["key"] == key {
+                        assert_eq!(control["children"][0]["label"], glyph);
+                        assert_eq!(control["style"]["backgroundColor"], color);
+                    } else {
+                        assert_eq!(control["style"]["backgroundColor"], "transparent");
+                    }
+                }
             }
         }
     }

@@ -104,9 +104,9 @@ const pointer=(type,node,x,y)=>{const target=lord.nativeViews.pointer(type,node,
 const point=(id)=>{const node=find(id,wm.get(id)?.title||'Probe');const[x,y,w,h]=lord.getLayout(node);return[x+w/2,y+h/2];};
 const press=(node)=>{const[x,y,w,h]=lord.getLayout(node);for(const type of ['down','up'])pointer(type,lord.nativeViews.hitTest(x+w/2,y+h/2),x+w/2,y+h/2);};
 async function control(id,key){
- const frame=wm.frame(wm.get(id)),glyph=key==='max'?('@APPEARANCE@'==='adwaita'?'□':'+'):key==='min'?'−':'×';
- // Axia's lights reveal their glyphs when the pointer enters the group.
- const x=frame.x+20,y=frame.y+20;pointer('move',lord.nativeViews.hitTest(x,y),x,y);
+ const frame=wm.frame(wm.get(id)),glyph=key==='max'?'□':key==='min'?'−':'×';
+ // Symbols stay visible; only the control under the pointer gets a color.
+ const x=frame.x+frame.w-20,y=frame.y+20;pointer('move',lord.nativeViews.hitTest(x,y),x,y);
  await until(()=>{const node=find(id,glyph);return node&&lord.getLayout(node)[2]>0;});press(find(id,glyph));await sleep(70);
 }
 const Body=()=>h(View,{style:{flex:1,padding:20}},h(Text,{style:{fontSize:14,color:theme.text}},'Window body'));

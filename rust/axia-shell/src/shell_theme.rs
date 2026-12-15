@@ -40,7 +40,7 @@ pub(crate) fn tokens(source: &Value) -> Value {
         "accents":ACCENTS,
         "text":if dark {"#f5f5f7"} else {"#1d1d1f"},
         "textDim":if dark {"rgba(235,235,245,0.55)"} else {"rgba(60,60,67,0.6)"},
-        "windowBg":if dark {"#1f1f23"} else {"#ffffff"},
+        "windowBg":if dark {"#18181b"} else {"#ffffff"},
         "sidebarBg":if dark {"#26262b"} else {"#f3f3f6"},
         "separator":if dark {"rgba(255,255,255,0.08)"} else {"rgba(0,0,0,0.08)"},
         "hover":if dark {"rgba(255,255,255,0.07)"} else {"rgba(0,0,0,0.05)"},
@@ -54,7 +54,7 @@ pub(crate) fn tokens(source: &Value) -> Value {
             (false,true)=>"rgba(246,246,248,0.78)", (false,false)=>"#f2f2f5",
         },
         "windowBorder":if dark {"rgba(255,255,255,0.12)"} else {"rgba(0,0,0,0.14)"},
-        "titleBg":if dark {"#2b2b30"} else {"#ececef"},
+        "titleBg":if dark {"#202024"} else {"#ececef"},
         "dockBg":rgba(crate::glass::axia_glass_tint(dark, source["effects"] != false)),
         "dockBorder":rgba(crate::glass::axia_glass_outline(dark)),
         "lightOff":if dark {"#4a4a50"} else {"#c8c8cc"},
@@ -84,6 +84,15 @@ pub(crate) fn dock_surface(theme: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dark_windows_use_the_shared_neutral_palette() {
+        let dark = tokens(&json!({"mode":"dark"}));
+        assert_eq!(dark["windowBg"], "#18181b");
+        assert_eq!(dark["titleBg"], "#202024");
+        let light = tokens(&json!({"mode":"light"}));
+        assert_eq!(light["windowBg"], "#ffffff");
+        assert_eq!(light["titleBg"], "#ececef");
+    }
     #[test]
     fn palette_keeps_accent_order_and_unknown_fallback() {
         for (name, color) in ACCENTS {

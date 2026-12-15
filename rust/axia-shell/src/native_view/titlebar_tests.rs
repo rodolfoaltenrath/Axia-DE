@@ -159,7 +159,7 @@ fn profile_revisions_restyle_bound_headers_without_facts_and_keep_profile_owners
     hosts[0].tick(1000.);
     let title = hosts[0].find_text("Native title");
     assert_eq!(unsafe { (*crate::runtime::node_get(title)).s.color }, 0xff1d1d1f);
-    assert_eq!(hosts[0].find_text("□"), 0);
+    assert_ne!(hosts[0].find_text("□"), 0, "maximize remains visible after changing styles");
     assert_ne!(hosts[1].find_text("□"), 0);
     assert!(hosts[0].deadline().is_none());
     drop(hosts);

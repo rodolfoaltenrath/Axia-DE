@@ -21,7 +21,7 @@ impl Key {
     }
     pub(crate) fn colors(&self) -> Value {
         let mut value = json!({"mode":"dark","accent":"#0a84ff","text":"#f5f5f7","textDim":"rgba(235,235,245,0.55)",
-            "windowBg":"#1f1f23","sidebarBg":"#26262b","separator":"rgba(255,255,255,0.08)",
+            "windowBg":"#18181b","sidebarBg":"#26262b","separator":"rgba(255,255,255,0.08)",
             "hover":"rgba(255,255,255,0.07)","control":"#3a3a40","inputBg":"#2c2c31","radius":8,
             "controlRadius":7,"controlRadiusSmall":6,"groupRadius":10,"menuRadius":8,"menuItemRadius":5,
             "menuHighlight":"accent","selection":"fill","inputFocus":"ring","buttonBorder":false,"popupBg":null,
