@@ -98,6 +98,17 @@ pub fn request(input: &Value) -> Value {
             let dialog = input["dialog"] == true;
             json!({"remembers": remembers(dialog, is_auxiliary(dialog, input["siblings"].as_u64().unwrap_or(0)) || input["auxiliary"] == true)})
         }
+        "fitDialog" => {
+            let (Some(area), Some(frame)) = (Rect::from(&input["area"]), Rect::from(&input["frame"])) else {
+                return json!({"error":"app.invalidRequest"});
+            };
+            let width = input["width"].as_f64().filter(|n| n.is_finite() && *n > 0.).unwrap_or(frame.w);
+            let height = input["height"].as_f64().filter(|n| n.is_finite() && *n > 0.).unwrap_or(frame.h);
+            let w = width.min(area.w);
+            let h = height.min(area.h);
+            Rect { x: frame.x.clamp(area.x, area.x + area.w - w),
+                y: frame.y.clamp(area.y, area.y + area.h - h), w, h }.json()
+        }
         "placeLinux" => {
             let Some(area) = Rect::from(&input["area"]) else {
                 return json!({"error":"app.invalidRequest"});
@@ -215,6 +226,16 @@ mod tests {
         // a CSD window (the app draws its frame) takes no chrome
         let r = request(&json!({"op":"placeLinux","area":AREA.json(),"chrome":{"w":2,"h":43},"csd":true,"width":800,"height":600}));
         assert_eq!((r["frame"]["w"].as_f64(), r["frame"]["h"].as_f64()), (Some(800.), Some(600.)));
+    }
+
+    #[test]
+    fn dialog_resizes_stay_inside_the_current_display() {
+        let area = json!({"x":1920,"y":28,"w":1280,"h":900});
+        let frame = json!({"x":2800,"y":700,"w":400,"h":200});
+        let fit = |width, height| request(&json!({"op":"fitDialog","area":area,"frame":frame,"width":width,"height":height}));
+        assert_eq!(fit(9000, 180), json!({"x":1920.,"y":700.,"w":1280.,"h":180.}));
+        assert_eq!(fit(600, 2000), json!({"x":2600.,"y":28.,"w":600.,"h":900.}));
+        assert_eq!(fit(300, 100), json!({"x":2800.,"y":700.,"w":300.,"h":100.}));
     }
 
     #[test]

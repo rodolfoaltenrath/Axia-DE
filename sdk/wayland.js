@@ -8,8 +8,8 @@
 // menu from the app's own bar arrive as requests from the compositor.
 import { createElement as h } from 'react';
 import { dispatchFileDrag } from './filedrag.js';
-import { View, Text, Surface, addListener, onShellKeyboard, shellHasKeyboard } from '@lordos/runtime';
-import { windows, wm, registerBuiltinApp, windowChrome, pointerWorkArea, openingArea, getApp, placeLinuxWindow, activeDesktop, onActiveDesktop, surfaceState, windowPolicy } from './windows.js';
+import { View, Text, Surface, addListener, onShellKeyboard, shellHasKeyboard, displayFor } from '@lordos/runtime';
+import { windows, wm, registerBuiltinApp, windowChrome, pointerWorkArea, openingArea, workArea, getApp, placeLinuxWindow, activeDesktop, onActiveDesktop, surfaceState, windowPolicy } from './windows.js';
 import { desktopOfSurface } from './desktops.js';
 import { useAppWindow } from './components.jsx';
 import { locale, appName } from './i18n.js';
@@ -113,6 +113,12 @@ globalThis.__lordWayland = (sid, type, d = {}) => {
     case 'geometry': {                     // la app cambió su tamaño por su cuenta
       if (!win || win.maximized) break;
       const c = win.args?.csd ? { w: 0, h: 0 } : windowChrome();
+      if (win.args?.dialog) {
+        const frame = windowPolicy({ op: 'fitDialog', area: workArea(displayFor(win)), frame: wm.frame(win),
+          width: d.width + c.w, height: d.height + c.h });
+        if (frame && !frame.error) wm.setFrame(id, frame);
+        break;
+      }
       if (Math.abs(win.w - (d.width + c.w)) > 1 || Math.abs(win.h - (d.height + c.h)) > 1) wm.resize(id, d.width + c.w, d.height + c.h);
       break;
     }
