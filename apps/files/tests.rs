@@ -132,6 +132,24 @@ fn select(s: &mut Session, shared: &mut Shared, name: &str) {
     let index = s.tab().entries.iter().position(|e| e.name == name).unwrap();
     event(s, shared, "select", json!(index));
 }
+#[test]
+fn opening_a_file_location_selects_the_requested_entry() {
+    let home = Home::new();
+    home.file("other.txt", "other");
+    let wanted = home.file(".report.txt", "report");
+    let (s, _) = home.session(json!({"args":{"path":home.path(""),"select":".report.txt"}}));
+    assert!(s.hidden);
+    assert_eq!(s.selected().iter().map(|entry| entry.raw.clone()).collect::<Vec<_>>(), vec![wanted]);
+}
+#[test]
+fn opening_a_file_location_scrolls_the_selection_into_view() {
+    let home = Home::new();
+    for i in 0..80 { home.file(&format!("item-{i:03}.txt"), ""); }
+    let wanted = home.file("zz-final.txt", "");
+    let (s, _) = home.session(json!({"args":{"path":home.path(""),"select":"zz-final.txt"},"width":500,"height":300}));
+    assert_eq!(s.selected()[0].raw, wanted);
+    assert!(s.tab().offset > 0., "the selected file must be in the visible region");
+}
 fn finish(id: i32) -> ops::Job {
     let until = Instant::now() + Duration::from_secs(5);
     loop {
@@ -2119,6 +2137,22 @@ fn rendering_drop_metadata_uses_worker_facts_and_rejects_stale_destination_on_ac
     assert!(source.exists());assert!(s.error.is_some());
     s.navigate(Location::Directory(home.path("Moved")),&shared,true);
     assert!(s.render(&shared)["dropPath"].is_null(),"a new listing has not verified the destination yet");
+}
+
+#[test]
+fn unwritable_folders_and_files_block_inherited_drop_targets() {
+    let home = Home::new();
+    home.dir("Locked");
+    home.file("document.txt", "data");
+    let (mut session, shared) = home.session(json!({}));
+    let entry = session.tab_mut().entries.iter_mut().find(|e| e.name == "Locked").unwrap();
+    entry.writable = false; // cached worker result; rendering never probes the filesystem
+    let tree = session.render(&shared);
+    for name in ["Locked", "document.txt"] {
+        let cell = nodes(&tree).into_iter().find(|node| node["tooltip"] == name).unwrap();
+        assert!(cell["dropPath"].is_null());
+        assert_eq!(cell["blockFileDrop"], true);
+    }
 }
 
 fn walk<'a>(node: &'a Value, found: &mut Vec<&'a Value>) {

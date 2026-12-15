@@ -324,6 +324,8 @@
   "net.domain": "Domain (if needed)",
   "rust.networkBrowse": "Browse network",
   "rust.filename": "File name",
+  "drag.moveTo": "Move to {name}",
+  "drag.copyTo": "Copy to {name}",
   "transfer.title": "File transfers",
   "transfer.summary": "Transfers ({count} running)",
   "transfer.from": "From: {path}",

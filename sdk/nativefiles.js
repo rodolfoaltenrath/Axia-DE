@@ -44,7 +44,7 @@ export function filesEffect(effect, { handle, winId, node, act }) {
     case 'transferWindow': {
       const frame = winId ? wm.get(winId) : null;
       const child = wm.open('files', { instance: `transfers-${effect.owner}`,
-        frame: { x: (frame?.x ?? 40) + 80, y: (frame?.y ?? 40) + 60, w: 540, h: 460 },
+        frame: { x: (frame?.x ?? 40) + 80, y: (frame?.y ?? 40) + 60, w: 420, h: 320 },
         args: { transferOwner: effect.owner, parent: winId || null, dialog: true } });
       if (!child) lord.files.request(JSON.stringify({ op: 'transferClose', id: effect.owner }));
       return;

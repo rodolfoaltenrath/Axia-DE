@@ -542,6 +542,13 @@ mod tests {
         let owner = open["owner"].as_u64().unwrap();
         assert_eq!(owner, browser.id);
 
+        // Let the automatic window finish, then explicitly reopen its history.
+        for _ in 0..300 {
+            if browser.request_files(&json!({"op":"transferPoll","id":owner}))["closed"] == true { break; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        browser.request_files(&json!({"op":"event","id":owner,"action":["showTransfers"]}));
+
         let mut view = FilesView::default();
         let mut window = facts(&home.path(""));
         window["cmd"] = json!("sync");

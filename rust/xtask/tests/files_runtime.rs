@@ -97,7 +97,7 @@ fn files_browser_is_native_with_old_preferences_and_uses_real_private_files() {
                     "pickerOpen","nativeDialogs",
                     "transferOpened",
                     "transferDone",
-                    "transferDismissed",
+                    "transferClosed",
                     "pickerSave",
                     "pickerFolder",
                     "hotplug",
@@ -282,23 +282,18 @@ async function run(){
  const pickerSave=await dialog({mode:'save',start:base,name:'saved.txt'},['choose'],base+'/saved.txt');
  const pickerFolder=await dialog({mode:'folder',start:base},['choose'],base);
  const nativeDialogs=reactDialogs===0;
- // copy and paste: the shell opens the transfer window, which shows the job and dismisses it
+ // Copy and paste: the transfer window closes itself after a successful job.
  click('renamed.txt');await sleep(100);act(['copyPath']);const pathCopiedNatively=lord.clipboard.get()===base+'/renamed.txt'&&clipboardCalls===0&&lord.clipboard.state().origin==='lordos'&&!lord.clipboard.state().sensitive;
  act(['copy']);click('Folder');await sleep(40);click('Folder');await until(()=>visible('inner.txt'));act(['paste']);
  const transferOpened=await until(()=>!!transferWindow);if(transferOpened)setTransfer(transferWindow);
- const transferText=()=>transferId?lord.nativeViews.text(transferId)||'':'';
- const transferDone=await until(()=>transferText().includes('100%'))&&wm.get(transferWindow?.id)?.title===t('files.transfer.title')
-  &&lord.fs.read('files-integration/Folder/renamed.txt')==='preserved report bytes';
- let transferDismissed=false;
- if(transferDone){await sleep(100);const node=lord.nativeViews.findText(transferId,t('files.rust.dismiss')),[x,y,w,height]=lord.getLayout(node);
-  for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x+w/2,y+height/2),x+w/2,y+height/2,0);__lordEvent(type,target,x+w/2,y+height/2,0);globalThis.__lordNativeView();}
-  transferDismissed=await until(()=>transferText().includes(t('files.transfer.empty')));}
+ const transferClosed=transferOpened&&await until(()=>!wm.get(transferWindow.id));
+ const transferDone=transferClosed&&lord.fs.read('files-integration/Folder/renamed.txt')==='preserved report bytes';
  setTransfer(null);await until(()=>!transferId);act(['back']);await until(()=>visible('renamed.txt'));
  facts=disk(false);lord.nativeViews.action(handle,{action:['disks'],extra:{disks:facts}});const hotplug=await until(()=>text().includes('USB integration'));const nativeDiskWatch=diskWatchCalls===0;
  const failed=()=>['The drive is no longer available.', 'Could not complete the drive operation.', 'Access to the drive was not authorized.'].some(message=>text().includes(message));
  act(['volumeOpen',fakeDisk]);const mountRejected=await until(failed);
  show(false);await until(()=>!handle);const closed=!handle&&!iconHandle;
- console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,nativeArchiveExtract,nativeArchiveCreate,nativeArchivePreview,nativeVideoThumbnail,nativeVideoPreview,nativeFileOpener,mimeCalls,openedFiles,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferDismissed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
+ console.log('@KIND@-observation '+JSON.stringify({nativeBrowser,noReactBrowser,iconNative,listed,fileRect,navigated,back,filtered,menuOpened,menuEscaped,created,renamed,bytesKept,pathCopiedNatively,listView,pdfThumbnail,pdfPreview,nativeDocuments,nativeArchiveList,nativeArchiveExtract,nativeArchiveCreate,nativeArchivePreview,nativeVideoThumbnail,nativeVideoPreview,nativeFileOpener,mimeCalls,openedFiles,previewClosed,zoomCached,preferencesMigrated,appearanceCached,appearanceBounded,shellThemeNative,shellThemeCached,shellThemeBounded,pickerOpen,pickerSave,pickerFolder,nativeDialogs,transferOpened,transferDone,transferClosed,hotplug,nativeDiskWatch,mountRejected,volumeCalls,menusPublished,menusStable,closed,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('@KIND@ driver: '+(error.stack||error))),200);
 "#;

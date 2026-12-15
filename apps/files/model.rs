@@ -230,6 +230,7 @@ pub struct Session {
     owned_jobs: HashSet<i32>,
     completed_jobs: Vec<ops::Job>,
     pub transfer_open: bool,
+    pub transfer_auto_close: bool,
     /// renamed or created here: selected once the folder's next listing has it
     reveal: Option<PathBuf>,
     thumbnail_revision: u64,
@@ -552,6 +553,7 @@ impl Session {
             owned_jobs: HashSet::new(),
             completed_jobs: Vec::new(),
             transfer_open: false,
+            transfer_auto_close: false,
             reveal: None,
             thumbnail_revision: 0,
             pdf_thumbnails: super::pdf_thumbnails::Cache::default(),
@@ -597,6 +599,15 @@ impl Session {
             .filter(|v| ["icons", "list", "columns", "gallery"].contains(v))
         {
             session.tab_mut().view = v.into();
+        }
+        if mode == Mode::Browser {
+            if let (Some(name), Some(dir)) = (args["args"]["select"].as_str(), initial.path()) {
+                let name_path = Path::new(name);
+                if name_path.components().count() == 1 && name_path.file_name() == Some(name_path.as_os_str()) {
+                    session.reveal = Some(dir.join(name_path));
+                    if name.starts_with('.') { session.hidden = true; }
+                }
+            }
         }
         session.load(shared);
         Ok(session)
@@ -1360,6 +1371,9 @@ impl Session {
         };
         let mut finished = false;
         for job in jobs.iter().filter(|j| j.done) {
+            if job.failed || job.cancel {
+                self.transfer_auto_close = false;
+            }
             if job.failed && !job.cancel && !self.job_errors.contains(&job.error) {
                 self.job_errors.push(job.error.clone());
             }
@@ -1401,7 +1415,12 @@ impl Session {
         }
     }
     fn start_transfer(&mut self, items: Vec<(PathBuf, PathBuf, bool)>) -> Result<()> {
-        self.owned_jobs.insert(ops::start_batch(items)?);
+        let fresh = self.owned_jobs.is_empty();
+        let job = ops::start_batch(items)?;
+        if fresh {
+            self.transfer_auto_close = !self.completed_jobs.iter().any(|j| j.failed || j.cancel);
+        }
+        self.owned_jobs.insert(job);
         self.show_transfers();
         Ok(())
     }
@@ -1599,6 +1618,14 @@ impl Session {
         tab.selected = BTreeSet::from([i]);
         tab.cursor = Some(i);
         tab.anchor = i;
+        if let Some(position) = self.filtered().iter().position(|entry| *entry == i) {
+            let (columns, _, row) = self.entry_grid();
+            let top = (position / columns) as f64 * row;
+            let height = self.entry_area();
+            let offset = self.tab().offset;
+            if top < offset { self.tab_mut().offset = top; }
+            else if top + row > offset + height { self.tab_mut().offset = (top + row - height).max(0.); }
+        }
     }
     fn text_dialog(&mut self, action: &str, title: &str, value: String, paths: Vec<PathBuf>) {
         self.context = None;
@@ -2381,7 +2408,10 @@ impl Session {
                     ));
                 }
                 "closeContext" => self.context = None,
-                "showTransfers" => self.show_transfers(),
+                "showTransfers" => {
+                    if self.owned_jobs.is_empty() { self.transfer_auto_close = false; }
+                    self.show_transfers();
+                },
                 "jobCancel" | "jobForget" => self.transfer_action(name, index as i32),
                 "preferences" => {
                     self.dialog = Some(Dialog::Preferences);

@@ -69,7 +69,8 @@ pub(crate) const DROP_TOKEN_FLAG:u32=0x4000_0000;
 thread_local! { static NEXT_DROP:Cell<u32>=const { Cell::new(0) }; }
 fn next_drop_token()->u32 {
     NEXT_DROP.with(|next| {
-        let Some(id)=next.get().checked_add(1).filter(|id| *id<DROP_TOKEN_FLAG) else { return 0; };
+        // The all-ones value is reserved for an explicit drop barrier.
+        let Some(id)=next.get().checked_add(1).filter(|id| *id<DROP_TOKEN_FLAG-1) else { return 0; };
         next.set(id); DROP_TOKEN_FLAG|id
     })
 }
@@ -78,6 +79,22 @@ pub(crate) fn deliver_file_drop(token:u32, paths:&Value, internal_move:bool)->bo
         if with_host(handle,|host| host.file_drop(token,paths,internal_move))==Some(true) { return true; }
     }
     false
+}
+pub(crate) fn file_drop_destination(token:u32) -> Option<Value> {
+    for handle in handles() {
+        if let Some(Some(action)) = with_host(handle, |host| host.file_drop_destination(token)) {
+            return Some(action);
+        }
+    }
+    None
+}
+pub(crate) fn file_drag_hover(token:u32, copy:bool) {
+    thread_local! { static LAST:Cell<(u32,bool)> = const { Cell::new((0,false)) }; }
+    LAST.with(|last| {
+        let value = (token, token != 0 && copy);
+        if last.replace(value) == value { return; }
+        for handle in handles() { with_host(handle, |host| host.file_drag_hover(value.0, value.1)); }
+    });
 }
 pub use axia_native::NativeApp;
 pub(super) fn install_services() {

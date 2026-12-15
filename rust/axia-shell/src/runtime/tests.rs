@@ -542,6 +542,8 @@ fn host_ffi_handles_partial_snapshots_uninitialized_outputs_and_allocation_failu
         assert_eq!(super::node_file_drop(raw), 37);
         assert_eq!(super::node_set_file_drop((*raw).id, 42), 1);
         assert_eq!(super::node_file_drop(raw), 42);
+        assert_eq!(super::node_set_file_drop((*raw).id, u32::MAX), 1);
+        assert_eq!(super::node_file_drop(raw), 0, "a non-folder blocks its parent's target");
         assert_eq!(super::node_set_file_drop((*raw).id, 0), 1);
         assert_eq!(super::node_file_drop(raw), 37);
         assert_eq!(super::node_set_file_drop(0, 1), 0);

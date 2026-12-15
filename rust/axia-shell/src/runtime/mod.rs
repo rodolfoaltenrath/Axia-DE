@@ -154,6 +154,7 @@ pub unsafe extern "C" fn node_set_file_drop(id: i32, token: u32) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn node_file_drop(mut node: *const Node) -> u32 {
     while let Some(current) = node.as_ref() {
+        if current.file_drop == u32::MAX { return 0; }
         if current.file_drop != 0 {
             return current.file_drop;
         }

@@ -3496,7 +3496,79 @@ void wl_pointer_confine(int *x, int *y) {
 /* Cursor requested by the app with the pointer: 0 = LordOS arrow, 1 = image, 2 = hidden. */
 void wl_set_pointer_scale(int pct) { if (pct != pointer_scale) { pointer_scale = pct; cursor_gen++; } }
 
+/* A bounded compositor-owned drag preview. The badge changes with negotiated
+ * acceptance, including while crossing windows; no app has to track motion. */
+static const uint32_t *file_drag_image(int feedback, int scale, int *w, int *h) {
+    enum { W = 62, H = 68, MAX = 2 };
+    static uint32_t pixels[W * H * MAX * MAX];
+    int width = W * scale, height = H * scale;
+    memset(pixels, 0, sizeof pixels);
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        uint32_t c = 0;
+        /* File sheet, outline, folded corner and printed lines. */
+        if (x >= 12 && x < 49 && y >= 8 && y < 55) {
+            c = (x == 12 || x == 48 || y == 8 || y == 54) ? 0xffa3a3a3 : 0xfffafafa;
+            if (x >= 39 && y < 18) c = (x - 39 > y - 8) ? 0 : 0xffe3e3e3;
+            if (x >= 18 && x < 43 && y >= 23 && y <= 45 && (y - 23) % 5 == 0) c = 0xffc3c9ce;
+        }
+        /* Pointer arrow in front of the preview. */
+        if (x < 13 && y < 20 && x <= y / 2) c = x == 0 || x == y / 2 ? 0xff101010 : 0xffffffff;
+        if (x >= 4 && x <= 7 && y >= 11 && y <= 20) c = 0xff101010;
+        int dx = x - 49, dy = y - 52, d = dx * dx + dy * dy;
+        if (d <= 121) {
+            c = 0xffffffff;
+            if (d <= 81) c = feedback == 0 ? 0xffd93939 : 0xff2679cf;
+            if (feedback == 0 && d <= 64 && dx + dy >= -2 && dx + dy <= 2) c = 0xffffffff;
+            if (feedback != 0 && ((dy >= -1 && dy <= 1 && dx >= -5 && dx <= 5) ||
+                (dx >= 1 && dx <= 5 && (dy == dx - 5 || dy == 5 - dx)))) c = 0xffffffff;
+            if (feedback == 2 && dx <= -3 && dx >= -6 && dy >= -5 && dy <= -2) c = 0xffffffff;
+        }
+        for (int sy = 0; sy < scale; sy++) for (int sx = 0; sx < scale; sx++)
+            pixels[(y * scale + sy) * width + x * scale + sx] = c;
+    }
+    *w = width; *h = height;
+    return pixels;
+}
+
+/* Wayland clients can supply their own drag image. Keep it and add only the
+ * status badge, so feedback is consistent outside the native explorer too. */
+static const uint32_t *file_drag_client_image(const Surf *icon, int feedback, int *w, int *h) {
+    enum { MAX = 288 };
+    static uint32_t pixels[MAX * MAX];
+    int width = icon->w + 10, height = icon->h + 10;
+    memset(pixels, 0, sizeof pixels);
+    for (int y = 0; y < icon->h; y++)
+        memcpy(pixels + y * width, icon->px + y * icon->w, (size_t)icon->w * sizeof *pixels);
+    int cx = width - 11, cy = height - 11;
+    for (int y = cy - 11; y <= cy + 11; y++) for (int x = cx - 11; x <= cx + 11; x++) {
+        if (x < 0 || y < 0 || x >= width || y >= height) continue;
+        int dx = x - cx, dy = y - cy, d = dx * dx + dy * dy;
+        if (d > 121) continue;
+        uint32_t c = d > 81 ? 0xffffffff : feedback == 0 ? 0xffd93939 : 0xff2679cf;
+        if (feedback == 0 && d <= 64 && dx + dy >= -2 && dx + dy <= 2) c = 0xffffffff;
+        if (feedback != 0 && ((dy >= -1 && dy <= 1 && dx >= -5 && dx <= 5) ||
+            (dx >= 1 && dx <= 5 && (dy == dx - 5 || dy == 5 - dx)))) c = 0xffffffff;
+        pixels[y * width + x] = c;
+    }
+    *w = width; *h = height;
+    return pixels;
+}
+
 int wl_cursor(const uint32_t **px, int *w, int *h, int *hx, int *hy, unsigned *gen) {
+    int feedback = dnd_file_feedback();
+    static int last_feedback = -1;
+    if (feedback != last_feedback) { last_feedback = feedback; cursor_gen++; }
+    if (feedback >= 0) {
+        if (drag_icon && drag_icon->px && drag_icon->w > 0 && drag_icon->h > 0 && drag_icon->w <= 256 && drag_icon->h <= 256) {
+            *px = file_drag_client_image(drag_icon, feedback, w, h);
+            *hx = -8; *hy = -8; *gen = cursor_gen;
+            return 1;
+        }
+        int scale = pointer_scale >= 175 ? 2 : 1;
+        *px = file_drag_image(feedback, scale, w, h);
+        *hx = 0; *hy = 0; *gen = cursor_gen;
+        return 1;
+    }
     if (dnd_active() && drag_icon && drag_icon->px && drag_icon->w<=256 && drag_icon->h<=256) {
         *px=drag_icon->px; *w=drag_icon->w; *h=drag_icon->h; *hx=-8; *hy=-8; *gen=cursor_gen; return 1;
     }

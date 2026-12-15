@@ -432,6 +432,18 @@ impl State {
         self.session(id).filter(|s| s.offer == resource).map(|_| id)
     }
     unsafe fn enter(&mut self, id: u64, surface: *mut Resource, token: i32, x: f32, y: f32) {
+        let permitted = if surface.is_null() && token as u32 & crate::native_view::DROP_TOKEN_FLAG != 0 {
+            let action = crate::native_view::file_drop_destination(token as u32 & i32::MAX as u32);
+            let paths = self.session(id).and_then(|s| s.payload.as_ref()).and_then(|p| p.json());
+            match (action, paths) {
+                (Some(action), Some(paths)) => {
+                    let paths: Vec<String> = serde_json::from_slice(paths.as_bytes()).unwrap_or_default();
+                    plausible_destination(&action, &paths)
+                }
+                (Some(_), None) => true, // External payload is checked once it arrives.
+                _ => false,
+            }
+        } else { true };
         let s = self.session_mut(id).unwrap();
         s.leave();
         s.x = x;
@@ -443,7 +455,7 @@ impl State {
                 return;
             }
             let token = token & i32::MAX;
-            if token != 0 && s.has_mime(URI) && s.mask & COPY != 0 {
+            if permitted && token != 0 && s.has_mime(URI) && s.mask & COPY != 0 {
                 s.token = token;
                 s.action = COPY;
                 if !s.source.is_null() {
@@ -645,6 +657,35 @@ impl State {
         self.arm();
     }
 }
+/// This is a fast lexical preview, never a replacement for the file operation's
+/// permission, symlink and conflict checks at drop time.
+fn plausible_destination(action: &serde_json::Value, paths: &[String]) -> bool {
+    if action[0] != "dropFiles" { return true; }
+    let Some(dest) = action[1].as_str() else { return false; };
+    if dest == "trash" { return !paths.is_empty(); }
+    let dest = std::path::Path::new(dest);
+    if !dest.is_absolute() || paths.is_empty() { return false; }
+    let mut useful = false;
+    for source in paths {
+        let source = std::path::Path::new(source);
+        if dest.starts_with(source) { return false; }
+        if source.parent() != Some(dest) { useful = true; }
+    }
+    useful
+}
+
+/// -1: not a file/URI drag, 0: forbidden, 1: move, 2: copy.
+#[no_mangle]
+pub extern "C" fn dnd_file_feedback() -> i32 {
+    STATE.with(|state| {
+        let state = state.borrow();
+        let Some(s) = state.active.and_then(|id| state.session(id)).filter(|s| s.has_mime(URI)) else { return -1; };
+        let accepted = if !s.surface.is_null() {
+            s.action != 0 && state.offers.iter().any(|o| o.resource == s.offer && o.accepted)
+        } else { s.token != 0 && s.action != 0 };
+        if !accepted { 0 } else if s.action == MOVE || (s.payload.is_some() && s.internal_move && s.surface.is_null()) { 1 } else { 2 }
+    })
+}
 fn fixed(value: f32) -> i32 {
     (f64::from(value) * 256.).round() as i32
 }
@@ -683,6 +724,7 @@ unsafe extern "C" fn resource_gone(listener: *mut Listener, _: *mut c_void) {
             }
         }
     });
+    update_native_hover();
 }
 unsafe extern "C" fn offer_gone(resource: *mut Resource) {
     STATE.with(|state| {
@@ -999,18 +1041,18 @@ pub unsafe extern "C" fn dnd_cancel() {
             state.finish(id, false);
         }
     });
+    crate::native_view::file_drag_hover(0, false);
 }
 #[no_mangle]
 pub unsafe extern "C" fn dnd_key(code: u32, value: i32, alt: i32) -> i32 {
-    STATE.with(|state| {
+    let result = STATE.with(|state| {
         let mut s = state.borrow_mut();
         if let Some(id) = s.active {
             let session = s.session_mut(id).unwrap();
             if session.payload.is_some() && session.internal_move != (alt == 0) {
                 session.internal_move = alt == 0;
-                if session.hover_token < 0 {
-                    session.hover_token = 0;
-                }
+                let target = (session.hover_token < 0).then_some((session.surface, session.hover_token, session.x, session.y));
+                if let Some((surface, token, x, y)) = target { s.enter(id, surface, token, x, y); }
             }
         }
         if code != 1 {
@@ -1028,7 +1070,18 @@ pub unsafe extern "C" fn dnd_key(code: u32, value: i32, alt: i32) -> i32 {
             s.finish(id, false);
         }
         1
-    })
+    });
+    update_native_hover();
+    result
+}
+fn update_native_hover() {
+    let hover = STATE.with(|state| {
+        let state = state.borrow();
+        state.active.and_then(|id| state.session(id))
+            .filter(|s| s.has_mime(URI) && s.token != 0 && s.action != 0)
+            .map_or(0, |s| s.token as u32)
+    });
+    crate::native_view::file_drag_hover(if hover & crate::native_view::DROP_TOKEN_FLAG != 0 { hover } else { 0 }, dnd_file_feedback() == 2);
 }
 #[no_mangle]
 pub unsafe extern "C" fn dnd_pointer(
@@ -1044,6 +1097,7 @@ pub unsafe extern "C" fn dnd_pointer(
         s.borrow_mut()
             .pointer(surface, token, x, y, moved != 0, released != 0, time)
     });
+    update_native_hover();
 }
 #[no_mangle]
 pub unsafe extern "C" fn dnd_events(callback: EventFn) {

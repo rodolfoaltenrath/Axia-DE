@@ -230,6 +230,9 @@ fn side_item(s: &Session, text: Value, command: Value, selected: bool, kind: &st
     if s.mode == Mode::Browser && command[0] == "navigate" {
         n["events"]["onMouseUp"] = json!(["drop", command[1]]);
         n["dropPath"] = command[1].clone();
+    } else if s.mode == Mode::Browser && command[0] == "place" && command[1] == "home" {
+        n["events"]["onMouseUp"] = json!(["drop", s.policy.home]);
+        n["dropPath"] = json!(s.policy.home);
     } else if s.mode == Mode::Browser && command[0] == "place" && command[1] == "trash" {
         n["events"]["onMouseUp"] = json!(["drop", "trash"]);
         n["dropPath"] = json!("trash");
@@ -290,13 +293,16 @@ impl Session {
                 json!({"color":dim(self),"fontSize":11,"fontWeight":600,"paddingHorizontal":8,"paddingVertical":6,"marginTop":top,"flexShrink":0}),
             )
         };
+        let user = std::env::var("USER").ok().filter(|name| !name.trim().is_empty())
+            .map(Value::String).unwrap_or_else(|| tr("files.place.home"));
         let mut items = vec![side_item(
             self,
-            tr("files.place.home"),
+            user,
             json!(["place", "home"]),
             self.tab().location == Location::Directory(self.policy.home.clone()),
-            "place-home",
+            "place-user",
         )];
+        items[0]["tooltip"] = tr("files.place.home");
         // Two columns keep long folder names readable; wide sidebars fit three.
         let columns = if self.side_width >= 232. { 3. } else { 2. };
         let tile_width = ((self.side_width - 16. - 4. * (columns - 1.)) / columns).floor();
@@ -894,8 +900,10 @@ impl Session {
         cell["key"] = json!(format!("entry:{}", e.path));
         cell["type"] = json!("fileTile");
         cell["tooltip"] = json!(e.name);
-        if self.mode == Mode::Browser && e.dir && e.raw.is_absolute() && e.raw.to_str().is_some() {
+        if self.mode == Mode::Browser && e.dir && e.writable && e.raw.is_absolute() && e.raw.to_str().is_some() {
             cell["dropPath"] = json!(e.raw);
+        } else if self.mode == Mode::Browser {
+            cell["blockFileDrop"] = json!(true);
         }
         cell["tooltipLayer"] = json!(if self.mode == Mode::Browser {
             "tooltip"
@@ -1154,7 +1162,7 @@ impl Session {
                 )],
             ));
             let mut card = view(
-                json!({"padding":18,"gap":9,"borderRadius":10,"backgroundColor":color(self,"control","#303037"),"border":format!("1px solid {}",color(self,"separator","#45454c")),"flexShrink":0}),
+                json!({"padding":12,"gap":6,"borderRadius":10,"backgroundColor":color(self,"control","#303037"),"border":format!("1px solid {}",color(self,"separator","#45454c")),"flexShrink":0}),
                 content,
             );
             card["key"] = json!(format!("transfer-{}", job["id"]));
@@ -1172,7 +1180,7 @@ impl Session {
                 node(
                     "scroll",
                     json!({"flex":1,"minHeight":0}),
-                    vec![view(json!({"padding":14,"gap":12}), cards)],
+                    vec![view(json!({"padding":10,"gap":8}), cards)],
                 ),
                 label(
                     tr("files.transfer.hint"),

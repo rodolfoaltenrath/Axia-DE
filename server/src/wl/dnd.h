@@ -13,6 +13,7 @@ void dnd_source_actions(struct wl_resource *resource, DndSource **source, uint32
 int dnd_start_source(struct wl_resource *source, struct wl_resource *origin, const char *const *mimes, int count, DndSource **state, uint32_t button);
 int dnd_start_files(const char *paths, int origin_node, int internal_move);
 int dnd_active(void);
+int dnd_file_feedback(void);
 int dnd_origin_node(void);
 void dnd_cancel(void);
 int dnd_key(uint32_t code, int value, int alt);

@@ -60,7 +60,11 @@ const service=value=>lord.files.request(JSON.stringify(value));
 // a browser session of its own that copies a file, for the transfer window to show
 async function copy(){serviceId=service({op:'create',mode:'browser',args:{path:base}}).id;
  let seen='';for(let i=0;i<150&&!seen.includes('keep.txt');i++){await sleep(20);const reply=service({op:'poll',id:serviceId});if(reply?.tree)seen=JSON.stringify(reply.tree);}
- service({op:'event',id:serviceId,action:['key'],key:'a',char:'a',ctrl:true});service({op:'event',id:serviceId,action:['duplicate']});}
+ service({op:'event',id:serviceId,action:['key'],key:'a',char:'a',ctrl:true});service({op:'event',id:serviceId,action:['duplicate']});
+ // Reopen completed history explicitly: automatic transfer windows close on success.
+ let closed=false;for(let i=0;i<150&&!closed;i++){await sleep(20);closed=!!service({op:'transferPoll',id:serviceId})?.closed;}
+ if(!closed)throw new Error('transfer did not close');
+ service({op:'event',id:serviceId,action:['showTransfers']});}
 const theme={...makeTheme({mode:opposite,accent:'rosa',effects:false}),text:'#ff0000'};
 enableShellLayers();
 // render() makes a new root and keeps the old one: the view is unmounted through its own state

@@ -146,6 +146,11 @@ impl App {
                 );
             }
             session.poll_transfers(&self.shared);
+            if session.transfer_auto_close && session.jobs().as_array().is_some_and(|jobs| !jobs.is_empty() && jobs.iter().all(|job| job["done"] == true)) {
+                session.transfer_auto_close = false;
+                self.sessions.insert(id, session);
+                return json!({"closed":true});
+            }
             let reply = json!({"tree":session.transfers_view(),
                 "chrome":crate::native_style::frame(&session.theme),"title":{"key":"files.transfer.title"}});
             let changed = op == "transferAttach" || self.transfer_sent.get(&id) != Some(&reply);
@@ -396,6 +401,8 @@ mod tests {
             .unwrap()
             .iter()
             .any(|e| e["kind"] == "transferWindow"));
+        // This test covers an explicitly reopened history window.
+        app.sessions.get_mut(&id).unwrap().transfer_auto_close = false;
         let window = app.request(&json!({"op":"transferPoll","id":id}));
         assert_eq!(window["title"]["key"], "files.transfer.title");
         let (reply, prompt) = std::sync::mpsc::channel();
@@ -428,6 +435,45 @@ mod tests {
         );
         app.request(&json!({"op":"transferClose","id":id}));
         assert!(app.sessions.is_empty() && app.transfer_sent.is_empty() && app.orphaned.is_empty());
+    }
+    #[test]
+    fn successful_transfer_closes_its_window_after_completion() {
+        let home = super::super::tests::Home::new();
+        let source = home.file("auto-close.txt", "contents");
+        let mut app = App::default();
+        let id = app.request(&json!({"op":"create","args":{"path":home.path("")}}))["id"].as_u64().unwrap();
+        app.shared.clipboard = vec![source];
+        app.request(&json!({"op":"event","id":id,"action":["paste"]}));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let reply = app.request(&json!({"op":"transferPoll","id":id}));
+            if reply["closed"] == true { break; }
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.request(&json!({"op":"transferClose","id":id}));
+        assert!(!app.sessions[&id].transfer_open);
+    }
+    #[test]
+    fn failed_transfer_remains_visible() {
+        let home = super::super::tests::Home::new();
+        let mut app = App::default();
+        let id = app.request(&json!({"op":"create","args":{"path":home.path("")}}))["id"].as_u64().unwrap();
+        let fifo = home.path("unsupported-fifo");
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        app.shared.clipboard = vec![fifo];
+        app.request(&json!({"op":"event","id":id,"action":["paste"]}));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let reply = app.request(&json!({"op":"transferPoll","id":id}));
+            assert_ne!(reply["closed"], true);
+            if app.sessions[&id].jobs().as_array().is_some_and(|jobs| jobs.iter().any(|job| job["failed"] == true)) { break; }
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.sessions[&id].transfer_open);
     }
     #[test]
     fn icon_has_vector_geometry_without_emoji() {

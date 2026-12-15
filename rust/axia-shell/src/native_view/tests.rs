@@ -1603,6 +1603,14 @@ fn native_drop_tokens_follow_destinations_and_reject_stale_or_external_trash_dro
     assert_eq!(log.borrow()[0]["key"],"/first");
     assert_eq!(log.borrow()[0]["internalMove"],false);
     assert_eq!(unsafe {crate::runtime::node_file_drop(crate::runtime::node_get(text))},token,"unchanged target reuses its token");
+    let target = children(mount)[0];
+    let original = unsafe { (*crate::runtime::node_get(target)).s.bg };
+    host.file_drag_hover(token, false);
+    assert_ne!(unsafe { (*crate::runtime::node_get(target)).s.bg }, original);
+    host.facts(json!({"duringDrag":true}));
+    assert_ne!(unsafe { (*crate::runtime::node_get(target)).s.bg }, original, "redraw retains the drop highlight");
+    host.file_drag_hover(0, false);
+    assert_eq!(unsafe { (*crate::runtime::node_get(target)).s.bg }, original, "leaving restores the original style");
     tree.borrow_mut()["dropAction"]=json!(["dropFiles","trash"]);
     tree.borrow_mut()["nativeMoveOnly"]=json!(true);
     host.facts(json!({"changed":true}));
@@ -1621,6 +1629,26 @@ fn native_drop_tokens_follow_destinations_and_reject_stale_or_external_trash_dro
     assert_eq!(unsafe {crate::runtime::node_file_drop(crate::runtime::node_get(text))},0);
     assert!(!host.file_drop(trash & 0x7fff_ffff,&json!(["/source"]),true));
     drop(host);scene::destroy(mount);
+}
+
+#[test]
+fn file_drag_shows_a_localized_destination_and_restores_the_tile() {
+    let mount = scene::create(scene::VIEW);
+    let layer = scene::create(scene::VIEW);
+    let tree = Rc::new(RefCell::new(json!({"kind":"view","key":"entry:folder","tooltip":"Teste",
+        "dropAction":["dropFiles","/home/Teste"],"children":[{"kind":"text","label":"Teste"}]})));
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let mut host = Host::new(mount, Box::new(SurfaceProbe { tree, log:Default::default() }), assets.to_str().unwrap(), None);
+    host.facts(json!({"lang":"pt","layers":{"tooltip":layer},"settings":{"reduceMotion":true}}));
+    let node = node_with_text(mount, "Teste");
+    let token = unsafe { crate::runtime::node_file_drop(crate::runtime::node_get(node)) };
+    host.file_drag_hover(token, false);
+    assert_ne!(node_with_text(layer, "Mover para Teste"), 0);
+    host.file_drag_hover(token, true);
+    assert_ne!(node_with_text(layer, "Copiar para Teste"), 0);
+    host.file_drag_hover(0, false);
+    assert_eq!(node_with_text(layer, "Copiar para Teste"), 0);
+    drop(host); scene::destroy(layer); scene::destroy(mount);
 }
 
 #[test]

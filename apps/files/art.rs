@@ -82,6 +82,11 @@ pub fn symbol(name: &str, size: f64, color: &str) -> Option<Value> {
             c.fill(0.08, 0.32, 0.84, 0.13, 0.05);
             c.outline(0.18, 0.42, 0.64, 0.5, 0.08);
         }
+        "user" => {
+            c.outline(0.04, 0.04, 0.92, 0.92, 0.46);
+            c.fill(0.36, 0.23, 0.28, 0.28, 0.14);
+            c.fill(0.22, 0.58, 0.56, 0.23, 0.115);
+        }
         "desktop" | "computer" => {
             c.outline(0.04, 0.1, 0.92, 0.62, 0.1);
             c.fill(0.43, 0.72, 0.14, 0.14, 0.);
@@ -139,6 +144,7 @@ pub fn symbol(name: &str, size: f64, color: &str) -> Option<Value> {
 fn place_color(name: &str) -> &'static str {
     match name {
         "home" => "#f09a52",
+        "user" => "#70aaff",
         "desktop" => "#35b8d6",
         "downloads" => "#58bf7a",
         "documents" => "#5c97f0",
@@ -164,7 +170,7 @@ mod tests {
         let names = [
             "grid", "list", "columns", "gallery", "details", "more", "home", "desktop",
             "computer", "downloads", "documents", "pictures", "music", "videos", "recent",
-            "network", "apps",
+            "network", "apps", "user",
         ];
         for name in names {
             let art = symbol(name, 20., "#fff").unwrap_or_else(|| panic!("no symbol {name}"));

@@ -1,5 +1,16 @@
 //! Real libwayland resources and descriptors. No GPU, desktop or user files.
 use super::*;
+use serde_json::json;
+
+#[test]
+fn drop_feedback_rejects_same_folder_and_recursive_moves() {
+    let source = vec!["/home/test/folder".to_owned()];
+    assert!(!plausible_destination(&json!(["dropFiles", "/home/test"]), &source));
+    assert!(!plausible_destination(&json!(["dropFiles", "/home/test/folder"]), &source));
+    assert!(!plausible_destination(&json!(["dropFiles", "/home/test/folder/sub"]), &source));
+    assert!(plausible_destination(&json!(["dropFiles", "/home/other"]), &source));
+    assert!(plausible_destination(&json!(["dropFiles", "trash"]), &source));
+}
 use std::os::{
     fd::{AsRawFd, IntoRawFd},
     unix::net::UnixStream,
@@ -279,7 +290,10 @@ fn external_drop_decodes_at_eof_even_if_origin_closes_after_drop() {
     unsafe {
         let f = Fixture::new();
         f.start(COPY | MOVE);
-        dnd_pointer(ptr::null_mut(), 17, 0., 0., 1, 1, 1);
+        assert_eq!(dnd_file_feedback(), 0);
+        dnd_pointer(ptr::null_mut(), 17, 0., 0., 1, 0, 1);
+        assert_eq!(dnd_file_feedback(), 2, "external file drags show copy feedback too");
+        dnd_pointer(ptr::null_mut(), 17, 0., 0., 0, 1, 1);
         assert_eq!(dnd_active(), 0);
         assert_eq!(sessions(), 1);
         wl_resource_destroy(f.origin);
@@ -448,7 +462,9 @@ fn alt_can_change_native_move_to_copy_after_drag_has_started() {
         assert_eq!(dnd_start_files(c"[\"/tmp/file.mp4\"]".as_ptr(), 42, 1), 1);
         let trash = (0x80000000u32 | 17) as i32;
         dnd_pointer(ptr::null_mut(), trash, 0., 0., 1, 0, 1);
+        assert_eq!(dnd_file_feedback(), 1);
         assert_eq!(dnd_key(56, 1, 1), 0);
+        assert_eq!(dnd_file_feedback(), 0, "copying to trash is forbidden immediately");
         dnd_pointer(ptr::null_mut(), trash, 0., 0., 0, 1, 2);
         dnd_events(delivered);
         LOG.with(|log| assert!(log.borrow().native.iter().all(|e| e["paths"].is_null())));
@@ -457,6 +473,23 @@ fn alt_can_change_native_move_to_copy_after_drag_has_started() {
         dnd_pointer(ptr::null_mut(), 19, 0., 0., 0, 1, 3);
         dnd_events(delivered);
         LOG.with(|log| assert_eq!(log.borrow().native.last().unwrap()["native"], false));
+    }
+}
+
+#[test]
+fn native_drag_feedback_tracks_target_and_operation() {
+    unsafe {
+        let _fixture = Fixture::new();
+        assert_eq!(dnd_start_files(c"[\"/tmp/file.txt\"]".as_ptr(), 42, 1), 1);
+        assert_eq!(dnd_file_feedback(), 0);
+        dnd_pointer(ptr::null_mut(), 19, 0., 0., 1, 0, 1);
+        assert_eq!(dnd_file_feedback(), 1);
+        dnd_key(56, 1, 1);
+        assert_eq!(dnd_file_feedback(), 2);
+        dnd_pointer(ptr::null_mut(), 0, 0., 0., 1, 0, 2);
+        assert_eq!(dnd_file_feedback(), 0);
+        dnd_cancel();
+        assert_eq!(dnd_file_feedback(), -1);
     }
 }
 

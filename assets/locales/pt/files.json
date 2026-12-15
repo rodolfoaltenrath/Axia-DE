@@ -324,6 +324,8 @@
   "net.domain": "Domínio (se necessário)",
   "rust.networkBrowse": "Procurar na rede",
   "rust.filename": "Nome do arquivo",
+  "drag.moveTo": "Mover para {name}",
+  "drag.copyTo": "Copiar para {name}",
   "transfer.title": "Transferências de arquivos",
   "transfer.summary": "Transferências ({count} em andamento)",
   "transfer.from": "De: {path}",

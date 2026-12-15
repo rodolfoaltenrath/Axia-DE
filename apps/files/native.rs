@@ -89,7 +89,7 @@ pub fn convert(node: &Value, env: &Env) -> Value {
         obj.get("children").and_then(Value::as_array).map(|c| c.iter().map(|n| convert(n, env)).collect()).unwrap_or_default()
     };
     let mut out = Map::new();
-    copy(obj, &mut out, &["key", "style", "events"]);
+    copy(obj, &mut out, &["key", "style", "events", "blockFileDrop"]);
     if let Some(path)=obj.get("dropPath").and_then(Value::as_str) {
         out.insert("dropAction".into(),json!(["dropFiles",path]));
         if path=="trash" { out.insert("nativeMoveOnly".into(),json!(true)); }

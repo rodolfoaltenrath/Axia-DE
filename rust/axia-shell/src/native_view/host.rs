@@ -78,6 +78,7 @@ struct Mounted {
     image: (String, u64),
     bound: i32,
     drop: (u32, Value, bool),
+    drag_base: Option<Value>,
     spec: Value,
     /// A view's `onClick` action.
     click: Option<Value>,
@@ -108,6 +109,7 @@ impl Mounted {
             image: (String::new(), u64::MAX),
             bound: -1,
             drop: (0,Value::Null,false),
+            drag_base: None,
             spec: Value::Null,
             click: None,
             layer: 0,
@@ -913,12 +915,13 @@ impl Host {
     }
     fn update(&mut self, m: &mut Mounted, spec: &Value) {
         let style = spec["style"].clone();
-        let drop=spec.get("dropAction").filter(|a|a.as_array().is_some_and(|a|!a.is_empty())).cloned().unwrap_or(Value::Null);
+        let blocked=spec["blockFileDrop"] == true;
+        let drop=if blocked { json!(["blockFileDrop"]) } else { spec.get("dropAction").filter(|a|a.as_array().is_some_and(|a|!a.is_empty())).cloned().unwrap_or(Value::Null) };
         let native_only=spec["nativeMoveOnly"]==true;
         if drop!=m.drop.1 || native_only!=m.drop.2 {
-            let token=if drop.is_null() { 0 } else { super::next_drop_token() };
+            let token=if drop.is_null() || blocked { 0 } else { super::next_drop_token() };
             m.drop=(token,drop,native_only);
-            unsafe { crate::runtime::node_set_file_drop(m.node,if token!=0 && native_only { token|0x8000_0000 } else { token }); }
+            unsafe { crate::runtime::node_set_file_drop(m.node,if blocked { u32::MAX } else if token!=0 && native_only { token|0x8000_0000 } else { token }); }
         }
         m.tip = match m.kind {
             Kind::View | Kind::Text if !spec["tooltip"].is_null() => Some(self.i18n.caption(&spec["tooltip"])).filter(|t| !t.is_empty()),
@@ -951,10 +954,14 @@ impl Host {
                 let hover = spec.get("hoverStyle").filter(|h| h.is_object()).cloned();
                 let popover_style = (spec["fitPopover"] == true).then(|| style.clone());
                 m.base = if hover.is_some() { style.clone() } else { Value::Null };
-                m.style(0, match &hover {
+                let painted = match &hover {
                     Some(h) if self.hover == m.node => json!([style, h]),
                     _ => style,
-                });
+                };
+                if m.drag_base.is_some() {
+                    m.drag_base = Some(painted.clone());
+                    m.style(0, json!([painted, {"backgroundColor":"rgba(53,132,228,0.25)","border":"1px solid #62a8fa"}]));
+                } else { m.style(0, painted); }
                 // Views only need their event map (and hover style) after reconciliation. Avoid
                 // retaining another copy of the entire descendant tree.
                 let mut keep = Map::new();
@@ -1266,9 +1273,12 @@ impl Host {
     /// The bubble of the hovered view, in the tooltip layer: under it, or above if the screen's bottom
     /// is near, as wide as its text (at most 440) and kept inside the screen.
     fn show_tip(&mut self) {
-        let Some(layer) = self.facts["layers"]["tooltip"].as_i64().filter(|n| scene::exists(*n as i32)) else { return };
         let node = self.hover;
         let Some(text) = find(&mut self.root, node).and_then(|m| m.tip.clone()) else { return };
+        self.show_tip_at(node, text);
+    }
+    fn show_tip_at(&mut self, node:i32, text:String) {
+        let Some(layer) = self.facts["layers"]["tooltip"].as_i64().filter(|n| scene::exists(*n as i32)) else { return };
         let Some((x, y, _, h)) = scene::frame(node) else { return };
         let screen = scene::frame(layer as i32).filter(|f| f.2 > 0. && f.3 > 0.).map_or((1920., 1080.), |f| (f64::from(f.2), f64::from(f.3)));
         let measured = super::menu::measure(&text, 12., 400.);
@@ -1534,6 +1544,55 @@ impl Host {
         extra.insert("paths".into(),Value::Array(paths.clone()));
         extra.insert("internalMove".into(),json!(internal_move));
         self.dispatch(&action,extra); true
+    }
+    pub(crate) fn file_drop_destination(&self, token:u32) -> Option<Value> {
+        self.drops.get(&token).map(|(action, _)| action.clone())
+    }
+    pub(crate) fn file_drag_hover(&mut self, token:u32, copy:bool) {
+        let motion_allowed = |settings:&Value| settings["reduceMotion"] != true && settings["effects"] != false;
+        let animate = self.preferences.as_ref().map_or_else(|| motion_allowed(&self.facts["settings"]),
+            |(reader, _)| motion_allowed(&reader.read()));
+        fn apply(nodes: &mut [Mounted], token:u32, animate:bool) {
+            for node in nodes {
+                let hovered = token != 0 && node.drop.0 == token && node.kind == Kind::View;
+                if hovered && node.drag_base.is_none() {
+                    let base = node.raw[0].clone();
+                    node.drag_base = Some(base.clone());
+                    node.style(0, json!([base, {"backgroundColor":"rgba(53,132,228,0.25)","border":"1px solid #62a8fa"}]));
+                    if animate && node.key.starts_with("entry:") {
+                        if let Some(base) = scene::animation_props(node.node) {
+                            let from = crate::anim::AnimProps { scale_x: base.scale_x * 0.97, scale_y: base.scale_y * 0.97, ..base };
+                            scene::apply_animation(node.node, from);
+                            unsafe { crate::anim::axia_anim_start(node.node, now_ms(), 120., 2, &from, &base, &base); }
+                        }
+                    }
+                } else if !hovered {
+                    if let Some(base) = node.drag_base.take() {
+                        let mut animation = crate::anim::AnimProps::default();
+                        if unsafe { crate::anim::axia_anim_clear(node.node, &mut animation) } != 0 {
+                            scene::apply_animation(node.node, animation);
+                        }
+                        node.style(0, base);
+                    }
+                }
+                apply(&mut node.children, token, animate);
+            }
+        }
+        apply(&mut self.root, token, animate);
+        self.hide_tip();
+        fn target(nodes:&[Mounted], token:u32) -> Option<(i32, String)> {
+            for node in nodes {
+                if token != 0 && node.drop.0 == token && node.key.starts_with("entry:") {
+                    if let Some(name) = &node.tip { return Some((node.node, name.clone())); }
+                }
+                if let Some(found) = target(&node.children, token) { return Some(found); }
+            }
+            None
+        }
+        if let Some((node, name)) = target(&self.root, token) {
+            let text = self.i18n.caption(&json!({"key":if copy {"files.drag.copyTo"} else {"files.drag.moveTo"},"params":{"name":name}}));
+            self.show_tip_at(node, text);
+        }
     }
     fn send(&mut self, action: &Value, extra: Map<String, Value>) {
         let mut input = Map::new();
