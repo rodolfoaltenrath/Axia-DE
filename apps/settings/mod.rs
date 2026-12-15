@@ -1081,9 +1081,12 @@ impl App {
     }
     fn tree(&mut self) -> Value {
         let u = self.ui();
+        let palette = crate::native_view::axia_libs::surfaces::palette(&self.theme);
+        let mut sidebar_style = crate::native_view::axia_libs::surfaces::glass_sidebar(&self.theme, &palette);
+        sidebar_style.as_object_mut().unwrap().extend(json!({"width":220,"flexShrink":0,"paddingTop":12}).as_object().unwrap().clone());
         let mut sidebar = vec![];
         for (i, group) in self.visible_groups().into_iter().enumerate() {
-            let rows=group.into_iter().map(|x|{let id=s(&x["id"]);let selected=self.section==id;let mut label=u.text(t(&format!("settings.section.{id}")),13.,false);label["style"]["flex"]=json!(1);if selected&&self.theme["selection"]!="indicator"{label["style"]["color"]=json!("#fff");}let mut row=click(view(json!({"height":28,"flexDirection":"row","alignItems":"center","gap":8,"paddingHorizontal":10,"borderRadius":6,"backgroundColor":if selected{u.color(if self.theme["selection"]=="indicator"{"hover"}else{"accent"})}else{json!("transparent")}}),vec![system::badge(s(&x["glyph"]),s(&x["color"]),20.),label]),json!({"op":"select","value":id}));row["hoverStyle"]=json!({"backgroundColor":u.color("hover")});row}).collect();
+            let rows=group.into_iter().map(|x|{let id=s(&x["id"]);let selected=self.section==id;let mut label=u.text(t(&format!("settings.section.{id}")),13.,false);label["style"]["flex"]=json!(1);label["style"]["minWidth"]=json!(0);label["style"]["numberOfLines"]=json!(1);label["style"]["textOverflow"]=json!("ellipsis");let mut row=click(view(json!({"height":32,"flexDirection":"row","alignItems":"center","gap":10,"paddingHorizontal":10,"borderRadius":7,"backgroundColor":if selected{palette.selected}else{"transparent"}}),vec![system::badge(s(&x["glyph"]),s(&x["color"]),20.),label]),json!({"op":"select","value":id}));if !selected {row["hoverStyle"]=json!({"backgroundColor":u.color("hover")});}row}).collect();
             sidebar.push(view(json!({"gap":1,"marginTop":if i>0{12}else{0}}), rows));
         }
         if sidebar.is_empty() {
@@ -1168,7 +1171,7 @@ impl App {
         }
         let mut children = vec![
             view(
-                json!({"width":220,"backgroundColor":u.color("sidebarBg"),"paddingTop":12,"borderRightWidth":1,"borderColor":u.color("separator")}),
+                sidebar_style,
                 vec![
                     view(
                         json!({"paddingHorizontal":10,"gap":8}),
@@ -1181,7 +1184,7 @@ impl App {
                 ],
             ),
             view(
-                json!({"flex":1,"minWidth":0}),
+                json!({"flex":1,"minWidth":0,"backgroundColor":palette.bg}),
                 vec![
                     view(
                         json!({"height":48,"flexDirection":"row","alignItems":"center","paddingHorizontal":24,"borderBottomWidth":1,"borderColor":u.color("separator")}),

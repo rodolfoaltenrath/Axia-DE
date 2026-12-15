@@ -80,6 +80,14 @@ pub struct Ui {
 }
 impl Ui {
     pub fn color(&self, key: &str) -> Value {
+        let palette = crate::native_view::axia_libs::surfaces::palette(&self.theme);
+        match key {
+            "windowBg" => return json!(palette.bg),
+            "text" => return json!(palette.text),
+            "textDim" => return json!(palette.dim),
+            "separator" => return json!(palette.line),
+            _ => (),
+        }
         self.theme.get(key).cloned().unwrap_or_else(|| {
             json!(match key {
                 "text" => "#f5f5f7",
@@ -141,12 +149,13 @@ impl Ui {
             content.push(row);
         }
         if !content.is_empty() {
-            children.push(view(json!({"paddingHorizontal":12,"borderRadius":self.theme["groupRadius"].as_f64().unwrap_or(10.),"border":format!("1px solid {}",s(&self.color("separator"))),"backgroundColor":self.theme.get("groupBg").cloned().unwrap_or_else(||json!(if self.dark(){"rgba(255,255,255,0.04)"}else{"rgba(0,0,0,0.025)"}))}),content));
+            let palette = crate::native_view::axia_libs::surfaces::palette(&self.theme);
+            children.push(view(json!({"paddingHorizontal":14,"borderRadius":12,"border":format!("1px solid {}",s(&self.color("separator"))),"backgroundColor":palette.card}),content));
         }
         if footer != json!("") && !footer.is_null() {
             children.push(self.note(footer, ""));
         }
-        view(json!({"gap":6}), children)
+        view(json!({"gap":8}), children)
     }
     pub fn row(
         &self,
@@ -163,11 +172,11 @@ impl Ui {
             labels.push(h);
         }
         view(
-            json!({"minHeight":36,"flexDirection":"row","alignItems":"center","gap":12,"paddingVertical":if has{7}else{4}}),
+            json!({"minHeight":44,"flexDirection":"row","flexWrap":"wrap","alignItems":"center","gap":12,"paddingVertical":if has{9}else{6}}),
             vec![
-                view(json!({"flex":1,"minWidth":0,"gap":2}), labels),
+                view(json!({"flexGrow":1,"flexShrink":1,"flexBasis":160,"minWidth":0,"gap":3}), labels),
                 view(
-                    json!({"flexDirection":"row","alignItems":"center","gap":8}),
+                    json!({"minWidth":0,"flexShrink":1,"flexDirection":"row","flexWrap":"wrap","alignItems":"center","justifyContent":"flex-end","gap":8}),
                     controls,
                 ),
             ],
@@ -200,10 +209,10 @@ impl Ui {
         let mut v = self.text(value, 13., true);
         merge(
             &mut v["style"],
-            &json!({"flex":1,"minWidth":0,"textAlign":"end","whiteSpace":"nowrap","overflow":"hidden"}),
+            &json!({"flex":1,"minWidth":0,"textAlign":"end","whiteSpace":"nowrap","numberOfLines":1,"textOverflow":"ellipsis","overflow":"hidden"}),
         );
         view(
-            json!({"minHeight":36,"flexDirection":"row","alignItems":"center","gap":12,"paddingVertical":4}),
+            json!({"minHeight":44,"flexDirection":"row","alignItems":"center","gap":12,"paddingVertical":6}),
             vec![
                 self.text(label, 13., false),
                 view(
@@ -243,7 +252,7 @@ impl Ui {
         ) || matches!(s(&command["name"]), "bt.forget" | "clipboard.clear");
         let mut v = click(
             view(
-                json!({"height":22,"paddingHorizontal":10,"borderRadius":self.theme["controlRadiusSmall"].as_f64().unwrap_or(6.),"alignItems":"center","justifyContent":"center","backgroundColor":self.color(if primary{"accent"}else{"control"}),"boxShadow":"0 1px 1px rgba(0,0,0,0.12)","opacity":if disabled{0.45}else{1.}}),
+                json!({"height":28,"paddingHorizontal":12,"borderRadius":7,"alignItems":"center","justifyContent":"center","backgroundColor":self.color(if primary{"accent"}else{"control"}),"boxShadow":"0 1px 2px rgba(0,0,0,0.12)","opacity":if disabled{0.45}else{1.}}),
                 vec![self.text(label, 12., false)],
             ),
             command,
@@ -258,7 +267,7 @@ impl Ui {
         if disabled {
             v["events"] = json!({});
         }
-        v["hoverStyle"] = json!({"opacity":0.88});
+        if !disabled { v["hoverStyle"] = json!({"opacity":0.88}); }
         v
     }
     pub fn regular_button(
@@ -357,9 +366,13 @@ impl Ui {
         v["key"] = json!(key);
         merge(
             &mut v["style"],
-            &json!({"height":24,"width":width,"flexDirection":"row","gap":6,"paddingHorizontal":9}),
+            &json!({"height":28,"width":width,"flexShrink":1,"minWidth":0,"flexDirection":"row","gap":6,"paddingHorizontal":9}),
         );
         v["children"][0]["style"]["flex"] = json!(1);
+        v["children"][0]["style"]["minWidth"] = json!(0);
+        v["children"][0]["style"]["textOverflow"] = json!("ellipsis");
+        v["children"][0]["style"]["numberOfLines"] = json!(1);
+        v["children"][0]["style"]["overflow"] = json!("hidden");
         if let Some(icon) = options
             .iter()
             .find(|o| o[0] == value)
@@ -426,8 +439,9 @@ impl Ui {
             ),
         ];
         children.extend(controls);
+        let palette = crate::native_view::axia_libs::surfaces::palette(&self.theme);
         view(
-            json!({"flexDirection":"row","alignItems":"center","gap":16,"padding":16,"borderRadius":self.theme["groupRadius"].as_f64().unwrap_or(10.),"backgroundColor":if self.dark(){"rgba(255,255,255,.04)"}else{"rgba(0,0,0,.025)"},"border":format!("1px solid {}",s(&self.color("separator")))}),
+            json!({"flexDirection":"row","flexWrap":"wrap","alignItems":"center","gap":16,"padding":16,"borderRadius":12,"backgroundColor":palette.card,"border":format!("1px solid {}",s(&self.color("separator")))}),
             children,
         )
     }

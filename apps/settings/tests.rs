@@ -1,5 +1,41 @@
 use super::*;
 #[test]
+fn shared_surfaces_follow_theme_without_losing_navigation() {
+    let mut app = fixture();
+    assert_eq!(crate::manifest::manifest()["transparent"], true);
+    for (theme, background, blur, content, card) in [
+        (json!({"mode":"dark","effects":true,"dockBg":"rgba(1,2,3,0.5)","dockBorder":"#abcdef","blur":18}), "rgba(1,2,3,0.5)", "blur(18px)", "#1b1b1e", "#2a2a2f"),
+        (json!({"mode":"light","effects":false}), "#f2f2f5", "blur(0px)", "#efeef3", "#ffffff"),
+    ] {
+        app.theme = std::rc::Rc::new(theme);
+        app.section = "general".into();
+        app.query.clear();
+        let tree = app.tree();
+        let sidebar = &tree["children"][0];
+        assert!(tree["style"]["backgroundColor"].is_null());
+        assert_eq!(sidebar["style"]["backgroundColor"], background);
+        assert_eq!(sidebar["style"]["backdropFilter"], blur);
+        assert_eq!(sidebar["style"]["borderTopRightRadius"], 12);
+        assert_eq!(sidebar["style"]["borderBottomRightRadius"], 12);
+        assert_eq!(tree["children"][1]["style"]["backgroundColor"], content);
+        assert_eq!(sidebar["children"][0]["children"][0]["key"], "settings-search");
+        let mut actions = vec![];
+        commands(sidebar, &mut actions);
+        assert!(actions.iter().any(|action| action["op"] == "select" && action["value"] == "general"));
+        let section = app.ui().section("Title", "", vec![app.ui().row("Label", "", vec![])]);
+        assert_eq!(section["children"][1]["style"]["backgroundColor"], card);
+        assert_eq!(section["children"][1]["style"]["borderRadius"], 12);
+        let header = app.ui().header(view(json!({}), vec![]), "Title", "Details", vec![]);
+        assert_eq!(header["style"]["backgroundColor"], card);
+        let row = app.ui().row("Label", "Description", vec![]);
+        assert_eq!(row["style"]["flexWrap"], "wrap");
+        let disabled = app.ui().button("Save", op("save"), true, false);
+        assert_eq!(disabled["style"]["height"], 28);
+        assert!(disabled["hoverStyle"].is_null());
+        assert!(disabled["events"]["onClick"].is_null());
+    }
+}
+#[test]
 fn borrowed_preferences_keep_only_editor_roots_and_preserve_pending_rollback() {
     let mut app = fixture();
     let preferences = json!({"dockSize":60,"clock":{"hour24":"12"},
