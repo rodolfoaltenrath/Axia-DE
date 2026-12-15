@@ -827,6 +827,23 @@ fn dashboard_links_open_sorted_processes_and_settings_panels_hide_the_chrome() {
 }
 
 #[test]
+fn sidebar_uses_dock_glass_and_falls_back_when_effects_are_disabled() {
+    let mut app = App::default();
+    app.snapshot = Arc::new(fixture());
+    assert_eq!(crate::manifest::manifest()["transparent"], true);
+    let tree = ui::tree(&mut app, &json!({"width":1180,"theme":{"mode":"dark","effects":true,"dockBg":"rgba(46,46,56,0.3765)","dockBorder":"#aabbcc","blur":24}}));
+    let sidebar = &tree["children"][0]["style"];
+    assert_eq!(sidebar["backgroundColor"], "rgba(46,46,56,0.3765)");
+    assert_eq!(sidebar["backdropFilter"], "blur(24px)");
+    assert_eq!(sidebar["borderEndColor"], "#aabbcc");
+    assert!(tree["style"]["backgroundColor"].is_null());
+    assert_eq!(tree["children"][1]["style"]["backgroundColor"], "#1b1b1e");
+    let tree = ui::tree(&mut app, &json!({"width":1180,"theme":{"mode":"light","effects":false,"dockBg":"transparent","blur":24}}));
+    assert_eq!(tree["children"][0]["style"]["backgroundColor"], "#f2f2f5");
+    assert_eq!(tree["children"][0]["style"]["backdropFilter"], "blur(0px)");
+}
+
+#[test]
 fn native_palette_invalidates_cached_tree_without_replacing_samples_or_selection() {
     use crate::native_view::NativeApp;
     let frozen=Arc::new(fixture());

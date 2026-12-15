@@ -99,8 +99,11 @@ pub fn sidebar(app: &mut App, context: &Context<'_>, voltage: bool) -> Value {
         on,
         json!(["section", "privacy"]),
     ));
+    let mut style = axia_native::axia_libs::surfaces::glass_sidebar(&context["theme"], &p);
+    style.as_object_mut().unwrap().extend(json!({"width":SIDEBAR,"flexShrink":0,
+        "paddingTop":14,"paddingBottom":14,"paddingLeft":10,"paddingRight":10,"gap":2}).as_object().unwrap().clone());
     view(
-        json!({"width":SIDEBAR,"flexShrink":0,"backgroundColor":p.sidebar,"paddingTop":14,"paddingBottom":14,"paddingLeft":10,"paddingRight":10,"gap":2,"borderEndWidth":1,"borderEndColor":p.line}),
+        style,
         items,
     )
 }

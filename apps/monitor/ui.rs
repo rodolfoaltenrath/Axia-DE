@@ -1301,8 +1301,8 @@ pub fn tree(app: &mut App, context: &Value) -> Value {
         main.extend(children);
         let sidebar = dashboard::sidebar(app, context, last["volt"] == true);
         view(
-            json!({"flex":1,"flexDirection":"row","backgroundColor":p.bg}),
-            vec![sidebar, view(json!({"flex":1,"minWidth":0}), main)],
+            json!({"flex":1,"flexDirection":"row"}),
+            vec![sidebar, view(json!({"flex":1,"minWidth":0,"backgroundColor":p.bg}), main)],
         )
     };
     apply_text_color(&mut tree, &json!(p.text));
