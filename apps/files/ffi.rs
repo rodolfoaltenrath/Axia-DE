@@ -328,7 +328,8 @@ mod tests {
         assert!(app.orphaned.contains(&browser));
         lease.set(colors.clone());
         let transfers = app.request(&json!({"op":"transferPoll","id":browser,"theme":{"text":"#ff0000"}}));
-        assert!(transfers.get("appearance").is_none() && transfers["tree"].to_string().contains("#ffffff"), "{transfers}");
+        assert!(transfers.get("appearance").is_none(), "{transfers}");
+        assert_eq!(transfers["tree"]["style"]["backgroundColor"], axia_native::axia_libs::surfaces::palette(&colors).bg);
         assert!(Rc::ptr_eq(&app.sessions[&browser].theme, &colors));
         app.request(&json!({"op":"transferClose","id":browser}));
         assert!(!app.sessions.contains_key(&browser));

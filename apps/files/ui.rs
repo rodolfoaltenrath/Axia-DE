@@ -447,11 +447,10 @@ impl Session {
                 items.push(n);
             }
         }
-        node(
-            "scroll",
-            json!({"width":self.side_width,"flex":0,"flexShrink":0,"backgroundColor":color(self,"sidebarBg","#25252b"),"padding":8,"gap":1}),
-            items,
-        )
+        let palette = axia_native::axia_libs::surfaces::palette(&self.theme);
+        let mut style = axia_native::axia_libs::surfaces::glass_sidebar(&self.theme, &palette);
+        style.as_object_mut().unwrap().extend(json!({"width":self.side_width,"flex":0,"flexShrink":0,"padding":8,"gap":1}).as_object().unwrap().clone());
+        node("scroll", style, items)
     }
     fn toolbar(&self) -> Value {
         let control = |glyph: &str, key: &str, command: Value, disabled: bool, active: bool| json!({"type":"tool","icon":glyph,"glyphSize":17,"title":tr(key),"action":command,"disabled":disabled,"active":active,"style":{"height":28,"minWidth":28}});
@@ -1732,7 +1731,7 @@ impl Session {
         );
         let mut all = Vec::new();
         if self.mode != Mode::Browser {
-            all.push(view(json!({"height":42,"flexShrink":0,"paddingHorizontal":14,"justifyContent":"center","borderBottom":format!("1px solid {}",color(self,"separator","#38383e"))}),vec![label(if self.title.is_empty(){tr(match self.mode{Mode::Save=>"files.rust.save",Mode::Folder=>"files.rust.chooseFolder",_=>"files.menu.open"})}else{json!(self.title)},json!({"fontSize":14,"fontWeight":600,"color":txt(self)}))]));
+            all.push(view(json!({"height":42,"flexShrink":0,"paddingHorizontal":14,"justifyContent":"center","backgroundColor":color(self,"windowBg","#202025"),"borderBottom":format!("1px solid {}",color(self,"separator","#38383e"))}),vec![label(if self.title.is_empty(){tr(match self.mode{Mode::Save=>"files.rust.save",Mode::Folder=>"files.rust.chooseFolder",_=>"files.menu.open"})}else{json!(self.title)},json!({"fontSize":14,"fontWeight":600,"color":txt(self)}))]));
         }
         all.push(body);
         if let Some(drag) = self.drag.as_ref().filter(|d| d["active"] == true) {
@@ -1745,7 +1744,7 @@ impl Session {
             all.push(dialog);
         }
         let mut root = view(
-            json!({"flex":1,"backgroundColor":color(self,"sidebarBg","#25252b"),"overflow":"hidden"}),
+            json!({"flex":1,"overflow":"hidden"}),
             all,
         );
         if self.mode==Mode::Browser && self.dialog.is_none() && self.can_write && !self.visibly_loading() {

@@ -13,6 +13,30 @@ use std::{
 };
 static SERIAL: Mutex<()> = Mutex::new(());
 #[test]
+fn browser_and_pickers_use_shared_glass_and_palette() {
+    let home = Home::new();
+    for mode in ["browser", "open", "save", "folder"] {
+        let (mut session, shared) = home.session(json!({"mode":mode}));
+        for (theme, background, blur, content) in [
+            (json!({"mode":"dark","effects":true,"dockBg":"rgba(1,2,3,0.5)","dockBorder":"#abcdef","blur":18}), "rgba(1,2,3,0.5)", "blur(18px)", "#1b1b1e"),
+            (json!({"mode":"light","effects":false}), "#f2f2f5", "blur(0px)", "#efeef3"),
+        ] {
+            session.bind_appearance(Some(std::rc::Rc::new(theme)));
+            let tree = session.render(&shared);
+            assert!(tree["style"]["backgroundColor"].is_null());
+            let body = if mode == "browser" { &tree["children"][0] } else { &tree["children"][1] };
+            let sidebar = &body["children"][0];
+            assert_eq!(sidebar["style"]["backgroundColor"], background);
+            assert_eq!(sidebar["style"]["backdropFilter"], blur);
+            assert_eq!(sidebar["style"]["borderTopRightRadius"], 12);
+            assert_eq!(sidebar["style"]["borderBottomRightRadius"], 12);
+            assert_eq!(body["children"][2]["style"]["backgroundColor"], content);
+            if mode != "browser" { assert_eq!(tree["children"][0]["style"]["backgroundColor"], content); }
+        }
+    }
+    assert_eq!(crate::manifest::manifest()["transparent"], true);
+}
+#[test]
 fn appearance_changes_preserve_location_selection_zoom_and_listing_generation() {
     let home = Home::new();
     home.file("keep.txt", "data");

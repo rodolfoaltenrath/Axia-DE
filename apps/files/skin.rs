@@ -1,6 +1,5 @@
-//! The Files palette. The window's shared tokens still decide light or dark and
-//! the accent; the surfaces of Files itself come from here, so the sidebar reads
-//! as the window and the content as a panel resting on it.
+//! Files-specific controls, combined with the shared native surface palette.
+//! The user's theme still supplies the accent and glass settings.
 use serde_json::{json, Value};
 
 const DARK: [(&str, &str); 9] = [
@@ -31,6 +30,14 @@ fn dark(theme: &Value) -> bool {
 }
 
 pub fn color(theme: &Value, key: &str) -> Option<&'static str> {
+    let palette = axia_native::axia_libs::surfaces::palette(theme);
+    match key {
+        "windowBg" => return Some(palette.bg),
+        "text" => return Some(palette.text),
+        "textDim" => return Some(palette.dim),
+        "separator" => return Some(palette.line),
+        _ => (),
+    }
     let table = if dark(theme) { &DARK } else { &LIGHT };
     table.iter().find(|(name, _)| *name == key).map(|(_, value)| *value)
 }
@@ -40,7 +47,7 @@ pub fn color(theme: &Value, key: &str) -> Option<&'static str> {
 pub fn apply(theme: &Value) -> Value {
     let mut out = if theme.is_object() { theme.clone() } else { json!({}) };
     for (key, value) in if dark(theme) { &DARK } else { &LIGHT } {
-        out[*key] = json!(value);
+        out[*key] = json!(color(theme, key).unwrap_or(value));
     }
     out
 }
