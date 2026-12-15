@@ -281,6 +281,9 @@ pub(crate) fn run(root: &Path, mut env: Environment, arguments: Vec<OsString>) -
     ] {
         env.insert(key.into(), value.into());
     }
+    // The compositor writes the shared GTK preferences to GLib's keyfile backend.
+    // D-Bus activated apps need the same backend as children of the compositor.
+    env.entry("GSETTINGS_BACKEND".into()).or_insert_with(|| "keyfile".into());
     if let Err(error) = environment::initialize_user_dirs(&env) {
         eprintln!("Axia: could not initialize standard user folders: {error}");
     }
@@ -341,6 +344,7 @@ pub(crate) fn run(root: &Path, mut env: Environment, arguments: Vec<OsString>) -
                         "GDK_BACKEND",
                         "MOZ_ENABLE_WAYLAND",
                         "GTK_USE_PORTAL",
+                        "GSETTINGS_BACKEND",
                     ])
                     .envs(&env);
                 // Publication failures must not abort an otherwise valid desktop.

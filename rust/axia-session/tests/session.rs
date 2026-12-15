@@ -351,6 +351,9 @@ fn desktop_publishes_wayland_without_xwayland_and_rotates_real_child_logs() {
         assert!(output.status.success(), "{:?}", output);
         assert_eq!(published["env"]["WAYLAND_DISPLAY"], "wayland-7");
         assert_eq!(published["env"]["DISPLAY"], "");
+        assert_eq!(published["env"]["GSETTINGS_BACKEND"], "keyfile");
+        assert!(published["args"].as_array().unwrap().iter().any(|arg| arg == "GSETTINGS_BACKEND"));
+        assert_eq!(child_record["env"]["GSETTINGS_BACKEND"], "keyfile");
         assert_eq!(
             child_record["args"],
             json!(["--theme", stage.root.join("themes/default/theme.bundle.js")])
@@ -361,6 +364,17 @@ fn desktop_publishes_wayland_without_xwayland_and_rotates_real_child_logs() {
         assert!(child.finish().status.success());
         assert!(stage.home.join("cache/axia/session.previous.log").is_file());
     }
+}
+
+#[test]
+fn explicit_gsettings_backend_is_preserved_and_published() {
+    let stage = Stage::new();
+    let child = stage.start(true, true, &[("AXIA_TEST_SOCKET", "1"), ("GSETTINGS_BACKEND", "dconf")]);
+    let published = stage.record("dbus-update-activation-environment.json");
+    let server = stage.record("child.json");
+    assert!(child.finish().status.success());
+    assert_eq!(published["env"]["GSETTINGS_BACKEND"], "dconf");
+    assert_eq!(server["env"]["GSETTINGS_BACKEND"], "dconf");
 }
 
 #[test]
