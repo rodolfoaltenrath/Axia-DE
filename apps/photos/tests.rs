@@ -95,6 +95,34 @@ fn picture(s: &Scratch, name: &str) -> Entry {
     Entry::inspect(&p).unwrap()
 }
 #[test]
+fn library_and_viewer_use_shared_surfaces_and_keep_image_actions() {
+    let scratch = Scratch::new();
+    let entry = picture(&scratch, "an-image-with-a-long-name.png");
+    let mut app = App::default();
+    assert_eq!(crate::manifest::manifest()["transparent"], true);
+    for (theme, background, blur, content) in [
+        (json!({"mode":"dark","effects":true,"dockBg":"rgba(1,2,3,0.5)","blur":18}), "rgba(1,2,3,0.5)", "blur(18px)", "#1b1b1e"),
+        (json!({"mode":"light","effects":false}), "#f2f2f5", "blur(0px)", "#efeef3"),
+    ] {
+        app.theme = std::rc::Rc::new(theme);
+        app.current = None;
+        let tree = ui::tree(&app);
+        let side = &tree["children"][1]["children"][0];
+        assert_eq!(side["style"]["backgroundColor"], background);
+        assert_eq!(side["style"]["backdropFilter"], blur);
+        assert_eq!(side["style"]["borderTopRightRadius"], 12);
+        assert_eq!(side["style"]["borderBottomRightRadius"], 12);
+        assert_eq!(tree["children"][1]["children"][1]["style"]["backgroundColor"], content);
+        app.current = Some(entry.clone());
+        let viewer = ui::tree(&app);
+        assert_eq!(viewer["style"]["backgroundColor"], "#141416");
+        assert_eq!(viewer["children"][1]["style"]["backgroundColor"], "#141416");
+        assert_eq!(viewer["children"][1]["events"]["onMouseDown"], json!(["pan"]));
+        assert_eq!(viewer["children"][0]["children"][1]["tooltip"], entry.name);
+        assert_eq!(viewer["children"][0]["children"][1]["style"]["textOverflow"], "ellipsis");
+    }
+}
+#[test]
 fn copies_are_exclusive_and_original_is_unchanged() {
     let s = Scratch::new();
     let e = picture(&s, "original.png");

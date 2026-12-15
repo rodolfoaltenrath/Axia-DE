@@ -66,22 +66,27 @@ pub fn icon(s: f64) -> Value {
 }
 pub fn tree(app: &App) -> Value {
     let dark = app.current.is_some();
+    let palette = crate::native_view::axia_libs::surfaces::palette(&app.theme);
     let color = if dark {
         json!("#f6f6f8")
     } else {
-        app.theme["text"].clone()
+        json!(palette.text)
     };
     let dim = if dark {
         json!("#a9a9b2")
     } else {
-        app.theme["textDim"].clone()
+        json!(palette.dim)
     };
     let mut children = vec![];
     if let Some(e) = &app.current {
+        let mut filename = text(json!(e.name), &color, 13.);
+        filename["style"]["flex"] = json!(1);
+        filename["style"]["numberOfLines"] = json!(1);
+        filename["style"]["textOverflow"] = json!("ellipsis");
+        filename["tooltip"] = json!(e.name);
         let mut tools = vec![
             button(json!("‹"), "library", Value::Null),
-            text(json!(e.name), &color, 13.),
-            v("space", json!({"flex":1}), vec![]),
+            filename,
             button(json!("−"), "zoomOut", Value::Null),
             button(
                 json!(format!(
@@ -107,7 +112,11 @@ pub fn tree(app: &App) -> Value {
                 .contains(&v["action"])
             });
         }
-        children.push(row("toolbar", tools, 48.));
+        let mut toolbar = row("toolbar", tools, 48.);
+        toolbar["style"]["backgroundColor"] = json!("#1b1b1e");
+        toolbar["style"]["borderBottomWidth"] = json!(1);
+        toolbar["style"]["borderColor"] = json!("#38383f");
+        children.push(toolbar);
         let (w, h) = app.viewport();
         let mut content = vec![];
         if app.image_size.0 > 0 {
@@ -222,7 +231,7 @@ pub fn tree(app: &App) -> Value {
             38.,
         ));
     } else {
-        children.push(row(
+        let mut library_tools = row(
             "library-tools",
             vec![
                 text(label("library"), &color, 18.),
@@ -238,7 +247,11 @@ pub fn tree(app: &App) -> Value {
                 button(json!("+"), "thumbLarger", Value::Null),
             ],
             54.,
-        ));
+        );
+        library_tools["style"]["backgroundColor"] = json!(palette.bg);
+        library_tools["style"]["borderBottomWidth"] = json!(1);
+        library_tools["style"]["borderColor"] = json!(palette.line);
+        children.push(library_tools);
         let mut sidebar = vec![
             button(label("allPhotos"), "all", Value::Null),
             text(label("folders"), &dim, 11.),
@@ -269,9 +282,11 @@ pub fn tree(app: &App) -> Value {
         );
         list["events"] = json!({"onWheel":["folderWheel"],"onGesture":["folderGesture"]});
         sidebar.push(list);
+        let mut sidebar_style = crate::native_view::axia_libs::surfaces::glass_sidebar(&app.theme, &palette);
+        sidebar_style.as_object_mut().unwrap().extend(json!({"width":180,"height":(app.height-54.).max(0.),"padding":12,"gap":8,"flexShrink":0,"overflow":"hidden"}).as_object().unwrap().clone());
         let side = v(
             "sidebar",
-            json!({"width":180,"height":(app.height-54.).max(0.),"padding":12,"gap":8,"flexShrink":0,"backgroundColor":app.theme["sidebarBg"],"overflow":"hidden"}),
+            sidebar_style,
             sidebar,
         );
         let mut tiles = vec![];
@@ -311,7 +326,7 @@ pub fn tree(app: &App) -> Value {
             }
             let tile = v(
                 &format!("tile{i}"),
-                json!({"height":app.thumb_size,"width":app.thumb_size,"borderRadius":6,"overflow":"hidden","backgroundColor":app.theme["control"],"borderWidth":if app.selected==Some(i){3}else{0},"borderColor":app.theme["accent"],"alignItems":"center","justifyContent":"center"}),
+                json!({"height":app.thumb_size,"width":app.thumb_size,"borderRadius":10,"overflow":"hidden","backgroundColor":palette.card,"borderWidth":if app.selected==Some(i){3}else{0},"borderColor":app.theme["accent"],"alignItems":"center","justifyContent":"center"}),
                 contents,
             );
             let mut tile = action(tile, "onClick", "select", json!(i));
@@ -355,7 +370,7 @@ pub fn tree(app: &App) -> Value {
             let bar = action(
                 v(
                     "scrollbar",
-                    json!({"position":"absolute","right":3,"top":(height-handle)*app.scroll/app.max_scroll(),"width":7,"height":handle,"backgroundColor":app.theme["textDim"],"borderRadius":4}),
+                    json!({"position":"absolute","right":3,"top":(height-handle)*app.scroll/app.max_scroll(),"width":7,"height":handle,"backgroundColor":palette.dim,"borderRadius":4}),
                     vec![],
                 ),
                 "onMouseDown",
@@ -366,7 +381,7 @@ pub fn tree(app: &App) -> Value {
         }
         let mut grid = v(
             "grid",
-            json!({"position":"relative","flex":1,"height":(app.height-54.).max(1.),"overflow":"hidden"}),
+            json!({"position":"relative","flex":1,"height":(app.height-54.).max(1.),"backgroundColor":palette.bg,"overflow":"hidden"}),
             tiles,
         );
         grid["events"] = json!({"onWheel":["wheel"],"onGesture":["gesture"]});
@@ -378,7 +393,7 @@ pub fn tree(app: &App) -> Value {
     }
     v(
         "photos",
-        json!({"width":app.width,"height":app.height,"backgroundColor":if dark{json!("#141416")}else{app.theme["windowBg"].clone()},"overflow":"hidden"}),
+        json!({"width":app.width,"height":app.height,"backgroundColor":if dark{json!("#141416")}else{json!("transparent")},"overflow":"hidden"}),
         children,
     )
 }
