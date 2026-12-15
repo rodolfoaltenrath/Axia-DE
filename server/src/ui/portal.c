@@ -9,6 +9,7 @@
 #include "portal.h"
 #include "appearance.h"
 #include "portal_files.h"
+#include "js.h"
 #include "../vault/dbus.h"
 
 #include <fnmatch.h>
@@ -20,9 +21,69 @@
 #define BUS_NAME "org.freedesktop.portal.Desktop"
 #define OBJ_PATH "/org/freedesktop/portal/desktop"
 #define IFACE    "org.freedesktop.portal.Settings"
+#define FILE_MANAGER "org.freedesktop.FileManager1"
+#define FILE_MANAGER_PATH "/org/freedesktop/FileManager1"
 
 static DConn conn;
 static int up;
+
+/* Accept only local file URIs. The decoded bytes are passed as a string, never
+ * through a shell. Reject fragments, malformed escapes and embedded NULs. */
+static int local_file_uri(const char *uri, char *out, size_t cap) {
+    const char *p;
+    if (!strncmp(uri, "file:///", 8)) p = uri + 7;
+    else if (!strncmp(uri, "file://localhost/", 17)) p = uri + 16;
+    else return 0;
+    size_t n = 0;
+    while (*p) {
+        unsigned char c = (unsigned char)*p++;
+        if (c == '?' || c == '#') return 0;
+        if (c == '%') {
+            unsigned v = 0;
+            for (int i = 0; i < 2; i++) {
+                unsigned char h = (unsigned char)*p;
+                if (!h) return 0;
+                p++;
+                if (h >= '0' && h <= '9') v = v * 16 + h - '0';
+                else if (h >= 'a' && h <= 'f') v = v * 16 + h - 'a' + 10;
+                else if (h >= 'A' && h <= 'F') v = v * 16 + h - 'A' + 10;
+                else return 0;
+            }
+            c = (unsigned char)v;
+        }
+        if (!c || n + 1 >= cap) return 0;
+        out[n++] = (char)c;
+    }
+    out[n] = 0;
+    return n && out[0] == '/';
+}
+
+static void file_manager_call(const DMsg *m) {
+    if (!m->iface || strcmp(m->iface, FILE_MANAGER) || !m->sig || strcmp(m->sig, "ass") ||
+        (strcmp(m->member, "ShowItems") && strcmp(m->member, "ShowFolders"))) {
+        dbus_error(&conn, m, "org.freedesktop.DBus.Error.UnknownMethod", "Unknown file manager method");
+        return;
+    }
+    DRd r; dr_init(&r, m);
+    size_t end = dr_arr(&r, 4);
+    char paths[32][4096];
+    size_t count = 0;
+    while (dr_more(&r, end)) {
+        const char *uri = dr_str(&r, NULL);
+        if (r.err || count == 32 || !local_file_uri(uri, paths[count], sizeof paths[count])) {
+            dbus_error(&conn, m, "org.freedesktop.DBus.Error.InvalidArgs", "Expected local file URIs");
+            return;
+        }
+        count++;
+    }
+    (void)dr_str(&r, NULL); /* startup ID */
+    if (r.err || !count) {
+        dbus_error(&conn, m, "org.freedesktop.DBus.Error.InvalidArgs", "Expected file URIs and startup ID");
+        return;
+    }
+    dbus_reply(&conn, m, NULL, NULL);
+    for (size_t i = 0; i < count; i++) js_reveal_path(paths[i], !strcmp(m->member, "ShowFolders"));
+}
 
 /* valores actuales */
 static int dark = 1;
@@ -156,9 +217,19 @@ static const char introspect_xml[] =
     " <interface name=\"org.freedesktop.DBus.Peer\"><method name=\"Ping\"/></interface>\n"
     "</node>\n";
 
+static const char file_manager_xml[] =
+    "<node><interface name=\"org.freedesktop.FileManager1\">"
+    "<method name=\"ShowItems\"><arg type=\"as\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>"
+    "<method name=\"ShowFolders\"><arg type=\"as\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>"
+    "</interface></node>";
+
 static void handle(const DMsg *m) {
     if (portal_files_handle(&conn,m)) return;
     if (m->type != DBUS_CALL || !m->member) return;
+    if (m->path && !strcmp(m->path, FILE_MANAGER_PATH) && m->iface && !strcmp(m->iface, FILE_MANAGER)) {
+        file_manager_call(m);
+        return;
+    }
     const char *iface = m->iface ? m->iface : "", *mem = m->member;
     if (!strcmp(iface, "org.freedesktop.DBus.Peer") || (!iface[0] && !strcmp(mem, "Ping"))) {
         if (!strcmp(mem, "Ping")) dbus_reply(&conn, m, NULL, NULL);
@@ -178,7 +249,8 @@ static void handle(const DMsg *m) {
     if (!strcmp(mem, "Introspect")) {
         DBuf b;
         dw_init(&b);
-        dw_str(&b, m->path && !strcmp(m->path, OBJ_PATH) ? introspect_xml
+        dw_str(&b, m->path && !strcmp(m->path, FILE_MANAGER_PATH) ? file_manager_xml :
+                   m->path && !strcmp(m->path, OBJ_PATH) ? introspect_xml
                    : "<node><node name=\"org\"/></node>");
         dbus_reply(&conn, m, "s", &b);
         dw_free(&b);
@@ -218,29 +290,30 @@ static void handle(const DMsg *m) {
     dbus_error(&conn, m, "org.freedesktop.DBus.Error.UnknownMethod", "unknown method");
 }
 
+static int request_name(const char *name) {
+    DBuf b; dw_init(&b); dw_str(&b, name); dw_u32(&b, 4);
+    DHdr h = { .type = DBUS_CALL, .path = "/org/freedesktop/DBus", .iface = "org.freedesktop.DBus", .member = "RequestName", .dest = "org.freedesktop.DBus", .sig = "su" };
+    uint32_t serial = dbus_send(&conn, &h, &b); dw_free(&b);
+    DMsg m = {0};
+    int ok = serial && dbus_wait_reply(&conn, serial, &m, 2000) == 1;
+    uint32_t result = 0;
+    if (ok) { DRd r; dr_init(&r, &m); result = dr_u32(&r); if (r.err) result = 0; }
+    dbus_msg_free(&m);
+    return ok && (result == 1 || result == 4);
+}
+
 int portal_start(void) {
     /* apps launched by this session (GTK 3) read GSettings from the keyfile that portal_set writes */
     if (!getenv("GSETTINGS_BACKEND")) setenv("GSETTINGS_BACKEND", "keyfile", 1);
     int fd = dbus_connect_session();
     if (fd < 0 || dbus_open(&conn, fd, 2000)) { if (fd >= 0) dbus_close(&conn); return -1; }
-    DBuf b;
-    dw_init(&b);
-    dw_str(&b, BUS_NAME);
-    dw_u32(&b, 4);                          /* DBUS_NAME_FLAG_DO_NOT_QUEUE */
-    DHdr h = { .type = DBUS_CALL, .path = "/org/freedesktop/DBus", .iface = "org.freedesktop.DBus", .member = "RequestName",
-               .dest = "org.freedesktop.DBus", .sig = "su" };
-    uint32_t s = dbus_send(&conn, &h, &b);
-    dw_free(&b);
-    DMsg m;
-    int ok = s && dbus_wait_reply(&conn, s, &m, 2000) == 1;
-    uint32_t res = 0;
-    if (ok) { DRd r; dr_init(&r, &m); res = dr_u32(&r); }
-    if (s) dbus_msg_free(&m);
-    if (!ok || (res != 1 && res != 4)) {     /* 1 new owner, 4 it was already ours */
-        fprintf(stderr, "portal: %s is already served by another program (xdg-desktop-portal); not serving Settings\n", BUS_NAME);
+    int portal_owned = request_name(BUS_NAME);
+    int files_owned = request_name(FILE_MANAGER);
+    if (!portal_owned && !files_owned) {
         dbus_close(&conn);
         return -1;
     }
+    DBuf b;
     dw_init(&b);
     dw_str(&b,"type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'");
     DHdr match={.type=DBUS_CALL,.path="/org/freedesktop/DBus",.iface="org.freedesktop.DBus",.member="AddMatch",.dest="org.freedesktop.DBus",.sig="s"};

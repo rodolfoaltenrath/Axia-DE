@@ -159,6 +159,8 @@ build/wl-fullscreen-test: tests/wl_fullscreen_test.c src/wl/wl.c $(HDR) $(RUST_L
 	./$@ || { rm -f $@; exit 1; }
 
 test-platform: build/ui-damage-test build/glass-damage-test build/wl-preview-test build/media-preview-test build/portal-files-test build/fsops-test build/battery-refresh-test build/host-power-test build/glass-renderer-test build/seat-test build/keygrab-test build/switcher-ffi-test build/snap-ffi-test build/shadow-ffi-test build/winmodel-ffi-test build/wl-input-region-test build/cpu-cursor-test build/kms-cursor-test $(if $(filter 1,$(SKIP_RUST_TESTS)),,test-rust test-platform-admin test-night)
+test-platform: build/filemanager-test
+test-platform: build/filedrag-cursor-test
 	./build/wl-fullscreen-test
 	./build/wl-activation-test
 	./build/ui-damage-test
@@ -168,6 +170,8 @@ test-platform: build/ui-damage-test build/glass-damage-test build/wl-preview-tes
 	./build/battery-refresh-test
 	./build/host-power-test
 	./build/portal-files-test
+	./build/filemanager-test
+	./build/filedrag-cursor-test
 	./build/media-preview-test
 	./build/glass-renderer-test
 ifeq ($(SKIP_RUST_TESTS),1)
@@ -198,6 +202,15 @@ build/battery-refresh-test: tests/battery_refresh_test.c src/hw/hw.c src/platfor
 build/portal-files-test: tests/portal_files_test.c src/ui/portal_files.c src/ui/portal_files.h src/vault/dbus.c $(RUST_LIB)
 	# Keep transport calls visible to --wrap; RPM LTO can inline the real bus functions.
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -Wl,--wrap=dbus_send,--wrap=dbus_reply,--wrap=dbus_error,--wrap=axia_powerbox_portal_open,--wrap=axia_powerbox_portal_close -o $@ $< src/ui/portal_files.c src/vault/dbus.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
+build/filemanager-test: tests/filemanager_test.c src/ui/portal.c src/vault/dbus.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -ffunction-sections -fdata-sections -Wl,--gc-sections,--wrap=dbus_reply,--wrap=dbus_error -o $@ $< src/vault/dbus.c
+build/filedrag-cursor-test: tests/filedrag_cursor_test.c src/wl/wl.c $(HDR) $(WL_GEN)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< -lm
+build/filemanager-bus-test: tests/filemanager_bus_test.c src/ui/portal.c src/vault/dbus.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $^
+.PHONY: test-filemanager-bus
+test-filemanager-bus: build/filemanager-bus-test
+	sh tests/filemanager_bus_test.sh ./build/filemanager-bus-test
 build/media-preview-test: tests/media_preview_test.c src/media/mview.c src/media/media_int.h src/canvas.c $(RUST_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/media/mview.c src/canvas.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 build/host-power-test: tests/host_power_test.c src/platform/power.c src/platform/power.h src/vault/dbus.c $(RUST_LIB)

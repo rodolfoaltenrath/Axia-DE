@@ -1059,6 +1059,14 @@ void js_wl_event(int id, const char *type, const char *json) {
     drain_jobs();
 }
 
+void js_reveal_path(const char *path, int folder) {
+    if (!ctx || !path) return;
+    JSValueConst args[2] = { JS_NewString(ctx, path), JS_NewBool(ctx, folder) };
+    JS_FreeValue(ctx, call_global("__axiaRevealPath", 2, args));
+    JS_FreeValue(ctx, args[0]);
+    drain_jobs();
+}
+
 /* Sound (rust/axia-sound/src/snd.rs): "state" with the full state, "peak" with the meter → __lordSound(type, data). */
 void js_sound_event(const char *type, const char *json) {
     if (!ctx) return;

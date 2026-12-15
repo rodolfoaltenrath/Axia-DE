@@ -15,7 +15,13 @@ import { defaultOpenerId, nativeOf } from './defaults.js';
 import { events as calendarEvents } from './calendar.js';
 import { books as addressBooks, contacts } from './contacts.js';
 
-export const revealPath = (path) => wm.open('files', { new: true, args: { path: fs.parent(path), select: fs.basename(path), nonce: Date.now() } });
+export const revealPath = (path) => wm.open('files', { new: true, args: { path: fs.parent(path) || '/', select: fs.basename(path), nonce: Date.now() } });
+
+// org.freedesktop.FileManager1 requests from Linux applications arrive here in
+// the desktop shell, including browsers asking to reveal a downloaded file.
+globalThis.__axiaRevealPath = (path, folder) => folder
+  ? wm.open('files', { new: true, args: { path } })
+  : revealPath(path);
 
 export function openFileWithApps(path, name) {
   const n = String(name || path).toLowerCase();
