@@ -12,6 +12,7 @@ uint32_t *axia_glass_scratch(size_t words);
 typedef void (*AxiaGlassKernel)(void *, int, int);
 typedef void (*AxiaGlassParallel)(int, uint64_t, AxiaGlassKernel, void *);
 void axia_glass_render(void *canvas, float x, float y, float w, float h, float r, int radius, AxiaGlassParallel parallel);
+void axia_glass_render4(void *canvas, float x, float y, float w, float h, const float r[4], int radius, AxiaGlassParallel parallel);
 /* UI-thread callback: NULL pixels queries a generation key; otherwise fills the
  * downsampled background. Zero means no GPU background or an unavailable read. */
 typedef uint64_t (*AxiaGlassBackdrop)(int, int, int, int, int, int, int, uint32_t *);

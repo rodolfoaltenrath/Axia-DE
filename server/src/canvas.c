@@ -314,6 +314,10 @@ void canvas_backdrop_blur(Canvas *c, float x, float y, float w, float h, float r
     axia_glass_render(c, x, y, w, h, r, radius, glass_parallel);
 }
 
+void canvas_backdrop_blur4(Canvas *c, float x, float y, float w, float h, const float r[4], int radius) {
+    axia_glass_render4(c, x, y, w, h, r, radius, glass_parallel);
+}
+
 void canvas_corners_save(Canvas *c, Corners *k, float x, float y, float w, float h, float r) {
     r = fix_radius(r, w, h);
     k->n = (int)ceilf(r) + 1;

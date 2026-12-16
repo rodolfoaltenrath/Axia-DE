@@ -18,23 +18,47 @@ fn browser_and_pickers_use_shared_glass_and_palette() {
     for mode in ["browser", "open", "save", "folder"] {
         let (mut session, shared) = home.session(json!({"mode":mode}));
         for (theme, background, blur, content) in [
-            (json!({"mode":"dark","effects":true,"dockBg":"rgba(1,2,3,0.5)","dockBorder":"#abcdef","blur":18}), "rgba(1,2,3,0.5)", "blur(18px)", "#1b1b1e"),
+            (json!({"mode":"dark","effects":true,"dockBg":"rgba(1,2,3,0.5)","dockBorder":"#abcdef","blur":18}), "rgba(60,60,72,0.55)", "blur(18px)", "#1b1b1e"),
             (json!({"mode":"light","effects":false}), "#f2f2f5", "blur(0px)", "#efeef3"),
         ] {
             session.bind_appearance(Some(std::rc::Rc::new(theme)));
             let tree = session.render(&shared);
             assert!(tree["style"]["backgroundColor"].is_null());
             let body = if mode == "browser" { &tree["children"][0] } else { &tree["children"][1] };
-            let sidebar = &body["children"][0];
+            let sidebar = &body["children"][2];
             assert_eq!(sidebar["style"]["backgroundColor"], background);
             assert_eq!(sidebar["style"]["backdropFilter"], blur);
-            assert_eq!(sidebar["style"]["borderTopRightRadius"], 12);
-            assert_eq!(sidebar["style"]["borderBottomRightRadius"], 12);
-            assert_eq!(body["children"][2]["style"]["backgroundColor"], content);
+            assert_eq!(sidebar["style"]["borderTopRightRadius"], 24);
+            assert_eq!(sidebar["style"]["borderBottomRightRadius"], 24);
+            assert_eq!(body["children"][0]["style"]["backgroundColor"], content);
+            assert_eq!(body["children"][1]["style"]["backgroundColor"], content);
+            assert_eq!(body["children"][4]["style"]["backgroundColor"], content);
+            assert!(body["children"][4]["style"]["marginTop"].is_null());
             if mode != "browser" { assert_eq!(tree["children"][0]["style"]["backgroundColor"], content); }
         }
     }
     assert_eq!(crate::manifest::manifest()["transparent"], true);
+}
+#[test]
+fn sidebar_uses_labeled_rows_and_keeps_custom_favorites() {
+    let home = Home::new();
+    let downloads = home.dir("Downloads");
+    let documents = home.dir("Documents");
+    let (session, mut shared) = home.session(json!({"mode":"browser"}));
+    shared.preferences["hiddenSide"] = json!(["downloads"]);
+    shared.preferences["favoriteFolders"] = json!([{"name":"Projetos","path":"/tmp/projects"}]);
+    let tree = session.render(&shared);
+    let rows = tree["children"][0]["children"][2]["children"].as_array().unwrap();
+    assert_eq!(rows[0]["text"]["key"], "files.rust.favorites");
+    let home = rows.iter().find(|r| r["events"]["onClick"] == json!(["place", "home"])).unwrap();
+    assert_eq!(home["style"]["flexDirection"], "row");
+    assert_eq!(home["children"][1]["text"]["key"], "files.place.home");
+    assert_eq!(home["style"]["backgroundColor"], session.theme["accent"]);
+    assert!(rows.iter().any(|r| r["events"]["onClick"] == json!(["navigate", "/tmp/projects"])));
+    assert!(rows.iter().any(|r| r["events"]["onClick"] == json!(["navigate", documents])));
+    assert!(!rows.iter().any(|r| r["events"]["onClick"] == json!(["navigate", downloads])));
+    assert!(rows.iter().any(|r| r["text"]["key"] == "files.rust.locations"));
+    assert!(rows.iter().any(|r| r["events"]["onClick"] == json!(["place", "trash"])));
 }
 #[test]
 fn appearance_changes_preserve_location_selection_zoom_and_listing_generation() {

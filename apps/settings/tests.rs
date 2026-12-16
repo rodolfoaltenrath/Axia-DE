@@ -11,13 +11,15 @@ fn shared_surfaces_follow_theme_without_losing_navigation() {
         app.section = "general".into();
         app.query.clear();
         let tree = app.tree();
-        let sidebar = &tree["children"][0];
+        let sidebar = &tree["children"][2];
         assert!(tree["style"]["backgroundColor"].is_null());
         assert_eq!(sidebar["style"]["backgroundColor"], background);
         assert_eq!(sidebar["style"]["backdropFilter"], blur);
         assert_eq!(sidebar["style"]["borderTopRightRadius"], 12);
         assert_eq!(sidebar["style"]["borderBottomRightRadius"], 12);
+        assert_eq!(tree["children"][0]["style"]["backgroundColor"], content);
         assert_eq!(tree["children"][1]["style"]["backgroundColor"], content);
+        assert_eq!(tree["children"][3]["style"]["backgroundColor"], content);
         assert_eq!(sidebar["children"][0]["children"][0]["key"], "settings-search");
         let mut actions = vec![];
         commands(sidebar, &mut actions);
@@ -363,7 +365,7 @@ fn every_settings_section_and_editor_renders_with_existing_translations() {
         app.section = id.into();
         let tree = app.tree();
         assert!(
-            !tree["children"][1]["children"][1]["children"][0]["children"][0]["children"][0]
+            !tree["children"][3]["children"][1]["children"][0]["children"][0]["children"][0]
                 ["children"][0]
                 .is_null(),
             "empty page {id}"

@@ -36,6 +36,8 @@ void canvas_shadow(Canvas *c, float x, float y, float w, float h, float r,
 /* backdrop-filter: blur() over what is already drawn, clipped to the rounded rectangle. */
 void canvas_backdrop_blur(Canvas *c, float x, float y, float w, float h, float r, int radius);
 
+void canvas_backdrop_blur4(Canvas *c, float x, float y, float w, float h, const float r[4], int radius);
+
 /* Corners: save before painting a node with overflow:hidden and restore afterwards. */
 typedef struct { int x[4], y[4], n; uint32_t *buf; } Corners;
 void canvas_corners_save(Canvas *c, Corners *k, float x, float y, float w, float h, float r);

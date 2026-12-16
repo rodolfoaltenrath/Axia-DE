@@ -26,6 +26,30 @@ fn files_surfaces_follow_native_appearance_without_js_theme_requests() {
     }
 }
 
+#[test]
+#[ignore = "requires built desktop; captures the Files glass sidebar"]
+fn files_sidebar_glass_meets_the_content_without_a_cutout() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let driver=DRIVER.replace("@SURFACE@", "browser")
+        .replace("kind='files_appearance_'+surface", "kind='files_glass'")
+        .replace("effects:false", "effects:true")
+        .replace("nativeAppearance:'adwaita'", "nativeAppearance:'axia'")
+        .replace("backgroundColor:theme.windowBg", "backgroundColor:'#9a32b5'");
+    let report=ui::run_ui_with_home_and_capture(repo,"files_glass",&driver,"dark",1000,"glass.png",18,|home| {
+        for name in ["Downloads", "Documents", "Desktop", "Pictures", "Music", "Videos"] {
+            std::fs::create_dir(home.join(name)).unwrap();
+        }
+    },|path| {
+        let image=image::open(path).unwrap().into_rgb8();
+        // A bright backdrop remains visible through the glass while the content is opaque.
+        let glass=image.get_pixel(4, 350).0;
+        let content=image.get_pixel(980, 600).0;
+        assert!(glass[0] > content[0] + 10, "sidebar should show the brighter backdrop: {glass:?}/{content:?}");
+    });
+    assert_eq!(report["mounted"],true,"{report}");
+    assert_eq!(report["saved"],true,"{report}");
+}
+
 const DRIVER:&str=r#"
 import {createElement as h,useState} from 'react';
 import {render,View} from '@lordos/runtime';

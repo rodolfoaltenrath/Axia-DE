@@ -9,9 +9,6 @@ use super::{
 };
 use serde_json::{json, Value};
 
-/// Space the window frame takes around the content panel.
-pub(super) const FRAME_X: f64 = 8.;
-pub(super) const FRAME_Y: f64 = 14.;
 const WIDEST: f64 = 300.;
 const NARROWEST: f64 = 220.;
 /// The listing keeps at least this much before the panel is given any room.
@@ -32,7 +29,7 @@ pub(super) fn type_label(e: &Entry) -> Value {
 impl Session {
     /// The content panel, between the sidebar and the window's edge.
     pub(super) fn panel_width(&self) -> f64 {
-        (self.width - self.side_width - 5. - FRAME_X).max(1.)
+        (self.width - self.side_width - 5.).max(1.)
     }
     /// Whether the window is wide enough to show the panel at all.
     pub(super) fn details_fit(&self) -> bool {

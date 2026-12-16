@@ -1170,6 +1170,8 @@ impl App {
             ));
         }
         let mut children = vec![
+            view(json!({"position":"absolute","left":208,"top":0,"width":12,"height":12,"backgroundColor":palette.bg}), vec![]),
+            view(json!({"position":"absolute","left":208,"bottom":0,"width":12,"height":12,"backgroundColor":palette.bg}), vec![]),
             view(
                 sidebar_style,
                 vec![

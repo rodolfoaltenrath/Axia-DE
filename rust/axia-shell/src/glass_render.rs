@@ -48,6 +48,7 @@ struct Blur {
     w: f32,
     h: f32,
     r: f32,
+    corners: [f32; 4],
     cx: f32,
     cy: f32,
     hw: f32,
@@ -268,8 +269,11 @@ unsafe extern "C" fn backdrop_over(ctx: *mut c_void, j0: i32, j1: i32) {
 }
 #[inline]
 fn coverage(b: &Blur, i: i32, j: i32) -> f32 {
-    let qx = (i as f32 + 0.5 - b.cx).abs() - (b.hw - b.r);
-    let qy = (j as f32 + 0.5 - b.cy).abs() - (b.hh - b.r);
+    let right = i as f32 + 0.5 >= b.cx;
+    let bottom = j as f32 + 0.5 >= b.cy;
+    let r = b.corners[match (right, bottom) { (false, false) => 0, (true, false) => 1, (true, true) => 2, (false, true) => 3 }];
+    let qx = (i as f32 + 0.5 - b.cx).abs() - (b.hw - r);
+    let qy = (j as f32 + 0.5 - b.cy).abs() - (b.hh - r);
     let (ox, oy) = (qx.max(0.0), qy.max(0.0));
     let inside = qx.max(qy);
     let distance = if ox != 0.0 || oy != 0.0 {
@@ -277,7 +281,7 @@ fn coverage(b: &Blur, i: i32, j: i32) -> f32 {
     } else {
         0.0
     } + inside.min(0.0)
-        - b.r;
+        - r;
     (0.5 - distance).clamp(0.0, 1.0)
 }
 #[inline(always)]
@@ -386,7 +390,7 @@ unsafe fn up_body(ctx: *mut c_void, j0: i32, j1: i32) {
             let a = if corner || (i as f32) < b.x + 1.0 || i as f32 + 1.0 > b.x + b.w - 1.0 {
                 let c = if corner {
                     let qx = (i as f32 + 0.5 - b.cx).abs() - (b.hw - b.r);
-                    if qx <= 0.0 && qx <= qy {
+                    if b.corners.iter().all(|r| *r == b.r) && qx <= 0.0 && qx <= qy {
                         *span.get_or_insert_with(|| coverage(b, i, j))
                     } else {
                         coverage(b, i, j)
@@ -426,8 +430,25 @@ pub unsafe extern "C" fn axia_glass_render(
     radius: i32,
     parallel: Option<Parallel>,
 ) {
+    render(canvas, x, y, w, h, [r; 4], radius, parallel)
+}
+
+/// Per-corner variant: top-left, top-right, bottom-right, bottom-left.
+#[no_mangle]
+pub unsafe extern "C" fn axia_glass_render4(
+    canvas: *mut c_void, x: f32, y: f32, w: f32, h: f32,
+    corners: *const f32, radius: i32, parallel: Option<Parallel>,
+) {
+    if corners.is_null() { return; }
+    render(canvas, x, y, w, h, *corners.cast::<[f32; 4]>(), radius, parallel)
+}
+
+unsafe fn render(
+    canvas: *mut c_void, x: f32, y: f32, w: f32, h: f32,
+    corners: [f32; 4], radius: i32, parallel: Option<Parallel>,
+) {
     if canvas.is_null()
-        || ![x, y, w, h, r].iter().all(|v| v.is_finite())
+        || ![x, y, w, h].iter().chain(corners.iter()).all(|v| v.is_finite())
         || w <= 0.0
         || h <= 0.0
         || !(1..=4096).contains(&radius)
@@ -483,7 +504,16 @@ pub unsafe extern "C" fn axia_glass_render(
         return;
     }
     let s = storage.assume_init();
-    let r = r.clamp(0.0, w.min(h) * 0.5);
+    // Match canvas_rrect4: CSS scales all radii together when adjacent
+    // corners do not fit, rather than clamping each corner independently.
+    let mut corners = corners.map(|r| r.max(0.0));
+    let mut scale: f32 = 1.0;
+    for (sum, limit) in [(corners[0] + corners[1], w), (corners[3] + corners[2], w),
+        (corners[0] + corners[3], h), (corners[1] + corners[2], h)] {
+        if sum > limit { scale = scale.min(limit / sum); }
+    }
+    corners = corners.map(|r| r * scale);
+    let r = corners.iter().copied().fold(0.0, f32::max);
     let mut b = Blur {
         c,
         x0,
@@ -505,6 +535,7 @@ pub unsafe extern "C" fn axia_glass_render(
         w,
         h,
         r,
+        corners,
         cx: x + w * 0.5,
         cy: y + h * 0.5,
         hw: w * 0.5,
@@ -575,6 +606,29 @@ pub unsafe extern "C" fn axia_glass_render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backdrop_respects_independent_corner_radii() {
+        let original: Vec<u32> = (0..64 * 64).map(|i| {
+            if (i % 64 / 3 + i / 64 / 3) % 2 == 0 { 0xffeeeeee } else { 0xff111111 }
+        }).collect();
+        let draw = |radii: [f32; 4]| {
+            let mut pixels = original.clone();
+            let mut canvas = Canvas { px: pixels.as_mut_ptr(), w: 64, h: 64, stride: 64,
+                clip: Rect { x0: 0, y0: 0, x1: 64, y1: 64 } };
+            unsafe { render((&mut canvas as *mut Canvas).cast(), 8., 8., 48., 48., radii, 6, None) };
+            pixels
+        };
+        let square = draw([0.; 4]);
+        let rounded = draw([12.; 4]);
+        let mixed = draw([0., 12., 12., 0.]);
+        for y in 8..20 { for x in 8..20 {
+            assert_eq!(mixed[y * 64 + x], square[y * 64 + x], "square top-left {x},{y}");
+            assert_eq!(mixed[y * 64 + 63 - x], rounded[y * 64 + 63 - x], "rounded top-right {x},{y}");
+        }}
+        assert_ne!(mixed[8 * 64 + 8], original[8 * 64 + 8]);
+        assert_eq!(mixed[8 * 64 + 55], original[8 * 64 + 55]);
+    }
 
     // A rounded edge has fractional coverage even over an entirely gray backdrop.
     // Its channels must remain independent when premultiplied pixels are scaled.

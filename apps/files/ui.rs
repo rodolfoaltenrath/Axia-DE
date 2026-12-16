@@ -2,7 +2,7 @@
 //! the SDK adapter only binds these nodes to the existing Axia renderer.
 use super::{
     art,
-    details::{type_label, FRAME_X, FRAME_Y},
+    details::type_label,
     model::{archive, kind, Dialog, Location, Mode, Session, Shared},
     operations::Entry,
     skin, thumbnails,
@@ -260,14 +260,14 @@ mod file_icon_tests {
 }
 fn side_item(s: &Session, text: Value, command: Value, selected: bool, kind: &str) -> Value {
     let traditional = s.theme["nativeStyle"] == "adwaita";
-    let selected_bg = skin::selection(&s.theme);
+    let selected_bg = s.theme["accent"].as_str().filter(|v| v.starts_with('#') && v.len() == 7).unwrap_or("#0a84ff");
     let mut n = view(
-        json!({"height":28,"flexShrink":0,"flexDirection":"row","alignItems":"center","gap":8,"paddingHorizontal":8,"borderRadius":if traditional{6}else{8},"backgroundColor":if selected{selected_bg}else{"transparent".into()}}),
+        json!({"height":32,"flexShrink":0,"flexDirection":"row","alignItems":"center","gap":10,"paddingHorizontal":10,"borderRadius":if traditional{6}else{8},"backgroundColor":if selected{selected_bg}else{"transparent"}}),
         vec![
             icon_ref(kind, 19.),
             label(
                 text.clone(),
-                json!({"fontSize":13,"color":txt(s),"flex":1,"minWidth":0,"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"}),
+                json!({"fontSize":13,"color":if selected { "#ffffff".to_string() } else { txt(s) },"flex":1,"minWidth":0,"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"}),
             ),
         ],
     );
@@ -290,20 +290,6 @@ fn side_item(s: &Session, text: Value, command: Value, selected: bool, kind: &st
         n["dropPath"] = json!("trash");
     }
     n
-}
-
-/// One place of the shortcut grid: the sidebar row, restacked as a tile.
-fn side_tile(s: &Session, text: Value, command: Value, selected: bool, kind: &str, width: f64) -> Value {
-    let mut tile = side_item(s, text, command, selected, kind);
-    tile["style"]["width"] = json!(width);
-    tile["style"]["height"] = json!(52);
-    tile["style"]["flexDirection"] = json!("column");
-    tile["style"]["justifyContent"] = json!("center");
-    tile["style"]["gap"] = json!(5);
-    tile["style"]["paddingHorizontal"] = json!(2);
-    tile["children"][0] = icon_ref(kind, 20.);
-    tile["children"][1]["style"] = json!({"width":width-4.,"fontSize":11,"textAlign":"center","color":txt(s),"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"});
-    tile
 }
 
 impl Session {
@@ -345,43 +331,26 @@ impl Session {
                 json!({"color":dim(self),"fontSize":11,"fontWeight":600,"paddingHorizontal":8,"paddingVertical":6,"marginTop":top,"flexShrink":0}),
             )
         };
-        let user = std::env::var("USER").ok().filter(|name| !name.trim().is_empty())
-            .map(Value::String).unwrap_or_else(|| tr("files.place.home"));
-        let mut items = vec![side_item(
+        let mut items = vec![heading("files.rust.favorites", 0.)];
+        items.push(side_item(
             self,
-            user,
+            tr("files.place.home"),
             json!(["place", "home"]),
             self.tab().location == Location::Directory(self.policy.home.clone()),
-            "place-user",
-        )];
-        items[0]["tooltip"] = tr("files.place.home");
-        // Two columns keep long folder names readable; wide sidebars fit three.
-        let columns = if self.side_width >= 232. { 3. } else { 2. };
-        let tile_width = ((self.side_width - 16. - 4. * (columns - 1.)) / columns).floor();
+            "folder",
+        ));
         let hidden = shared.preferences["hiddenSide"].as_array();
-        let tiles: Vec<Value> = self
-            .places
-            .iter()
-            .filter(|place| {
-                !hidden.is_some_and(|v| v.iter().any(|i| i.as_str() == Some(&place.label)))
-            })
-            .map(|place| {
-                side_tile(
-                    self,
-                    tr(&format!("files.place.{}", place.label)),
-                    json!(["navigate", place.path]),
-                    self.tab().location == Location::Directory(place.path.clone()),
-                    &format!("place-{}", place.label),
-                    tile_width,
-                )
-            })
-            .collect();
-        if !tiles.is_empty() {
-            items.push(view(
-                json!({"flexDirection":"row","flexWrap":"wrap","gap":4,"marginTop":4,"flexShrink":0}),
-                tiles,
-            ));
-        }
+        items.extend(self.places.iter().filter(|place| {
+            !hidden.is_some_and(|v| v.iter().any(|i| i.as_str() == Some(&place.label)))
+        }).map(|place| {
+            let icon = match place.label.as_str() {
+                "documents" | "desktop" | "pictures" => "folder".to_string(),
+                _ => format!("place-{}", place.label),
+            };
+            side_item(self, tr(&format!("files.place.{}", place.label)),
+                json!(["navigate", place.path]),
+                self.tab().location == Location::Directory(place.path.clone()), &icon)
+        }));
         let mut favorites = Vec::new();
         for favorite in shared.preferences["favoriteFolders"]
             .as_array()
@@ -399,7 +368,6 @@ impl Session {
             }
         }
         if !favorites.is_empty() {
-            items.push(heading("files.rust.favorites", 10.));
             items.extend(favorites);
         }
         if self.mode == Mode::Browser {
@@ -501,7 +469,12 @@ impl Session {
         }
         let palette = axia_native::axia_libs::surfaces::palette(&self.theme);
         let mut style = axia_native::axia_libs::surfaces::glass_sidebar(&self.theme, &palette);
-        style.as_object_mut().unwrap().extend(json!({"width":self.side_width,"flex":0,"flexShrink":0,"padding":8,"gap":1}).as_object().unwrap().clone());
+        // A lighter glass keeps the navigation legible against dark wallpaper while
+        // still allowing its colors to show through, as in the Files design.
+        if self.theme["effects"] != false {
+            style["backgroundColor"] = json!(if palette.dark { "rgba(60,60,72,0.55)" } else { "rgba(255,255,255,0.55)" });
+        }
+        style.as_object_mut().unwrap().extend(json!({"width":self.side_width,"flex":0,"flexShrink":0,"padding":8,"gap":1,"borderTopRightRadius":24,"borderBottomRightRadius":24}).as_object().unwrap().clone());
         node("scroll", style, items)
     }
     fn toolbar(&self) -> Value {
@@ -645,7 +618,6 @@ impl Session {
         (self.width
             - self.side_width
             - 5.
-            - FRAME_X
             - self.details_width()
             - past as f64 * self.column_width())
         .max(1.)
@@ -685,7 +657,6 @@ impl Session {
     pub(super) fn entry_height(&self) -> f64 {
         (self.height
             - 44.
-            - FRAME_Y
             - 27.
             - self.tabs_height()
             - self.search_height()
@@ -1762,9 +1733,11 @@ impl Session {
         let body = view(
             json!({"flex":1,"flexDirection":"row","overflow":"hidden"}),
             vec![
+                view(json!({"position":"absolute","left":self.side_width-24.,"top":0,"width":24,"height":24,"backgroundColor":color(self,"windowBg","#202025")}), vec![]),
+                view(json!({"position":"absolute","left":self.side_width-24.,"bottom":0,"width":24,"height":24,"backgroundColor":color(self,"windowBg","#202025")}), vec![]),
                 self.sidebar(shared),
                 {
-                    let mut grip = view(json!({"width":5,"flexShrink":0}), vec![]);
+                    let mut grip = view(json!({"width":5,"flexShrink":0,"backgroundColor":color(self,"windowBg","#202025")}), vec![]);
                     grip["events"] = json!({"onMouseDown":["resizeSide"]});
                     grip
                 },
@@ -1772,7 +1745,7 @@ impl Session {
                     let mut row = vec![view(json!({"flex":1,"minWidth":0,"overflow":"hidden"}), main)];
                     row.extend(details);
                     view(
-                        json!({"flex":1,"minWidth":0,"overflow":"hidden","marginTop":6,"marginBottom":6,"marginRight":6,"borderRadius":12,"borderWidth":1,"borderColor":color(self,"separator","#38383e"),"backgroundColor":color(self,"windowBg","#202025")}),
+                        json!({"flex":1,"minWidth":0,"overflow":"hidden","backgroundColor":color(self,"windowBg","#202025")}),
                         vec![
                             self.toolbar(),
                             view(json!({"flex":1,"flexDirection":"row","overflow":"hidden"}), row),

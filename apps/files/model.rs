@@ -563,7 +563,7 @@ impl Session {
             details: shared.preferences["detailsPanel"].as_bool().unwrap_or(true),
             side_width: shared.preferences["sideWidth"]
                 .as_f64()
-                .unwrap_or(190.)
+                .unwrap_or(220.)
                 .clamp(150., 340.),
             zoom: shared.preferences["contentZoom"]
                 .as_f64()
