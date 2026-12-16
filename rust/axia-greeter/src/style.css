@@ -1,0 +1,12 @@
+window { background: linear-gradient(145deg, #813b89 0%, #332572 45%, #103777 100%); color: #f4f3fb; }
+.clock { font-size: 54px; font-weight: 300; }
+.date { font-size: 15px; color: #e3dff1; }
+.brand { font-size: 22px; font-weight: 700; }
+.card { background: alpha(#18181b, 0.68); border: 1px solid alpha(white, 0.18); border-radius: 24px; padding: 32px; box-shadow: 0 14px 36px alpha(black, 0.28); }
+.avatar { background: linear-gradient(145deg, #bd87ff, #6845c9); border-radius: 46px; min-width: 92px; min-height: 92px; font-size: 38px; font-weight: 600; }
+.title { font-size: 20px; font-weight: 600; }
+.hint { color: #d3cee3; font-size: 13px; }
+entry, passwordentry { min-height: 42px; border-radius: 10px; padding: 0 12px; background: alpha(#171720, 0.72); border: 1px solid alpha(white, 0.22); color: white; }
+button.primary { min-height: 42px; border-radius: 10px; background: #8054d8; color: white; font-size: 15px; font-weight: 600; border: 0; }
+button.primary:hover { background: #9364e8; }
+button.secondary { background: transparent; border: 0; color: #e5dff3; }

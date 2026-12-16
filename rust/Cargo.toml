@@ -43,6 +43,7 @@ members = [
     "axia-codecs",
     "axia-crypto",
     "axia-fs",
+    "axia-greeter",
     "axia-mail",
     "axia-libs",
     "axia-native",
