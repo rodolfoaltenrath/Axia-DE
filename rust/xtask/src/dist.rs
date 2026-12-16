@@ -5,10 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PATHS: [&str; 34] = [
+const PATHS: [&str; 35] = [
     ".cargo",
     "server",
     "rust",
+    "greeter",
     "runtime",
     "sdk",
     "apps",

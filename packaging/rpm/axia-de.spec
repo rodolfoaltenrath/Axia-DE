@@ -29,6 +29,7 @@ BuildRequires:  pkgconfig(libswresample)
 BuildRequires:  pkgconfig(libva)
 BuildRequires:  pkgconfig(libva-drm)
 BuildRequires:  pkgconfig(gio-2.0)
+BuildRequires:  pkgconfig(gtk4)
 BuildRequires:  pkgconfig(poppler-glib)
 BuildRequires:  pkgconfig(libarchive)
 BuildRequires:  pkgconfig(cairo-pdf)
@@ -64,6 +65,16 @@ and native applications. Host networking, packages and login are managed by
 the distribution. This experimental package adds a Wayland session entry.
 It does not replace the display manager or enable system services.
 
+%package greeter
+Summary:        Experimental graphical greetd greeter for Axia DE
+Requires:       %{name}%{?_isa} = %{version}-%{release}
+Requires:       greetd
+Requires:       cage
+
+%description greeter
+Experimental GTK login interface for greetd. Installing the package does not
+change PAM, select a display manager, or enable a login service.
+
 %prep
 %autosetup
 
@@ -77,11 +88,16 @@ export CARGO_BUILD_JOBS=2
 %make_build -C server GPU=1
 test -x server/build/axia-media
 test -x server/build/axia-doc
+cargo build --manifest-path rust/Cargo.toml --target-dir server/build/greeter-rust --release --locked --offline -p axia-greeter
 
 %install
 cargo xtask install --prefix %{_prefix} --libexecdir %{_libexecdir} --destdir %{buildroot}
 install -Dpm 644 packaging/systemd/axia-update.service %{buildroot}%{_unitdir}/axia-update.service
 install -Dpm 644 packaging/systemd/axia-update.timer %{buildroot}%{_unitdir}/axia-update.timer
+install -Dpm 755 server/build/greeter-rust/release/axia-greeter %{buildroot}%{_libexecdir}/axia/axia-greeter
+install -Dpm 644 greeter/README.md %{buildroot}%{_datadir}/doc/axia-greeter/README.md
+install -Dpm 644 greeter/TESTE-NOTEBOOK.md %{buildroot}%{_datadir}/doc/axia-greeter/TESTE-NOTEBOOK.md
+install -Dpm 644 greeter/greetd.example.toml %{buildroot}%{_datadir}/doc/axia-greeter/greetd.example.toml
 
 %check
 # Rust unit/integration tests run in desktop CI before the RPM job.
@@ -91,6 +107,7 @@ CARGO_BUILD_JOBS=1 %make_build -C server GPU=1 test-platform SKIP_RUST_TESTS=1
 server/build/tp-test
 cargo xtask desktop-check --require-gpu
 cargo xtask switcher-check --installation %{buildroot}%{_libexecdir}/axia
+%{buildroot}%{_libexecdir}/axia/axia-greeter --help >/dev/null
 
 # Automatic updates are opt-in; do not run presets which could enable this timer.
 %preun
@@ -119,6 +136,7 @@ exit 0
 %{_bindir}/axia-fetch
 %{_bindir}/axia-sysreport
 %{_libexecdir}/axia/
+%exclude %{_libexecdir}/axia/axia-greeter
 %{_datadir}/wayland-sessions/axia.desktop
 %{_datadir}/themes/Axia/
 %{_datadir}/themes/Axia-dark/
@@ -128,6 +146,11 @@ exit 0
 %{_datadir}/licenses/axia-de/OFL-Noto.txt
 %{_unitdir}/axia-update.service
 %{_unitdir}/axia-update.timer
+
+%files greeter
+%license LICENSE
+%{_libexecdir}/axia/axia-greeter
+%{_datadir}/doc/axia-greeter/
 
 %changelog
 * Mon Nov 02 2026 Axia DE contributors - 0.8.7-3

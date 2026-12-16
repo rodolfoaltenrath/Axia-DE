@@ -1,0 +1,9 @@
+# Example for review only. It is not installed or enabled by the build.
+# Confirm the VT, service account, PAM policy and executable paths for the host.
+[terminal]
+vt = "next"
+switch = true
+
+[default_session]
+user = "greetd"
+command = "/usr/bin/cage -s -- /usr/libexec/axia/axia-greeter"
