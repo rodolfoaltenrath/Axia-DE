@@ -34,6 +34,14 @@ enum Tag {
     Call(Value),
     Raw(Value),
 }
+// Inputs read by the Settings tree. Snapshot only when something changed;
+// periodic service polling can otherwise reuse the already mounted scene.
+struct RenderInputs {
+    theme: std::rc::Rc<Value>, settings: Value, data: Value, state: Value,
+    context: Value, lang: Value, section: String, query: String, popup: Value,
+    loaded: bool,
+}
+
 pub struct App {
     jobs: Jobs<Tag>,
     display_identify: Option<std::rc::Rc<dyn Fn(&Value) -> bool>>,
@@ -60,6 +68,7 @@ pub struct App {
     now: i64,
     popup: Value,
     last_tree: Value,
+    render_inputs: Option<RenderInputs>,
     drag: Value,
     region: String,
     home: String,
@@ -100,6 +109,7 @@ impl Default for App {
             now: 0,
             popup: Value::Null,
             last_tree: Value::Null,
+            render_inputs: None,
             drag: Value::Null,
             region: String::new(),
             home: String::new(),
@@ -122,6 +132,7 @@ impl NativeApp for App {
     fn set_native_appearance(&mut self, theme: std::rc::Rc<Value>) { self.theme = theme; }
     fn set_native_appearance_catalogs(&mut self, wallpapers: &'static Value, accents: &'static Value) {
         self.appearance_catalogs = Some((wallpapers, accents));
+        self.render_inputs = None;
     }
     fn blur(&mut self) {
         self.popup = Value::Null;
@@ -139,6 +150,7 @@ impl NativeApp for App {
         .then_some(200.)
     }
     fn resources(&mut self, assets: &str, home: Option<&str>) {
+        self.render_inputs = None;
         self.assets = assets.into();
         *self.i18n.borrow_mut() = I18n::new(assets, home);
         self.home = home.unwrap_or("").into();
@@ -293,6 +305,29 @@ impl App {
                     }
                 }
                 self.tick();
+                // These pages show clocks, animated hardware, or an embedded app
+                // with state outside this snapshot. Keep their existing refreshes.
+                let time_sensitive = matches!(self.section.as_str(),
+                    "datetime" | "displays" | "notifications" | "network" |
+                    "language" | "cooling" | "trackpad" | "privacy");
+                let unchanged = !time_sensitive && !self.last_tree.is_null()
+                    && self.render_inputs.as_ref().is_some_and(|old|
+                        old.theme == self.theme && old.settings == self.settings &&
+                        old.data == self.data && old.state == self.state &&
+                        old.context == v["context"] && old.lang == v["lang"] &&
+                        old.section == self.section && old.query == self.query &&
+                        old.popup == self.popup && old.loaded == self.loaded);
+                if unchanged {
+                    let mut out = self.output();
+                    out["same"] = json!(true);
+                    return out;
+                }
+                self.render_inputs = if time_sensitive { None } else { Some(RenderInputs {
+                    theme: self.theme.clone(), settings: self.settings.clone(), data: self.data.clone(),
+                    state: self.state.clone(), context: v["context"].clone(), lang: v["lang"].clone(),
+                    section: self.section.clone(), query: self.query.clone(), popup: self.popup.clone(),
+                    loaded: self.loaded,
+                }) };
                 let tree = self.tree();
                 let mut out = self.output();
                 if tree == self.last_tree {

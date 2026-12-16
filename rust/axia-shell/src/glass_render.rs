@@ -368,8 +368,10 @@ unsafe fn up_body(ctx: *mut c_void, j0: i32, j1: i32) {
         // A corner row computed `coverage` (a square root) for every pixel. Where qx <= 0 and
         // qx <= qy, the middle of the row, it depends on qy alone: one value for the whole span,
         // taken from the first pixel there. Same expressions as `coverage`, so the same bits.
-        let qy = (j as f32 + 0.5 - b.cy).abs() - (b.hh - b.r);
-        let mut span: Option<f32> = None;
+        let bottom = j as f32 + 0.5 >= b.cy;
+        let left_radius = b.corners[if bottom { 3 } else { 0 }];
+        let right_radius = b.corners[if bottom { 2 } else { 1 }];
+        let mut spans: [Option<f32>; 2] = [None, None];
         let mut i = b.x0;
         while i < b.x1 {
             if i == m0 {
@@ -389,9 +391,12 @@ unsafe fn up_body(ctx: *mut c_void, j0: i32, j1: i32) {
             }
             let a = if corner || (i as f32) < b.x + 1.0 || i as f32 + 1.0 > b.x + b.w - 1.0 {
                 let c = if corner {
-                    let qx = (i as f32 + 0.5 - b.cx).abs() - (b.hw - b.r);
-                    if b.corners.iter().all(|r| *r == b.r) && qx <= 0.0 && qx <= qy {
-                        *span.get_or_insert_with(|| coverage(b, i, j))
+                    let side = usize::from(i as f32 + 0.5 >= b.cx);
+                    let radius = if side == 0 { left_radius } else { right_radius };
+                    let qx = (i as f32 + 0.5 - b.cx).abs() - (b.hw - radius);
+                    let qy = (j as f32 + 0.5 - b.cy).abs() - (b.hh - radius);
+                    if qx <= 0.0 && qx <= qy {
+                        *spans[side].get_or_insert_with(|| coverage(b, i, j))
                     } else {
                         coverage(b, i, j)
                     }
@@ -606,6 +611,22 @@ unsafe fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "manual timing of a native sidebar backdrop"]
+    fn sidebar_glass_benchmark() {
+        let original: Vec<u32> = (0..1000 * 700).map(|i| 0xff000000 | ((i as u32 * 531) & 0xffffff)).collect();
+        let mut pixels = original.clone();
+        let mut canvas = Canvas { px: pixels.as_mut_ptr(), w: 1000, h: 700, stride: 1000,
+            clip: Rect { x0: 0, y0: 0, x1: 1000, y1: 700 } };
+        let start = std::time::Instant::now();
+        for _ in 0..120 {
+            pixels.copy_from_slice(&original);
+            unsafe { render((&mut canvas as *mut Canvas).cast(), 0., 0., 220., 680., [0., 24., 24., 0.], 24, None) };
+        }
+        let checksum = pixels.iter().fold(1469598103934665603u64, |h,p| (h ^ *p as u64).wrapping_mul(1099511628211));
+        eprintln!("sidebar glass: {:.3} ms/frame checksum={checksum:016x}", start.elapsed().as_secs_f64() * 1000. / 120.);
+    }
 
     #[test]
     fn backdrop_respects_independent_corner_radii() {

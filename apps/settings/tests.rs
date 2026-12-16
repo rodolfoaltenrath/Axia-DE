@@ -550,3 +550,36 @@ fn night_actions_use_bound_session_without_js_service_queue() {
     assert_eq!(effect["args"][1], "desktop.call");
     assert_eq!(effect["args"][2], json!(["night.preview", [2700]]));
 }
+
+#[test]
+#[ignore = "manual timing of repeated idle Settings syncs"]
+fn idle_sync_benchmark() {
+    let mut app = fixture();
+    let facts = json!({"cmd":"sync","lang":"en","context":{"width":1000,"height":700},"catalog":[],"registry":[],"services":{},"args":{}});
+    app.request_at(&facts, 1_800_000_000_000);
+    let started = std::time::Instant::now();
+    for _ in 0..300 {
+        std::hint::black_box(app.request_at(&facts, 1_800_000_000_000));
+    }
+    eprintln!("idle Settings sync: {:.3} ms/sync", started.elapsed().as_secs_f64() * 1000. / 300.);
+}
+
+#[test]
+fn idle_sync_reuses_tree_and_invalidates_on_visible_changes() {
+    let mut app = fixture();
+    let mut facts = json!({"cmd":"sync","lang":"en","context":{"width":1000,"height":700},"catalog":[],"registry":[],"services":{},"args":{}});
+    let now = 1_800_000_000_000;
+    let first = app.request_at(&facts, now);
+    assert!(first["tree"].is_object());
+    assert_eq!(app.request_at(&facts, now + 200)["same"], true);
+    facts["context"]["width"] = json!(700);
+    app.request_at(&facts, now + 400);
+    assert_eq!(app.render_inputs.as_ref().unwrap().context["width"], 700);
+    app.query = "bluetooth".into();
+    assert!(app.request_at(&facts, now + 600)["tree"].is_object());
+    app.query.clear();
+    app.section = "datetime".into();
+    let first = app.request_at(&facts, now + 800);
+    assert!(first["tree"].is_object());
+    assert!(app.render_inputs.is_none(), "time-dependent pages must keep refreshing");
+}
