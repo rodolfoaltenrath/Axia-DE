@@ -83,8 +83,8 @@ impl Ui {
         let palette = crate::native_view::axia_libs::surfaces::palette(&self.theme);
         match key {
             "windowBg" => return json!(palette.bg),
-            "text" => return json!(palette.text),
-            "textDim" => return json!(palette.dim),
+            "text" => return self.theme.get(key).filter(|value| value.is_string()).cloned().unwrap_or_else(|| json!(palette.text)),
+            "textDim" => return self.theme.get(key).filter(|value| value.is_string()).cloned().unwrap_or_else(|| json!(palette.dim)),
             "separator" => return json!(palette.line),
             _ => (),
         }

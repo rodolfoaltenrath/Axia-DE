@@ -466,13 +466,17 @@ fn native_catalogs_are_borrowed_and_sync_preserves_the_shared_palette() {
     let wallpapers = WALLPAPERS.get_or_init(|| json!([{"id":"compiled","name":"Compiled","category":"gradients","src":"asset:compiled.png"}]));
     let accents = ACCENTS.get_or_init(|| json!({"verde":"#30d158"}));
     let mut app = fixture();
-    let colors = std::rc::Rc::new(json!({"mode":"light","text":"#123456","accent":"#30d158"}));
+    let colors = std::rc::Rc::new(json!({"mode":"light","text":"#123456","textDim":"#654321","accent":"#30d158"}));
     app.set_native_appearance_catalogs(wallpapers, accents);
     app.set_native_appearance(colors.clone());
     app.sync_with_preferences(&json!({"cmd":"sync","args":{},"context":{"width":880}}),
         &json!({"wallpaperUser":[{"id":"personal","name":"Personal"}]}));
     assert!(std::rc::Rc::ptr_eq(&app.theme, &colors));
     assert!(std::rc::Rc::ptr_eq(&app.ui().theme, &colors));
+    assert_eq!(app.ui().color("text"), "#123456");
+    assert_eq!(app.ui().color("textDim"), "#654321");
+    assert_eq!(app.ui().text("Label", 13., false)["style"]["color"], "#123456");
+    assert_eq!(app.ui().text("Hint", 11., true)["style"]["color"], "#654321");
     let list = app.wallpapers();
     assert_eq!(list.iter().map(|w|s(&w["id"])).collect::<Vec<_>>(), ["personal","compiled"]);
     assert!(std::ptr::eq(list[0], &app.pref("wallpaperUser")[0]));

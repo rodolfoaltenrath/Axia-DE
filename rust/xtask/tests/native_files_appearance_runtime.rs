@@ -13,8 +13,9 @@ fn files_surfaces_follow_native_appearance_without_js_theme_requests() {
         for mode in ["light","dark"] { for width in [640,1000] {
             let report=ui::run_ui_with_capture(repo,&kind,&driver,mode,width,"appearance.png",|path|{
                 let pixels=image::open(path).unwrap().into_rgb8();
-                let color=if mode=="light" {[29,29,31]} else {[230,230,232]};
-                let dim=if mode=="light" {[107,109,117]} else {[154,156,163]};
+                // Files uses the shared app palette, rather than the native frame's text colors.
+                let color=if mode=="light" {[29,29,31]} else {[242,242,245]};
+                let dim=if mode=="light" {[110,110,118]} else {[157,157,166]};
                 assert!(pixels.pixels().filter(|p|p.0==color||p.0==dim).count()>20,
                     "native text palette missing: {surface}/{mode}/{width}");
             });
