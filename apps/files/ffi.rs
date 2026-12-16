@@ -28,6 +28,11 @@ struct Sent {
     state: Value,
     appearance: Rc<Value>,
 }
+struct TransferSent {
+    jobs: Value,
+    appearance: Rc<Value>,
+    reply: Value,
+}
 #[derive(Default)]
 struct App {
     sessions: HashMap<u64, Session>,
@@ -36,7 +41,7 @@ struct App {
     shared: Shared,
     sequence: u64,
     delivery: u64,
-    transfer_sent: HashMap<u64, Value>,
+    transfer_sent: HashMap<u64, TransferSent>,
     // A transfer window keeps its originating session alive after browsing closes.
     orphaned: HashSet<u64>,
 }
@@ -151,12 +156,19 @@ impl App {
                 self.sessions.insert(id, session);
                 return json!({"closed":true});
             }
+            // Polling continues so progress, cancellation and completion are
+            // observed promptly, but stable jobs need no new widget tree.
+            let unchanged = op != "transferAttach" && self.transfer_sent.get(&id).is_some_and(|sent|
+                sent.jobs == *session.jobs() && sent.appearance == session.theme);
+            if unchanged {
+                self.sessions.insert(id, session);
+                return Value::Null;
+            }
             let reply = json!({"tree":session.transfers_view(),
                 "chrome":crate::native_style::frame(&session.theme),"title":{"key":"files.transfer.title"}});
-            let changed = op == "transferAttach" || self.transfer_sent.get(&id) != Some(&reply);
-            if changed {
-                self.transfer_sent.insert(id, reply.clone());
-            }
+            let changed = op == "transferAttach" || self.transfer_sent.get(&id).is_none_or(|sent| sent.reply != reply);
+            self.transfer_sent.insert(id, TransferSent { jobs: session.jobs().clone(),
+                appearance: session.theme.clone(), reply: reply.clone() });
             self.sessions.insert(id, session);
             return if changed { reply } else { Value::Null };
         }
@@ -482,4 +494,31 @@ mod tests {
         assert_eq!(icon["type"], "view");
         assert!(!icon["children"].as_array().unwrap().is_empty());
     }
+    #[test]
+    #[ignore = "manual timing of idle transfer window polls"]
+    fn idle_transfer_benchmark() {
+        let home = super::super::tests::Home::new();
+        let mut app = App::default();
+        let id = app.request(&json!({"op":"create","args":{"path":home.path("")}}))["id"].as_u64().unwrap();
+        let poll = json!({"op":"transferPoll","id":id});
+        app.request(&poll);
+        let started = std::time::Instant::now();
+        for _ in 0..500 { std::hint::black_box(app.request(&poll)); }
+        eprintln!("idle transfer poll: {:.3} ms/poll", started.elapsed().as_secs_f64() * 1000. / 500.);
+    }
+
+    #[test]
+    fn idle_transfer_cache_reacts_to_theme_and_reattachment() {
+        let home = super::super::tests::Home::new();
+        let mut app = App::default();
+        let id = app.request(&json!({"op":"create","args":{"path":home.path("")}}))["id"].as_u64().unwrap();
+        let poll = json!({"op":"transferPoll","id":id});
+        assert!(app.request(&poll)["tree"].is_object());
+        assert!(app.request(&poll).is_null());
+        let themed = json!({"op":"transferPoll","id":id,"theme":{"mode":"light","effects":false}});
+        assert!(app.request(&themed)["tree"].is_object());
+        assert!(app.request(&themed).is_null());
+        assert!(app.request(&json!({"op":"transferAttach","id":id}))["tree"].is_object());
+    }
+
 }

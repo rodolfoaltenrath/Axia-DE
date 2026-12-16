@@ -64,6 +64,13 @@ pub fn area(
     let top = if top.is_finite() && top > 0. { top } else { 1. };
     let capacity = capacity.max(2);
     for (values, color) in series {
+        // Every column uses the same vertical fade. Compute it once per series
+        // rather than doing floating-point division for every filled pixel.
+        let fade: Vec<[u8; 4]> = (0..out.height).map(|yy| {
+            let mut c = *color;
+            c[3] = (82. - 77. * yy as f64 / out.height as f64) as u8;
+            c
+        }).collect();
         let values = &values[values.len().saturating_sub(capacity)..];
         if values.len() < 2 {
             continue;
@@ -89,10 +96,9 @@ pub fn area(
             let y = out.height as f64
                 - 1.
                 - v.clamp(0., top) / top * out.height.saturating_sub(3) as f64;
-            for yy in y.ceil().max(0.) as usize..out.height {
-                let mut c = *color;
-                c[3] = (82. - 77. * yy as f64 / out.height as f64) as u8;
-                out.pixel(x as i32, yy as i32, c)
+            for (yy, color) in fade.iter().enumerate().skip(y.ceil().max(0.) as usize) {
+                let at = (yy * out.width + x) * 4;
+                out.data[at..at + 4].copy_from_slice(color);
             }
             if let Some(p) = previous {
                 out.line(p, (x as f64, y), *color)
@@ -156,4 +162,76 @@ pub struct MapView {
     pub lat: f64,
     pub zoom: f64,
     pub generation: u64,
+}
+
+#[cfg(test)]
+mod area_regression {
+    use super::*;
+fn area_reference(
+    w: usize,
+    h: usize,
+    series: &[(Vec<f64>, [u8; 4])],
+    top: f64,
+    capacity: usize,
+    generation: u64,
+) -> Raster {
+    let mut out = Raster::new(w, h, generation);
+    let top = if top.is_finite() && top > 0. { top } else { 1. };
+    let capacity = capacity.max(2);
+    for (values, color) in series {
+        let values = &values[values.len().saturating_sub(capacity)..];
+        if values.len() < 2 {
+            continue;
+        }
+        let offset = capacity - values.len();
+        let mut previous = None;
+        for x in 0..out.width {
+            let f =
+                x as f64 / (out.width - 1).max(1) as f64 * (capacity - 1) as f64 - offset as f64;
+            if f < 0. {
+                continue;
+            }
+            let i = (f.floor() as usize).min(values.len() - 1);
+            let v = if i + 1 < values.len() {
+                values[i] * (1. - f.fract()) + values[i + 1] * f.fract()
+            } else {
+                values[i]
+            };
+            if !v.is_finite() {
+                previous = None;
+                continue;
+            }
+            let y = out.height as f64
+                - 1.
+                - v.clamp(0., top) / top * out.height.saturating_sub(3) as f64;
+            for yy in y.ceil().max(0.) as usize..out.height {
+                let mut c = *color;
+                c[3] = (82. - 77. * yy as f64 / out.height as f64) as u8;
+                out.pixel(x as i32, yy as i32, c)
+            }
+            if let Some(p) = previous {
+                out.line(p, (x as f64, y), *color)
+            }
+            previous = Some((x as f64, y));
+        }
+    }
+    out
+}
+    #[test]
+    fn fade_cache_preserves_area_pixels_for_varied_series_and_sizes() {
+        let cases = [
+            vec![(vec![0., 0.3, 0.8, 1.], [23, 111, 211, 255])],
+            vec![(vec![0.5, f64::NAN, 0.8, 0.1], [255, 0, 0, 255]),
+                 (vec![0.1, 0.3, 0.7, 1.], [1, 250, 90, 127])],
+            vec![(vec![f64::INFINITY, -1., 2.], [0, 0, 0, 0])],
+            vec![(vec![0.5], [50, 50, 50, 255])],
+        ];
+        for series in cases {
+            for (w,h,capacity) in [(1,1,2), (9,13,4), (73,41,3), (200,70,120)] {
+                let expected = area_reference(w,h,&series,1.,capacity,1);
+                let actual = area(w,h,&series,1.,capacity,1);
+                assert_eq!(actual.data, expected.data, "{w}x{h} capacity {capacity}");
+            }
+        }
+    }
 }
