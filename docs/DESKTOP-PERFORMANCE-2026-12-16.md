@@ -70,3 +70,25 @@ O teste Rust compara cada pixel com o algoritmo anterior em 7.560 cenários
 pequenos e três dimensões maiores, cobrindo raios, desfoques e deslocamentos.
 `shadow_mask_benchmark` permanece ignorado por padrão para medição manual.
 A comparação da sessão física após instalar a alteração permanece pendente.
+
+## Busca dos intervalos não transparentes
+
+A criação da máscara também determina, em cada linha, o maior trecho de zeros
+que pode ser ignorado na composição. A busca passou a avançar em blocos de oito
+bytes enquanto encontra zeros, terminando byte a byte para conservar os limites
+e o desempate originais. Testes Rust verificam linhas vazias, empates, trechos
+longos, 300 linhas geradas e a paridade da pintura em 300 máscaras de sombra.
+
+No mesmo desktop, compilando antes e depois com `rustc -O`, foram feitas 12
+rodadas alternadas por dimensão. Cada rodada limpa o cache, gera e lê a máscara
+para o checksum; a mediana em milissegundos por máscara foi:
+
+| Janela | Antes | Depois |
+| --- | ---: | ---: |
+| 250 × 40 | 0,338 | 0,327 |
+| 800 × 600 | 1,914 | 1,427 |
+| 1920 × 1000 | 5,003 | 3,434 |
+
+Os checksums coincidiram em cada tamanho. Essas são medidas sintéticas de
+cache frio e incluem a leitura para o checksum, sem teste de quadros ou latência
+na sessão gráfica; o efeito no uso cotidiano ainda precisa ser medido.

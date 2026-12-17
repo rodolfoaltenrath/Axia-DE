@@ -149,20 +149,15 @@ fn spans(a: &[u8], mw: usize, mh: usize) -> Vec<i32> {
             continue;
         };
         let last = row.iter().rposition(|&v| v != 0).unwrap() + 1;
-        let (mut hole, mut best, mut run) = ((last, last), 0, None);
-        for (i, &v) in row.iter().enumerate().take(last).skip(first) {
-            match (v, run) {
-                (0, None) => run = Some(i),
-                (0, Some(_)) => {}
-                (_, Some(s)) => {
-                    if i - s > best {
-                        best = i - s;
-                        hole = (s, i);
-                    }
-                    run = None;
-                }
-                (_, None) => {}
-            }
+        let (mut hole, mut best, mut i) = ((last, last), 0, first);
+        while i < last {
+            if row[i] != 0 { i += 1; continue; }
+            let start = i;
+            // Most shadow rows have a long empty middle. Skip eight zeros at
+            // a time, then finish bytewise to preserve the exact boundaries.
+            while i + 8 <= last && u64::from_ne_bytes(row[i..i + 8].try_into().unwrap()) == 0 { i += 8; }
+            while i < last && row[i] == 0 { i += 1; }
+            if i - start > best { best = i - start; hole = (start, i); }
         }
         out.extend_from_slice(&[first as i32, hole.0 as i32, hole.1 as i32, last as i32]);
     }
@@ -430,6 +425,35 @@ mod tests {
             let view = ShadowMask { x0, y0, mw, mh, a: a.as_ptr(), spans: sp.as_ptr() };
             unsafe { blend(got.as_mut_ptr(), cw, clip, x, y, &view, argb) };
             assert_eq!(got, want, "case {case}");
+        }
+    }
+
+    #[test]
+    fn spans_preserve_longest_zero_run_and_first_tie() {
+        fn expected(row: &[u8]) -> Vec<i32> {
+            let (Some(first), Some(last)) = (row.iter().position(|&x| x != 0), row.iter().rposition(|&x| x != 0)) else {
+                return if row.is_empty() { vec![] } else { vec![0, 0, 0, 0] };
+            };
+            let end = last + 1;
+            let (mut hole, mut best, mut i) = ((end, end), 0, first);
+            while i < end {
+                if row[i] != 0 { i += 1; continue; }
+                let start = i;
+                while i < end && row[i] == 0 { i += 1; }
+                if i - start > best { best = i - start; hole = (start, i); }
+            }
+            vec![first as i32, hole.0 as i32, hole.1 as i32, end as i32]
+        }
+        let cases: &[&[u8]] = &[&[], &[0], &[1], &[0, 1, 0], &[1, 0, 0, 2, 0, 0, 3],
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 3]];
+        for row in cases { assert_eq!(spans(row, row.len(), 1), expected(row)); }
+        let mut seed = 7u32;
+        for len in 0..300 {
+            let row: Vec<u8> = (0..len).map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                if seed % 11 == 0 { 1 } else { 0 }
+            }).collect();
+            assert_eq!(spans(&row, len, 1), expected(&row), "len={len}");
         }
     }
 
