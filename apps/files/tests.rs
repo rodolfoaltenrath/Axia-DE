@@ -1642,11 +1642,51 @@ fn icon_grid_uses_available_width_and_keeps_scrollbar_clear() {
             let right =
                 last["style"]["left"].as_f64().unwrap() + last["style"]["width"].as_f64().unwrap();
             assert!((right - (s.entry_width() - 12.).max(1.)).abs() < 0.01);
-            assert_eq!(visible[0]["style"]["height"], 100.);
+            assert_eq!(visible[0]["style"]["height"], 124.);
             // Vertical keyboard movement must land directly below the first cell.
             s.event(&json!({"action":["key"],"key":"Home"}), &mut shared);
             s.event(&json!({"action":["key"],"key":"ArrowDown"}), &mut shared);
             assert_eq!(s.tab().cursor, Some(s.filtered()[first_row.len()]));
+        }
+    }
+}
+
+#[test]
+fn icon_grid_gives_folders_and_thumbnails_more_room_without_overlapping() {
+    fn tile<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
+        if node["type"] == "fileTile" && node["tooltip"] == name { return Some(node); }
+        node["children"].as_array()?.iter().find_map(|child| tile(child, name))
+    }
+    let h = Home::new();
+    h.dir("Pasta");
+    let image_path = h.path("Captura.png");
+    image::RgbImage::from_pixel(320, 180, image::Rgb([40, 120, 220])).save(&image_path).unwrap();
+    let (mut s, mut shared) = h.session(json!({"mode":"browser"}));
+    event(&mut s, &mut shared, "view", json!("icons"));
+    let entry = s.tab().entries.iter().find(|e| e.name == "Captura.png").unwrap().clone();
+    let until = Instant::now() + Duration::from_secs(5);
+    while super::thumbnails::get(&entry).is_none() {
+        assert!(Instant::now() < until, "thumbnail did not become ready");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for width in [480, 900, 1140] {
+        s.poll(&json!({"width":width,"height":600}), &shared);
+        for scale in [0.75, 1., 1.25, 2.] {
+            event(&mut s, &mut shared, "zoom", json!(scale));
+            select(&mut s, &mut shared, "Pasta");
+            let tree = s.render(&shared);
+            let folder = tile(&tree, "Pasta").unwrap();
+            let picture = tile(&tree, "Captura.png").unwrap();
+            let cell_width = folder["style"]["width"].as_f64().unwrap();
+            let cell_height = folder["style"]["height"].as_f64().unwrap();
+            assert_eq!(folder["children"][0]["size"], 80. * scale);
+            assert_eq!(picture["children"][0]["type"], "image");
+            assert_eq!(picture["children"][0]["style"]["width"], 80. * scale);
+            assert!(80. * scale <= cell_width - 14. + 0.01);
+            let text_height = folder["children"][1]["style"]["height"].as_f64().unwrap();
+            assert!(80. * scale + 5. * scale + text_height <= cell_height + 0.01);
+            assert_ne!(folder["style"]["backgroundColor"], "transparent");
+            assert_eq!(picture["style"]["backgroundColor"], "transparent");
         }
     }
 }

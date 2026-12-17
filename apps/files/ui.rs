@@ -678,11 +678,11 @@ impl Session {
     pub(super) fn entry_grid(&self) -> (usize, f64, f64) {
         let width = (self.entry_width() - 12.).max(1.);
         if self.tab().view == "icons" {
-            let columns = (width / (112. * self.zoom)).floor().max(1.) as usize;
+            let columns = (width / (104. * self.zoom)).floor().max(1.) as usize;
             let row = if self.entry_area() < 360. {
-                100. * self.zoom
+                124. * self.zoom
             } else {
-                110. * self.zoom
+                132. * self.zoom
             };
             (columns, width / columns as f64, row)
         } else {
@@ -914,7 +914,7 @@ impl Session {
         let fg = txt(self);
         let content = if icons {
             vec![
-                entry_icon(self, e, 56. * self.zoom, true),
+                entry_icon(self, e, (80. * self.zoom).min((width - 14.).max(1.)), true),
                 label(
                     json!(shown_name),
                     json!({"fontSize":(12.*self.zoom).max(10.),"lineHeight":1.3,"color":fg,"textAlign":"center","width":(width-14.).max(1.),"height":((12.*self.zoom).max(10.)*2.6+2.).ceil(),"numberOfLines":2,"textOverflow":"ellipsis","overflow":"hidden"}),
