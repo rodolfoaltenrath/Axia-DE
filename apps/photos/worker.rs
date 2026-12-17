@@ -29,6 +29,7 @@ pub enum Task {
         crop: Option<[u32; 4]>,
         suffix: String,
     },
+    Rotate { entry: Entry, home: PathBuf, clockwise: bool },
 }
 pub struct Drawn {
     pub render_ms: f64,
@@ -42,6 +43,7 @@ pub struct Drawn {
 pub enum ResultValue {
     View(Result<Drawn, String>),
     Save(Result<PathBuf, String>),
+    Rotate(Result<Entry, String>),
 }
 struct State {
     task: Option<(u64, Task)>,
@@ -84,7 +86,7 @@ impl Default for Worker {
                         s.task.take().unwrap()
                     };
                     let (entry, home) = match &task {
-                        Task::View { entry, home, .. } | Task::Save { entry, home, .. } => {
+                        Task::View { entry, home, .. } | Task::Save { entry, home, .. } | Task::Rotate { entry, home, .. } => {
                             (entry, home)
                         }
                     };
@@ -95,6 +97,12 @@ impl Default for Worker {
                         resolved = Ok(entry.clone());
                     }
                     let entry = resolved.as_ref().unwrap_or(entry);
+                    if let Task::Rotate { home, clockwise, .. } = &task {
+                        let result = ResultValue::Rotate(io::rotate(entry, home, *clockwise).and_then(|p| Entry::inspect(&p)));
+                        let mut s = shared.0.lock().unwrap_or_else(|e| e.into_inner());
+                        s.saved.push_back((id, result));
+                        continue;
+                    }
                     let photo = if let Some(i) = cache.iter().position(|(e, _)| {
                         e.path == entry.path && e.stamp == entry.stamp && e.size == entry.size
                     }) {
@@ -145,6 +153,7 @@ impl Default for Worker {
                             decode::edit(&p, view, crop)
                                 .and_then(|rgba| io::save(&entry, &home, &rgba, &suffix))
                         })),
+                        Task::Rotate { .. } => unreachable!(),
                     };
                     let mut s = shared.0.lock().unwrap_or_else(|e| e.into_inner());
                     if matches!(result, ResultValue::Save(_)) {
@@ -163,7 +172,7 @@ impl Default for Worker {
 impl Worker {
     pub fn submit(&self, task: Task) -> Option<u64> {
         let mut s = self.state.0.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(s.task, Some((_, Task::Save { .. }))) {
+        if matches!(s.task, Some((_, Task::Save { .. } | Task::Rotate { .. }))) {
             return None;
         }
         let id = self.serial.fetch_add(1, Ordering::Relaxed) + 1;
@@ -183,7 +192,7 @@ impl Worker {
     pub fn cancel(&self) {
         self.serial.fetch_add(1, Ordering::Relaxed);
         let mut s = self.state.0.lock().unwrap_or_else(|e| e.into_inner());
-        if !matches!(s.task, Some((_, Task::Save { .. }))) {
+        if !matches!(s.task, Some((_, Task::Save { .. } | Task::Rotate { .. }))) {
             s.task = None
         }
         s.drawn = None;

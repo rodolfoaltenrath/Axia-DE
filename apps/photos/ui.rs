@@ -21,7 +21,7 @@ fn label(k: &str) -> Value {
     json!({"key":format!("photos.{k}")})
 }
 fn button(c: Value, cmd: &str, arg: Value) -> Value {
-    json!({"kind":"button","key":format!("{cmd}:{arg}"),"label":c,"action":[cmd,arg],"small":true})
+    json!({"kind":"button","key":format!("{cmd}:{arg}"),"label":c,"action":[cmd,arg],"small":true,"accentOnPress":true,"style":{"borderRadius":8}})
 }
 fn action(mut node: Value, event: &str, cmd: &str, arg: Value) -> Value {
     node["events"][event] = json!([cmd, arg]);
@@ -105,8 +105,6 @@ pub fn tree(app: &App) -> Value {
         if app.width < 720. {
             tools.retain(|v| {
                 ![
-                    json!(["rotateLeft", null]),
-                    json!(["rotateRight", null]),
                     json!(["actual", null]),
                 ]
                 .contains(&v["action"])
@@ -150,7 +148,7 @@ pub fn tree(app: &App) -> Value {
             json!({"width":w,"height":h,"flexShrink":0,"backgroundColor":"#141416","overflow":"hidden","alignItems":"center","justifyContent":"center"}),
             content,
         );
-        viewport["events"] = json!({"onClick":["noop"],"onMouseDown":["pan"],"onWheel":["wheel"],"onGesture":["gesture"],"onDoubleClick":[if app.view.zoom==0.{"actual"}else{"fit"}]});
+        viewport["events"] = json!({"onClick":["noop"],"onMouseDown":["pan"],"onMiddleMouseDown":["pan"],"onWheel":["wheel"],"onGesture":["gesture"],"onDoubleClick":[if app.view.zoom==0.{"actual"}else{"fit"}]});
         children.push(viewport);
         if app.edit {
             let mut controls = vec![];
@@ -256,12 +254,16 @@ pub fn tree(app: &App) -> Value {
             button(label("allPhotos"), "all", Value::Null),
             text(label("folders"), &dim, 11.),
         ];
+        sidebar[0]["selected"] = json!(app.recursive && app.folder == app.root);
         if app.folder != app.root {
             sidebar.push(button(
                 json!(".."),
                 "folder",
                 json!(app.folder.parent().unwrap_or(&app.root)),
             ));
+            let mut current = button(json!(app.folder.file_name().unwrap_or_default().to_string_lossy()), "folder", json!(app.folder));
+            current["selected"] = json!(true);
+            sidebar.push(current);
         }
         let mut folders = vec![];
         let count = ((app.height - 170.).max(1.) / 32.).ceil() as usize + 2;
@@ -272,7 +274,7 @@ pub fn tree(app: &App) -> Value {
                 "folder",
                 json!(p),
             );
-            b["style"] = json!({"position":"absolute","left":0,"top":i as f64*32.-app.folder_scroll,"width":156,"height":28,"overflow":"hidden"});
+            b["style"] = json!({"position":"absolute","left":0,"top":i as f64*32.-app.folder_scroll,"width":156,"height":28,"overflow":"hidden","borderRadius":8});
             folders.push(b);
         }
         let mut list = v(

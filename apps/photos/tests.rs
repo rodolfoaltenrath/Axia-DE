@@ -442,7 +442,7 @@ fn slow_viewports_use_cancelable_previews_and_refine_after_interaction() {
     });
     a.image_size = (6000, 4000);
     a.quality_ms = 30.;
-    a.command("wheel", &json!({"x":300,"y":200,"deltaY":-48}), 1000);
+    a.command("wheel", &json!({"x":300,"y":200,"deltaY":-48,"ctrl":true}), 1000);
     assert!(!a.view.quality);
     assert!(a.needs_refine);
     a.poll(1090);
@@ -450,6 +450,51 @@ fn slow_viewports_use_cancelable_previews_and_refine_after_interaction() {
     a.poll(1100);
     assert!(a.view.quality);
     assert!(!a.needs_refine);
+}
+
+#[test]
+fn control_wheel_zooms_and_middle_button_pans_even_in_edit_mode() {
+    let mut a = App::default();
+    a.current = Some(Entry { path: "/tmp/test.png".into(), name: "test.png".into(), size: 0, mtime: 0, stamp: (0, 0, 0, 0) });
+    a.image_size = (2000, 1500);
+    let original = a.view.scale(2000, 1500);
+    a.command("wheel", &json!({"x":300,"y":200,"deltaY":-100}), 1);
+    assert_eq!(a.view.scale(2000, 1500), original);
+    a.command("wheel", &json!({"x":300,"y":200,"deltaY":-100,"ctrl":true}), 2);
+    let enlarged = a.view.scale(2000, 1500);
+    assert!(enlarged > original);
+    a.command("wheel", &json!({"x":300,"y":200,"deltaY":100,"ctrl":true}), 3);
+    assert!((a.view.scale(2000, 1500) - original).abs() < 0.00001);
+    a.edit = true;
+    a.command("pan", &json!({"x":300,"y":200,"button":1}), 4);
+    assert!(matches!(a.drag, Some(Drag::Pan(..))));
+    assert!(a.selection.is_none());
+}
+
+#[test]
+fn rotation_replaces_png_losslessly_and_rejects_stale_and_other_formats() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("rotated.png");
+    let mut image = image::RgbaImage::new(3, 2);
+    for (x, y, p) in image.enumerate_pixels_mut() {
+        *p = image::Rgba([(x * 60) as u8, (y * 100) as u8, 71, if x == 0 { 0 } else { 255 }]);
+    }
+    image.save(&path).unwrap();
+    let entry = Entry::inspect(&path).unwrap();
+    io::rotate(&entry, &scratch.0, true).unwrap();
+    assert_eq!(image::open(&path).unwrap().to_rgba8(), image::imageops::rotate90(&image));
+    let rotated_bytes = std::fs::read(&path).unwrap();
+    assert!(io::rotate(&entry, &scratch.0, false).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), rotated_bytes);
+    let rotated = Entry::inspect(&path).unwrap();
+    io::rotate(&rotated, &scratch.0, false).unwrap();
+    assert_eq!(image::open(&path).unwrap().to_rgba8(), image);
+    let jpg = scratch.0.join("photo.jpg");
+    image::DynamicImage::ImageRgba8(image).to_rgb8().save(&jpg).unwrap();
+    let entry = Entry::inspect(&jpg).unwrap();
+    let bytes = std::fs::read(&jpg).unwrap();
+    assert_eq!(io::rotate(&entry, &scratch.0, true).unwrap_err(), "photos.rotationUnsupported");
+    assert_eq!(std::fs::read(jpg).unwrap(), bytes);
 }
 #[test]
 fn exiting_viewer_stops_animation_refinement_and_pending_work() {

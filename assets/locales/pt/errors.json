@@ -650,5 +650,6 @@
   "files.networkUnavailable": "Esse servidor não disponibilizou uma pasta. Confira se o suporte a pastas de rede está instalado no Fedora.",
   "files.filenameEncoding": "Este nome usa uma codificação antiga. Renomeie o arquivo antes de abri-lo.",
   "files.openFailed": "Não foi possível abrir o arquivo. Confira se há um aplicativo instalado para esse tipo de arquivo.",
-  "fs.sourceChanged": "A origem foi alterada durante a transferência. O original foi mantido; tente novamente quando ele parar de mudar."
+  "fs.sourceChanged": "A origem foi alterada durante a transferência. O original foi mantido; tente novamente quando ele parar de mudar.",
+  "photos.rotationUnsupported": "Não é possível girar este arquivo sem risco de perder dados ou metadados. O original foi mantido."
 }

@@ -276,6 +276,7 @@ pub struct Host {
     double_press: i32,
     /// The app asked for the pointer (a drag in progress).
     capture: bool,
+    capture_button: Option<i32>,
     caret: usize,
     anchor: usize,
     caret_value: String,
@@ -363,6 +364,7 @@ impl Host {
             last_click: (0, 0.),
             double_press: 0,
             capture: false,
+            capture_button: None,
             caret: 0,
             anchor: 0,
             caret_value: String::new(),
@@ -1117,6 +1119,7 @@ impl Host {
         let disabled = spec["disabled"] == true;
         let hover = self.hover == m.node && !disabled;
         let pressed = self.pressed == m.node && hover;
+        let accented = !disabled && (spec["selected"] == true || (pressed && spec["accentOnPress"] == true));
         let small = spec["small"] == true;
         let base = json!({
             "height":if small {22} else {28},"paddingHorizontal":if small {10} else {14},
@@ -1127,12 +1130,15 @@ impl Host {
             "backgroundColor":self.theme("control","#3a3a3f"),
             "opacity": if disabled {0.4} else if pressed {0.7} else if hover {0.85} else {1.},
         });
-        let color = if spec["destructive"] == true {
+        let color = if accented {
+            json!("#ffffff")
+        } else if spec["destructive"] == true {
             json!("#ff453a")
         } else {
             self.theme("text", "#ffffff")
         };
-        m.style(0, json!([base, spec["style"]]));
+        let accent_style = if accented { json!({"backgroundColor":self.theme("accent", "#0a84ff"),"opacity":1}) } else { json!({}) };
+        m.style(0, json!([base, spec["style"], accent_style]));
         m.style(
             1,
             json!({"fontSize":if small {12} else {13},"fontWeight":500,"color":color,"whiteSpace":"nowrap"}),
@@ -1693,13 +1699,22 @@ impl Host {
         if self.capture && kind == "move" {
             self.dispatch(&json!(["pointerMove"]), Map::new());
         }
+        let was_captured = self.capture;
         let out = self.pointer_event(kind, target, x, y, button);
-        if self.capture && kind == "up" && button == 0 {
+        if kind == "down" && !was_captured && self.capture {
+            self.capture_button = Some(button);
+        }
+        if self.capture && kind == "up" && button == self.capture_button.unwrap_or(0) {
             self.dispatch(&json!(["dragEnd"]), Map::new());
+            self.capture_button = None;
         }
         self.pointer_info = None;
         if cancel_ime { self.sync(); }
         out
+    }
+    #[cfg(test)]
+    pub(super) fn captured_button(&self) -> Option<i32> {
+        self.capture.then_some(self.capture_button.unwrap_or(0))
     }
     fn pointer_event(&mut self, kind: &str, target: i32, x: f32, y: f32, button: i32) -> Option<i32> {
         let _ = x;
@@ -1747,6 +1762,11 @@ impl Host {
                     self.sync();
                 }
                 if button != 0 {
+                    if button == 1 && inside {
+                        if let Some((_, action)) = self.ancestor_event(target, "onMiddleMouseDown") {
+                            self.dispatch(&action, Map::new());
+                        }
+                    }
                     let field = if inside {
                         self.target(target, |t| matches!(t, Target::Field))
                             .map_or(0, |(n, _)| n)

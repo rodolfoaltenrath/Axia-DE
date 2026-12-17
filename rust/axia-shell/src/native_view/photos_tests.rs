@@ -76,6 +76,15 @@ fn photos_native_host_loads_owned_viewport_and_routes_pinch() {
     host.pointer("down", target, 100., 100., 0);
     host.pointer("move", target, 130., 110., 0);
     host.pointer("up", target, 130., 110., 0);
+    host.pointer("down", target, 100., 100., 1);
+    assert_eq!(host.captured_button(), Some(1));
+    host.pointer("move", target, 130., 110., 1);
+    // A different button's release must not end the middle-button drag.
+    host.pointer("up", target, 130., 110., 2);
+    assert_eq!(host.captured_button(), Some(1));
+    host.pointer("move", target, 140., 120., 1);
+    host.pointer("up", target, 140., 120., 1);
+    assert_eq!(host.captured_button(), None);
     drop(host);
     scene::destroy(mount);
 }

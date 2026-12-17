@@ -557,6 +557,27 @@ impl App {
                         Err(e) => self.error = e,
                     }
                 }
+                worker::ResultValue::Rotate(result) => {
+                    self.saving = false;
+                    match result {
+                        Ok(entry) => {
+                            self.current = Some(entry);
+                            self.image_size = (0, 0);
+                            self.raster = None;
+                            self.raster_generation += 1;
+                            self.view.rotation = 0;
+                            self.view.zoom = 0.;
+                            self.view.cx = 0.5;
+                            self.view.cy = 0.5;
+                            self.crop = None;
+                            self.selection = None;
+                            self.busy = false;
+                            self.dirty = true;
+                            self.scan(self.folder.clone(), self.recursive);
+                        }
+                        Err(e) => self.error = e,
+                    }
+                }
             }
         }
         let results = self.library.as_ref().map(|w| w.take()).unwrap_or_default();
@@ -839,11 +860,14 @@ impl App {
                 changed = true
             }
             "rotateLeft" | "rotateRight" => {
-                self.view.rotation =
-                    (self.view.rotation + if cmd == "rotateLeft" { 3 } else { 1 }) % 4;
-                self.crop = None;
-                self.selection = None;
-                changed = true
+                if let (Some(entry), Some(worker)) = (self.current.clone(), &self.worker) {
+                    worker.cancel();
+                    if worker.submit(worker::Task::Rotate { entry, home: self.home.clone(), clockwise: cmd == "rotateRight" }).is_some() {
+                        self.saving = true;
+                        self.busy = false;
+                        self.error.clear();
+                    }
+                }
             }
             "edit" => {
                 if self.current.is_some() {
@@ -928,11 +952,11 @@ impl App {
                 self.clamp_scroll();
             }
             "wheel" => {
-                if self.current.is_some() {
+                if self.current.is_some() && input["ctrl"] == true && n("deltaY") != 0. {
                     self.view
                         .zoom_at(w, h, (-n("deltaY") * 0.003).clamp(-1., 1.).exp(), x, y);
                     changed = true
-                } else {
+                } else if self.current.is_none() {
                     self.scroll = (self.scroll + n("deltaY")).clamp(0., self.max_scroll())
                 }
             }
@@ -968,7 +992,7 @@ impl App {
             }
             "pan" => {
                 if input["button"].as_i64().unwrap_or(0) == 0 || input["button"] == 1 {
-                    self.drag = Some(if self.edit {
+                    self.drag = Some(if self.edit && input["button"] != 1 {
                         self.selection = Some(((x, y), (x, y)));
                         Drag::Crop((x, y))
                     } else {
