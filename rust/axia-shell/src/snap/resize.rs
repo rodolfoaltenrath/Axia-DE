@@ -85,6 +85,13 @@ impl Divider {
             && after.iter().all(|&i| !before_candidates.iter().any(|&j| overlaps(i, j))) {
             return None;
         }
+        // Grow across overlapping opposite edges. A junction may add a pair
+        // only if both sides meet the existing divider at the same time.
+        let touches = |a: usize, b: usize| {
+            let a = &members[a].frame;
+            let b = &members[b].frame;
+            near(a, cross).max(near(b, cross)) <= far(a, cross).min(far(b, cross))
+        };
         loop {
             let old = before.len() + after.len();
             for &i in &after_candidates {
@@ -93,29 +100,19 @@ impl Divider {
             for &i in &before_candidates {
                 if !before.contains(&i) && after.iter().any(|&j| overlaps(i, j)) { before.push(i); }
             }
-            if old == before.len() + after.len() { break; }
-        }
-        if before.is_empty() || after.is_empty() {
-            return None;
-        }
-        // Connected pieces on both sides may meet at a four-window junction.
-        loop {
-            let old = before.len() + after.len();
-            let touches = |a: usize, b: usize| {
-                let a = &members[a].frame;
-                let b = &members[b].frame;
-                near(a, cross).max(near(b, cross)) <= far(a, cross).min(far(b, cross))
-            };
             for &i in &before_candidates {
-                if !before.contains(&i) && before.iter().any(|&j| touches(i, j))
-                    && after_candidates.iter().any(|&j| overlaps(i, j)) { before.push(i); }
-            }
-            for &i in &after_candidates {
-                if !after.contains(&i) && after.iter().any(|&j| touches(i, j))
-                    && before_candidates.iter().any(|&j| overlaps(i, j)) { after.push(i); }
+                if before.contains(&i) || !before.iter().any(|&j| touches(i, j)) { continue; }
+                for &j in &after_candidates {
+                    if !after.contains(&j) && after.iter().any(|&k| touches(j, k)) && overlaps(i, j) {
+                        before.push(i);
+                        after.push(j);
+                        break;
+                    }
+                }
             }
             if old == before.len() + after.len() { break; }
         }
+        if before.is_empty() || after.is_empty() { return None; }
         // every window keeps its minimum (and maximum) size on its side of the line
         let mut lo = f64::NEG_INFINITY;
         let mut hi = f64::INFINITY;

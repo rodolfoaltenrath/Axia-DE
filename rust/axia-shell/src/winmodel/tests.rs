@@ -560,6 +560,18 @@ fn snapping_follows_resized_neighbors_on_the_same_desktop() {
 }
 
 #[test]
+fn arranging_windows_replaces_their_old_layout() {
+    let mut s = session(json!([
+        win("a", 1, json!({ "x": 0, "y": 28, "w": 740, "h": 772, "snapped": "left" })),
+        win("b", 1, json!({ "x": 740, "y": 28, "w": 540, "h": 772, "snapped": "right" }))
+    ]), json!([1]), 1);
+    op(&mut s, "arrange", json!([["a", "b"], "left-right"]));
+    let a = window(&mut s, "a");
+    let b = window(&mut s, "b");
+    assert_eq!((a["w"].clone(), b["x"].clone()), (json!(640), json!(640)));
+}
+
+#[test]
 fn snapping_follows_both_resized_quarter_dividers() {
     let mut s = session(json!([
         win("top_left", 1, json!({ "x": 0, "y": 28, "w": 700, "h": 420, "snapped": "top-left" })),

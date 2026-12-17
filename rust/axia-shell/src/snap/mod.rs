@@ -160,9 +160,10 @@ pub fn zone_rect_with_neighbors(zone: Zone, area: SnapRect, neighbors: &[(Zone, 
         else { edges[i] = Some(value); }
     };
     let overlap = |a: f64, b: f64, c: f64, d: f64| a.max(c) < b.min(d);
+    let eligible = |r: SnapRect| r.is_valid() && r.w > 0.0 && r.h > 0.0 && r.x >= area.x && r.y >= area.y
+        && r.right() <= area.right() && r.bottom() <= area.bottom();
     for &(other_zone, actual) in neighbors {
-        if !actual.is_valid() || actual.w <= 0.0 || actual.h <= 0.0 || actual.x < area.x || actual.y < area.y
-            || actual.right() > area.right() || actual.bottom() > area.bottom() { continue; }
+        if !eligible(actual) { continue; }
         let nominal = zone_rect(other_zone, area);
         // Overlapping nominal zones are separate layouts, not neighbors.
         if base.overlaps(&nominal) { continue; }
@@ -183,7 +184,7 @@ pub fn zone_rect_with_neighbors(zone: Zone, area: SnapRect, neighbors: &[(Zone, 
         return base;
     }
     // Do not introduce overlaps with any compatible neighbor if the layout is irregular.
-    if neighbors.iter().any(|&(z, r)| !base.overlaps(&zone_rect(z, area)) && r.is_valid() && result.overlaps(&r)) { return base; }
+    if neighbors.iter().any(|&(z, r)| !base.overlaps(&zone_rect(z, area)) && eligible(r) && result.overlaps(&r)) { return base; }
     result
 }
 

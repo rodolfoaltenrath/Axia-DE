@@ -341,6 +341,10 @@ impl WindowState {
     }
 
     fn snap_to(&mut self, f: &Facts, i: usize, zone: Zone, display: Option<usize>) {
+        self.snap_to_layout(f, i, zone, display, true);
+    }
+
+    fn snap_to_layout(&mut self, f: &Facts, i: usize, zone: Zone, display: Option<usize>, follow_neighbors: bool) {
         let w = &self.wins[i];
         let restore = if w.zone().is_some() { get_value(w, "restore") } else { rect_value(w.rect()) };
         if zone == Zone::Max {
@@ -355,7 +359,17 @@ impl WindowState {
             self.wins[i].patch(p);
             return;
         }
-        let Some(r) = self.snap_frame(f, i, zone, display) else { return };
+        let r = if follow_neighbors {
+            self.snap_frame(f, i, zone, display)
+        } else {
+            let a = f.work(display.or_else(|| f.display_for(w.rect())));
+            a.map(|a| {
+                let r = snap::zone_rect(zone, snap::SnapRect::new(a.x, a.y, a.w, a.h));
+                let (min_w, min_h) = f.min_size(w.app());
+                Rect::new(r.x, r.y, r.w.max(min_w.min(a.w)), r.h.max(min_h.min(a.h)))
+            })
+        };
+        let Some(r) = r else { return };
         let w = &mut self.wins[i];
         w.set_rect(r);
         w.patch(json!({ "maximized": false, "minimized": false, "snapped": zone.name(), "restore": restore }));
@@ -424,7 +438,7 @@ impl WindowState {
         let d = f.display_for(self.wins[first].rect());
         for (id, z) in ids.iter().zip(zones) {
             if let Some(i) = self.find(id) {
-                self.snap_to(f, i, *z, d);
+                self.snap_to_layout(f, i, *z, d, false);
             }
         }
         for id in ids.iter().rev() {

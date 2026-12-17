@@ -95,6 +95,8 @@ fn adjusted_zone_respects_conflicts_and_minimum_size() {
     let base = zone_rect(Zone::Right, area);
     assert_eq!(zone_rect_with_neighbors(Zone::Right, area, &[left], 160.0, 100.0), SnapRect::new(740.0, 0.0, 540.0, 752.0));
     assert_eq!(zone_rect_with_neighbors(Zone::Right, area, &[left], 600.0, 100.0), base);
+    let outside = (Zone::TopLeft, SnapRect::new(-5.0, 0.0, 810.0, 376.0));
+    assert_eq!(zone_rect_with_neighbors(Zone::Right, area, &[left, outside], 160.0, 100.0), SnapRect::new(740.0, 0.0, 540.0, 752.0));
     let conflicting = (Zone::Left, SnapRect::new(0.0, 0.0, 800.0, 752.0));
     assert_eq!(zone_rect_with_neighbors(Zone::Right, area, &[left, conflicting], 160.0, 100.0), base);
 }
@@ -200,6 +202,18 @@ fn disconnected_aligned_dividers_do_not_resize_or_limit_each_other() {
     assert_eq!(f[2], ms[2].frame);
     assert_eq!(f[3], ms[3].frame);
     assert!(LinkedResize::new(RIGHT, &[ms[0], ms[3]], AREAS[0]).is_none());
+}
+
+#[test]
+fn a_gap_on_one_side_breaks_the_divider_chain() {
+    let ms = [
+        member(0.0, 0.0, 640.0, 100.0),
+        member(640.0, 0.0, 640.0, 100.0),
+        member(0.0, 100.0, 640.0, 200.0),
+        member(640.0, 200.0, 640.0, 100.0),
+    ];
+    let link = LinkedResize::new(RIGHT, &ms, AREAS[0]).unwrap();
+    assert!(!link.moves(2) && !link.moves(3));
 }
 
 #[test]
