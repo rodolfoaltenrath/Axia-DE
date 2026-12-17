@@ -325,6 +325,21 @@ impl WindowState {
 
     // ---- snapping (docs/WINDOWS.md "Snapping") ----
 
+    fn snap_frame(&self, f: &Facts, i: usize, zone: Zone, display: Option<usize>) -> Option<Rect> {
+        let w = &self.wins[i];
+        let display = display.or_else(|| f.display_for(w.rect()));
+        let a = f.work(display)?;
+        let (min_w, min_h) = f.min_size(w.app());
+        let neighbors: Vec<_> = self.wins.iter().enumerate().filter_map(|(j, other)| {
+            if j == i || other.desktop() != w.desktop() || other.on("minimized") || other.on("fullscreen")
+                || other.on("pip") || other.on("maximized") || f.display_for(other.rect()) != display { return None; }
+            let r = other.rect();
+            Some((other.zone()?, snap::SnapRect::new(r.x, r.y, r.w, r.h)))
+        }).collect();
+        let r = snap::zone_rect_with_neighbors(zone, snap::SnapRect::new(a.x, a.y, a.w, a.h), &neighbors, min_w.min(a.w), min_h.min(a.h));
+        Some(Rect::new(r.x, r.y, r.w.max(min_w.min(a.w)), r.h.max(min_h.min(a.h))))
+    }
+
     fn snap_to(&mut self, f: &Facts, i: usize, zone: Zone, display: Option<usize>) {
         let w = &self.wins[i];
         let restore = if w.zone().is_some() { get_value(w, "restore") } else { rect_value(w.rect()) };
@@ -340,11 +355,9 @@ impl WindowState {
             self.wins[i].patch(p);
             return;
         }
-        let Some(a) = f.work(display.or_else(|| f.display_for(w.rect()))) else { return };
-        let (min_w, min_h) = f.min_size(w.app());
-        let r = snap::zone_rect(zone, crate::snap::SnapRect::new(a.x, a.y, a.w, a.h));
+        let Some(r) = self.snap_frame(f, i, zone, display) else { return };
         let w = &mut self.wins[i];
-        w.set_rect(Rect::new(r.x, r.y, r.w.max(min_w.min(a.w)), r.h.max(min_h.min(a.h))));
+        w.set_rect(r);
         w.patch(json!({ "maximized": false, "minimized": false, "snapped": zone.name(), "restore": restore }));
     }
 
@@ -738,6 +751,12 @@ impl WindowState {
                         }
                         None => {}
                     }
+                }
+            }
+            "snapPreview" => {
+                if let (Some(i), Some(zone)) = (win(self), a(1).as_str().and_then(Zone::from_name)) {
+                    let display = a(2).as_u64().map(|d| d as usize).filter(|&d| d < facts.displays.len());
+                    if let Some(r) = self.snap_frame(&facts, i, zone, display) { result = rect_value(r); }
                 }
             }
             "snapKey" => {

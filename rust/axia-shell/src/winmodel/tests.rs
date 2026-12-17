@@ -543,6 +543,35 @@ fn maximize_snap_and_restore() {
 }
 
 #[test]
+fn snapping_follows_resized_neighbors_on_the_same_desktop() {
+    let mut s = session(json!([
+        win("left", 1, json!({ "x": 0, "y": 28, "w": 740, "h": 772, "snapped": "left" })),
+        win("other_desktop", 2, json!({ "x": 0, "y": 28, "w": 900, "h": 772, "snapped": "left" })),
+        win("hidden", 1, json!({ "x": 0, "y": 28, "w": 850, "h": 772, "snapped": "left", "minimized": true })),
+        win("new", 1, json!({ "x": 200, "y": 100, "w": 300, "h": 300 }))
+    ]), json!([1, 2]), 1);
+    let preview = op(&mut s, "snapPreview", json!(["new", "right", 0]))["result"].clone();
+    assert_eq!(preview, json!({ "x": 740, "y": 28, "w": 540, "h": 772 }));
+    op(&mut s, "grabEnd", json!([{ "id": "new", "f": { "x": 200, "y": 100, "w": 300, "h": 300 },
+        "edges": 0, "dx": 50, "zone": "right", "pointer": { "x": 1279, "y": 400 } }]));
+    let w = window(&mut s, "new");
+    assert_eq!((w["x"].clone(), w["w"].clone()), (json!(740), json!(540)));
+    assert_eq!(w["restore"]["x"], json!(250));
+}
+
+#[test]
+fn snapping_follows_both_resized_quarter_dividers() {
+    let mut s = session(json!([
+        win("top_left", 1, json!({ "x": 0, "y": 28, "w": 700, "h": 420, "snapped": "top-left" })),
+        win("bottom_right", 1, json!({ "x": 700, "y": 448, "w": 580, "h": 352, "snapped": "bottom-right" })),
+        win("new", 1, json!({}))
+    ]), json!([1]), 1);
+    op(&mut s, "snap", json!(["new", "top-right"]));
+    let w = window(&mut s, "new");
+    assert_eq!((w["x"].clone(), w["y"].clone(), w["w"].clone(), w["h"].clone()), (json!(700), json!(28), json!(580), json!(420)));
+}
+
+#[test]
 fn a_dropped_window_snaps_or_comes_out() {
     let mut s = session(json!([{ "id": "files", "app": "files", "x": 300, "y": 200, "w": 500, "h": 400 }]), json!([1]), 1);
     let start = json!({ "x": 300, "y": 200, "w": 500, "h": 400 });

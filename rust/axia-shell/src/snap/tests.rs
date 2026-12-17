@@ -89,6 +89,17 @@ fn shift_gives_the_thirds() {
 }
 
 #[test]
+fn adjusted_zone_respects_conflicts_and_minimum_size() {
+    let area = AREAS[0];
+    let left = (Zone::Left, SnapRect::new(0.0, 0.0, 740.0, 752.0));
+    let base = zone_rect(Zone::Right, area);
+    assert_eq!(zone_rect_with_neighbors(Zone::Right, area, &[left], 160.0, 100.0), SnapRect::new(740.0, 0.0, 540.0, 752.0));
+    assert_eq!(zone_rect_with_neighbors(Zone::Right, area, &[left], 600.0, 100.0), base);
+    let conflicting = (Zone::Left, SnapRect::new(0.0, 0.0, 800.0, 752.0));
+    assert_eq!(zone_rect_with_neighbors(Zone::Right, area, &[left, conflicting], 160.0, 100.0), base);
+}
+
+#[test]
 fn super_arrows() {
     use Dir::*;
     use Next::{Minimize, Restore};

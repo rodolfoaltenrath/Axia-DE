@@ -443,7 +443,10 @@ A theme turns it on with `configureWindows({ snap: true })` (Lord Flow does);
   it, over a taskbar on that side) a window takes that half; in the top or bottom fifth of the side,
   a quarter; at the top edge it is maximized. **With Shift held** the sides give the left and right
   thirds and the top edge the middle third. Halves, thirds and quarters round to whole pixels and
-  share their middle line, so two snapped windows never overlap or leave a gap.
+  share their middle line, so two snapped windows never overlap or leave a gap. When a neighboring
+  snapped window has a resized divider, a newly snapped window and its preview follow that divider
+  on the same display and desktop. Conflicting dividers or an insufficient minimum size use the
+  normal zone instead; minimized windows do not influence the placement.
 - **The preview** while dragging: the window still moves in Rust (no JS per frame). `lord.wm.grab`
   receives each display and its work area (`snap`); `runtime/window_grab.rs` hands every pointer motion, and every
   Shift change (`grab_note_shift` from `js_key`), to Rust (`DragZones`), which says whether the zone

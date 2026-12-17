@@ -365,8 +365,11 @@ function beginGrab(id, edges) {
 function showZone(d) {
   const cur = snapPreview.get();
   if (!grab || grab.edges || !d.zone) { if (cur) snapPreview.set(null); return; }
-  if (cur && cur.zone === d.zone && cur.rect.x === d.x && cur.rect.y === d.y) return;
-  snapPreview.set({ id: grab.id, zone: d.zone, rect: { x: d.x, y: d.y, w: d.w, h: d.h } });
+  const display = displayAt(d.x + d.w / 2, d.y + d.h / 2);
+  const index = displayIndex(display);
+  const rect = run('snapPreview', grab.id, d.zone, index >= 0 ? index : null) || { x: d.x, y: d.y, w: d.w, h: d.h };
+  if (cur && cur.zone === d.zone && cur.rect.x === rect.x && cur.rect.y === rect.y && cur.rect.w === rect.w && cur.rect.h === rect.h) return;
+  snapPreview.set({ id: grab.id, zone: d.zone, rect });
 }
 // The drag ended in C: Rust applies it (a snap where it was dropped, back out of a snapped place
 // under the pointer, the windows resized along a shared line, or the plain change).

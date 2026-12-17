@@ -149,6 +149,44 @@ pub fn zone_rect(zone: Zone, a: SnapRect) -> SnapRect {
     }
 }
 
+/// Fit a zone to the moved dividers of compatible, visible snapped windows.
+/// Conflicting dividers or minimum sizes fall back to the regular zone.
+pub fn zone_rect_with_neighbors(zone: Zone, area: SnapRect, neighbors: &[(Zone, SnapRect)], min_w: f64, min_h: f64) -> SnapRect {
+    let base = zone_rect(zone, area);
+    let mut edges: [Option<f64>; 4] = [None; 4];
+    let mut conflict = false;
+    let mut set = |i: usize, value: f64| {
+        if edges[i].is_some_and(|old| (old - value).abs() > 1.0) { conflict = true; }
+        else { edges[i] = Some(value); }
+    };
+    let overlap = |a: f64, b: f64, c: f64, d: f64| a.max(c) < b.min(d);
+    for &(other_zone, actual) in neighbors {
+        if !actual.is_valid() || actual.w <= 0.0 || actual.h <= 0.0 || actual.x < area.x || actual.y < area.y
+            || actual.right() > area.right() || actual.bottom() > area.bottom() { continue; }
+        let nominal = zone_rect(other_zone, area);
+        // Overlapping nominal zones are separate layouts, not neighbors.
+        if base.overlaps(&nominal) { continue; }
+        if overlap(base.y, base.bottom(), nominal.y, nominal.bottom()) {
+            if base.x == nominal.right() { set(0, actual.right()); }
+            if base.right() == nominal.x { set(2, actual.x); }
+        }
+        if overlap(base.x, base.right(), nominal.x, nominal.right()) {
+            if base.y == nominal.bottom() { set(1, actual.bottom()); }
+            if base.bottom() == nominal.y { set(3, actual.y); }
+        }
+    }
+    if conflict { return base; }
+    let (x, y, right, bottom) = (edges[0].unwrap_or(base.x), edges[1].unwrap_or(base.y),
+        edges[2].unwrap_or(base.right()), edges[3].unwrap_or(base.bottom()));
+    let result = SnapRect::new(x, y, right - x, bottom - y);
+    if result.w < min_w || result.h < min_h || x < area.x || y < area.y || right > area.right() || bottom > area.bottom() {
+        return base;
+    }
+    // Do not introduce overlaps with any compatible neighbor if the layout is irregular.
+    if neighbors.iter().any(|&(z, r)| !base.overlaps(&zone_rect(z, area)) && r.is_valid() && result.overlaps(&r)) { return base; }
+    result
+}
+
 /// How close to a side of the work area the pointer must be (or past it, over a taskbar there).
 pub const EDGE: f64 = 8.0;
 
