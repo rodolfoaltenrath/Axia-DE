@@ -61,6 +61,20 @@ fn sidebar_uses_labeled_rows_and_keeps_custom_favorites() {
     assert!(rows.iter().any(|r| r["events"]["onClick"] == json!(["place", "trash"])));
 }
 #[test]
+fn selected_sidebar_place_uses_the_white_icon_variant() {
+    let home = Home::new();
+    let (mut session, mut shared) = home.session(json!({"mode":"browser"}));
+    for (place, icon) in [("home", "folder"), ("recent", "place-recent"), ("computer", "place-computer"),
+        ("apps", "place-apps"), ("network", "place-network"), ("trash", "sidebar-trash")] {
+        event(&mut session, &mut shared, "place", json!(place));
+        let tree = session.render(&shared);
+        let rows = tree["children"][0]["children"][2]["children"].as_array().unwrap();
+        let row = rows.iter().find(|r| r["events"]["onClick"] == json!(["place", place])).unwrap();
+        assert_eq!(row["children"][0]["name"], format!("sidebar-selected-{icon}"));
+        assert_eq!(row["children"][1]["style"]["color"], "#ffffff");
+    }
+}
+#[test]
 fn appearance_changes_preserve_location_selection_zoom_and_listing_generation() {
     let home = Home::new();
     home.file("keep.txt", "data");

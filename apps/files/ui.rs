@@ -91,8 +91,35 @@ pub fn bytes(n: u64) -> String {
 fn icon_ref(name: &str, size: f64) -> Value {
     json!({"type":"icon","name":name,"size":size})
 }
+// Recolor the existing geometry so selected sidebar icons remain recognizable.
+fn tint_icon(node: &mut Value, color: &str) {
+    if let Some(style) = node.get_mut("style").and_then(Value::as_object_mut) {
+        for key in ["backgroundColor", "borderColor"] {
+            if style.contains_key(key) { style.insert(key.into(), json!(color)); }
+        }
+        if let Some(border) = style.get("border").and_then(Value::as_str) {
+            if let Some((prefix, _)) = border.rsplit_once(' ') {
+                style.insert("border".into(), json!(format!("{prefix} {color}")));
+            }
+        }
+    }
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children { tint_icon(child, color); }
+    }
+}
+
 // Compositor primitives, independent of emoji fonts and platform icon themes.
 pub fn icon(name: &str, size: f64) -> Value {
+    if let Some(name) = name.strip_prefix("sidebar-selected-") {
+        let mut tree = icon(name, size);
+        tint_icon(&mut tree, "#ffffff");
+        return tree;
+    }
+    if name == "sidebar-trash" {
+        let mut tree = icon("trash", size);
+        tint_icon(&mut tree, "#53b5f4");
+        return tree;
+    }
     if name == "files" {
         return view(
             json!({"width":size,"height":size,"borderRadius":size*0.225,"background":"linear-gradient(180deg, #74c7ff, #1f6fe8)","boxShadow":format!("0 {}px {}px rgba(0,0,0,0.35)",size*0.04,size*0.12),"overflow":"hidden"}),
@@ -246,6 +273,30 @@ mod file_icon_tests {
     use super::*;
 
     #[test]
+    fn sidebar_icons_use_blue_and_selected_icons_use_white() {
+        fn colors(node: &Value, found: &mut Vec<String>) {
+            if let Some(style) = node["style"].as_object() {
+                for key in ["backgroundColor", "borderColor", "border"] {
+                    if let Some(value) = style.get(key).and_then(Value::as_str) { found.push(value.to_owned()); }
+                }
+            }
+            if let Some(children) = node["children"].as_array() {
+                for child in children { colors(child, found); }
+            }
+        }
+        for name in ["place-recent", "place-computer", "sidebar-trash"] {
+            let mut found = Vec::new();
+            colors(&icon(name, 19.), &mut found);
+            assert!(!found.is_empty() && found.iter().all(|c| c.contains("#53b5f4")), "{name}: {found:?}");
+        }
+        for name in ["folder", "place-downloads", "place-recent", "place-computer", "place-apps", "place-network", "sidebar-trash", "drive"] {
+            let mut found = Vec::new();
+            colors(&icon(&format!("sidebar-selected-{name}"), 19.), &mut found);
+            assert!(!found.is_empty() && found.iter().all(|c| c.contains("#ffffff")), "{name}: {found:?}");
+        }
+    }
+
+    #[test]
     fn documents_get_type_specific_icons_and_media_keep_their_fallback() {
         for (name, expected) in [("notas.txt", "file-text"), ("orcamento.ODS", "file-sheet"),
             ("dados.csv", "file-sheet"), ("slides.pptx", "file-presentation"),
@@ -264,7 +315,7 @@ fn side_item(s: &Session, text: Value, command: Value, selected: bool, kind: &st
     let mut n = view(
         json!({"height":32,"flexShrink":0,"flexDirection":"row","alignItems":"center","gap":10,"paddingHorizontal":10,"borderRadius":if traditional{6}else{8},"backgroundColor":if selected{selected_bg}else{"transparent"}}),
         vec![
-            icon_ref(kind, 19.),
+            icon_ref(&if selected { format!("sidebar-selected-{kind}") } else { kind.to_owned() }, 19.),
             label(
                 text.clone(),
                 json!({"fontSize":13,"color":if selected { "#ffffff".to_string() } else { txt(s) },"flex":1,"minWidth":0,"whiteSpace":"nowrap","textOverflow":"ellipsis","numberOfLines":1,"overflow":"hidden"}),
@@ -377,7 +428,7 @@ impl Session {
                 ("computer", Location::Directory("/".into()), "place-computer"),
                 ("apps", Location::Apps, "place-apps"),
                 ("network", Location::Network, "place-network"),
-                ("trash", Location::Trash, "trash"),
+                ("trash", Location::Trash, "sidebar-trash"),
             ] {
                 items.push(side_item(
                     self,
