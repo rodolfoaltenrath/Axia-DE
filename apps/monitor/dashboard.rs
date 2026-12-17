@@ -69,7 +69,8 @@ fn accent(context: &Context<'_>) -> String {
 }
 pub fn sidebar(app: &mut App, context: &Context<'_>, voltage: bool) -> Value {
     let p = theme::palette(context);
-    let tint = theme::rgba(&accent(context));
+    let selection = accent(context);
+    let tint = theme::rgba(&selection);
     let entries = [
         (Tab::Overview, Icon::Dashboard, "monitor.nav.dashboard"),
         (Tab::Processes, Icon::Processes, "monitor.nav.processes"),
@@ -86,13 +87,14 @@ pub fn sidebar(app: &mut App, context: &Context<'_>, voltage: bool) -> Value {
             continue;
         }
         let on = app.section.is_empty() && app.tab == tab;
-        items.push(nav(app, &p, ic, tint, k, on, json!(["tab", tab.id()])));
+        items.push(nav(app, &p, &selection, ic, tint, k, on, json!(["tab", tab.id()])));
     }
     items.push(spacer());
     let on = !app.section.is_empty();
     items.push(nav(
         app,
         &p,
+        &selection,
         Icon::Settings,
         p.ink_dim,
         "monitor.nav.settings",
@@ -110,6 +112,7 @@ pub fn sidebar(app: &mut App, context: &Context<'_>, voltage: bool) -> Value {
 fn nav(
     app: &mut App,
     p: &Palette,
+    selection: &str,
     ic: Icon,
     tint: [u8; 4],
     k: &str,
@@ -117,10 +120,10 @@ fn nav(
     action: Value,
 ) -> Value {
     let mut v = row(
-        json!({"alignItems":"center","gap":10,"height":32,"paddingLeft":10,"paddingRight":10,"borderRadius":7,"backgroundColor":if on {p.selected} else {"#00000000"},"cursor":"pointer"}),
+        json!({"alignItems":"center","gap":10,"height":32,"paddingLeft":10,"paddingRight":10,"borderRadius":7,"backgroundColor":if on {selection} else {"#00000000"},"cursor":"pointer"}),
         vec![
-            icon(app, ic, 18., tint),
-            label(key(k), 13., if on { 600. } else { 400. }, p.text),
+            icon(app, ic, 18., if on { [255, 255, 255, 255] } else { tint }),
+            label(key(k), 13., if on { 600. } else { 400. }, if on { "#ffffff" } else { p.text }),
         ],
     );
     v["events"] = json!({ "onClick": action });

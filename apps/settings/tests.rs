@@ -38,6 +38,24 @@ fn shared_surfaces_follow_theme_without_losing_navigation() {
     }
 }
 #[test]
+fn selected_sidebar_row_uses_accent_and_white_text() {
+    fn find<'a>(node: &'a Value, section: &str) -> Option<&'a Value> {
+        if node["events"]["onClick"][1].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .is_some_and(|command| command["op"] == "select" && command["value"] == section) { return Some(node); }
+        node["children"].as_array()?.iter().find_map(|child| find(child, section))
+    }
+    let mut app = fixture();
+    for mode in ["dark", "light"] {
+        app.theme = std::rc::Rc::new(json!({"mode":mode,"accent":"#0a84ff"}));
+        app.section = "general".into();
+        let tree = app.tree();
+        let row = find(&tree, "general").unwrap();
+        assert_eq!(row["style"]["backgroundColor"], "#0a84ff");
+        assert_eq!(row["children"][1]["style"]["color"], "#ffffff");
+        assert_eq!(find(&tree, "appearance").unwrap()["style"]["backgroundColor"], "transparent");
+    }
+}
+#[test]
 fn borrowed_preferences_keep_only_editor_roots_and_preserve_pending_rollback() {
     let mut app = fixture();
     let preferences = json!({"dockSize":60,"clock":{"hour24":"12"},

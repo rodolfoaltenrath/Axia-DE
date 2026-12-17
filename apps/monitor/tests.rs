@@ -827,6 +827,21 @@ fn dashboard_links_open_sorted_processes_and_settings_panels_hide_the_chrome() {
 }
 
 #[test]
+fn sidebar_selected_row_uses_accent_and_white_foreground() {
+    let mut app = App::default();
+    app.snapshot = Arc::new(fixture());
+    for mode in ["dark", "light"] {
+        let tree = ui::tree(&mut app, &json!({"width":1180,"theme":{"mode":mode,"accent":"#0a84ff"}}));
+        let rows = tree["children"][2]["children"].as_array().unwrap();
+        assert_eq!(rows[0]["style"]["backgroundColor"], "#0a84ff");
+        assert!(rows[0]["children"][0]["image"].as_str().unwrap().ends_with("-ffffffff"));
+        assert_eq!(rows[0]["children"][1]["style"]["color"], "#ffffff");
+        assert_eq!(rows[1]["style"]["backgroundColor"], "#00000000");
+        assert!(!rows[1]["children"][0]["image"].as_str().unwrap().ends_with("-ffffffff"));
+    }
+}
+
+#[test]
 fn sidebar_uses_dock_glass_and_falls_back_when_effects_are_disabled() {
     let mut app = App::default();
     app.snapshot = Arc::new(fixture());
