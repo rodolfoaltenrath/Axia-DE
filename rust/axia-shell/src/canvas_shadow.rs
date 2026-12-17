@@ -104,16 +104,28 @@ fn build(w: i32, h: i32, r: i32, blur: i32, dx: i32, dy: i32) -> (i32, i32, i32,
     let (bcx, bcy) = (wf * 0.5, hf * 0.5);
     let (scx, scy) = (bcx + dx as f32, bcy + dy as f32);
     let (hw, hh) = (wf * 0.5, hf * 0.5);
+    // The initialized mask is already zero beneath the box. Skip the
+    // guaranteed-opaque interior, preserving the original edge calculations.
+    let pad = fr.ceil() as i32;
     for j in 0..mh {
-        let py = (y0 + j) as f32 + 0.5;
-        for i in 0..mw {
+        let y = y0 + j;
+        let py = y as f32 + 0.5;
+        let inset = if y >= pad && y < h - pad { 0 } else { pad };
+        let skip = if y >= 0 && y < h {
+            ((inset - x0).clamp(0, mw), (w - inset - x0).clamp(0, mw))
+        } else { (0, 0) };
+        let mut i = 0;
+        while i < mw {
+            if i == skip.0 && skip.1 > i { i = skip.1; continue; }
             let px = (x0 + i) as f32 + 0.5;
             let inside = cov_of(rr_sdf(px, py, bcx, bcy, hw, hh, fr));
             if inside >= 1. {
+                i += 1;
                 continue;
             }
             let mut t = (rr_sdf(px, py, scx, scy, hw, hh, fr) + fb) / (2. * fb);
             if t >= 1. {
+                i += 1;
                 continue;
             }
             if t < 0. {
@@ -121,6 +133,7 @@ fn build(w: i32, h: i32, r: i32, blur: i32, dx: i32, dy: i32) -> (i32, i32, i32,
             }
             let f = (1. - t * t * (3. - 2. * t)) * (1. - inside);
             a[(j * mw + i) as usize] = (f * 255. + 0.5) as u8;
+            i += 1;
         }
     }
     (x0, y0, mw, mh, a)
@@ -428,6 +441,72 @@ mod tests {
         let whole = mw as i64 * mh as i64;
         // 6.5 %: 135 500 of 2 078 208 bytes
         assert!(walked * 10 < whole, "{walked} of {whole} bytes");
+    }
+
+    #[test]
+    #[ignore = "manual timing of cold large-window shadow masks"]
+    fn shadow_mask_benchmark() {
+        let start = std::time::Instant::now();
+        let mut checksum = 0u64;
+        for i in 0..20 {
+            axia_shadow_cache_clear();
+            let mask = unsafe { &*axia_shadow_mask(1920, 1000, 12, 24, 0, 8) };
+            let pixels = unsafe { std::slice::from_raw_parts(mask.a, (mask.mw * mask.mh) as usize) };
+            checksum = checksum.wrapping_add(pixels.iter().map(|&p| p as u64).sum::<u64>() ^ i);
+        }
+        eprintln!("cold window shadow: {:.3} ms/mask checksum={checksum}", start.elapsed().as_secs_f64() * 1000. / 20.);
+    }
+
+    // Original full-frame calculation, retained as an independent pixel oracle.
+    fn reference_build(w: i32, h: i32, r: i32, blur: i32, dx: i32, dy: i32) -> (i32, i32, i32, i32, Vec<u8>) {
+        let x0 = (if dx < 0 { dx } else { 0 }) - blur;
+        let y0 = (if dy < 0 { dy } else { 0 }) - blur;
+        let mw = w + dx.abs() + 2 * blur;
+        let mh = h + dy.abs() + 2 * blur;
+        let mut a = vec![0u8; mw.max(0) as usize * mh.max(0) as usize];
+        let (wf, hf) = (w as f32, h as f32);
+        let fr = fix_radius(r as f32, wf, hf);
+        let fb = blur as f32;
+        let (bcx, bcy) = (wf * 0.5, hf * 0.5);
+        let (scx, scy) = (bcx + dx as f32, bcy + dy as f32);
+        let (hw, hh) = (wf * 0.5, hf * 0.5);
+        for j in 0..mh {
+            let py = (y0 + j) as f32 + 0.5;
+            for i in 0..mw {
+                let px = (x0 + i) as f32 + 0.5;
+                let inside = cov_of(rr_sdf(px, py, bcx, bcy, hw, hh, fr));
+                if inside >= 1. {
+                    continue;
+                }
+                let mut t = (rr_sdf(px, py, scx, scy, hw, hh, fr) + fb) / (2. * fb);
+                if t >= 1. {
+                    continue;
+                }
+                if t < 0. {
+                    t = 0.;
+                }
+                let f = (1. - t * t * (3. - 2. * t)) * (1. - inside);
+                a[(j * mw + i) as usize] = (f * 255. + 0.5) as u8;
+            }
+        }
+        (x0, y0, mw, mh, a)
+    }
+
+    #[test]
+    fn skipping_the_opaque_interior_preserves_every_mask_pixel() {
+        for w in 1..=24 {
+            for h in 1..=21 {
+                for r in [0, 1, 4, 12, 40] {
+                    for (blur, dx, dy) in [(1, 0, 0), (3, -2, 2), (4, 3, -1)] {
+                        assert_eq!(build(w, h, r, blur, dx, dy), reference_build(w, h, r, blur, dx, dy),
+                            "w={w} h={h} r={r} blur={blur} dx={dx} dy={dy}");
+                    }
+                }
+            }
+        }
+        for (w, h, r, blur, dx, dy) in [(1920, 1000, 12, 24, 0, 8), (1366, 80, 20, 12, -9, 5), (8, 1000, 40, 7, 4, -6)] {
+            assert_eq!(build(w, h, r, blur, dx, dy), reference_build(w, h, r, blur, dx, dy));
+        }
     }
 
     #[test]

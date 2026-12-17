@@ -43,9 +43,30 @@ foram alternados para reduzir o viés da ordem; todos os checksums foram
   opacos e translúcidos, 24 amostras por variante; medianas de 0,985 e
   0,987 ms/quadro. Alteração descartada.
 
-Não há patch de desempenho validado nesta rodada. Os próximos experimentos
+Até esse ponto nenhum patch de desempenho havia sido validado. Os próximos experimentos
 são medir `external_glass_walk` com mais amostras e cenários controlados,
 comparar a sessão com e sem `debugTiming` e reproduzir arrastes com a mesma
 janela, resolução, efeitos e carga. Mudanças no caminho de vidro exigem testes
 para conteúdo atualizado, transparência, cantos, dano e paridade de pixels,
 além de comparação de quadros e latência na sessão instalada.
+
+## Criação de máscaras de sombra
+
+Em seguida foi investigada `axia_shadow_mask`, presente em quatro das 41
+amostras do intervalo sem entrada. Isso sugere um ponto para testar, mas não
+prova um custo frequente ou uma regressão em repouso. A criação da máscara
+passou a pular a região comprovadamente opaca dentro da janela, onde o buffer
+já contém zeros; as bordas mantêm o cálculo anterior.
+
+No mesmo desktop, duas versões dos mesmos módulos Rust foram compiladas com
+`rustc -O` e executadas alternadamente em 12 rodadas cada. Em cada rodada,
+20 máscaras de uma janela 1920 × 1000 foram geradas com o cache limpo e
+percorridas para o checksum. A mediana passou de 14,107 ms/máscara (faixa
+13,410–16,294) para 5,021 ms/máscara (4,470–5,092); ambos produziram o
+checksum `153718142`. É um teste sintético de cache frio, incluindo a leitura
+para o checksum, e não estabelece redução equivalente no compositor ou no FPS.
+
+O teste Rust compara cada pixel com o algoritmo anterior em 7.560 cenários
+pequenos e três dimensões maiores, cobrindo raios, desfoques e deslocamentos.
+`shadow_mask_benchmark` permanece ignorado por padrão para medição manual.
+A comparação da sessão física após instalar a alteração permanece pendente.
