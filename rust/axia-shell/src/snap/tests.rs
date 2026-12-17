@@ -173,6 +173,25 @@ fn a_line_moves_every_window_along_it() {
 }
 
 #[test]
+fn disconnected_aligned_dividers_do_not_resize_or_limit_each_other() {
+    let ms = [
+        member(0.0, 0.0, 640.0, 200.0),
+        member(640.0, 0.0, 640.0, 200.0),
+        member(0.0, 400.0, 640.0, 200.0),
+        member(640.0, 400.0, 640.0, 200.0),
+    ];
+    let l = LinkedResize::new(RIGHT, &ms, AREAS[0]).expect("top divider is shared");
+    assert!(l.moves(1));
+    assert!(!l.moves(2) && !l.moves(3));
+    let f = l.apply(100.0, 0.0);
+    assert_eq!(f[0].w, 740.0);
+    assert_eq!(f[1].x, 740.0);
+    assert_eq!(f[2], ms[2].frame);
+    assert_eq!(f[3], ms[3].frame);
+    assert!(LinkedResize::new(RIGHT, &[ms[0], ms[3]], AREAS[0]).is_none());
+}
+
+#[test]
 fn an_edge_on_the_border_resizes_only_the_window() {
     let a = AREAS[0];
     let ms = [member(0.0, 0.0, 640.0, 752.0), member(640.0, 0.0, 640.0, 752.0)];

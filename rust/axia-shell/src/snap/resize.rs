@@ -66,10 +66,55 @@ struct Divider {
 impl Divider {
     fn find(members: &[SnapMember], axis: Axis, line: f64) -> Option<Divider> {
         let on = |v: f64| (v - line).abs() <= TOLERANCE;
-        let before: Vec<usize> = (0..members.len()).filter(|&i| on(far(&members[i].frame, axis))).collect();
-        let after: Vec<usize> = (0..members.len()).filter(|&i| on(near(&members[i].frame, axis))).collect();
+        let before_candidates: Vec<usize> = (0..members.len()).filter(|&i| on(far(&members[i].frame, axis))).collect();
+        let after_candidates: Vec<usize> = (0..members.len()).filter(|&i| on(near(&members[i].frame, axis))).collect();
+        // Follow only touching opposite edges from the dragged window. Aligned but
+        // disconnected dividers must not move or constrain one another.
+        let cross = if axis == Axis::X { Axis::Y } else { Axis::X };
+        let overlaps = |a: usize, b: usize| {
+            let a = &members[a].frame;
+            let b = &members[b].frame;
+            near(a, cross).max(near(b, cross)) < far(a, cross).min(far(b, cross))
+        };
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        if before_candidates.contains(&0) { before.push(0); }
+        if after_candidates.contains(&0) { after.push(0); }
+        // Establish an actual shared edge before joining contiguous segments.
+        if before.iter().all(|&i| !after_candidates.iter().any(|&j| overlaps(i, j)))
+            && after.iter().all(|&i| !before_candidates.iter().any(|&j| overlaps(i, j))) {
+            return None;
+        }
+        loop {
+            let old = before.len() + after.len();
+            for &i in &after_candidates {
+                if !after.contains(&i) && before.iter().any(|&j| overlaps(i, j)) { after.push(i); }
+            }
+            for &i in &before_candidates {
+                if !before.contains(&i) && after.iter().any(|&j| overlaps(i, j)) { before.push(i); }
+            }
+            if old == before.len() + after.len() { break; }
+        }
         if before.is_empty() || after.is_empty() {
             return None;
+        }
+        // Connected pieces on both sides may meet at a four-window junction.
+        loop {
+            let old = before.len() + after.len();
+            let touches = |a: usize, b: usize| {
+                let a = &members[a].frame;
+                let b = &members[b].frame;
+                near(a, cross).max(near(b, cross)) <= far(a, cross).min(far(b, cross))
+            };
+            for &i in &before_candidates {
+                if !before.contains(&i) && before.iter().any(|&j| touches(i, j))
+                    && after_candidates.iter().any(|&j| overlaps(i, j)) { before.push(i); }
+            }
+            for &i in &after_candidates {
+                if !after.contains(&i) && after.iter().any(|&j| touches(i, j))
+                    && before_candidates.iter().any(|&j| overlaps(i, j)) { after.push(i); }
+            }
+            if old == before.len() + after.len() { break; }
         }
         // every window keeps its minimum (and maximum) size on its side of the line
         let mut lo = f64::NEG_INFINITY;
