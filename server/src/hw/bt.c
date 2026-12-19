@@ -32,27 +32,11 @@ int bt_available(void) { return owner[0] != 0; }
 
 static int is_device_path(const char *p) { return bt_path_valid(p) && strstr(p, "/dev_"); }
 
-static BtAdapter *adapter(BtModel *m, const char *path, int create) {
-    for (int i = 0; i < m->nadapters; i++) if (!strcmp(m->adapters[i].path, path)) return &m->adapters[i];
-    if (!create || m->nadapters >= BT_MAX_ADAPTERS || strlen(path) >= sizeof m->adapters[0].path) return NULL;
-    BtAdapter *a = &m->adapters[m->nadapters++];
-    memset(a, 0, sizeof *a);
-    snprintf(a->path, sizeof a->path, "%s", path);
-    return a;
-}
-
-static BtDevice *device(BtModel *m, const char *path, int create) {
-    for (int i = 0; i < m->ndevices; i++) if (!strcmp(m->devices[i].path, path)) return &m->devices[i];
-    if (!create || m->ndevices >= BT_MAX_DEVICES || strlen(path) >= sizeof m->devices[0].path) return NULL;
-    BtDevice *d = &m->devices[m->ndevices++];
-    memset(d, 0, sizeof *d);
-    snprintf(d->path, sizeof d->path, "%s", path);
-    const char *slash = strstr(path, "/dev_");
-    size_t al = slash ? (size_t)(slash - path) : 0;
-    if (al < sizeof d->adapter) { memcpy(d->adapter, path, al); d->adapter[al] = 0; }
-    d->battery = -1;
-    return d;
-}
+/* Model allocation and lookup live in Rust; storage remains owned by BtModel. */
+extern BtAdapter *axia_bt_model_adapter(BtModel *model, const char *path, int create);
+extern BtDevice *axia_bt_model_device(BtModel *model, const char *path, int create);
+static BtAdapter *adapter(BtModel *m, const char *path, int create) { return axia_bt_model_adapter(m, path, create); }
+static BtDevice *device(BtModel *m, const char *path, int create) { return axia_bt_model_device(m, path, create); }
 
 static void copy_str(char *dst, size_t n, const char *src) { snprintf(dst, n, "%s", src ? src : ""); }
 

@@ -39,7 +39,7 @@ pub unsafe extern "C" fn bt_path_valid(path: *const c_char) -> c_int {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Adapter {
+pub struct Adapter {
     path: [c_char; 96],
     address: [c_char; 20],
     alias: [c_char; 96],
@@ -50,7 +50,7 @@ struct Adapter {
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Device {
+pub struct Device {
     path: [c_char; 128],
     adapter: [c_char; 96],
     address: [c_char; 20],
@@ -82,6 +82,102 @@ fn field(bytes: &[c_char]) -> &[u8] {
     let len = bytes.iter().position(|&c| c == 0).unwrap_or(bytes.len());
     // c_char has byte alignment and the same layout as u8.
     unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast(), len) }
+}
+
+/// # Safety
+/// `model` and `path` must be valid on the compositor thread; returned pointers
+/// borrow fixed model storage and are invalidated by removal or model reset.
+#[no_mangle]
+pub unsafe extern "C" fn axia_bt_model_adapter(
+    model: *mut Model,
+    path: *const c_char,
+    create: c_int,
+) -> *mut Adapter {
+    if model.is_null() || path.is_null() {
+        return std::ptr::null_mut();
+    }
+    let text = CStr::from_ptr(path).to_bytes();
+    if text.len() >= 96 {
+        return std::ptr::null_mut();
+    }
+    let mut path_storage = [0u8; 96];
+    path_storage[..text.len()].copy_from_slice(text);
+    let len = text.len();
+    let model = &mut *model;
+    let Ok(count) = usize::try_from(model.nadapters) else {
+        return std::ptr::null_mut();
+    };
+    if count > ADAPTERS {
+        return std::ptr::null_mut();
+    }
+    if let Some(i) = model.adapters[..count]
+        .iter()
+        .position(|a| field(&a.path) == &path_storage[..len])
+    {
+        return std::ptr::addr_of_mut!(model.adapters[i]);
+    }
+    if create == 0 || count == ADAPTERS {
+        return std::ptr::null_mut();
+    }
+    let adapter = &mut model.adapters[count];
+    *adapter = std::mem::zeroed();
+    for (dst, src) in adapter.path.iter_mut().zip(&path_storage[..len]) {
+        *dst = *src as c_char;
+    }
+    model.nadapters += 1;
+    adapter
+}
+
+/// # Safety
+/// `model` and `path` must be valid on the compositor thread; returned pointers
+/// borrow fixed model storage and are invalidated by removal or model reset.
+#[no_mangle]
+pub unsafe extern "C" fn axia_bt_model_device(
+    model: *mut Model,
+    path: *const c_char,
+    create: c_int,
+) -> *mut Device {
+    if model.is_null() || path.is_null() {
+        return std::ptr::null_mut();
+    }
+    let text = CStr::from_ptr(path).to_bytes();
+    if text.len() >= 128 {
+        return std::ptr::null_mut();
+    }
+    let mut path_storage = [0u8; 128];
+    path_storage[..text.len()].copy_from_slice(text);
+    let len = text.len();
+    let model = &mut *model;
+    let Ok(count) = usize::try_from(model.ndevices) else {
+        return std::ptr::null_mut();
+    };
+    if count > DEVICES {
+        return std::ptr::null_mut();
+    }
+    if let Some(i) = model.devices[..count]
+        .iter()
+        .position(|d| field(&d.path) == &path_storage[..len])
+    {
+        return std::ptr::addr_of_mut!(model.devices[i]);
+    }
+    if create == 0 || count == DEVICES {
+        return std::ptr::null_mut();
+    }
+    let device = &mut model.devices[count];
+    *device = std::mem::zeroed();
+    for (dst, src) in device.path.iter_mut().zip(&path_storage[..len]) {
+        *dst = *src as c_char;
+    }
+    if let Some(pos) = path_storage[..len].windows(5).position(|s| s == b"/dev_") {
+        if pos < device.adapter.len() {
+            for (dst, src) in device.adapter.iter_mut().zip(&path_storage[..pos]) {
+                *dst = *src as c_char;
+            }
+        }
+    }
+    device.battery = -1;
+    model.ndevices += 1;
+    device
 }
 
 /// # Safety
@@ -330,6 +426,35 @@ mod tests {
     fn write(dst: &mut [c_char], s: &str) {
         for (d, b) in dst.iter_mut().zip(s.bytes().chain([0])) {
             *d = b as c_char;
+        }
+    }
+    #[test]
+    fn model_lookup_creates_once_bounds_capacity_and_preserves_aliases() {
+        let mut m: Model = unsafe { std::mem::zeroed() };
+        unsafe {
+            assert!(axia_bt_model_adapter(&mut m, c"/org/bluez/hci0".as_ptr(), 0).is_null());
+            let a = axia_bt_model_adapter(&mut m, c"/org/bluez/hci0".as_ptr(), 1);
+            assert!(!a.is_null());
+            assert_eq!(
+                axia_bt_model_adapter(&mut m, c"/org/bluez/hci0".as_ptr(), 1),
+                a
+            );
+            assert_eq!(m.nadapters, 1);
+            let d = axia_bt_model_device(&mut m, c"/org/bluez/hci0/dev_00".as_ptr(), 1);
+            assert!(!d.is_null());
+            assert_eq!((*d).battery, -1);
+            assert_eq!(field(&(*d).adapter), b"/org/bluez/hci0");
+            let internal = std::ptr::addr_of!((*d).path).cast();
+            assert_eq!(
+                axia_bt_model_device(std::ptr::addr_of_mut!(m), internal, 1),
+                d
+            );
+            assert_eq!(m.ndevices, 1);
+            m.ndevices = DEVICES as i32;
+            assert!(axia_bt_model_device(&mut m, c"other".as_ptr(), 1).is_null());
+            m.nadapters = -1;
+            assert!(axia_bt_model_adapter(&mut m, c"other".as_ptr(), 1).is_null());
+            assert!(axia_bt_model_device(std::ptr::null_mut(), c"x".as_ptr(), 1).is_null());
         }
     }
     #[test]
