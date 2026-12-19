@@ -474,7 +474,7 @@ whose only verification is built in (fingerprint) are not implemented/tested.
 | `server/src/vault/vjson.c`, `vwire.c` | in-arena JSON, the message protocol |
 | `rust/axia-codecs/src/vgen.rs`, `rust/axia-crypto/src/totp.rs`, `qr.rs` | generator/strength/HIBP, TOTP, QR, Rust codecs with the arena |
 | `rust/axia-crypto/src/vcrypto.rs` | AES, SHA-1, HMAC, HKDF (C ABI of `vcrypto.h`) |
-| `server/src/vault/ctap2.c`, `cbor.c`, `p256.c`, `fidodev.c` | FIDO2 client, CBOR, P-256, device discovery |
+| `server/src/vault/ctap2.c`, `fidodev.c`; `rust/axia-codecs/src/cbor.rs`; `rust/axia-crypto/src/p256.rs` | FIDO2 client, device discovery; CBOR; P-256 |
 | `server/src/vault/dbus.c`, `secretsvc.c` | own D-Bus and the Secret Service |
 | `rust/axia-codecs/src/vimport.rs`, `server/src/vault/kdbx.c`, `csvp.rs`, `xmlmini.rs` | importers |
 | `server/src/vault/vclient.c`, `server/src/ui/js_vault.c` | axia-server side, `lord.vault` (shell and app mode) |

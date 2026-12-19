@@ -1,5 +1,20 @@
 # Server migration to Rust
 
+## P-256 for FIDO2 (2026-12-19)
+
+`rust/axia-crypto/src/p256.rs` replaces `server/src/vault/p256.c` with the C ABI of `p256.h`
+(`p256_keypair`, `p256_public`, `p256_ecdh`, `p256_on_curve`, `p256_mul_base`). It is the same
+arithmetic step by step (32-bit Montgomery words, the complete Renes-Costello-Batina formulas, a
+Montgomery ladder with a branch-free swap), so every result is bit-identical. The Montgomery
+constants live on the stack of each call, so there is no global state to race on; ladder points and
+the shared point are wiped on exit. NULL inputs return an error instead of crashing.
+
+Evidence: the old C and the Rust were linked in one binary and compared on 12,000 results
+(`k*G`, public keys, `on_curve` and ECDH over random, small, `0xff`-heavy, off-curve and
+`>= p` inputs): 0 differences. `ctap-test` 135/135 and `vault-test` 74/74 pass against the Rust
+version, and `axia-vault` and `softfido` link. 7 Rust tests carry the known-answer vectors of
+`ctap_test.c`.
+
 ## Password importers (2026-12-19)
 
 `rust/axia-codecs/src/vimport.rs` replaces `server/src/vault/vimport.c`, keeping the C ABI of

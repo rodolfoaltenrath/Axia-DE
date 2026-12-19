@@ -331,6 +331,7 @@ pub unsafe extern "C" fn axia_crypto_argon2(
 
 // AES, SHA-1 and HMAC of the foreign formats (C ABI of server/src/vault/vcrypto.h).
 pub mod vcrypto;
+pub mod p256;
 mod totp;
 #[cfg(test)]
 mod tests;
