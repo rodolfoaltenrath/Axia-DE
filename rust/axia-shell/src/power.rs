@@ -13,6 +13,8 @@ mod hw_start;
 mod sysbus;
 #[path = "ppd.rs"]
 mod ppd;
+#[path = "bt_model.rs"]
+mod bt_model;
 
 #[derive(Default)]
 struct BatteryRefresh {

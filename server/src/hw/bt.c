@@ -30,22 +30,6 @@ int bt_available(void) { return owner[0] != 0; }
 
 /* ---- model ---- */
 
-int bt_path_valid(const char *p) {
-    /* /org/bluez/hci<N>[/dev_XX_XX_XX_XX_XX_XX] */
-    if (!p || strncmp(p, "/org/bluez/hci", 14) || !isdigit((unsigned char)p[14])) return 0;
-    const char *s = p + 14;
-    while (isdigit((unsigned char)*s)) s++;
-    if (!*s) return 1;
-    if (strncmp(s, "/dev_", 5)) return 0;
-    s += 5;
-    for (int i = 0; i < 6; i++) {
-        if (!isxdigit((unsigned char)s[0]) || !isxdigit((unsigned char)s[1])) return 0;
-        s += 2;
-        if (i < 5) { if (*s != '_') return 0; s++; }
-    }
-    return *s == 0;
-}
-
 static int is_device_path(const char *p) { return bt_path_valid(p) && strstr(p, "/dev_"); }
 
 static BtAdapter *adapter(BtModel *m, const char *path, int create) {
@@ -129,23 +113,6 @@ void bt_apply_props(BtModel *m, const char *path, const char *iface, DRd *r) {
         } else if (d && is_batt) {
             if (!strcmp(k, "Percentage") && v.is_num) d->battery = (int)v.i;
         }
-    }
-}
-
-void bt_remove_object(BtModel *m, const char *path, const char *iface) {
-    if (!strcmp(iface, "org.bluez.Device1")) {
-        for (int i = 0; i < m->ndevices; i++)
-            if (!strcmp(m->devices[i].path, path)) { m->devices[i] = m->devices[--m->ndevices]; break; }
-    } else if (!strcmp(iface, "org.bluez.Battery1")) {
-        BtDevice *d = device(m, path, 0);
-        if (d) d->battery = -1;
-    } else if (!strcmp(iface, "org.bluez.Adapter1")) {
-        for (int i = 0; i < m->nadapters; i++)
-            if (!strcmp(m->adapters[i].path, path)) { m->adapters[i] = m->adapters[--m->nadapters]; break; }
-        size_t pl = strlen(path);
-        for (int i = 0; i < m->ndevices;)
-            if (!strncmp(m->devices[i].path, path, pl) && m->devices[i].path[pl] == '/') m->devices[i] = m->devices[--m->ndevices];
-            else i++;
     }
 }
 
