@@ -264,44 +264,6 @@ unsafe fn read_interfaces(
 }
 
 /// # Safety
-/// The model, path, reader and reader bytes must remain live during this call.
-#[no_mangle]
-pub unsafe extern "C" fn axia_bt_parse_ifaces(
-    model: *mut Model,
-    path: *const c_char,
-    state: *mut ReadState,
-) {
-    let Some(state) = state.as_mut() else { return };
-    if state.err != 0 {
-        return;
-    }
-    if model.is_null()
-        || path.is_null()
-        || state.pos > state.len
-        || state.len > isize::MAX as usize
-        || (state.bytes.is_null() && state.len != 0)
-    {
-        state.err = 1;
-        return;
-    }
-    let bytes = if state.len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(state.bytes, state.len)
-    };
-    let mut reader = Reader {
-        bytes,
-        pos: state.pos,
-        big: state.big != 0,
-    };
-    let result = read_interfaces(model, path, &mut reader);
-    state.pos = reader.pos;
-    if result.is_none() {
-        state.err = 1;
-    }
-}
-
-/// # Safety
 /// The model and message must remain live and distinct during this call.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn bt_parse_managed(
@@ -338,6 +300,91 @@ pub(crate) unsafe extern "C" fn bt_parse_managed(
         0
     } else {
         -1
+    }
+}
+
+/// # Safety
+/// The model, owner and message are borrowed for the call on the UI thread;
+/// message strings and body must be valid and distinct from the mutable model.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn axia_bt_signal(
+    model: *mut Model,
+    owner: *const c_char,
+    message: *const Message,
+) -> c_int {
+    let Some(message) = message.as_ref() else {
+        return 0;
+    };
+    if model.is_null()
+        || owner.is_null()
+        || message.sender.is_null()
+        || message.member.is_null()
+        || message.sig.is_null()
+    {
+        return 0;
+    }
+    let owner = CStr::from_ptr(owner).to_bytes();
+    if owner.is_empty() || CStr::from_ptr(message.sender).to_bytes() != owner {
+        return 0;
+    }
+    if message.body.is_null() && message.body_len != 0 {
+        return 0;
+    }
+    let bytes = if message.body_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(message.body, message.body_len as usize)
+    };
+    let mut reader = Reader {
+        bytes,
+        pos: 0,
+        big: message.big_endian != 0,
+    };
+    match (
+        CStr::from_ptr(message.member).to_bytes(),
+        CStr::from_ptr(message.sig).to_bytes(),
+    ) {
+        (b"InterfacesAdded", b"oa{sa{sv}}") => {
+            if let Some(path) = reader.string() {
+                let _ = read_interfaces(model, path.as_ptr().cast(), &mut reader);
+            }
+            1
+        }
+        (b"InterfacesRemoved", b"oas") => {
+            if let Some(path) = reader.string() {
+                let _ = reader.each(4, |r| {
+                    let iface = r.string()?;
+                    bt_remove_object(model, path.as_ptr().cast(), iface.as_ptr().cast());
+                    Some(())
+                });
+            }
+            1
+        }
+        (b"PropertiesChanged", b"sa{sv}as") if !message.path.is_null() => {
+            let Some(iface) = reader.string() else {
+                return 0;
+            };
+            if !matches!(
+                iface,
+                b"org.bluez.Adapter1" | b"org.bluez.Device1" | b"org.bluez.Battery1"
+            ) {
+                return 0;
+            }
+            if iface != b"org.bluez.Adapter1"
+                || !axia_bt_model_adapter(model, message.path, 0).is_null()
+            {
+                let mut state = ReadState {
+                    bytes: reader.bytes.as_ptr(),
+                    len: reader.bytes.len(),
+                    pos: reader.pos,
+                    big: i32::from(reader.big),
+                    err: 0,
+                };
+                bt_apply_props(model, message.path, iface.as_ptr().cast(), &mut state);
+            }
+            1
+        }
+        _ => 0,
     }
 }
 
@@ -740,7 +787,6 @@ mod tests {
             let objects = wire_array(&mut body, big);
             wire_align(&mut body, 8);
             wire_string(&mut body, b"/org/bluez/hci0/dev_00_AA_01_01_00_01", big);
-            let interfaces_pos = body.len();
             let interfaces = wire_array(&mut body, big);
             wire_align(&mut body, 8);
             wire_string(&mut body, b"org.bluez.Device1", big);
@@ -763,25 +809,113 @@ mod tests {
             assert_eq!(field(&model.devices[0].alias), "Fone 🎧".as_bytes());
             assert_eq!(model.devices[0].connected, 1);
             let mut added: Model = unsafe { std::mem::zeroed() };
-            let mut state = ReadState {
-                bytes: body.as_ptr(),
-                len: body.len(),
-                pos: interfaces_pos,
-                big: i32::from(big),
-                err: 0,
-            };
-            unsafe {
-                axia_bt_parse_ifaces(
-                    &mut added,
-                    c"/org/bluez/hci0/dev_00_AA_01_01_00_01".as_ptr(),
-                    &mut state,
-                );
-            }
-            assert_eq!((state.err, state.pos, added.ndevices), (0, body.len(), 1));
+            message.member = c"InterfacesAdded".as_ptr();
+            message.sig = c"oa{sa{sv}}".as_ptr();
+            message.sender = c":1.7".as_ptr();
+            message.body = body[8..].as_ptr();
+            message.body_len = (body.len() - 8) as u32;
+            assert_eq!(
+                unsafe { axia_bt_signal(&mut added, c":1.8".as_ptr(), &message) },
+                0
+            );
+            assert_eq!(added.ndevices, 0);
+            assert_eq!(
+                unsafe { axia_bt_signal(&mut added, c":1.7".as_ptr(), &message) },
+                1
+            );
+            assert_eq!(added.ndevices, 1);
+            assert_eq!(field(&added.devices[0].alias), "Fone 🎧".as_bytes());
+            message.sig = c"a{oa{sa{sv}}}".as_ptr();
+            message.body = body.as_ptr();
+            message.body_len = body.len() as u32;
             message.body_len -= 1;
             assert_eq!(unsafe { bt_parse_managed(&mut model, &message) }, -1);
             message.sig = c"s".as_ptr();
             assert_eq!(unsafe { bt_parse_managed(&mut model, &message) }, -1);
+        }
+    }
+    #[test]
+    fn signals_require_current_owner_and_update_only_matching_objects() {
+        for big in [false, true] {
+            let path = c"/org/bluez/hci0/dev_00_AA_01_01_00_01";
+            let mut model: Model = unsafe { std::mem::zeroed() };
+            let d = unsafe { axia_bt_model_device(&mut model, path.as_ptr(), 1) };
+            assert!(!d.is_null());
+            let mut body = Vec::new();
+            wire_string(&mut body, b"org.bluez.Device1", big);
+            let props = wire_array(&mut body, big);
+            wire_property(&mut body, b"Connected", b"b", big);
+            wire_u32(&mut body, 1, big);
+            wire_end(&mut body, props, big);
+            let mut msg: Message = unsafe { std::mem::zeroed() };
+            msg.sender = c":1.20".as_ptr();
+            msg.member = c"PropertiesChanged".as_ptr();
+            msg.sig = c"sa{sv}as".as_ptr();
+            msg.path = path.as_ptr();
+            msg.body = body.as_ptr();
+            msg.body_len = body.len() as u32;
+            msg.big_endian = u8::from(big);
+            assert_eq!(
+                unsafe { axia_bt_signal(&mut model, c":1.21".as_ptr(), &msg) },
+                0
+            );
+            assert_eq!(model.devices[0].connected, 0);
+            assert_eq!(
+                unsafe { axia_bt_signal(&mut model, c":1.20".as_ptr(), &msg) },
+                1
+            );
+            assert_eq!(model.devices[0].connected, 1);
+
+            let mut removed = Vec::new();
+            wire_string(&mut removed, path.to_bytes(), big);
+            wire_align(&mut removed, 4);
+            let header = removed.len();
+            wire_u32(&mut removed, 0, big);
+            let start = removed.len();
+            wire_string(&mut removed, b"org.bluez.Device1", big);
+            let len = (removed.len() - start) as u32;
+            let len_bytes = if big {
+                len.to_be_bytes()
+            } else {
+                len.to_le_bytes()
+            };
+            removed[header..header + 4].copy_from_slice(&len_bytes);
+            msg.member = c"InterfacesRemoved".as_ptr();
+            msg.sig = c"oas".as_ptr();
+            msg.body = removed.as_ptr();
+            msg.body_len = removed.len() as u32;
+            assert_eq!(
+                unsafe { axia_bt_signal(&mut model, c":1.21".as_ptr(), &msg) },
+                0
+            );
+            assert_eq!(model.ndevices, 1);
+            assert_eq!(
+                unsafe { axia_bt_signal(&mut model, c":1.20".as_ptr(), &msg) },
+                1
+            );
+            assert_eq!(model.ndevices, 0);
+            let mut adapter_body = Vec::new();
+            wire_string(&mut adapter_body, b"org.bluez.Adapter1", big);
+            let props = wire_array(&mut adapter_body, big);
+            wire_property(&mut adapter_body, b"Powered", b"b", big);
+            wire_u32(&mut adapter_body, 1, big);
+            wire_end(&mut adapter_body, props, big);
+            msg.member = c"PropertiesChanged".as_ptr();
+            msg.sig = c"sa{sv}as".as_ptr();
+            msg.path = c"/org/bluez/hci0".as_ptr();
+            msg.body = adapter_body.as_ptr();
+            msg.body_len = adapter_body.len() as u32;
+            assert_eq!(
+                unsafe { axia_bt_signal(&mut model, c":1.20".as_ptr(), &msg) },
+                1
+            );
+            assert_eq!(model.nadapters, 0);
+            assert!(!unsafe { axia_bt_model_adapter(&mut model, msg.path, 1) }.is_null());
+            assert_eq!(
+                unsafe { axia_bt_signal(&mut model, c":1.20".as_ptr(), &msg) },
+                1
+            );
+            assert_eq!(model.adapters[0].powered, 1);
         }
     }
     #[test]

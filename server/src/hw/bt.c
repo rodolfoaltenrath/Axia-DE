@@ -33,16 +33,8 @@ int bt_available(void) { return owner[0] != 0; }
 static int is_device_path(const char *p) { return bt_path_valid(p) && strstr(p, "/dev_"); }
 
 /* Model allocation and lookup live in Rust; storage remains owned by BtModel. */
-extern BtAdapter *axia_bt_model_adapter(BtModel *model, const char *path, int create);
 extern BtDevice *axia_bt_model_device(BtModel *model, const char *path, int create);
-static BtAdapter *adapter(BtModel *m, const char *path, int create) { return axia_bt_model_adapter(m, path, create); }
 static BtDevice *device(BtModel *m, const char *path, int create) { return axia_bt_model_device(m, path, create); }
-
-/* Rust reads BlueZ interface dictionaries; the caller owns the reader. */
-extern void axia_bt_parse_ifaces(BtModel *model, const char *path, DRd *reader);
-static void parse_ifaces(BtModel *model, const char *path, DRd *reader) {
-    axia_bt_parse_ifaces(model, path, reader);
-}
 
 /* ---- events ---- */
 
@@ -87,30 +79,9 @@ static const char *err_name(const DMsg *m) { return !m ? "org.freedesktop.DBus.E
 
 /* ---- signals ---- */
 
+extern int axia_bt_signal(BtModel *model, const char *owner, const DMsg *message);
 static void on_signal(const DMsg *m) {
-    if (!owner[0] || !m->sender || strcmp(m->sender, owner) || !m->member || !m->sig) return;
-    DRd r;
-    dr_init(&r, m);
-    if (!strcmp(m->member, "InterfacesAdded") && !strcmp(m->sig, "oa{sa{sv}}")) {
-        const char *path = dr_str(&r, NULL);
-        if (!r.err && path) parse_ifaces(&model, path, &r);
-        dirty = 1;
-    } else if (!strcmp(m->member, "InterfacesRemoved") && !strcmp(m->sig, "oas")) {
-        const char *path = dr_str(&r, NULL);
-        size_t end = dr_arr(&r, 4);
-        while (!r.err && path && dr_more(&r, end)) {
-            const char *iface = dr_str(&r, NULL);
-            if (!r.err && iface) bt_remove_object(&model, path, iface);
-        }
-        dirty = 1;
-    } else if (!strcmp(m->member, "PropertiesChanged") && !strcmp(m->sig, "sa{sv}as") && m->path) {
-        const char *iface = dr_str(&r, NULL);
-        if (!r.err && iface && (!strcmp(iface, "org.bluez.Adapter1") || !strcmp(iface, "org.bluez.Device1") || !strcmp(iface, "org.bluez.Battery1"))) {
-            /* a device's properties change before it is in the model only if we missed it */
-            if (strcmp(iface, "org.bluez.Adapter1") || adapter(&model, m->path, 0)) bt_apply_props(&model, m->path, iface, &r);
-            dirty = 1;
-        }
-    }
+    if (axia_bt_signal(&model, owner, m)) dirty = 1;
 }
 
 /* ---- agent ---- */
