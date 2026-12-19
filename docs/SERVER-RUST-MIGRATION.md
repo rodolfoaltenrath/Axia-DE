@@ -1,5 +1,26 @@
 # Server migration to Rust
 
+## JSON of the vault (2026-12-19)
+
+`rust/axia-codecs/src/vjson.rs` replaces `server/src/vault/vjson.c` with the C ABI of `vjson.h`: the
+token reader (`vj_*`), the writer (`vb_*`) and base64 (`b64_*`), all in the secrets arena, in the
+`secure-memory` build only. `vimport.rs` now calls it directly instead of through `extern "C"`. The
+build changes are small: `vjson.c` left `VAULT_CORE`, `import-test` and `test-codecs-secure`, and
+`vault-e2e`/`vault-demo` link the vault Rust library for it.
+
+The behaviour is the C code's, including edges the vault protocol has always had: a backslash
+followed by a NUL byte is accepted as an escape (C's `strchr` matches the terminator), `\u0000` and
+lone surrogates become U+FFFD, numbers go through `strtod` and a non-finite one falls back to the
+default, and the writer replaces stray bytes with U+FFFD. Nesting is limited to 64 levels.
+
+Evidence: the old C and the Rust were linked in one binary and compared on 34.8 million checks: 400,000
+mutated documents (24 seeds, including the quirks above and deep nesting) with every token, `vj_str`,
+`vj_strbuf` at every size, `vj_num`, `vj_bool`, `vj_get`, `vj_at` and the `vj_get*` shortcuts on every
+token; 400,000 random writer sessions (all `vb_*`, NaN and infinities, 5 KB blocks, depth over the table)
+compared byte for byte with the buffer state; and 400,000 base64 round trips and junk inputs. 0 differences.
+`import-test` 150/150, `vault-test` 74/74, `ctap-test` 135/135; `axia-vault`, `vault-e2e` and `vault-demo`
+link. 16 Rust tests in `vjson.rs`.
+
 ## P-256 for FIDO2 (2026-12-19)
 
 `rust/axia-crypto/src/p256.rs` replaces `server/src/vault/p256.c` with the C ABI of `p256.h`
@@ -22,8 +43,8 @@ version, and `axia-vault` and `softfido` link. 7 Rust tests carry the known-answ
 `exp_csv`), so `kdbx.c` and `vault.c` are unchanged. It is only in the vault build
 (`secure-memory`): every string it builds comes from the secrets arena. Detection, the KeePassXC,
 Bitwarden (CSV and JSON), Chrome, Firefox, generic and LordOS CSVs, and the export are in Rust. KDBX
-(`kdbx_is`, `kdbx_parse`) and the JSON token reader (`vj_*`) are still C and are called through their
-own ABI until they are ported.
+(`kdbx_is`, `kdbx_parse`) is still C and is called through its own ABI until it is ported; the JSON
+token reader it used (`vj_*`) is Rust now (next section).
 
 The behaviour is the C code's, quirks included: dates are read the way `sscanf("%4d-%2d-%2d")` reads
 them (white space and a sign are accepted, and an hour that is not followed by minutes still counts),
@@ -45,7 +66,7 @@ real KDBX files) and `vault-test` (74/74) pass against the Rust importer, and `a
 
 The tests of the importer are now Rust (19 in `vimport.rs`: every sample file, the error codes, the
 date reader, the host of a URL, the export and its round trip, the list limits); `import-test`
-stays as the check with KDBX. `make test-codecs-secure` links `vjson.c` for them. Run the library tests
+stays as the check with KDBX. `make test-codecs-secure` links only `smem.c` for them. Run the library tests
 with `-- --test-threads=1`: with parallel test threads the secure-memory build of `axia-codecs` already
 aborted with `free(): invalid size` before this change (checked on a clean checkout of `HEAD`), in
 tests that have nothing to do with the importer; that is not fixed here.

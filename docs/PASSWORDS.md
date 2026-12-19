@@ -203,7 +203,7 @@ Locking frees the model block by block; every arena block is wiped on free.
 - The process is not dumpable (`PR_SET_DUMPABLE 0`, which also blocks ptrace from the same user)
   and `RLIMIT_CORE` is 0.
 - The request JSON is received straight into the arena (`vw_feed` with the arena allocator) and
-  the in-arena JSON reader (`vjson.c`) tokenises in place; Rust image codecs (for QR images and photo
+  the in-arena JSON reader (`vjson.rs`) tokenises in place; Rust image codecs (for QR images and photo
   previews) and the KDBX gzip inflate also allocate from the arena (`rust/axia-codecs`, `secure-memory` feature).
 - Argon2's work area (64–256 MiB) cannot be locked under the default limit; it is `DONTDUMP`
   and wiped after each derivation. The test VM has no swap.
@@ -471,7 +471,7 @@ whose only verification is built in (fingerprint) are not implemented/tested.
 | `server/src/vault/vfile.c` | the `.lvault` format, slots, KDF, atomic save |
 | `server/src/vault/vmodel.c` | decrypted content: items, search, list, history |
 | `server/src/vault/smem.c` | the secret arena |
-| `server/src/vault/vjson.c`, `vwire.c` | in-arena JSON, the message protocol |
+| `rust/axia-codecs/src/vjson.rs`, `server/src/vault/vwire.c` | in-arena JSON, the message protocol |
 | `rust/axia-codecs/src/vgen.rs`, `rust/axia-crypto/src/totp.rs`, `qr.rs` | generator/strength/HIBP, TOTP, QR, Rust codecs with the arena |
 | `rust/axia-crypto/src/vcrypto.rs` | AES, SHA-1, HMAC, HKDF (C ABI of `vcrypto.h`) |
 | `server/src/vault/ctap2.c`, `fidodev.c`; `rust/axia-codecs/src/cbor.rs`; `rust/axia-crypto/src/p256.rs` | FIDO2 client, device discovery; CBOR; P-256 |

@@ -1,3 +1,5 @@
+/* Implemented in Rust: rust/axia-codecs/src/vjson.rs (same C ABI, secure-memory build, i.e. axia-vault
+ * and its tests; the C original was removed after a differential comparison of 35 million checks). */
 /* vjson.h — JSON inside axia-vault without going through the libc heap: a reader that marks
  * tokens over the text (without copying it) and a writer that grows in the secrets arena (smem.h).
  * Used by the protocol with axia-server/the app, the vault payload and the importers.

@@ -80,6 +80,8 @@ mod csvp;
 #[cfg(feature = "secure-memory")]
 mod vimport;
 #[cfg(feature = "secure-memory")]
+mod vjson;
+#[cfg(feature = "secure-memory")]
 mod xmlmini;
 
 use std::{ptr, slice};

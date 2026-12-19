@@ -5,12 +5,14 @@
 //! Everything that is built (strings, arrays, the entries) is allocated by `sm_*`, the secrets arena
 //! (server/src/vault/smem.c): `imp_free` wipes it. The result is handed to C as the same `ImpList` the
 //! C code filled, so kdbx.c and vault.c keep using it unchanged. KDBX itself (`kdbx_is`, `kdbx_parse`)
-//! and the JSON token reader (`vj_*`) are still C and are called through their own ABI until they are
-//! ported too.
+//! is still C and is called through its own ABI until it is ported too.
 //!
 //! The behaviour is the C code's, including its edges (what `sscanf` accepts in a date, which strings
 //! become NULL, the limits on counts), because exported vaults of other managers are what is read here:
 //! a stricter or looser reader would silently change what an import brings in.
+use crate::vjson::{
+    vj_at, vj_free, vj_get, vj_getb, vj_getn, vj_gets, vj_getsbuf, vj_parse, vj_strbuf, vj_type, Vj, VJ_ARR, VJ_FALSE, VJ_OBJ, VJ_TRUE,
+};
 use crate::csvp::{csv_col, csv_get, csv_init, csv_next, csv_row_free, Csv, CsvRow};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::{mem, ptr, slice};
@@ -24,17 +26,6 @@ unsafe extern "C" {
 
     fn kdbx_is(d: *const u8, len: usize) -> c_int;
     fn kdbx_parse(d: *const u8, len: usize, password: *const c_char, keyfile: *const u8, kflen: usize, l: *mut ImpList) -> c_int;
-
-    fn vj_parse(j: *mut Vj, s: *const c_char, len: usize) -> c_int;
-    fn vj_free(j: *mut Vj);
-    fn vj_get(j: *const Vj, obj: c_int, key: *const c_char) -> c_int;
-    fn vj_at(j: *const Vj, arr: c_int, i: c_int) -> c_int;
-    fn vj_type(j: *const Vj, tok: c_int) -> c_int;
-    fn vj_strbuf(j: *const Vj, tok: c_int, buf: *mut c_char, n: usize) -> usize;
-    fn vj_getn(j: *const Vj, obj: c_int, key: *const c_char, def: f64) -> f64;
-    fn vj_getb(j: *const Vj, obj: c_int, key: *const c_char, def: c_int) -> c_int;
-    fn vj_gets(j: *const Vj, obj: c_int, key: *const c_char) -> *mut c_char;
-    fn vj_getsbuf(j: *const Vj, obj: c_int, key: *const c_char, buf: *mut c_char, n: usize) -> usize;
 }
 
 const MAX_INPUT: usize = 256 * 1024 * 1024;
@@ -54,11 +45,6 @@ const IMP_LORD_CSV: c_int = 8;
 const IMPF_TEXT: c_int = 0;
 const IMPF_HIDDEN: c_int = 1;
 const IMPF_TOTP: c_int = 5;
-// VJ_*: the token types of vjson.h
-const VJ_OBJ: c_int = 1;
-const VJ_ARR: c_int = 2;
-const VJ_TRUE: c_int = 5;
-const VJ_FALSE: c_int = 6;
 
 #[repr(C)]
 pub struct ImpField {
@@ -103,23 +89,7 @@ pub struct ImpList {
     ngroups: c_int,
     err: [c_char; 160],
 }
-#[repr(C)]
-struct VjTok {
-    typ: u8,
-    start: u32,
-    end: u32,
-    next: c_int,
-    count: c_int,
-}
-#[repr(C)]
-struct Vj {
-    s: *const c_char,
-    len: usize,
-    t: *mut VjTok,
-    n: c_int,
-    cap: c_int,
-}
-// the layout the C side compiled with (checked against sizeof/offsetof of vimport.h and vjson.h)
+// the layout the C side compiled with (checked against sizeof/offsetof of vimport.h)
 const _: () = {
     assert!(mem::size_of::<ImpField>() == 24);
     assert!(mem::size_of::<ImpAttach>() == 24);
@@ -128,21 +98,7 @@ const _: () = {
     assert!(mem::offset_of!(ImpEntry, favorite) == 144);
     assert!(mem::size_of::<ImpList>() == 192);
     assert!(mem::offset_of!(ImpList, err) == 28);
-    assert!(mem::size_of::<VjTok>() == 20);
-    assert!(mem::offset_of!(VjTok, next) == 12);
-    assert!(mem::offset_of!(VjTok, count) == 16);
-    assert!(mem::size_of::<Vj>() == 32);
 };
-
-impl Vj {
-    fn zero() -> Vj {
-        Vj { s: ptr::null(), len: 0, t: ptr::null_mut(), n: 0, cap: 0 }
-    }
-    /// The token's child count (`j.t[tok].count`).
-    unsafe fn count(&self, tok: c_int) -> c_int {
-        (*self.t.add(tok as usize)).count
-    }
-}
 
 unsafe fn fail(l: *mut ImpList, code: &str) -> c_int {
     let err = &mut (*l).err;
