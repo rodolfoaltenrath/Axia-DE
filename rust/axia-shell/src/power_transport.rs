@@ -4,31 +4,31 @@ use std::ffi::{c_char, c_int, c_void};
 use std::ptr;
 
 #[repr(C)]
-struct Message {
-    kind: u8,
-    flags: u8,
-    big_endian: u8,
-    serial: u32,
-    reply_serial: u32,
-    path: *const c_char,
-    iface: *const c_char,
-    member: *const c_char,
-    error: *const c_char,
-    dest: *const c_char,
-    sender: *const c_char,
-    sig: *const c_char,
-    body: *const u8,
-    body_len: u32,
-    raw: *mut u8,
-    raw_len: usize,
+pub(crate) struct Message {
+    pub(crate) kind: u8,
+    pub(crate) flags: u8,
+    pub(crate) big_endian: u8,
+    pub(crate) serial: u32,
+    pub(crate) reply_serial: u32,
+    pub(crate) path: *const c_char,
+    pub(crate) iface: *const c_char,
+    pub(crate) member: *const c_char,
+    pub(crate) error: *const c_char,
+    pub(crate) dest: *const c_char,
+    pub(crate) sender: *const c_char,
+    pub(crate) sig: *const c_char,
+    pub(crate) body: *const u8,
+    pub(crate) body_len: u32,
+    pub(crate) raw: *mut u8,
+    pub(crate) raw_len: usize,
 }
 
 #[repr(C)]
-struct Buffer {
-    data: *mut u8,
-    len: usize,
-    capacity: usize,
-    oom: c_int,
+pub(crate) struct Buffer {
+    pub(crate) data: *mut u8,
+    pub(crate) len: usize,
+    pub(crate) capacity: usize,
+    pub(crate) oom: c_int,
 }
 type Reply = unsafe extern "C" fn(*const Message, *mut c_void);
 

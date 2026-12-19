@@ -163,6 +163,7 @@ build/wl-fullscreen-test: tests/wl_fullscreen_test.c src/wl/wl.c $(HDR) $(RUST_L
 test-platform: build/ui-damage-test build/glass-damage-test build/wl-preview-test build/media-preview-test build/portal-files-test build/fsops-test build/battery-refresh-test build/host-power-test build/glass-renderer-test build/seat-test build/keygrab-test build/switcher-ffi-test build/snap-ffi-test build/shadow-ffi-test build/winmodel-ffi-test build/wl-input-region-test build/cpu-cursor-test build/kms-cursor-test $(if $(filter 1,$(SKIP_RUST_TESTS)),,test-rust test-platform-admin test-night)
 test-platform: build/filemanager-test
 test-platform: build/hardware-poll-test
+test-platform: build/hardware-start-test
 test-platform: build/filedrag-cursor-test
 	./build/wl-fullscreen-test
 	./build/wl-activation-test
@@ -172,6 +173,7 @@ test-platform: build/filedrag-cursor-test
 	./build/fsops-test
 	./build/battery-refresh-test
 	./build/hardware-poll-test
+	./build/hardware-start-test
 	./build/host-power-test
 	./build/portal-files-test
 	./build/filemanager-test
@@ -202,10 +204,15 @@ build/glass-damage-test: tests/glass_damage_test.c src/ui/paint.c $(HDR)
 build/ui-damage-test: tests/ui_damage_test.c src/main.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/outputs.c -lm
 build/battery-refresh-test: tests/battery_refresh_test.rs src/hw/power.h $(RUST_LIB)
-	$(RUSTC) --edition=2021 -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
+	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/hardware-poll-test: tests/hardware_poll_test.rs $(RUST_LIB)
 	# Test doubles override the existing hardware backend symbols, as in TEST_DOUBLES.
 	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
+build/hardware-start-dbus.o: src/vault/dbus.c src/vault/dbus.h
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -fno-lto -ffunction-sections -fdata-sections -c -o $@ $<
+build/hardware-start-test: tests/hardware_start_test.rs build/hardware-start-dbus.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -C link-arg=build/hardware-start-dbus.o -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/portal-files-test: tests/portal_files_test.c src/ui/portal_files.c src/ui/portal_files.h src/vault/dbus.c $(RUST_LIB)
 	# Keep transport calls visible to --wrap; RPM LTO can inline the real bus functions.
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -Wl,--wrap=dbus_send,--wrap=dbus_reply,--wrap=dbus_error,--wrap=axia_powerbox_portal_open,--wrap=axia_powerbox_portal_close -o $@ $< src/ui/portal_files.c src/vault/dbus.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
@@ -221,7 +228,7 @@ test-filemanager-bus: build/filemanager-bus-test
 build/media-preview-test: tests/media_preview_test.c src/media/mview.c src/media/media_int.h src/canvas.c $(RUST_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/media/mview.c src/canvas.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 build/host-power-test: tests/host_power_test.rs src/platform/power.h $(RUST_LIB)
-	$(RUSTC) --edition=2021 -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
+	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/cpu-cursor-test: tests/cpu_cursor_test.c src/main.c src/outputs.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/outputs.c -lm
 build/kms-cursor-test: tests/kms_cursor_test.c src/kms.c src/kms.h

@@ -32,6 +32,10 @@ bus and PipeWire restrictions are in `rust/axia-shell/src/hw_events.rs`. The
 existing backends still own their descriptors. `hardware_poll_test.rs` links the
 production ABI with simulated backends and exercises combined battery/display
 events and the event-loop flush order.
+Hardware startup, event forwarding and the timedated query are in
+`rust/axia-shell/src/hw_start.rs`. The timedated adapter still uses the existing
+C D-Bus client and reader; `hardware_start_test.rs` tests them with encoded
+messages and simulated services, without contacting the system bus.
 
 Eight Settings pages laid out like the system settings of popular desktop systems, with the hardware side in
 `server/src/hw/` (C, libc only) and the session side in `sdk/hardware.jsx`, `sdk/defaults.js` and
@@ -50,7 +54,7 @@ pairing, Sound with a Bluetooth headset, a Linux app's notification and Files' "
 | Displays | with Appearance, Wallpaper, Desktop & Dock | `apps/settings/displays.rs`, `hw/display.c`, `rust/axia-codecs/src/edid.rs` (EDID and modes), `rust/axia-codecs/src/night.rs`, `kms.c` |
 | Bluetooth | with Network and Sound | `apps/settings/hardware.rs`, `hw/bt.c`, `hw/sysbus.c` |
 | Notifications | with Sound | `apps/settings/personal.rs`, `sdk/notify.js`, `hw/notifyd.c` |
-| Date & Time | with Language & Region | `apps/settings/hardware.rs`, `hw/hw.c` (timedated) |
+| Date & Time | with Language & Region | `apps/settings/hardware.rs`, `rust/axia-shell/src/hw_start.rs` (timedated) |
 | Default Apps | with Keyboard and Trackpad | `apps/settings/privacy.rs`, `sdk/defaults.js`, `hw/defaults.c`, `hw/mimeapps.c` |
 | Energy (Battery) | with Privacy | `apps/settings/hardware.rs`, `rust/axia-hw/src/power.rs`, `hw/ppd.c` |
 | Cooling | after Energy | `apps/settings/cooling.rs`, `ui/js_fan.c` → `axia-fand` (`server/src/fan/`); see `FANS.md` |

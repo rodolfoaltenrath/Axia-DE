@@ -7,6 +7,8 @@ use axia_hw::power::{self as battery, PowerState};
 pub(crate) mod dialog;
 #[path = "hw_events.rs"]
 mod hw_events;
+#[path = "hw_start.rs"]
+mod hw_start;
 
 #[derive(Default)]
 struct BatteryRefresh {
