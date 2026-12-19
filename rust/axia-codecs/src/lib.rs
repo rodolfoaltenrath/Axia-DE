@@ -78,6 +78,8 @@ mod secure;
 #[cfg(feature = "secure-memory")]
 mod csvp;
 #[cfg(feature = "secure-memory")]
+mod vimport;
+#[cfg(feature = "secure-memory")]
 mod xmlmini;
 
 use std::{ptr, slice};

@@ -353,7 +353,7 @@ sandboxed `axia-vault` authenticates and serves on it.
 - Not implemented: delete prompts, more than one collection (`CreateCollection` returns `login`),
   per-app ACLs, searching a *locked* collection (returns nothing instead of the locked list).
 
-## Import and export (`src/vault/vimport.c`, `kdbx.c`, `csvp.c`, `xmlmini.c`)
+## Import and export (`axia-codecs/src/vimport.rs`, `src/vault/kdbx.c`, `csvp.rs`, `xmlmini.rs`)
 
 All parsers run inside `axia-vault` on bytes read from an fd, allocate from the arena and were
 fuzzed (truncation at every offset and random byte flips under ASan/UBSan).
@@ -476,7 +476,7 @@ whose only verification is built in (fingerprint) are not implemented/tested.
 | `rust/axia-crypto/src/vcrypto.rs` | AES, SHA-1, HMAC, HKDF (C ABI of `vcrypto.h`) |
 | `server/src/vault/ctap2.c`, `cbor.c`, `p256.c`, `fidodev.c` | FIDO2 client, CBOR, P-256, device discovery |
 | `server/src/vault/dbus.c`, `secretsvc.c` | own D-Bus and the Secret Service |
-| `server/src/vault/vimport.c`, `kdbx.c`, `csvp.c`, `xmlmini.c` | importers |
+| `rust/axia-codecs/src/vimport.rs`, `server/src/vault/kdbx.c`, `csvp.rs`, `xmlmini.rs` | importers |
 | `server/src/vault/vclient.c`, `server/src/ui/js_vault.c` | axia-server side, `lord.vault` (shell and app mode) |
 | `server/src/app/appspawn.c`, `appclient.c` | system package lookup, the vault channel for the app, window size from the manifest |
 | `server/src/sec/brokersrv.c`, `server/src/ui/js_broker.c` | `BOP_VAULT_FIDO`, `BOP_CLIP_SECRET` |

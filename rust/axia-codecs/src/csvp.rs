@@ -13,16 +13,16 @@ unsafe extern "C" {
 
 #[repr(C)]
 pub struct CsvRow {
-    f: *mut *mut c_char,
-    n: c_int,
-    cap: c_int,
+    pub(crate) f: *mut *mut c_char,
+    pub(crate) n: c_int,
+    pub(crate) cap: c_int,
 }
 #[repr(C)]
 pub struct Csv {
     s: *const c_char,
     len: usize,
     p: usize,
-    bad: c_int,
+    pub(crate) bad: c_int,
 }
 
 /// # Safety

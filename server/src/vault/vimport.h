@@ -11,7 +11,9 @@
  *   - Chrome and other Chromium-based browsers, Firefox, and the generic
  *     Title,URL,Username,Password,Notes,OTPAuth CSV of other password managers.
  *   - LordOS own CSV (the one exp_csv writes).
- * The parsers are robust against broken or malicious files ("fuzz-ish" tests in tests/). */
+ * The parsers are robust against broken or malicious files ("fuzz-ish" tests in tests/).
+ *
+ * Implemented in Rust (rust/axia-codecs/src/vimport.rs, vault build only); this header is its C ABI. */
 #ifndef LORD_VAULT_VIMPORT_H
 #define LORD_VAULT_VIMPORT_H
 

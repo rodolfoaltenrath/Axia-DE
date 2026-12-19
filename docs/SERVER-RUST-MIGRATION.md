@@ -1,5 +1,40 @@
 # Server migration to Rust
 
+## Password importers (2026-12-19)
+
+`rust/axia-codecs/src/vimport.rs` replaces `server/src/vault/vimport.c`, keeping the C ABI of
+`vimport.h` (`imp_detect`, `imp_parse`, `imp_free`, `imp_add`, `imp_strdup`, `imp_parse_iso`,
+`exp_csv`), so `kdbx.c` and `vault.c` are unchanged. It is only in the vault build
+(`secure-memory`): every string it builds comes from the secrets arena. Detection, the KeePassXC,
+Bitwarden (CSV and JSON), Chrome, Firefox, generic and LordOS CSVs, and the export are in Rust. KDBX
+(`kdbx_is`, `kdbx_parse`) and the JSON token reader (`vj_*`) are still C and are called through their
+own ABI until they are ported.
+
+The behaviour is the C code's, quirks included: dates are read the way `sscanf("%4d-%2d-%2d")` reads
+them (white space and a sign are accepted, and an hour that is not followed by minutes still counts),
+`vb_str`'s escaping and its UTF-8 check (a lead of 0xe0 or more takes two continuation bytes) are
+kept, and the limits (10,000 items per list, 100,000 Bitwarden folders, 1,000,000 entries) are the
+same. The one deliberate difference is a Firefox timestamp that does not fit in 64 bits: it is no
+date, where the C cast was undefined behaviour (it gave the same 0 on x86 after the clamp).
+
+Evidence: a temporary harness linked the previous C importer (renamed) and the Rust one in one binary
+and compared them on the 17 sample files in `server/tests/import`: unchanged, forced to each of the
+eight formats and mutated 3,000 times each (cuts, flipped and swapped bytes, inserted quotes,
+commas, newlines, braces, invalid UTF-8, dates and "Recycle Bin/"), every result serialized field by
+field, including NULL against empty, the error code and the export. 2,051,154 comparisons, 0
+differences, plus 2,000,000 random date strings against `imp_parse_iso`; a second run with 20,000
+mutations per file made 2,340,154 comparisons, also with 0 differences. Its first run found a
+difference (the hour quirk above), which is how it got into the port. Thousands of parse/free
+cycles of each format leave the memory in use exactly where it started. `import-test` (150/150, with the
+real KDBX files) and `vault-test` (74/74) pass against the Rust importer, and `axia-vault` links.
+
+The tests of the importer are now Rust (19 in `vimport.rs`: every sample file, the error codes, the
+date reader, the host of a URL, the export and its round trip, the list limits); `import-test`
+stays as the check with KDBX. `make test-codecs-secure` links `vjson.c` for them. Run the library tests
+with `-- --test-threads=1`: with parallel test threads the secure-memory build of `axia-codecs` already
+aborted with `free(): invalid size` before this change (checked on a clean checkout of `HEAD`), in
+tests that have nothing to do with the importer; that is not fixed here.
+
 ## Per-app permission store (2026-11-30)
 
 `rust/axia-codecs/src/permissions.rs` replaces `server/src/sec/perms.c`, retaining

@@ -823,9 +823,13 @@ test-codecs:
 build/obj/codecs-test-smem.o: src/vault/smem.c src/vault/smem.h
 	@mkdir -p $(dir $@)
 	$(CC) -D_GNU_SOURCE $(CFLAGS) -fPIC -c -o $@ $<
+# vjson.c is what the importer (vimport.rs) still calls for JSON
+build/obj/codecs-test-vjson.o: src/vault/vjson.c src/vault/vjson.h src/vault/smem.h
+	@mkdir -p $(dir $@)
+	$(CC) -D_GNU_SOURCE $(CFLAGS) -fPIC -c -o $@ $<
 .PHONY: test-codecs-secure
-test-codecs-secure: build/obj/codecs-test-smem.o
-	RUSTFLAGS="$(RUSTFLAGS) -C link-arg=$(abspath $<) -C link-arg=-lpthread" $(CARGO) test --manifest-path $(RUST_MANIFEST) -p axia-codecs --no-default-features --features secure-memory --target-dir $(abspath build/vault-codecs-tests) --locked --offline
+test-codecs-secure: build/obj/codecs-test-smem.o build/obj/codecs-test-vjson.o
+	RUSTFLAGS="$(RUSTFLAGS) -C link-arg=$(abspath build/obj/codecs-test-smem.o) -C link-arg=$(abspath build/obj/codecs-test-vjson.o) -C link-arg=-lpthread" $(CARGO) test --manifest-path $(RUST_MANIFEST) -p axia-codecs --no-default-features --features secure-memory --target-dir $(abspath build/vault-codecs-tests) --locked --offline
 test: test-codecs test-codecs-secure
 
 .PHONY: test-crypto
