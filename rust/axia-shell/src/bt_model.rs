@@ -1,4 +1,5 @@
 //! BlueZ object-path validation and model removal, shared with the C transport.
+use crate::dbus_reader::Reader;
 use std::ffi::{c_char, c_int, CStr};
 use std::io::Write;
 
@@ -76,6 +77,168 @@ pub struct Model {
     nadapters: c_int,
     devices: [Device; DEVICES],
     ndevices: c_int,
+}
+
+#[repr(C)]
+pub struct ReadState {
+    bytes: *const u8,
+    len: usize,
+    pos: usize,
+    big: c_int,
+    err: c_int,
+}
+
+enum Property<'a> {
+    Text(&'a [u8]),
+    Number(i64),
+    Other,
+}
+
+fn read_property<'a>(reader: &mut Reader<'a>, signature: &[u8]) -> Option<Property<'a>> {
+    Some(match signature {
+        b"s" | b"o" => Property::Text(reader.string()?),
+        b"b" => Property::Number(i64::from(reader.u32()? != 0)),
+        b"y" => Property::Number(i64::from(reader.take(1)?[0])),
+        b"n" | b"q" => {
+            reader.align(2)?;
+            let bytes: [u8; 2] = reader.take(2)?.try_into().ok()?;
+            let value = if reader.big {
+                u16::from_be_bytes(bytes)
+            } else {
+                u16::from_le_bytes(bytes)
+            };
+            Property::Number(if signature == b"n" {
+                i64::from(value as i16)
+            } else {
+                i64::from(value)
+            })
+        }
+        b"u" => Property::Number(i64::from(reader.u32()?)),
+        b"i" => Property::Number(i64::from(reader.u32()? as i32)),
+        _ => {
+            if !reader.skip(signature, 0)?.is_empty() {
+                return None;
+            }
+            Property::Other
+        }
+    })
+}
+fn copy_field(dst: &mut [c_char], src: &[u8]) {
+    let n = src.len().min(dst.len() - 1);
+    for (d, s) in dst[..n].iter_mut().zip(src) {
+        *d = *s as c_char;
+    }
+    dst[n] = 0;
+}
+fn apply_adapter(a: &mut Adapter, key: &[u8], value: Property<'_>) {
+    match (key, value) {
+        (b"Address", Property::Text(s)) => copy_field(&mut a.address, s),
+        (b"Alias", Property::Text(s)) => copy_field(&mut a.alias, s),
+        (b"Powered", Property::Number(n)) => a.powered = n as c_int,
+        (b"Discoverable", Property::Number(n)) => a.discoverable = n as c_int,
+        (b"Discovering", Property::Number(n)) => a.discovering = n as c_int,
+        (b"Pairable", Property::Number(n)) => a.pairable = n as c_int,
+        _ => {}
+    }
+}
+fn apply_device(d: &mut Device, battery: bool, key: &[u8], value: Property<'_>) {
+    if battery {
+        if let (b"Percentage", Property::Number(n)) = (key, value) {
+            d.battery = n as c_int;
+        }
+        return;
+    }
+    match (key, value) {
+        (b"Address", Property::Text(s)) => copy_field(&mut d.address, s),
+        (b"Name", Property::Text(s)) => copy_field(&mut d.name, s),
+        (b"Alias", Property::Text(s)) => copy_field(&mut d.alias, s),
+        (b"Icon", Property::Text(s)) => copy_field(&mut d.icon, s),
+        (b"Adapter", Property::Text(s)) => copy_field(&mut d.adapter, s),
+        (b"Class", Property::Number(n)) => d.cls = n as u32,
+        (b"Appearance", Property::Number(n)) => d.appearance = n as u16,
+        (b"Paired", Property::Number(n)) => d.paired = n as c_int,
+        (b"Bonded", Property::Number(n)) => d.bonded = n as c_int,
+        (b"Trusted", Property::Number(n)) => d.trusted = n as c_int,
+        (b"Connected", Property::Number(n)) => d.connected = n as c_int,
+        (b"Blocked", Property::Number(n)) => d.blocked = n as c_int,
+        (b"LegacyPairing", Property::Number(n)) => d.legacy = n as c_int,
+        (b"RSSI", Property::Number(n)) => {
+            d.rssi = n as c_int;
+            d.has_rssi = 1;
+        }
+        _ => {}
+    }
+}
+
+/// # Safety
+/// All pointers must reference live objects for this call; the reader's bytes
+/// are borrowed, and the mutable model and reader are owned by the UI thread.
+#[no_mangle]
+pub unsafe extern "C" fn bt_apply_props(
+    model: *mut Model,
+    path: *const c_char,
+    iface: *const c_char,
+    state: *mut ReadState,
+) {
+    let Some(state) = state.as_mut() else { return };
+    if state.err != 0 {
+        return;
+    }
+    if model.is_null()
+        || path.is_null()
+        || iface.is_null()
+        || state.pos > state.len
+        || state.len > isize::MAX as usize
+        || (state.bytes.is_null() && state.len != 0)
+    {
+        state.err = 1;
+        return;
+    }
+    let path_bytes = CStr::from_ptr(path).to_bytes();
+    let is_device = valid_path(path_bytes) && path_bytes.windows(5).any(|w| w == b"/dev_");
+    let is_adapter = valid_path(path_bytes) && !is_device;
+    let kind = match CStr::from_ptr(iface).to_bytes() {
+        b"org.bluez.Adapter1" if is_adapter => 1,
+        b"org.bluez.Device1" if is_device => 2,
+        b"org.bluez.Battery1" if is_device => 3,
+        _ => 0,
+    };
+    let a = if kind == 1 {
+        axia_bt_model_adapter(model, path, 1)
+    } else {
+        std::ptr::null_mut()
+    };
+    let d = if kind == 2 || kind == 3 {
+        axia_bt_model_device(model, path, 1)
+    } else {
+        std::ptr::null_mut()
+    };
+    let bytes = if state.len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(state.bytes, state.len)
+    };
+    let mut reader = Reader {
+        bytes,
+        pos: state.pos,
+        big: state.big != 0,
+    };
+    let result = reader.each(8, |r| {
+        r.align(8)?;
+        let key = r.string()?;
+        let signature = r.signature()?;
+        let value = read_property(r, signature)?;
+        if let Some(a) = a.as_mut() {
+            apply_adapter(a, key, value);
+        } else if let Some(d) = d.as_mut() {
+            apply_device(d, kind == 3, key, value);
+        }
+        Some(())
+    });
+    state.pos = reader.pos;
+    if result.is_none() {
+        state.err = 1;
+    }
 }
 
 fn field(bytes: &[c_char]) -> &[u8] {
@@ -427,6 +590,167 @@ mod tests {
         for (d, b) in dst.iter_mut().zip(s.bytes().chain([0])) {
             *d = b as c_char;
         }
+    }
+    fn wire_align(out: &mut Vec<u8>, n: usize) {
+        while out.len() % n != 0 {
+            out.push(0);
+        }
+    }
+    fn wire_u32(out: &mut Vec<u8>, n: u32, big: bool) {
+        wire_align(out, 4);
+        let encoded = if big {
+            n.to_be_bytes()
+        } else {
+            n.to_le_bytes()
+        };
+        out.extend_from_slice(&encoded);
+    }
+    fn wire_string(out: &mut Vec<u8>, s: &[u8], big: bool) {
+        wire_u32(out, s.len() as u32, big);
+        out.extend_from_slice(s);
+        out.push(0);
+    }
+    fn wire_property(out: &mut Vec<u8>, key: &[u8], sig: &[u8], big: bool) {
+        wire_align(out, 8);
+        wire_string(out, key, big);
+        out.push(sig.len() as u8);
+        out.extend_from_slice(sig);
+        out.push(0);
+    }
+    #[test]
+    fn properties_parse_both_endiannesses_and_reject_truncation() {
+        for big in [false, true] {
+            let mut bytes = vec![0; 8];
+            wire_property(&mut bytes, b"RSSI", b"n", big);
+            wire_align(&mut bytes, 2);
+            let signal = if big {
+                (-67i16).to_be_bytes()
+            } else {
+                (-67i16).to_le_bytes()
+            };
+            bytes.extend_from_slice(&signal);
+            wire_property(&mut bytes, b"Connected", b"b", big);
+            wire_u32(&mut bytes, 1, big);
+            wire_property(&mut bytes, b"UUIDs", b"as", big);
+            wire_u32(&mut bytes, 0, big);
+            wire_property(&mut bytes, b"Name", b"s", big);
+            wire_string(&mut bytes, "Fone 🎧".as_bytes(), big);
+            let len = (bytes.len() - 8) as u32;
+            let encoded_len = if big {
+                len.to_be_bytes()
+            } else {
+                len.to_le_bytes()
+            };
+            bytes[..4].copy_from_slice(&encoded_len);
+            let mut model: Model = unsafe { std::mem::zeroed() };
+            let mut state = ReadState {
+                bytes: bytes.as_ptr(),
+                len: bytes.len(),
+                pos: 0,
+                big: i32::from(big),
+                err: 0,
+            };
+            unsafe {
+                bt_apply_props(
+                    &mut model,
+                    c"/org/bluez/hci0/dev_00_AA_01_01_00_01".as_ptr(),
+                    c"org.bluez.Device1".as_ptr(),
+                    &mut state,
+                );
+            }
+            assert_eq!((state.err, state.pos, model.ndevices), (0, bytes.len(), 1));
+            assert_eq!(
+                (model.devices[0].rssi, model.devices[0].connected),
+                (-67, 1)
+            );
+            assert_eq!(field(&model.devices[0].name), "Fone 🎧".as_bytes());
+            state.pos = 0;
+            state.len -= 1;
+            unsafe {
+                bt_apply_props(
+                    &mut model,
+                    c"/org/bluez/hci0/dev_00_AA_01_01_00_01".as_ptr(),
+                    c"org.bluez.Device1".as_ptr(),
+                    &mut state,
+                );
+            }
+            assert_ne!(state.err, 0);
+        }
+    }
+    #[test]
+    fn known_properties_map_without_accepting_incorrect_value_types() {
+        let mut adapter: Adapter = unsafe { std::mem::zeroed() };
+        apply_adapter(&mut adapter, b"Address", Property::Text(b"00:11"));
+        apply_adapter(&mut adapter, b"Alias", Property::Text(b"Bluetooth"));
+        apply_adapter(&mut adapter, b"Powered", Property::Number(1));
+        apply_adapter(&mut adapter, b"Discoverable", Property::Number(1));
+        apply_adapter(&mut adapter, b"Discovering", Property::Number(1));
+        apply_adapter(&mut adapter, b"Pairable", Property::Number(1));
+        apply_adapter(&mut adapter, b"Powered", Property::Text(b"bad"));
+        assert_eq!(field(&adapter.address), b"00:11");
+        assert_eq!(field(&adapter.alias), b"Bluetooth");
+        assert_eq!(
+            (
+                adapter.powered,
+                adapter.discoverable,
+                adapter.discovering,
+                adapter.pairable
+            ),
+            (1, 1, 1, 1)
+        );
+        let mut d: Device = unsafe { std::mem::zeroed() };
+        for (k, v) in [
+            (b"Address".as_slice(), b"AA".as_slice()),
+            (b"Name", b"name"),
+            (b"Alias", b"alias"),
+            (b"Icon", b"audio"),
+            (b"Adapter", b"/org/bluez/hci0"),
+        ] {
+            apply_device(&mut d, false, k, Property::Text(v));
+        }
+        for key in [
+            b"Paired".as_slice(),
+            b"Bonded",
+            b"Trusted",
+            b"Connected",
+            b"Blocked",
+            b"LegacyPairing",
+        ] {
+            apply_device(&mut d, false, key, Property::Number(1));
+        }
+        apply_device(&mut d, false, b"Class", Property::Number(0x240404));
+        apply_device(&mut d, false, b"Appearance", Property::Number(0x1234));
+        apply_device(&mut d, true, b"Percentage", Property::Number(75));
+        assert_eq!(
+            (
+                field(&d.address),
+                field(&d.name),
+                field(&d.alias),
+                field(&d.icon),
+                field(&d.adapter)
+            ),
+            (
+                b"AA".as_slice(),
+                b"name".as_slice(),
+                b"alias".as_slice(),
+                b"audio".as_slice(),
+                b"/org/bluez/hci0".as_slice()
+            )
+        );
+        assert_eq!(
+            (
+                d.paired,
+                d.bonded,
+                d.trusted,
+                d.connected,
+                d.blocked,
+                d.legacy
+            ),
+            (1, 1, 1, 1, 1, 1)
+        );
+        assert_eq!((d.cls, d.appearance, d.battery), (0x240404, 0x1234, 75));
+        apply_device(&mut d, true, b"Connected", Property::Number(0));
+        assert_eq!(d.connected, 1);
     }
     #[test]
     fn model_lookup_creates_once_bounds_capacity_and_preserves_aliases() {

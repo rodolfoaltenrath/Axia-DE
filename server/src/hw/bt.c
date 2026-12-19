@@ -38,68 +38,6 @@ extern BtDevice *axia_bt_model_device(BtModel *model, const char *path, int crea
 static BtAdapter *adapter(BtModel *m, const char *path, int create) { return axia_bt_model_adapter(m, path, create); }
 static BtDevice *device(BtModel *m, const char *path, int create) { return axia_bt_model_device(m, path, create); }
 
-static void copy_str(char *dst, size_t n, const char *src) { snprintf(dst, n, "%s", src ? src : ""); }
-
-/* One variant value: reads strings, booleans and integers; skips the rest. */
-typedef struct { const char *s; long long i; int is_str, is_num; } Val;
-
-static Val read_val(DRd *r, const char *sig) {
-    Val v = { 0 };
-    if (!sig || !sig[0] || sig[1]) { dr_skip(r, sig ? sig : "v"); return v; }
-    switch (sig[0]) {
-    case 's': case 'o': v.s = dr_str(r, NULL); v.is_str = 1; break;
-    case 'b': v.i = dr_bool(r); v.is_num = 1; break;
-    case 'y': v.i = dr_u8(r); v.is_num = 1; break;
-    case 'n': v.i = sb_i16(r); v.is_num = 1; break;
-    case 'q': v.i = sb_u16(r); v.is_num = 1; break;
-    case 'u': v.i = dr_u32(r); v.is_num = 1; break;
-    case 'i': v.i = dr_i32(r); v.is_num = 1; break;
-    default: dr_skip(r, sig); break;
-    }
-    return v;
-}
-
-void bt_apply_props(BtModel *m, const char *path, const char *iface, DRd *r) {
-    int is_adapter = !strcmp(iface, "org.bluez.Adapter1"), is_dev = !strcmp(iface, "org.bluez.Device1");
-    int is_batt = !strcmp(iface, "org.bluez.Battery1");
-    BtAdapter *a = is_adapter && bt_path_valid(path) && !is_device_path(path) ? adapter(m, path, 1) : NULL;
-    BtDevice *d = (is_dev || is_batt) && is_device_path(path) ? device(m, path, 1) : NULL;
-    size_t end = dr_arr(r, 8);
-    while (!r->err && dr_more(r, end)) {
-        dr_struct(r);
-        const char *k = dr_str(r, NULL);
-        const char *sig = dr_variant(r);
-        if (r->err || !k) break;
-        Val v = read_val(r, sig);
-        if (r->err) break;
-        if (a) {
-            if (!strcmp(k, "Address") && v.is_str) copy_str(a->address, sizeof a->address, v.s);
-            else if (!strcmp(k, "Alias") && v.is_str) copy_str(a->alias, sizeof a->alias, v.s);
-            else if (!strcmp(k, "Powered") && v.is_num) a->powered = (int)v.i;
-            else if (!strcmp(k, "Discoverable") && v.is_num) a->discoverable = (int)v.i;
-            else if (!strcmp(k, "Discovering") && v.is_num) a->discovering = (int)v.i;
-            else if (!strcmp(k, "Pairable") && v.is_num) a->pairable = (int)v.i;
-        } else if (d && is_dev) {
-            if (!strcmp(k, "Address") && v.is_str) copy_str(d->address, sizeof d->address, v.s);
-            else if (!strcmp(k, "Name") && v.is_str) copy_str(d->name, sizeof d->name, v.s);
-            else if (!strcmp(k, "Alias") && v.is_str) copy_str(d->alias, sizeof d->alias, v.s);
-            else if (!strcmp(k, "Icon") && v.is_str) copy_str(d->icon, sizeof d->icon, v.s);
-            else if (!strcmp(k, "Adapter") && v.is_str) copy_str(d->adapter, sizeof d->adapter, v.s);
-            else if (!strcmp(k, "Class") && v.is_num) d->cls = (uint32_t)v.i;
-            else if (!strcmp(k, "Appearance") && v.is_num) d->appearance = (uint16_t)v.i;
-            else if (!strcmp(k, "Paired") && v.is_num) d->paired = (int)v.i;
-            else if (!strcmp(k, "Bonded") && v.is_num) d->bonded = (int)v.i;
-            else if (!strcmp(k, "Trusted") && v.is_num) d->trusted = (int)v.i;
-            else if (!strcmp(k, "Connected") && v.is_num) d->connected = (int)v.i;
-            else if (!strcmp(k, "Blocked") && v.is_num) d->blocked = (int)v.i;
-            else if (!strcmp(k, "LegacyPairing") && v.is_num) d->legacy = (int)v.i;
-            else if (!strcmp(k, "RSSI") && v.is_num) { d->rssi = (int)v.i; d->has_rssi = 1; }
-        } else if (d && is_batt) {
-            if (!strcmp(k, "Percentage") && v.is_num) d->battery = (int)v.i;
-        }
-    }
-}
-
 /* a{sa{sv}} for one object */
 static void parse_ifaces(BtModel *m, const char *path, DRd *r) {
     size_t end = dr_arr(r, 8);
