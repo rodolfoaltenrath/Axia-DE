@@ -1,7 +1,7 @@
-//! Battery refresh scheduling and host power requests. The sysfs reader remains
-//! in C; power state and the asynchronous transport live on the UI thread in Rust.
+//! Battery refresh and host power requests, owned by the UI thread.
 use std::cell::{Cell, RefCell};
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, CStr, CString};
+use axia_hw::power::{self as battery, PowerState};
 
 #[path = "power_dialog.rs"]
 pub(crate) mod dialog;
@@ -30,28 +30,71 @@ impl BatteryRefresh {
 }
 
 thread_local! {
-    static BATTERY: RefCell<BatteryRefresh> = RefCell::new(BatteryRefresh::default());
+    static BATTERY: RefCell<Battery> = RefCell::new(Battery::default());
     static PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
-#[no_mangle]
-pub extern "C" fn axia_battery_due(now: f64, force: bool, battery: bool) -> bool {
-    BATTERY.with(|b| b.borrow_mut().due(now, force, battery))
+struct Battery {
+    refresh: BatteryRefresh,
+    state: PowerState,
+    root: String,
+    started: bool,
+}
+impl Default for Battery {
+    fn default() -> Self {
+        Self { refresh: BatteryRefresh::default(), state: PowerState::zeroed(), root: String::new(), started: false }
+    }
+}
+impl Battery {
+    fn start(&mut self, root: &str, now: f64) {
+        self.root = root.into();
+        self.state = battery::read(root);
+        self.started = true;
+        self.refresh.due(now, true, self.state.has_battery != 0);
+        self.refresh.changed(&battery::json(&self.state));
+    }
+    fn update(&mut self, now: f64, force: bool) -> Option<CString> {
+        if !self.started || !self.refresh.due(now, force, self.state.has_battery != 0) { return None; }
+        self.state = battery::read(&self.root);
+        let json = battery::json(&self.state);
+        self.refresh.changed(&json).then(|| CString::new(json).ok()).flatten()
+    }
+    fn timeout(&self, now: f64) -> f64 {
+        if !self.started { -1.0 } else if !now.is_finite() { 0.0 } else { (self.refresh.next - now).max(0.0) }
+    }
 }
 
+#[cfg(not(test))]
+extern "C" { fn hw_emit(kind: *const c_char, json: *const c_char); }
+
+// SAFETY: root is a live NUL-terminated path; initialization occurs on the UI thread.
 #[no_mangle]
-pub extern "C" fn axia_battery_timeout(now: f64) -> f64 {
-    if !now.is_finite() { return 0.0; }
-    BATTERY.with(|b| (b.borrow().next - now).max(0.0))
+pub unsafe extern "C" fn hw_battery_start(root: *const c_char, now: f64) {
+    if root.is_null() { return; }
+    let Ok(root) = CStr::from_ptr(root).to_str() else { return; };
+    BATTERY.with(|b| b.borrow_mut().start(root, now));
 }
 
-// SAFETY: C supplies a live NUL-terminated snapshot for this call only.
+fn refresh_battery(now: f64, force: bool) {
+    let event = BATTERY.with(|b| b.borrow_mut().update(now, force));
+    if let Some(_json) = event {
+        // Release the model borrow before C publishes the callback: listeners may
+        // synchronously call hw_power() to read the newly published snapshot.
+        #[cfg(not(test))]
+        unsafe { hw_emit(c"power".as_ptr(), _json.as_ptr()); }
+    }
+}
 #[no_mangle]
-pub unsafe extern "C" fn axia_battery_changed(json: *const c_char) -> bool {
-    if json.is_null() { return false; }
-    let bytes = CStr::from_ptr(json).to_bytes();
-    if bytes.len() > 4096 { return false; }
-    BATTERY.with(|b| b.borrow_mut().changed(bytes))
+pub extern "C" fn hw_tick(now: f64) { refresh_battery(now, false); }
+#[no_mangle]
+pub extern "C" fn hw_battery_event(now: f64) { refresh_battery(now, true); }
+#[no_mangle]
+pub extern "C" fn hw_timeout(now: f64) -> f64 { BATTERY.with(|b| b.borrow().timeout(now)) }
+#[no_mangle]
+pub extern "C" fn hw_power() -> *const PowerState {
+    // The C API borrows this UI-thread snapshot; its address remains stable until
+    // thread exit. Like the old C static, its contents can change on refresh.
+    BATTERY.with(|b| unsafe { std::ptr::addr_of!((*b.as_ptr()).state) })
 }
 
 fn method(action: &[u8]) -> Option<&'static [u8]> {

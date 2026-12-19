@@ -199,8 +199,8 @@ build/glass-damage-test: tests/glass_damage_test.c src/ui/paint.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< -lm
 build/ui-damage-test: tests/ui_damage_test.c src/main.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/outputs.c -lm
-build/battery-refresh-test: tests/battery_refresh_test.c src/hw/hw.c src/platform/power.h $(HDR) $(RUST_LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
+build/battery-refresh-test: tests/battery_refresh_test.rs src/hw/power.h $(RUST_LIB)
+	$(RUSTC) --edition=2021 -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/portal-files-test: tests/portal_files_test.c src/ui/portal_files.c src/ui/portal_files.h src/vault/dbus.c $(RUST_LIB)
 	# Keep transport calls visible to --wrap; RPM LTO can inline the real bus functions.
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -Wl,--wrap=dbus_send,--wrap=dbus_reply,--wrap=dbus_error,--wrap=axia_powerbox_portal_open,--wrap=axia_powerbox_portal_close -o $@ $< src/ui/portal_files.c src/vault/dbus.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm

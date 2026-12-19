@@ -15,15 +15,17 @@ API. Main-session SDK code does not call the JS file API or arm a save timeout.
 ## Axia on Fedora: live battery status
 
 The battery uses the existing unprivileged `/sys/class/power_supply` reader. A
-Rust scheduler (`rust/axia-shell/src/power.rs`) refreshes it every 10 seconds when
+Rust service (`rust/axia-shell/src/power.rs`) owns the snapshot, refresh and event
+deduplication, and refreshes it every 10 seconds when
 a system battery is present, and every 60 seconds otherwise. Charger/battery
 uevents still refresh immediately. The deadline participates in the compositor's
 poll timeout, so updates also work while the desktop is idle; there is no new
 thread, daemon or JavaScript polling. Identical snapshots emit no UI event.
 
-`server/tests/battery_refresh_test.c` changes a fake sysfs battery without sending
-uevents and exercises the real hardware tick, published percentage, timeout and
-deduplication. The remaining sections include the original LordOS architecture.
+`server/tests/battery_refresh_test.rs` links the production library, changes a fake
+sysfs battery and exercises the tick, forced refresh, published percentage, timeout,
+deduplication and synchronous event callback. The remaining sections include the
+original LordOS architecture.
 
 Eight Settings pages laid out like the system settings of popular desktop systems, with the hardware side in
 `server/src/hw/` (C, libc only) and the session side in `sdk/hardware.jsx`, `sdk/defaults.js` and
