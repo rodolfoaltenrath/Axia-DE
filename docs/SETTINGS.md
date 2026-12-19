@@ -27,6 +27,12 @@ sysfs battery and exercises the tick, forced refresh, published percentage, time
 deduplication and synchronous event callback. The remaining sections include the
 original LordOS architecture.
 
+The poll registration and dispatch for uevents, the notification server, system
+bus and PipeWire restrictions are in `rust/axia-shell/src/hw_events.rs`. The
+existing backends still own their descriptors. `hardware_poll_test.rs` links the
+production ABI with simulated backends and exercises combined battery/display
+events and the event-loop flush order.
+
 Eight Settings pages laid out like the system settings of popular desktop systems, with the hardware side in
 `server/src/hw/` (C, libc only) and the session side in `sdk/hardware.jsx`, `sdk/defaults.js` and
 `sdk/notify.js`. Tested on VM 118 (`lordos-notes`) with `lord-sessiond`, virtio-gpu and a virtual

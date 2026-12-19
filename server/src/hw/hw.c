@@ -42,38 +42,6 @@ void hw_start(const DisplayHost *h, int with_bus) {
     }
 }
 
-int hw_pollfds(struct pollfd *p, int max) {
-    int n = 0;
-    if (n < max && uevent_fd() >= 0) p[n++] = (struct pollfd){ uevent_fd(), POLLIN, 0 };
-    if (n < max && notifyd_fd() >= 0) p[n++] = (struct pollfd){ notifyd_fd(), (short)(POLLIN | (notifyd_wants_write() ? POLLOUT : 0)), 0 };
-    if (n < max && sysbus_fd() >= 0) p[n++] = (struct pollfd){ sysbus_fd(), (short)(POLLIN | (sysbus_wants_write() ? POLLOUT : 0)), 0 };
-    if (n < max && pwguard_fd() >= 0) p[n++] = (struct pollfd){ pwguard_fd(), (short)(POLLIN | (pwguard_wants_write() ? POLLOUT : 0)), 0 };
-    return n;
-}
-
-void hw_dispatch(const struct pollfd *p, int n) {
-    for (int i = 0; i < n; i++) {
-        if (!p[i].revents) continue;
-        if (p[i].fd == uevent_fd()) {
-            int m = uevent_dispatch();
-            if (m & UEV_DRM) display_hotplug();
-            if (m & UEV_POWER) {
-                hw_battery_event(now_ms());
-            }
-            if (m & UEV_BACKLIGHT) display_hotplug();      /* the list carries the backlight */
-        } else if (p[i].fd == sysbus_fd()) sysbus_dispatch();
-        else if (p[i].fd == notifyd_fd()) notifyd_dispatch();
-        else if (p[i].fd == pwguard_fd()) pwguard_dispatch();
-    }
-}
-
-void hw_events(void) {
-    bt_flush_events();
-    notifyd_tick();
-    pwguard_tick();
-    if (sysbus_up() && sysbus_wants_write()) dbus_flush(sysbus_conn());
-}
-
 /* ---- timedated (read-only: NTP, synchronized, can NTP) ---- */
 
 static void got_timedate(const DMsg *m, void *ctx) {
