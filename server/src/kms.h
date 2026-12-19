@@ -26,6 +26,7 @@ typedef struct {
      * with what was passed to kms_flip_fb; the dumb buffers above are not used */
     void (*on_flip)(void *data);
     int custom;
+    int async_cap;      /* DRM_CAP_ASYNC_PAGE_FLIP: a flip can be taken at once, without waiting for the vblank */
     /* last flip: time (CLOCK_MONOTONIC, ns) and vblank number (wp_presentation) */
     uint64_t flip_ns;
     uint64_t flip_submit_ns; /* when that flip was queued (CLOCK_MONOTONIC, ns) */
@@ -75,6 +76,9 @@ void kms_close_handle(Kms *k, uint32_t handle);
 /* First modeset with our own framebuffer, and page flip to one (data comes back in on_flip). */
 int  kms_set_fb(Kms *k, uint32_t fb);
 int  kms_flip_fb(Kms *k, uint32_t fb, void *data);
+/* async: DRM_MODE_PAGE_FLIP_ASYNC (a game that asked for tearing). If the kernel refuses it the flip is
+ * queued again as an ordinary one and *refused (if given) is set. */
+int  kms_flip_fb_ex(Kms *k, uint32_t fb, void *data, int async, int *refused);
 
 /* Does the primary plane show this format with this modifier? 1 yes (or unknown), 0 no.
  * DRM_FORMAT_MOD_INVALID (implicit) counts as linear. */

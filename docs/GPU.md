@@ -573,6 +573,7 @@ re-import of an EGL-imported buffer was checked by reading the code path, not on
 | `zwp_linux_dmabuf_v1` | 4 | The apps' GPU buffers, with feedback: format and modifier table, main render node. With GPU, whatever EGL imports; on the CPU path, only linear ARGB/XRGB8888, which is mapped (`DMA_BUF_IOCTL_SYNC`) and copied. If EGL can't import a linear dmabuf, it's mapped anyway |
 | `wp_presentation` | 1 | Time and vblank number of the flip that showed each frame (KMS's `flip_ns`/`flip_seq`) |
 | `wp_viewporter` | 1 | Cropping and scaling of a surface (GPU path; the CPU path scales with a bilinear blit since `DISPLAYS.md`) |
+| `wp_tearing_control_v1` | 1 | A game that sets the hint `async` gets its flip without waiting for the vblank (`DRM_MODE_PAGE_FLIP_ASYNC`), only in direct scanout, only if the card says `DRM_CAP_ASYNC_PAGE_FLIP`, and until the kernel refuses one (`rust/axia-shell/src/game_mode.rs` decides; `AXIA_TEARING=0` turns it off). Composed frames never tear |
 | `zwp_relative_pointer_manager_v1` | 1 | Raw mouse motion, without edges (first-person games) |
 | `zwp_pointer_constraints_v1` | 1 | Lock or confine the pointer to the window; locked: no `motion`, fixed hidden cursor. Holds only with the pointer on the surface and the keyboard on its app (`wl/ptrlock.h`); **❖Esc** releases it |
 | `xdg_toplevel.set_fullscreen` | — | Now real fullscreen: it takes the output, above everything, with the keyboard; **❖Esc** exits |
@@ -628,6 +629,9 @@ To test it on the AMD PC (live ISO):
    `GPU composition (AMD Radeon …)` and `cursor by hardware (cursor plane)`.
 3. `vkcube`, `glmark2-es2-wayland`, a game (SuperTuxKart, 0 A.D.).
 4. With `LORD_GPU_DEBUG=1`, in fullscreen `direct scanout: N frames` must appear.
+5. Tearing: a game that sets the `async` hint (Proton/Wine with `PROTON_ENABLE_WAYLAND=1`, `vkcube` with an immediate present mode) in
+   fullscreen at the output's size; its latency drops by up to a refresh. Not tested on real hardware yet (written 2026-12-19, built and
+   checked headless only): the first thing to look at is the session log: `gpu: the card refused an asynchronous page flip` means the card advertised it and then said no (the game then runs with ordinary flips).
 
 ## Test client
 
@@ -676,6 +680,6 @@ virgl doesn't work without a render node on the host, and VM 116 was left with `
 - Test on real AMD (live ISO) and on Nvidia.
 - UI blur that includes app content (GPU pass).
 - Direct scanout of non-fullscreen windows (overlay planes).
-- `linux-drm-syncobj` (explicit sync, the one Nvidia prefers), `xdg_activation`, tearing control (`wp_tearing_control`) and VRR.
+- `linux-drm-syncobj` (explicit sync, the one Nvidia prefers), `xdg_activation`, VRR.
 - Letting JS know a window is fullscreen (today it receives the `fullscreen` event, but the themes
   ignore it).

@@ -50,6 +50,7 @@
 #include "cursor-shape-v1-protocol.h"
 #include "fractional-scale-v1-protocol.h"
 #include "idle-inhibit-unstable-v1-protocol.h"
+#include "tearing-control-v1-protocol.h"
 #include "xdg-output-unstable-v1-protocol.h"
 #include "primary-selection-unstable-v1-protocol.h"
 #include "xwm.h"
@@ -163,6 +164,9 @@ struct Surf {
     struct wl_resource *viewport;
     float p_vsx, p_vsy, p_vsw, p_vsh, vsx, vsy, vsw, vsh;
     int p_vdw, p_vdh, vdw, vdh, p_vp;
+    /* wp_tearing_control_v1: the presentation hint (double buffered: p_tear applies at commit), tear_obj its object */
+    struct wl_resource *tear_obj;
+    int p_tear, tear;
     /* wp_presentation */
     struct wl_list p_feedback, feedback;
     int cursor_hx, cursor_hy, p_hx, p_hy;   /* cursor role: hotspot */
@@ -668,6 +672,7 @@ static void srf_commit(struct wl_client *c, struct wl_resource *r) {
         s->p_attached = 0;
     }
     s->bscale = s->p_bscale;
+    s->tear = s->p_tear;
     apply_viewport(s);
     wl_list_insert_list(s->frames.prev, &s->p_frames);
     wl_list_init(&s->p_frames);
@@ -741,6 +746,7 @@ static void surface_gone(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, tmp, &s->feedback) { wp_presentation_feedback_send_discarded(cb); wl_resource_destroy(cb); }
     wl_resource_for_each_safe(cb, tmp, &s->sent_feedback) { wp_presentation_feedback_send_discarded(cb); wl_resource_destroy(cb); }
     if (s->viewport) wl_resource_set_user_data(s->viewport, NULL);
+    if (s->tear_obj) wl_resource_set_user_data(s->tear_obj, NULL);
     if (s->frac) wl_resource_set_user_data(s->frac, NULL);
     if (s->kde) wl_resource_set_user_data(s->kde, NULL);
     if (s->deco) wl_resource_set_user_data(s->deco, NULL);
@@ -2666,7 +2672,7 @@ int wl_try_scanout(int cursor_free) {
     if (nused != 1 || fs_surf->viewport || fs_surf->gx || fs_surf->gy || !gpu_can_scanout(&d->d, pw, ph)) return 0;
     d->refs++;
     d->scanned = 1;
-    if (gpu_scanout(&d->d, scanout_done, d)) { d->scanned = 0; dm_unref(d); return 0; }
+    if (gpu_scanout(&d->d, fs_surf->tear, scanout_done, d)) { d->scanned = 0; dm_unref(d); return 0; }
     return 1;
 }
 
@@ -3368,6 +3374,39 @@ static void bind_viewporter(struct wl_client *c, void *data, uint32_t ver, uint3
     wl_resource_set_implementation(r, &viewporter_impl, NULL, NULL);
 }
 
+/* ---- wp_tearing_control_v1: a game that prefers latency to a clean frame (the flip is made in game_mode.rs) ---- */
+
+static void tc_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
+static void tc_gone(struct wl_resource *r) {
+    Surf *s = wl_resource_get_user_data(r);
+    if (!s) return;
+    s->tear_obj = NULL;
+    s->p_tear = 0;                  /* destroying the object goes back to vsync, at the next commit */
+}
+static void tc_hint(struct wl_client *c, struct wl_resource *r, uint32_t hint) {
+    (void)c;
+    Surf *s = wl_resource_get_user_data(r);
+    if (!s) return;
+    s->p_tear = hint == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
+}
+static const struct wp_tearing_control_v1_interface tc_impl = { .destroy = tc_destroy, .set_presentation_hint = tc_hint };
+static void tcm_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
+static void tcm_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface) {
+    Surf *s = wl_resource_get_user_data(surface);
+    if (s->tear_obj) { wl_resource_post_error(r, WP_TEARING_CONTROL_MANAGER_V1_ERROR_TEARING_CONTROL_EXISTS, "already has a tearing control"); return; }
+    struct wl_resource *t = wl_resource_create(c, &wp_tearing_control_v1_interface, wl_resource_get_version(r), id);
+    if (!t) { wl_client_post_no_memory(c); return; }
+    wl_resource_set_implementation(t, &tc_impl, s, tc_gone);
+    s->tear_obj = t;
+}
+static const struct wp_tearing_control_manager_v1_interface tcm_impl = { .destroy = tcm_destroy, .get_tearing_control = tcm_get };
+static void bind_tcm(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
+    (void)data;
+    struct wl_resource *r = wl_resource_create(c, &wp_tearing_control_manager_v1_interface, (int)ver, id);
+    if (!r) { wl_client_post_no_memory(c); return; }
+    wl_resource_set_implementation(r, &tcm_impl, NULL, NULL);
+}
+
 /* ---- zwp_relative_pointer_v1 and zwp_pointer_constraints_v1 (games with a captured mouse) ---- */
 
 static void relp_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
@@ -3815,6 +3854,7 @@ int wl_start(void) {
     wl_global_create(dpy, &zwp_linux_dmabuf_v1_interface, 4, NULL, bind_dmabuf);
     wl_global_create(dpy, &wp_presentation_interface, 1, NULL, bind_presentation);
     wl_global_create(dpy, &wp_viewporter_interface, 1, NULL, bind_viewporter);
+    wl_global_create(dpy, &wp_tearing_control_manager_v1_interface, 1, NULL, bind_tcm);   /* games: no wait for the vblank */
     wl_global_create(dpy, &zwp_relative_pointer_manager_v1_interface, 1, NULL, bind_relm);
     wl_global_create(dpy, &zwp_pointer_constraints_v1_interface, 1, NULL, bind_consm);
     wl_global_create(dpy, &wp_cursor_shape_manager_v1_interface, 1, NULL, bind_csm);   /* cursors by name */

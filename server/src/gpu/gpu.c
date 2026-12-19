@@ -17,6 +17,7 @@
 #include <math.h>
 #include "gscissor.h"
 #include "../outputs.h"
+#include "../game_mode_ffi.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,7 +68,7 @@ void gpu_draw(GpuTex *t, float dx, float dy, float dw, float dh, float sx, float
 void gpu_draw_clipped(GpuTex *t, float dx, float dy, float dw, float dh, float sx, float sy, float sw, float sh, Rect c, float o, const GpuRoundClip *r) {
     (void)r; gpu_draw(t, dx, dy, dw, dh, sx, sy, sw, sh, c, o);
 }
-int  gpu_scanout(const GpuDmabuf *d, void (*done)(void *), void *data) { (void)d; (void)done; (void)data; return -1; }
+int  gpu_scanout(const GpuDmabuf *d, int async, void (*done)(void *), void *data) { (void)d; (void)async; (void)done; (void)data; return -1; }
 int  gpu_can_scanout(const GpuDmabuf *d, int w, int h) { (void)d; (void)w; (void)h; return 0; }
 
 #else
@@ -406,7 +407,7 @@ static uint32_t fb_for_bo(struct gbm_bo *bo) {
     return fb;
 }
 
-static int present(GOut *o, Shown next) {
+static int present(GOut *o, Shown next, int async) {
     if (o->first) {
         if (kms_set_fb(o->k, next.fb)) { fprintf(stderr, "gpu: SETCRTC failed (%s)\n", strerror(errno)); release(o, &next); return -1; }
         o->first = 0;
@@ -415,7 +416,15 @@ static int present(GOut *o, Shown next) {
         return 0;
     }
     o->pending = next;
-    if (kms_flip_fb(o->k, next.fb, o)) {
+    int refused = 0;
+    /* a game's direct scanout that asked for tearing (game_mode.rs decides); the kernel can still say no */
+    int tear = axia_game_flip_async(async, next.kind == 2, o->k->async_cap);
+    int bad = kms_flip_fb_ex(o->k, next.fb, o, tear, &refused);
+    if (refused) {
+        if (!axia_game_flip_is_refused()) fprintf(stderr, "gpu: the card refused an asynchronous page flip (%s); ordinary flips from now on\n", strerror(errno));
+        axia_game_flip_refused();
+    }
+    if (bad) {
         fprintf(stderr, "gpu: page flip failed (%s)\n", strerror(errno));
         memset(&o->pending, 0, sizeof o->pending);
         release(o, &next);
@@ -1358,7 +1367,7 @@ int gpu_frame_ex(int out, const Canvas *scene, const Rect *dmg, int n, const Gpu
     uint32_t fb = fb_for_bo(bo);
     if (!fb) { gbm_surface_release_buffer(o->gs, bo); return -1; }
     G.frames++;
-    int r = present(o, (Shown){ .kind = 1, .bo = bo, .fb = fb });
+    int r = present(o, (Shown){ .kind = 1, .bo = bo, .fb = fb }, 0);
     o->times.submit_ms = mono_ms() - t2;
     return r;
 }
@@ -1456,7 +1465,7 @@ int gpu_can_scanout(const GpuDmabuf *d, int w, int h) {
            kms_scanout_ok(G.k, DRM_FORMAT_XRGB8888, d->modifier);
 }
 
-int gpu_scanout(const GpuDmabuf *d, void (*done)(void *), void *data) {
+int gpu_scanout(const GpuDmabuf *d, int async, void (*done)(void *), void *data) {
     GOut *o = &G.out[0];                /* one display only (wl_try_scanout) */
     if (!G.on || !o->used || o->first) return -1;
     Shown s = { .kind = 2, .done = done, .data = data };
@@ -1480,7 +1489,7 @@ int gpu_scanout(const GpuDmabuf *d, void (*done)(void *), void *data) {
     gsc_reset(&o->sc);                  /* the UI changed with nothing composed */
     o->sc_busy = 1;
     if (G.debug && (G.scanouts == 1 || G.scanouts % 300 == 0)) dbg("direct scanout: %ld frames (composed %ld)", G.scanouts, G.frames);
-    return present(o, s);
+    return present(o, s, async);
 }
 
 #endif

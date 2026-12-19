@@ -266,6 +266,8 @@ static void read_scanout_formats(Kms *k) {
     v.name_len = sizeof k->driver - 1;
     if (xioctl(k->fd, DRM_IOCTL_VERSION, &v)) snprintf(k->driver, sizeof k->driver, "?");
     else k->driver[v.name_len < sizeof k->driver - 1 ? v.name_len : sizeof k->driver - 1] = 0;
+    struct drm_get_cap ac = { .capability = DRM_CAP_ASYNC_PAGE_FLIP };
+    k->async_cap = xioctl(k->fd, DRM_IOCTL_GET_CAP, &ac) == 0 && ac.value != 0;
     struct drm_set_client_cap cap = { .capability = DRM_CLIENT_CAP_UNIVERSAL_PLANES, .value = 1 };
     if (xioctl(k->fd, DRM_IOCTL_SET_CLIENT_CAP, &cap)) return;
     struct drm_mode_get_plane_res pr = {0};
@@ -512,11 +514,20 @@ int kms_set_fb(Kms *k, uint32_t fb) {
     return 0;
 }
 
-int kms_flip_fb(Kms *k, uint32_t fb, void *data) {
+int kms_flip_fb(Kms *k, uint32_t fb, void *data) { return kms_flip_fb_ex(k, fb, data, 0, NULL); }
+
+int kms_flip_fb_ex(Kms *k, uint32_t fb, void *data, int async, int *refused) {
     struct drm_mode_crtc_page_flip pf = {
         .crtc_id = k->crtc_id, .fb_id = fb, .flags = DRM_MODE_PAGE_FLIP_EVENT, .user_data = (uintptr_t)data,
     };
     k->custom = 1;
+    if (!k->modeset_pending && async && k->async_cap) {
+        pf.flags |= DRM_MODE_PAGE_FLIP_ASYNC;
+        if (xioctl(k->fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0) { k->flip_pending = 1; k->flip_submit_ns = kms_now_ns(); return 0; }
+        /* a driver can advertise the capability and still refuse this buffer or plane: an ordinary flip */
+        if (refused && (errno == EINVAL || errno == EOPNOTSUPP || errno == ENOSYS)) *refused = 1;   /* (EBUSY and the like are not a no) */
+        pf.flags &= ~DRM_MODE_PAGE_FLIP_ASYNC;
+    }
     if (!k->modeset_pending && xioctl(k->fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0) { k->flip_pending = 1; k->flip_submit_ns = kms_now_ns(); return 0; }
     /* no page flip: synchronous modeset and notify right away */
     if (kms_set_fb(k, fb)) return -1;

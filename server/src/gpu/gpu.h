@@ -149,7 +149,8 @@ void gpu_draw_clipped(GpuTex *t, float dx, float dy, float dw, float dh,
 
 /* Direct scanout of a fullscreen dmabuf (without composing). done(data) is called when
  * the buffer leaves the screen. 0 if the flip was sent. */
-int  gpu_scanout(const GpuDmabuf *d, void (*done)(void *), void *data);
+/* async: the game asked for tearing (wp_tearing_control_v1): the flip may be taken before the vblank. */
+int  gpu_scanout(const GpuDmabuf *d, int async, void (*done)(void *), void *data);
 /* Can it be shown directly? (output size, format and primary plane modifier) */
 int  gpu_can_scanout(const GpuDmabuf *d, int w, int h);
 

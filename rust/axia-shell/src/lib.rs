@@ -94,6 +94,7 @@ mod portal_chooser;
 mod canvas_shadow;
 mod canvas_ops;
 mod glass_pacing;
+mod game_mode;
 mod text_edit;
 mod clipboard;
 mod runtime;
