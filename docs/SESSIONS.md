@@ -5,7 +5,7 @@
 The crown menu keeps its existing confirmation dialog.
 On a local Fedora session, `lord.session.hostPower()` exposes the host backend
 without requiring `LORDOS_SESSIOND`. Rust validates the two fixed actions, prevents
-concurrent requests and classifies results; `server/src/platform/power.c` sends
+concurrent requests and classifies results; `rust/axia-shell/src/power_transport.rs` sends
 asynchronous `Reboot(true)` / `PowerOff(true)` requests over the existing system
 D-Bus connection. [logind](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
 decides authorization and inhibitor handling; its normal polkit authentication is
@@ -21,8 +21,9 @@ and its response without calling session flush/resume. The dialog cannot be
 dismissed while an accepted request is pending. Headless and remote-only sessions without a local seat cannot use the host backend. Sessions
 managed by the original LordOS daemon retain their existing transport and policy.
 
-`host_power_test.c` captures and answers the actual D-Bus adapter without contacting
-logind. The staged headless check covers Fedora/legacy menu eligibility and error
+Rust transport tests simulate replies and validate the D-Bus request body and
+single-request lifecycle. `host_power_test.c` also captures and answers the actual
+adapter across its C ABI without contacting logind. The staged headless check covers Fedora/legacy menu eligibility and error
 delivery using an explicitly mocked session API; it never requests real shutdown.
 
 The remaining sections describe the original LordOS session manager.

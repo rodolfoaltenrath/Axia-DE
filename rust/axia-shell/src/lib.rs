@@ -105,6 +105,7 @@ mod glass_render;
 mod surface_damage;
 mod wallpaper;
 mod power;
+mod power_transport;
 mod brightness;
 mod network;
 mod network_bus;

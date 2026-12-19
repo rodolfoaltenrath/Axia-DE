@@ -1,5 +1,5 @@
-//! Battery refresh scheduling and host power requests. C retains the existing
-//! sysfs reader and asynchronous D-Bus transport; all state lives on the UI thread.
+//! Battery refresh scheduling and host power requests. The sysfs reader remains
+//! in C; power state and the asynchronous transport live on the UI thread in Rust.
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, CStr};
 
