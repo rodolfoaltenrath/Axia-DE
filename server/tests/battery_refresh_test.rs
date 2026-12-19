@@ -39,10 +39,10 @@ extern "C" {
     fn hw_tick(now: f64);
     fn hw_timeout(now: f64) -> f64;
     fn hw_power() -> *const PowerState;
+    fn hw_set_event(callback: Option<unsafe extern "C" fn(*const c_char, *const c_char)>);
 }
 thread_local! { static EVENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) }; }
-#[no_mangle]
-unsafe extern "C" fn hw_emit(kind: *const c_char, json: *const c_char) {
+unsafe extern "C" fn on_event(kind: *const c_char, json: *const c_char) {
     assert_eq!(CStr::from_ptr(kind).to_bytes(), b"power");
     let json = CStr::from_ptr(json).to_str().unwrap().to_owned();
     // A listener can synchronously query the new state from within a callback.
@@ -67,6 +67,7 @@ fn main() {
     put(&root, "capacity", "70\n");
     let path = CString::new(root.0.as_os_str().as_encoded_bytes()).unwrap();
     unsafe {
+        hw_set_event(Some(on_event));
         assert_eq!(hw_timeout(0.), -1.);
         hw_battery_start(path.as_ptr(), 0.);
         let snapshot = hw_power();

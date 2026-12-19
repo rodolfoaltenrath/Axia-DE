@@ -76,7 +76,9 @@ impl Battery {
 extern "C" { fn hw_emit(kind: *const c_char, json: *const c_char); }
 
 // SAFETY: root is a live NUL-terminated path; initialization occurs on the UI thread.
+// Keep the ABI boundary available to simulated hardware startup in release builds.
 #[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn hw_battery_start(root: *const c_char, now: f64) {
     if root.is_null() { return; }
     let Ok(root) = CStr::from_ptr(root).to_str() else { return; };

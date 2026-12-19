@@ -43,8 +43,16 @@ extern "C" {
 }
 thread_local! { static CALLBACK: Cell<Option<Event>> = const { Cell::new(None) }; }
 
-/// Forward a hardware event without holding a borrow across the callback.
+/// Set the event receiver for hardware services on the compositor thread.
 #[no_mangle]
+pub extern "C" fn hw_set_event(callback: Option<Event>) {
+    CALLBACK.with(|cb| cb.set(callback));
+}
+
+/// Forward a hardware event without holding a borrow across the callback.
+/// The ABI boundary remains out of line for simulated hardware integrations.
+#[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn hw_emit(kind: *const c_char, data: *const c_char) {
     if let Some(callback) = CALLBACK.with(Cell::get) {
         callback(kind, data);
@@ -63,7 +71,7 @@ fn now_ms() -> f64 {
 /// The host and its callbacks must remain valid for the compositor session.
 #[no_mangle]
 pub unsafe extern "C" fn hw_start(host: *const DisplayHost, with_bus: c_int) {
-    CALLBACK.with(|cb| cb.set(host.as_ref().and_then(|h| h.event)));
+    hw_set_event(host.as_ref().and_then(|h| h.event));
     display_init(host);
     super::hw_battery_start(c"/sys/class/power_supply".as_ptr(), now_ms());
     if uevent_open() != 0 {

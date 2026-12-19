@@ -1,5 +1,7 @@
 //! Compositor-thread system-bus coordinator. The existing D-Bus backend owns
 //! wire encoding, validation, sockets and message allocation.
+//! ABI functions used as hardware test boundaries stay out of line so the
+//! linker can substitute simulated services in optimized integration tests.
 use crate::{
     dbus_reader::Reader,
     power_transport::{Buffer, Message},
@@ -122,10 +124,12 @@ fn connection() -> *mut Conn {
     BUS.with(|s| &mut *s.borrow_mut().conn as *mut Conn)
 }
 #[no_mangle]
+#[inline(never)]
 pub extern "C" fn sysbus_up() -> c_int {
     BUS.with(|s| i32::from(s.borrow().up))
 }
 #[no_mangle]
+#[inline(never)]
 pub extern "C" fn sysbus_fd() -> c_int {
     BUS.with(|s| {
         let s = s.borrow();
@@ -137,6 +141,7 @@ pub extern "C" fn sysbus_fd() -> c_int {
     })
 }
 #[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn sysbus_wants_write() -> c_int {
     if sysbus_up() == 0 {
         0
@@ -145,6 +150,7 @@ pub unsafe extern "C" fn sysbus_wants_write() -> c_int {
     }
 }
 #[no_mangle]
+#[inline(never)]
 pub extern "C" fn sysbus_conn() -> *mut c_void {
     connection().cast()
 }
@@ -180,6 +186,7 @@ pub unsafe extern "C" fn sb_u16(reader: *mut ReadState) -> u16 {
 /// All pointer arguments are borrowed for this call. The backend copies the body
 /// before returning and calls `callback` later on the compositor thread.
 #[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn sysbus_call(
     dest: *const c_char,
     path: *const c_char,
@@ -259,12 +266,14 @@ unsafe fn send_string(
     )
 }
 #[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn sysbus_add_match(rule: *const c_char) {
     if let Some(rule) = rule.as_ref().map(|_| CStr::from_ptr(rule)) {
         send_string(c"AddMatch", rule, None, ptr::null_mut());
     }
 }
 #[no_mangle]
+#[inline(never)]
 pub extern "C" fn sysbus_on_signal(callback: Option<Signal>) {
     if let Some(callback) = callback {
         BUS.with(|s| {
@@ -319,6 +328,7 @@ unsafe extern "C" fn got_owner(message: *const Message, context: *mut c_void) {
     }
 }
 #[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn sysbus_watch_name(name: *const c_char, callback: Option<Owner>) {
     if name.is_null() || callback.is_none() {
         return;
@@ -355,6 +365,7 @@ pub unsafe extern "C" fn sysbus_watch_name(name: *const c_char, callback: Option
     );
 }
 #[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn sysbus_start() -> c_int {
     if sysbus_up() != 0 {
         return 0;
@@ -464,6 +475,7 @@ unsafe fn handle(message: *mut Message) {
     }
 }
 #[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn sysbus_dispatch() {
     if sysbus_up() == 0 {
         return;

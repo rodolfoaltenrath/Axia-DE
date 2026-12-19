@@ -292,7 +292,9 @@ unsafe extern "C" fn on_signal(message: *const Message) {
         }
     }
 }
+// The hardware startup integration can replace this ABI boundary in release tests.
 #[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn ppd_start(emit: Option<Event>) {
     STATE.with(|s| s.borrow_mut().emit = emit);
     if sysbus_up() == 0 {
