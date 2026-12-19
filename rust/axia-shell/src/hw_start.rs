@@ -1,5 +1,6 @@
 //! Hardware startup and timedated integration on the compositor thread.
-//! D-Bus connection ownership and validated wire readers remain in the backend.
+//! D-Bus connection ownership and message validation remain in the backend.
+use crate::dbus_reader::Reader;
 use crate::power_transport::{Buffer, Message};
 use serde_json::json;
 use std::{
@@ -15,14 +16,6 @@ pub struct DisplayHost {
     redraw: Option<unsafe extern "C" fn()>,
     event: Option<Event>,
     heads: Option<unsafe extern "C" fn(*mut *mut c_void, c_int) -> c_int>,
-}
-#[repr(C)]
-struct Reader {
-    body: *const u8,
-    len: usize,
-    pos: usize,
-    big_endian: c_int,
-    err: c_int,
 }
 type Reply = unsafe extern "C" fn(*const Message, *mut c_void);
 
@@ -47,14 +40,6 @@ extern "C" {
         cb: Option<Reply>,
         ctx: *mut c_void,
     ) -> u32;
-    fn dr_init(r: *mut Reader, msg: *const Message);
-    fn dr_arr(r: *mut Reader, align: c_int) -> usize;
-    fn dr_more(r: *mut Reader, end: usize) -> c_int;
-    fn dr_struct(r: *mut Reader);
-    fn dr_str(r: *mut Reader, len: *mut u32) -> *const c_char;
-    fn dr_variant(r: *mut Reader) -> *const c_char;
-    fn dr_bool(r: *mut Reader) -> c_int;
-    fn dr_skip(r: *mut Reader, sig: *const c_char);
 }
 thread_local! { static CALLBACK: Cell<Option<Event>> = const { Cell::new(None) }; }
 
@@ -113,56 +98,61 @@ unsafe extern "C" fn timedate_signal(m: *const Message) {
         }
     }
 }
+#[derive(Default)]
+struct Timedate {
+    ntp: bool,
+    synced: bool,
+    can: bool,
+    rtc: bool,
+    zone: String,
+}
+
+// The transport validates the entire D-Bus body; the reader still bounds every
+// operation, including unknown variants, so a bad body cannot cause a panic.
+fn parse_timedate(body: &[u8], big: bool) -> Option<Timedate> {
+    let mut result = Timedate::default();
+    let mut r = Reader {
+        bytes: body,
+        pos: 0,
+        big,
+    };
+    r.each(8, |r| {
+        r.align(8)?;
+        let key = r.string()?;
+        let sig = r.signature()?;
+        if sig == b"b" {
+            let value = r.u32()? != 0;
+            match key {
+                b"NTP" => result.ntp = value,
+                b"NTPSynchronized" => result.synced = value,
+                b"CanNTP" => result.can = value,
+                b"LocalRTC" => result.rtc = value,
+                _ => {}
+            }
+        } else if sig == b"s" && key == b"Timezone" {
+            let bytes = r.string()?;
+            result.zone = String::from_utf8_lossy(&bytes[..bytes.len().min(95)]).into_owned();
+        } else {
+            r.skip(sig, 0)?;
+        }
+        Some(())
+    })?;
+    Some(result)
+}
 unsafe extern "C" fn timedate_reply(message: *const Message, _: *mut c_void) {
-    let mut ntp = false;
-    let mut synced = false;
-    let mut can = false;
-    let mut rtc = false;
-    let mut zone = String::new();
     let available = message.as_ref().is_some_and(|m| m.kind == 2);
-    if let Some(m) = message
+    let state = message
         .as_ref()
         .filter(|m| m.kind == 2 && matches(m.sig, c"a{sv}"))
-    {
-        let mut r = Reader {
-            body: ptr::null(),
-            len: 0,
-            pos: 0,
-            big_endian: 0,
-            err: 0,
-        };
-        dr_init(&mut r, m);
-        let end = dr_arr(&mut r, 8);
-        while r.err == 0 && dr_more(&mut r, end) != 0 {
-            dr_struct(&mut r);
-            let key = dr_str(&mut r, ptr::null_mut());
-            let sig = dr_variant(&mut r);
-            if r.err != 0 || key.is_null() || sig.is_null() {
-                break;
+        .and_then(|m| {
+            if m.body.is_null() {
+                return None;
             }
-            if matches(sig, c"b") {
-                let value = dr_bool(&mut r) != 0;
-                if matches(key, c"NTP") {
-                    ntp = value;
-                } else if matches(key, c"NTPSynchronized") {
-                    synced = value;
-                } else if matches(key, c"CanNTP") {
-                    can = value;
-                } else if matches(key, c"LocalRTC") {
-                    rtc = value;
-                }
-            } else if matches(sig, c"s") && matches(key, c"Timezone") {
-                let value = dr_str(&mut r, ptr::null_mut());
-                if !value.is_null() {
-                    let bytes = CStr::from_ptr(value).to_bytes();
-                    zone = String::from_utf8_lossy(&bytes[..bytes.len().min(95)]).into_owned();
-                }
-            } else {
-                dr_skip(&mut r, sig);
-            }
-        }
-    }
-    let value = json!({"available":available,"ntp":ntp,"synced":synced,"canNTP":can,"localRTC":rtc,"zone":zone}).to_string();
+            let body = std::slice::from_raw_parts(m.body, m.body_len as usize);
+            parse_timedate(body, m.big_endian != 0)
+        })
+        .unwrap_or_default();
+    let value = json!({"available":available,"ntp":state.ntp,"synced":state.synced,"canNTP":state.can,"localRTC":state.rtc,"zone":state.zone}).to_string();
     if let Ok(value) = CString::new(value) {
         hw_emit(c"timedate".as_ptr(), value.as_ptr());
     }
@@ -197,5 +187,70 @@ pub unsafe extern "C" fn hw_timedate_refresh() {
     ) == 0
     {
         timedate_reply(ptr::null(), ptr::null_mut());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_timedate;
+    struct Body {
+        b: Vec<u8>,
+        big: bool,
+    }
+    impl Body {
+        fn pad(&mut self, n: usize) {
+            while self.b.len() % n != 0 {
+                self.b.push(0);
+            }
+        }
+        fn u32(&mut self, n: u32) {
+            self.pad(4);
+            self.b.extend(if self.big {
+                n.to_be_bytes()
+            } else {
+                n.to_le_bytes()
+            });
+        }
+        fn string(&mut self, s: &str) {
+            self.u32(s.len() as u32);
+            self.b.extend(s.as_bytes());
+            self.b.push(0);
+        }
+        fn sig(&mut self, s: &str) {
+            self.b.push(s.len() as u8);
+            self.b.extend(s.as_bytes());
+            self.b.push(0);
+        }
+        fn property(&mut self, key: &str, sig: &str, value: impl FnOnce(&mut Self)) {
+            self.pad(8);
+            self.string(key);
+            self.sig(sig);
+            value(self);
+        }
+    }
+    #[test]
+    fn timedate_decodes_both_byte_orders_and_ignores_unknown_types() {
+        for big in [false, true] {
+            let mut b = Body { b: vec![], big };
+            b.u32(0);
+            b.pad(8);
+            let start = b.b.len();
+            b.property("NTP", "b", |b| b.u32(1));
+            b.property("Unknown", "u", |b| b.u32(777));
+            b.property("Timezone", "s", |b| b.string("America/Sao_Paulo"));
+            b.property("NTPSynchronized", "b", |b| b.u32(1));
+            let size = (b.b.len() - start) as u32;
+            b.b[..4].copy_from_slice(&if big {
+                size.to_be_bytes()
+            } else {
+                size.to_le_bytes()
+            });
+            let state = parse_timedate(&b.b, big).unwrap();
+            assert!(state.ntp && state.synced);
+            assert_eq!(state.zone, "America/Sao_Paulo");
+            for end in 0..b.b.len() {
+                assert!(parse_timedate(&b.b[..end], big).is_none());
+            }
+        }
     }
 }

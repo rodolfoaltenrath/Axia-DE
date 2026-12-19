@@ -1,5 +1,5 @@
 //! Production hardware startup and timedated ABI with simulated services and
-//! the compositor's real D-Bus encoder/reader. Never connects to a live bus.
+//! the compositor's real D-Bus encoder. Never connects to a live bus.
 use std::{
     cell::RefCell,
     ffi::{c_char, c_int, c_void, CStr},

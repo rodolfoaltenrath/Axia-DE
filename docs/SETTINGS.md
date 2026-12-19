@@ -33,9 +33,10 @@ existing backends still own their descriptors. `hardware_poll_test.rs` links the
 production ABI with simulated backends and exercises combined battery/display
 events and the event-loop flush order.
 Hardware startup, event forwarding and the timedated query are in
-`rust/axia-shell/src/hw_start.rs`. The timedated adapter still uses the existing
-C D-Bus client and reader; `hardware_start_test.rs` tests them with encoded
-messages and simulated services, without contacting the system bus.
+`rust/axia-shell/src/hw_start.rs`. The timedated adapter reads validated message
+bodies with the shared Rust D-Bus reader; the connection and message validation
+still use the C client. `hardware_start_test.rs` exercises the adapter with the
+existing C encoder and simulated services, without contacting the system bus.
 
 Eight Settings pages laid out like the system settings of popular desktop systems, with the hardware side in
 `server/src/hw/` (C, libc only) and the session side in `sdk/hardware.jsx`, `sdk/defaults.js` and
