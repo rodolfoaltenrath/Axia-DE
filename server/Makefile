@@ -2,6 +2,7 @@
 # No libdrm, libinput, X11 or WebKit; the Wayland compositor (src/wl) and the terminal (src/term) are our own.
 CC      ?= cc
 CARGO   ?= cargo
+RUSTC   ?= rustc
 RUST_MANIFEST := ../rust/Cargo.toml
 RUST_TARGET_DIR := build/rust
 RUST_LIB := $(RUST_TARGET_DIR)/release/libaxia_shell.a
@@ -213,8 +214,8 @@ test-filemanager-bus: build/filemanager-bus-test
 	sh tests/filemanager_bus_test.sh ./build/filemanager-bus-test
 build/media-preview-test: tests/media_preview_test.c src/media/mview.c src/media/media_int.h src/canvas.c $(RUST_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/media/mview.c src/canvas.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
-build/host-power-test: tests/host_power_test.c src/platform/power.h src/vault/dbus.c $(RUST_LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -o $@ $< src/vault/dbus.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
+build/host-power-test: tests/host_power_test.rs src/platform/power.h $(RUST_LIB)
+	$(RUSTC) --edition=2021 -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/cpu-cursor-test: tests/cpu_cursor_test.c src/main.c src/outputs.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/outputs.c -lm
 build/kms-cursor-test: tests/kms_cursor_test.c src/kms.c src/kms.h

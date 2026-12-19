@@ -22,8 +22,9 @@ dismissed while an accepted request is pending. Headless and remote-only session
 managed by the original LordOS daemon retain their existing transport and policy.
 
 Rust transport tests simulate replies and validate the D-Bus request body and
-single-request lifecycle. `host_power_test.c` also captures and answers the actual
-adapter across its C ABI without contacting logind. The staged headless check covers Fedora/legacy menu eligibility and error
+single-request lifecycle. `host_power_test.rs` also links the production static
+library and exercises its C ABI against a simulated bus without contacting logind.
+The staged headless check covers Fedora/legacy menu eligibility and error
 delivery using an explicitly mocked session API; it never requests real shutdown.
 
 The remaining sections describe the original LordOS session manager.
