@@ -1,5 +1,5 @@
 /* bt.h — Bluetooth for Settings → Bluetooth: BlueZ (bluetoothd) over the system bus with our
- * own D-Bus client (hw/sysbus.c, vault/dbus.c). No libbluetooth, no bluetoothctl.
+ * own D-Bus client (Rust sysbus coordinator, vault/dbus.c). No libbluetooth, no bluetoothctl.
  *
  *   - state: adapters and devices from ObjectManager.GetManagedObjects, kept up to date by the
  *     InterfacesAdded / InterfacesRemoved / PropertiesChanged signals (no polling);

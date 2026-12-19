@@ -9,6 +9,8 @@ pub(crate) mod dialog;
 mod hw_events;
 #[path = "hw_start.rs"]
 mod hw_start;
+#[path = "sysbus.rs"]
+mod sysbus;
 
 #[derive(Default)]
 struct BatteryRefresh {

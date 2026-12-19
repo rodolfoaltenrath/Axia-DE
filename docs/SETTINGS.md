@@ -53,7 +53,7 @@ pairing, Sound with a Bluetooth headset, a Linux app's notification and Files' "
 | Page | Sidebar group | Code |
 |---|---|---|
 | Displays | with Appearance, Wallpaper, Desktop & Dock | `apps/settings/displays.rs`, `hw/display.c`, `rust/axia-codecs/src/edid.rs` (EDID and modes), `rust/axia-codecs/src/night.rs`, `kms.c` |
-| Bluetooth | with Network and Sound | `apps/settings/hardware.rs`, `hw/bt.c`, `hw/sysbus.c` |
+| Bluetooth | with Network and Sound | `apps/settings/hardware.rs`, `hw/bt.c`, `rust/axia-shell/src/sysbus.rs` |
 | Notifications | with Sound | `apps/settings/personal.rs`, `sdk/notify.js`, `hw/notifyd.c` |
 | Date & Time | with Language & Region | `apps/settings/hardware.rs`, `rust/axia-shell/src/hw_start.rs` (timedated) |
 | Default Apps | with Keyboard and Trackpad | `apps/settings/privacy.rs`, `sdk/defaults.js`, `hw/defaults.c`, `hw/mimeapps.c` |
@@ -183,8 +183,10 @@ most five minutes apart otherwise); no JavaScript timer drives it.
 
 `hw/bt.c` talks to BlueZ (`bluetoothd`, Debian package `bluez`) on the system bus with our own D-Bus
 client (`vault/dbus.c`, plus `dbus_connect_system()`). One connection for Settings
-(`hw/sysbus.c`) carries Bluetooth, power profiles and timedated, with replies matched by serial
-and signals dispatched to handlers.
+(`rust/axia-shell/src/sysbus.rs`) carries Bluetooth, power profiles and timedated,
+with replies matched by serial and signals dispatched to handlers. The wire codec
+and socket operations remain in `vault/dbus.c`. Rust integration tests exercise
+the coordinator with simulated backends and a private `dbus-daemon`.
 
 - **State.** `ObjectManager.GetManagedObjects` once, then `InterfacesAdded`, `InterfacesRemoved`
   and `PropertiesChanged` (matched with `AddMatch`, only from org.bluez's unique name).
