@@ -2731,6 +2731,25 @@ static Surf *surface_at(Surf *s, float lx, float ly, float *ox, float *oy) {
     return NULL;
 }
 
+/* Fullscreen buffers can be scaled to the output; input must use the inverse
+ * of the same transform used by draw_tree, including subsurface offsets. */
+static int surface_local(Surf *s, float x, float y, float *lx, float *ly) {
+    Surf *top = s;
+    float dx = 0, dy = 0;
+    while (top && top->role == R_SUB && top->parent) {
+        dx += top->sx; dy += top->sy; top = top->parent;
+    }
+    if (top && top == fs_surf) {
+        float ox, oy, sx, sy;
+        fs_box(&ox, &oy, &sx, &sy);
+        return wl_input_fullscreen_local(x, y, ox, oy, sx, sy, dx, dy, lx, ly);
+    }
+    float ox, oy;
+    if (!origin(s, &ox, &oy)) return 0;
+    *lx = x - ox; *ly = y - oy;
+    return 1;
+}
+
 static void pointer_enter(Surf *s, float lx, float ly) {
     if (pointer_focus == s) return;
     if (!s || !pointer_focus || s->client != pointer_focus->client) { cursor_surf = NULL; cursor_mode = 0; cursor_gen++; }
@@ -2775,21 +2794,20 @@ int wl_pointer(float x, float y, Node *hit, int moved, int nbuttons, const int *
     Surf *target = NULL;
     float lx = 0, ly = 0;
     if (!dragging && buttons_held && pointer_focus) {        /* drag: stays on the same surface */
-        float ox, oy;
         target = pointer_focus;
-        if (origin(target, &ox, &oy)) { lx = x - ox; ly = y - oy; }
+        surface_local(target, x, y, &lx, &ly);
     } else {
         for (int i = npopups - 1; i >= 0 && !target; i--) {
-            float ox, oy;
-            if (origin(popups[i], &ox, &oy)) target = surface_at(popups[i], x - ox, y - oy, &lx, &ly);
+            float px, py;
+            if (surface_local(popups[i], x, y, &px, &py)) target = surface_at(popups[i], px, py, &lx, &ly);
         }
         if (!target && fs_surf && fs_surf->content) {
-            float ox, oy;
-            if (origin(fs_surf, &ox, &oy)) target = surface_at(fs_surf, x - ox, y - oy, &lx, &ly);
+            float px, py;
+            if (surface_local(fs_surf, x, y, &px, &py)) target = surface_at(fs_surf, px, py, &lx, &ly);
         } else if (!target && hit && hit->type == NODE_SURFACE) {
             Surf *s = find(hit->term);
-            float ox, oy;
-            if (s && origin(s, &ox, &oy)) target = surface_at(s, x - ox, y - oy, &lx, &ly);
+            float px, py;
+            if (s && surface_local(s, x, y, &px, &py)) target = surface_at(s, px, py, &lx, &ly);
         }
     }
     if (dragging) {
@@ -3523,10 +3541,21 @@ static void bind_consm(struct wl_client *c, void *data, uint32_t ver, uint32_t i
 int wl_pointer_locked(void) { return constraint && constraint->active && constraint->lock; }
 void wl_pointer_confine(int *x, int *y) {
     if (!constraint || !constraint->active || constraint->lock || !constraint->surf) return;
-    float ox, oy;
+    float ox, oy, sx = 1, sy = 1;
     Surf *s = constraint->surf;
-    if (!origin(s, &ox, &oy)) return;
-    int x0 = (int)ox, y0 = (int)oy, x1 = x0 + s->lw - 1, y1 = y0 + s->lh - 1;
+    Surf *top = s;
+    float dx = 0, dy = 0;
+    while (top && top->role == R_SUB && top->parent) {
+        dx += top->sx; dy += top->sy; top = top->parent;
+    }
+    if (top && top == fs_surf) {
+        fs_box(&ox, &oy, &sx, &sy);
+        if (sx <= 0 || sy <= 0) return;
+        ox += dx * sx; oy += dy * sy;
+    } else if (!origin(s, &ox, &oy)) return;
+    int x0 = (int)ceilf(ox), y0 = (int)ceilf(oy);
+    int x1 = (int)ceilf(ox + s->lw * sx) - 1, y1 = (int)ceilf(oy + s->lh * sy) - 1;
+    if (x1 < x0 || y1 < y0) return;
     if (*x < x0) *x = x0;
     if (*y < y0) *y = y0;
     if (*x > x1) *x = x1;
@@ -3922,18 +3951,18 @@ struct wl_resource *wl__surface_at(float x, float y, float *lx, float *ly) {
     if (!dpy) return NULL;
     Surf *target = NULL;
     for (int i = npopups - 1; i >= 0 && !target; i--) {
-        float ox, oy;
-        if (origin(popups[i], &ox, &oy)) target = surface_at(popups[i], x - ox, y - oy, lx, ly);
+        float px, py;
+        if (surface_local(popups[i], x, y, &px, &py)) target = surface_at(popups[i], px, py, lx, ly);
     }
     if (!target && fs_surf && fs_surf->content) {
-        float ox, oy;
-        if (origin(fs_surf, &ox, &oy)) target = surface_at(fs_surf, x - ox, y - oy, lx, ly);
+        float px, py;
+        if (surface_local(fs_surf, x, y, &px, &py)) target = surface_at(fs_surf, px, py, lx, ly);
     } else if (!target) {
         Node *hit = hit_test(ui.root, x, y);
         if (hit && hit->type == NODE_SURFACE) {
             Surf *s = find(hit->term);
-            float ox, oy;
-            if (s && origin(s, &ox, &oy)) target = surface_at(s, x - ox, y - oy, lx, ly);
+            float px, py;
+            if (s && surface_local(s, x, y, &px, &py)) target = surface_at(s, px, py, lx, ly);
         }
     }
     return target ? target->res : NULL;

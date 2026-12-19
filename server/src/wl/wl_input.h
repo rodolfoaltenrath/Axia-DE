@@ -20,6 +20,8 @@ enum { WLI_FINGER = 0, WLI_WHEEL = 1, WLI_CONTINUOUS = 2 };
 int  wl_input_has_focus(void);          /* is the pointer over a Wayland app? */
 int  wl_input_button_from_evdev(uint32_t code); /* DOM-style index, or -1 */
 uint32_t wl_input_button_to_evdev(int button); /* Linux button code, or 0 */
+int wl_input_fullscreen_local(float x, float y, float ox, float oy, float sx, float sy,
+                              float dx, float dy, float *lx, float *ly);
 /* scroll in pixels (positive = move the content down); stop: finished (axis_stop) */
 void wl_input_axis(int source, double dx, double dy, int stop, int natural);
 void wl_input_pinch(int phase, int fingers, double dx, double dy, double scale, double rotation_delta);

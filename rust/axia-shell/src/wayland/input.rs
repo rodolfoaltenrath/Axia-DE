@@ -39,6 +39,32 @@ pub extern "C" fn wl_input_button_to_evdev(button: i32) -> u32 {
     }
 }
 
+/// Map screen coordinates through the inverse fullscreen draw transform.
+///
+/// # Safety
+/// Non-null output pointers must be writable for one `f32` each.
+#[no_mangle]
+pub unsafe extern "C" fn wl_input_fullscreen_local(
+    x: f32,
+    y: f32,
+    ox: f32,
+    oy: f32,
+    sx: f32,
+    sy: f32,
+    dx: f32,
+    dy: f32,
+    lx: *mut f32,
+    ly: *mut f32,
+) -> i32 {
+    if !sx.is_finite() || !sy.is_finite() || sx <= 0.0 || sy <= 0.0 || lx.is_null() || ly.is_null()
+    {
+        return 0;
+    }
+    *lx = (x - ox) / sx - dx;
+    *ly = (y - oy) / sy - dy;
+    1
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Swipe,
@@ -599,6 +625,45 @@ pub unsafe extern "C" fn wl_input_globals(display: *mut Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fullscreen_input_inverts_drawing_scale_and_subsurface_offsets() {
+        let (mut x, mut y) = (0.0, 0.0);
+        unsafe {
+            assert_eq!(
+                wl_input_fullscreen_local(
+                    1920.0, 1080.0, 0.0, 0.0, 1.5, 1.5, 0.0, 0.0, &mut x, &mut y
+                ),
+                1
+            );
+            assert_eq!((x, y), (1280.0, 720.0));
+            assert_eq!(
+                wl_input_fullscreen_local(
+                    2060.0, 790.0, 200.0, 70.0, 1.5, 1.0, 40.0, 20.0, &mut x, &mut y
+                ),
+                1
+            );
+            assert_eq!((x, y), (1200.0, 700.0));
+            assert_eq!(
+                wl_input_fullscreen_local(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, &mut x, &mut y),
+                0
+            );
+            assert_eq!(
+                wl_input_fullscreen_local(
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    f32::NAN,
+                    1.0,
+                    0.0,
+                    0.0,
+                    &mut x,
+                    &mut y
+                ),
+                0
+            );
+        }
+    }
     #[test]
     fn mouse_buttons_round_trip_without_accepting_unrelated_keys() {
         for (code, button) in [
