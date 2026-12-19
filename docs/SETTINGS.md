@@ -22,6 +22,11 @@ uevents still refresh immediately. The deadline participates in the compositor's
 poll timeout, so updates also work while the desktop is idle; there is no new
 thread, daemon or JavaScript polling. Identical snapshots emit no UI event.
 
+Power profiles are coordinated by `rust/axia-shell/src/ppd.rs` through the Rust
+system-bus coordinator. The D-Bus transport and message validation remain in C.
+`server/tests/ppd_test.rs` exercises the production ABI with simulated services and
+the existing D-Bus encoder; physical power-profile changes have not been tested.
+
 `server/tests/battery_refresh_test.rs` links the production library, changes a fake
 sysfs battery and exercises the tick, forced refresh, published percentage, timeout,
 deduplication and synchronous event callback. The remaining sections include the
@@ -57,7 +62,7 @@ pairing, Sound with a Bluetooth headset, a Linux app's notification and Files' "
 | Notifications | with Sound | `apps/settings/personal.rs`, `sdk/notify.js`, `hw/notifyd.c` |
 | Date & Time | with Language & Region | `apps/settings/hardware.rs`, `rust/axia-shell/src/hw_start.rs` (timedated) |
 | Default Apps | with Keyboard and Trackpad | `apps/settings/privacy.rs`, `sdk/defaults.js`, `hw/defaults.c`, `hw/mimeapps.c` |
-| Energy (Battery) | with Privacy | `apps/settings/hardware.rs`, `rust/axia-hw/src/power.rs`, `hw/ppd.c` |
+| Energy (Battery) | with Privacy | `apps/settings/hardware.rs`, `rust/axia-hw/src/power.rs`, `rust/axia-shell/src/ppd.rs` |
 | Cooling | after Energy | `apps/settings/cooling.rs`, `ui/js_fan.c` → `axia-fand` (`server/src/fan/`); see `FANS.md` |
 | Board firmware | after Cooling, only on a Raspberry Pi 5 (BCM2712: Pi 5, Pi 500, CM5) | `apps/settings/system.rs`, `hw/hw_admin.c` (`rpi-eeprom-status`, `rpi-eeprom-update`) |
 
@@ -77,7 +82,7 @@ the time fields keep `direction: 'ltr'`.
         │
         ▼
  server/src/hw/   display.c ─ kms.c (modeset, gamma LUT, DPMS)        uevent.c (netlink: drm,
-                  bt.c, ppd.c ─ sysbus.c ─ vault/dbus.c (system bus)     power_supply, backlight)
+                  bt.c, Rust ppd ─ Rust sysbus ─ vault/dbus.c (system bus) power_supply, backlight)
                   notifyd.c ─ vault/dbus.c (session bus)              power (sysfs, Rust)
                   defaults.c, mimeapps.c (~/.config/mimeapps.list)
         │

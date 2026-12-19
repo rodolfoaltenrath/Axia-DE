@@ -11,6 +11,8 @@ mod hw_events;
 mod hw_start;
 #[path = "sysbus.rs"]
 mod sysbus;
+#[path = "ppd.rs"]
+mod ppd;
 
 #[derive(Default)]
 struct BatteryRefresh {

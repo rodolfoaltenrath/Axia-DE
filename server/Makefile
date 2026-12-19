@@ -165,6 +165,7 @@ test-platform: build/filemanager-test
 test-platform: build/hardware-poll-test
 test-platform: build/hardware-start-test
 test-platform: build/sysbus-test build/sysbus-live-test
+test-platform: build/ppd-test
 test-platform: build/filedrag-cursor-test
 	./build/wl-fullscreen-test
 	./build/wl-activation-test
@@ -176,6 +177,7 @@ test-platform: build/filedrag-cursor-test
 	./build/hardware-poll-test
 	./build/hardware-start-test
 	./build/sysbus-test
+	./build/ppd-test
 	@if command -v dbus-daemon >/dev/null; then ./build/sysbus-live-test; else echo "sysbus-live: skipped (dbus-daemon unavailable)"; fi
 	./build/host-power-test
 	./build/portal-files-test
@@ -220,6 +222,8 @@ build/sysbus-test: tests/sysbus_test.rs $(RUST_LIB)
 	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/sysbus-live-test: tests/sysbus_live_test.rs build/hardware-start-dbus.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 -C link-arg=build/hardware-start-dbus.o -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
+build/ppd-test: tests/ppd_test.rs build/hardware-start-dbus.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -C link-arg=build/hardware-start-dbus.o -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/portal-files-test: tests/portal_files_test.c src/ui/portal_files.c src/ui/portal_files.h src/vault/dbus.c $(RUST_LIB)
 	# Keep transport calls visible to --wrap; RPM LTO can inline the real bus functions.
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -Wl,--wrap=dbus_send,--wrap=dbus_reply,--wrap=dbus_error,--wrap=axia_powerbox_portal_open,--wrap=axia_powerbox_portal_close -o $@ $< src/ui/portal_files.c src/vault/dbus.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
