@@ -2815,7 +2815,8 @@ int wl_pointer(float x, float y, Node *hit, int moved, int nbuttons, const int *
         if (moved && !(constraint && constraint->active && constraint->lock))
             wl_pointer_send_motion(p, t, wl_fixed_from_double(lx), wl_fixed_from_double(ly));
         for (int i = 0; i < nbuttons; i++) {
-            uint32_t b = button[i] == 0 ? BTN_LEFT : button[i] == 1 ? BTN_MIDDLE : BTN_RIGHT;
+            uint32_t b = wl_input_button_to_evdev(button[i]);
+            if (!b) continue;
             uint32_t serial = wl_display_next_serial(dpy);
             activation_record(target->client, serial, t, down[i]);
             if (down[i]) {
@@ -3891,6 +3892,8 @@ int wl_fd(void) { return dpy ? wl_event_loop_get_fd(loop) : -1; }
 const char *wl_socket(void) { return dpy ? socket_name : ""; }
 
 void wl_dispatch(void) { if (dpy) wl_event_loop_dispatch(loop, 0); }
+
+void wl_flush_input(void) { if (dpy) wl_display_flush_clients(dpy); }
 
 void wl_flush(void) {
     if (!dpy) return;

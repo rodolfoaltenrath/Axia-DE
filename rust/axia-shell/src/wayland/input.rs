@@ -15,6 +15,30 @@ const END: i32 = 3;
 const CANCEL: i32 = 4;
 const MAX_TOUCH: usize = 10;
 
+/// Translate evdev mouse buttons to the shell's DOM-style button numbers.
+#[no_mangle]
+pub extern "C" fn wl_input_button_from_evdev(code: u32) -> i32 {
+    match code {
+        0x110 => 0, // left
+        0x112 => 1, // middle
+        0x111 => 2, // right
+        0x113..=0x117 => (code - 0x110) as i32,
+        _ => -1,
+    }
+}
+
+/// Recover the Linux input code expected by wl_pointer.button.
+#[no_mangle]
+pub extern "C" fn wl_input_button_to_evdev(button: i32) -> u32 {
+    match button {
+        0 => 0x110,
+        1 => 0x112,
+        2 => 0x111,
+        3..=7 => 0x110 + button as u32,
+        _ => 0,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Swipe,
@@ -575,6 +599,27 @@ pub unsafe extern "C" fn wl_input_globals(display: *mut Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mouse_buttons_round_trip_without_accepting_unrelated_keys() {
+        for (code, button) in [
+            (0x110, 0),
+            (0x111, 2),
+            (0x112, 1),
+            (0x113, 3),
+            (0x114, 4),
+            (0x115, 5),
+            (0x116, 6),
+            (0x117, 7),
+        ] {
+            assert_eq!(wl_input_button_from_evdev(code), button);
+            assert_eq!(wl_input_button_to_evdev(button), code);
+        }
+        for code in [0, 0x100, 0x118, u32::MAX] {
+            assert_eq!(wl_input_button_from_evdev(code), -1);
+        }
+        assert_eq!(wl_input_button_to_evdev(-1), 0);
+        assert_eq!(wl_input_button_to_evdev(8), 0);
+    }
     #[test]
     fn wheel_remainders_and_fixed_rounding() {
         let mut s = State::default();

@@ -78,6 +78,10 @@ when the page flip completes (`motion_pending`). Buttons and the wheel are sent 
 whatever motion has accumulated up to that moment). That way a 1000 Hz mouse doesn't call JS or the
 Linux apps a thousand times per second. Raw motion for games (`relative-pointer`) and the cursor
 plane are still per event.
+When an app is fullscreen, unlocked pointer motion is also delivered on each input report,
+and queued client events are flushed after the input batch, before the remaining event handlers and
+rendering. Relative motion remains independent of the frame rate. Actual game latency still
+depends on the game, Xwayland, rendering and the display, and has not been measured here.
 
 ### Rust does the dragging (`runtime/window_grab.rs`, `lord.wm`)
 

@@ -504,7 +504,7 @@ static void dispatch_pointer(Server *s) {
     s->over_app = over != 0;                /* el cursor de la app solo vale sobre sus superficies */
     if (s->moved && !grabbing && over != 3) js_pointer("move", id, x, y, 0);
     for (int i = 0; i < s->nbuttons; i++)          /* sobre un menú, solo los "up" (terminan arrastres) */
-        if (over != 3 && (over != 2 || !s->buttons[i].down)) js_pointer(s->buttons[i].down ? "down" : "up", id, x, y, s->buttons[i].button);
+        if (s->buttons[i].button <= 2 && over != 3 && (over != 2 || !s->buttons[i].down)) js_pointer(s->buttons[i].down ? "down" : "up", id, x, y, s->buttons[i].button);
     if (s->wheel && over != 2 && over != 3) js_pointer("wheel", id, x, y, s->wheel);
     if (dstat.held && s->moved) {
         if (!dstat.active) { dstat.active = 1; dstat.t0 = dstat.last = t0; }
@@ -980,8 +980,8 @@ static void on_input(void *ud, const InputDevice *d, const struct input_event *e
             break;
         }
         if (ev->code == KEY_BACKSPACE && ev->value == 1 && s->ctrl && s->alt) s->quit = 1;
-        /* Botones con la numeración del DOM: 0 izquierdo, 1 medio, 2 derecho. */
-        int button = ev->code == BTN_LEFT ? 0 : ev->code == BTN_MIDDLE ? 1 : ev->code == BTN_RIGHT ? 2 : -1;
+        /* DOM-style indices, including the mouse's auxiliary buttons. */
+        int button = wl_input_button_from_evdev(ev->code);
         if (button >= 0 && ev->value != 2 && s->nbuttons < MAX_BUTTONS)
             s->buttons[s->nbuttons++] = (ButtonEvent){ ev->value == 1, button };
         else if (ev->code < BTN_MISC) {
@@ -1005,9 +1005,8 @@ static void on_input(void *ud, const InputDevice *d, const struct input_event *e
         if (s->moved) {
             cursor_motion(s);
         }
-        /* el movimiento solo se junta: se manda una vez por cuadro (pointer_flush, al terminar el
-         * page flip); los botones y la rueda, enseguida (con el movimiento que haya hasta acá) */
-        if (s->nbuttons || s->wheel) {
+        /* Coalesce desktop motion per frame; fullscreen apps receive unlocked motion immediately. */
+        if (s->nbuttons || s->wheel || (s->moved && wl_fullscreen_active() && !wl_pointer_locked())) {
             dispatch_pointer(s);
             if (gpu_active() || s->hw_cursor) update_cursor(s);
         } else if (s->moved) s->motion_pending = 1;
@@ -2562,11 +2561,13 @@ int main(int argc, char **argv) {
         if (volumebase >= 0 && (pfd[volumebase].revents & POLLIN)) axia_volume_jobs_ack();
         if (netbase >= 0 && (pfd[netbase].revents & POLLIN)) axia_files_network_ack();
         if (docbase >= 0 && (pfd[docbase].revents & POLLIN)) axia_files_doc_ack();
-        int lost[INPUT_MAX_DEVICES], nlost = 0;
+        int lost[INPUT_MAX_DEVICES], nlost = 0, input_ready = 0;
         for (int i = 0; i < s.input.count; i++) {
-            if (pfd[2 + i].revents & POLLIN) input_dispatch(&s.input, i, on_input, &s);
+            if (pfd[2 + i].revents & POLLIN) { input_ready = 1; input_dispatch(&s.input, i, on_input, &s); }
             if (pfd[2 + i].revents & (POLLERR | POLLHUP | POLLNVAL)) lost[nlost++] = i;
         }
+        /* Deliver game input before other event handlers and the next render. */
+        if (input_ready && wl_fullscreen_active()) wl_flush_input();
         /* un dispositivo que dejó de servir (desenchufado, o revocado al cambiar de sesión): se cierra
          * solo ese. Dejar el monitor lo decide únicamente lord-sessiond (RP_UNDISPLAY), nunca un error */
         for (int k = nlost - 1; k >= 0; k--) input_remove(&s.input, lost[k]);
