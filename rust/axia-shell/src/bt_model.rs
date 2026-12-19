@@ -1,5 +1,5 @@
 //! BlueZ object-path validation and model removal, shared with the C transport.
-use crate::dbus_reader::Reader;
+use crate::{dbus_reader::Reader, power_transport::Message};
 use std::ffi::{c_char, c_int, CStr};
 use std::io::Write;
 
@@ -238,6 +238,106 @@ pub unsafe extern "C" fn bt_apply_props(
     state.pos = reader.pos;
     if result.is_none() {
         state.err = 1;
+    }
+}
+
+unsafe fn read_interfaces(
+    model: *mut Model,
+    path: *const c_char,
+    reader: &mut Reader<'_>,
+) -> Option<()> {
+    reader.each(8, |r| {
+        r.align(8)?;
+        let iface = r.string()?;
+        // Reader::string verified the NUL immediately following the slice.
+        let mut state = ReadState {
+            bytes: r.bytes.as_ptr(),
+            len: r.bytes.len(),
+            pos: r.pos,
+            big: i32::from(r.big),
+            err: 0,
+        };
+        bt_apply_props(model, path, iface.as_ptr().cast(), &mut state);
+        r.pos = state.pos;
+        (state.err == 0).then_some(())
+    })
+}
+
+/// # Safety
+/// The model, path, reader and reader bytes must remain live during this call.
+#[no_mangle]
+pub unsafe extern "C" fn axia_bt_parse_ifaces(
+    model: *mut Model,
+    path: *const c_char,
+    state: *mut ReadState,
+) {
+    let Some(state) = state.as_mut() else { return };
+    if state.err != 0 {
+        return;
+    }
+    if model.is_null()
+        || path.is_null()
+        || state.pos > state.len
+        || state.len > isize::MAX as usize
+        || (state.bytes.is_null() && state.len != 0)
+    {
+        state.err = 1;
+        return;
+    }
+    let bytes = if state.len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(state.bytes, state.len)
+    };
+    let mut reader = Reader {
+        bytes,
+        pos: state.pos,
+        big: state.big != 0,
+    };
+    let result = read_interfaces(model, path, &mut reader);
+    state.pos = reader.pos;
+    if result.is_none() {
+        state.err = 1;
+    }
+}
+
+/// # Safety
+/// The model and message must remain live and distinct during this call.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn bt_parse_managed(
+    model: *mut Model,
+    message: *const Message,
+) -> c_int {
+    let Some(message) = message.as_ref() else {
+        return -1;
+    };
+    if model.is_null()
+        || message.sig.is_null()
+        || CStr::from_ptr(message.sig).to_bytes() != b"a{oa{sa{sv}}}"
+        || (message.body.is_null() && message.body_len != 0)
+    {
+        return -1;
+    }
+    let bytes = if message.body_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(message.body, message.body_len as usize)
+    };
+    let mut reader = Reader {
+        bytes,
+        pos: 0,
+        big: message.big_endian != 0,
+    };
+    let result = reader.each(8, |r| {
+        r.align(8)?;
+        let path = r.string()?;
+        // Reader::string verified the NUL immediately following the slice.
+        read_interfaces(model, path.as_ptr().cast(), r)
+    });
+    if result.is_some() {
+        0
+    } else {
+        -1
     }
 }
 
@@ -616,6 +716,73 @@ mod tests {
         out.push(sig.len() as u8);
         out.extend_from_slice(sig);
         out.push(0);
+    }
+    fn wire_array(out: &mut Vec<u8>, big: bool) -> (usize, usize) {
+        wire_align(out, 4);
+        let header = out.len();
+        wire_u32(out, 0, big);
+        wire_align(out, 8);
+        (header, out.len())
+    }
+    fn wire_end(out: &mut [u8], array: (usize, usize), big: bool) {
+        let n = (out.len() - array.1) as u32;
+        let encoded = if big {
+            n.to_be_bytes()
+        } else {
+            n.to_le_bytes()
+        };
+        out[array.0..array.0 + 4].copy_from_slice(&encoded);
+    }
+    #[test]
+    fn managed_objects_and_added_interfaces_reject_truncation() {
+        for big in [false, true] {
+            let mut body = Vec::new();
+            let objects = wire_array(&mut body, big);
+            wire_align(&mut body, 8);
+            wire_string(&mut body, b"/org/bluez/hci0/dev_00_AA_01_01_00_01", big);
+            let interfaces_pos = body.len();
+            let interfaces = wire_array(&mut body, big);
+            wire_align(&mut body, 8);
+            wire_string(&mut body, b"org.bluez.Device1", big);
+            let props = wire_array(&mut body, big);
+            wire_property(&mut body, b"Alias", b"s", big);
+            wire_string(&mut body, "Fone 🎧".as_bytes(), big);
+            wire_property(&mut body, b"Connected", b"b", big);
+            wire_u32(&mut body, 1, big);
+            wire_end(&mut body, props, big);
+            wire_end(&mut body, interfaces, big);
+            wire_end(&mut body, objects, big);
+            let mut message: Message = unsafe { std::mem::zeroed() };
+            message.sig = c"a{oa{sa{sv}}}".as_ptr();
+            message.body = body.as_ptr();
+            message.body_len = body.len() as u32;
+            message.big_endian = u8::from(big);
+            let mut model: Model = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { bt_parse_managed(&mut model, &message) }, 0);
+            assert_eq!(model.ndevices, 1);
+            assert_eq!(field(&model.devices[0].alias), "Fone 🎧".as_bytes());
+            assert_eq!(model.devices[0].connected, 1);
+            let mut added: Model = unsafe { std::mem::zeroed() };
+            let mut state = ReadState {
+                bytes: body.as_ptr(),
+                len: body.len(),
+                pos: interfaces_pos,
+                big: i32::from(big),
+                err: 0,
+            };
+            unsafe {
+                axia_bt_parse_ifaces(
+                    &mut added,
+                    c"/org/bluez/hci0/dev_00_AA_01_01_00_01".as_ptr(),
+                    &mut state,
+                );
+            }
+            assert_eq!((state.err, state.pos, added.ndevices), (0, body.len(), 1));
+            message.body_len -= 1;
+            assert_eq!(unsafe { bt_parse_managed(&mut model, &message) }, -1);
+            message.sig = c"s".as_ptr();
+            assert_eq!(unsafe { bt_parse_managed(&mut model, &message) }, -1);
+        }
     }
     #[test]
     fn properties_parse_both_endiannesses_and_reject_truncation() {

@@ -38,29 +38,10 @@ extern BtDevice *axia_bt_model_device(BtModel *model, const char *path, int crea
 static BtAdapter *adapter(BtModel *m, const char *path, int create) { return axia_bt_model_adapter(m, path, create); }
 static BtDevice *device(BtModel *m, const char *path, int create) { return axia_bt_model_device(m, path, create); }
 
-/* a{sa{sv}} for one object */
-static void parse_ifaces(BtModel *m, const char *path, DRd *r) {
-    size_t end = dr_arr(r, 8);
-    while (!r->err && dr_more(r, end)) {
-        dr_struct(r);
-        const char *iface = dr_str(r, NULL);
-        if (r->err || !iface) break;
-        bt_apply_props(m, path, iface, r);
-    }
-}
-
-int bt_parse_managed(BtModel *m, const DMsg *msg) {
-    if (!msg->sig || strcmp(msg->sig, "a{oa{sa{sv}}}")) return -1;
-    DRd r;
-    dr_init(&r, msg);
-    size_t end = dr_arr(&r, 8);
-    while (!r.err && dr_more(&r, end)) {
-        dr_struct(&r);
-        const char *path = dr_str(&r, NULL);
-        if (r.err || !path) break;
-        parse_ifaces(m, path, &r);
-    }
-    return r.err ? -1 : 0;
+/* Rust reads BlueZ interface dictionaries; the caller owns the reader. */
+extern void axia_bt_parse_ifaces(BtModel *model, const char *path, DRd *reader);
+static void parse_ifaces(BtModel *model, const char *path, DRd *reader) {
+    axia_bt_parse_ifaces(model, path, reader);
 }
 
 /* ---- events ---- */
