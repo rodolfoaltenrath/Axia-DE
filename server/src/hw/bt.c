@@ -143,60 +143,12 @@ int bt_parse_managed(BtModel *m, const DMsg *msg) {
 
 /* ---- events ---- */
 
-static void dev_json(HBuf *b, const BtDevice *d) {
-    hb_printf(b, "{\"path\":");
-    hb_str(b, d->path);
-    hb_printf(b, ",\"address\":");
-    hb_str(b, d->address);
-    hb_printf(b, ",\"name\":");
-    hb_str(b, d->alias[0] ? d->alias : d->name[0] ? d->name : d->address);
-    hb_printf(b, ",\"named\":%s,\"icon\":", d->name[0] || (d->alias[0] && strcmp(d->alias, d->address)) ? "true" : "false");
-    hb_str(b, d->icon);
-    hb_printf(b, ",\"class\":%u,\"appearance\":%u,\"paired\":%s,\"trusted\":%s,\"connected\":%s,\"blocked\":%s,\"busy\":%s,\"battery\":%d",
-              d->cls, d->appearance, d->paired || d->bonded ? "true" : "false", d->trusted ? "true" : "false", d->connected ? "true" : "false",
-              d->blocked ? "true" : "false", d->busy ? "true" : "false", d->battery);
-    if (d->has_rssi) hb_printf(b, ",\"rssi\":%d", d->rssi);
-    hb_printf(b, "}");
-}
-
+/* Rust builds the snapshot; the returned buffer is owned by the caller. */
+extern char *axia_bt_state_json(const BtModel *model, int available, int agent, int active,
+                                int id, const char *kind, const char *path, const char *value);
 char *bt_state_json(void) {
-    HBuf b = { 0 };
-    const BtAdapter *a = model.nadapters ? &model.adapters[0] : NULL;
-    hb_printf(&b, "{\"available\":%s,\"agent\":%s,\"adapter\":", owner[0] ? "true" : "false", agent_ok ? "true" : "false");
-    if (a) {
-        hb_printf(&b, "{\"path\":");
-        hb_str(&b, a->path);
-        hb_printf(&b, ",\"address\":");
-        hb_str(&b, a->address);
-        hb_printf(&b, ",\"name\":");
-        hb_str(&b, a->alias);
-        hb_printf(&b, ",\"powered\":%s,\"discoverable\":%s,\"discovering\":%s}", a->powered ? "true" : "false",
-                  a->discoverable ? "true" : "false", a->discovering ? "true" : "false");
-    } else hb_printf(&b, "null");
-    hb_printf(&b, ",\"devices\":[");
-    int first = 1;
-    for (int i = 0; i < model.ndevices; i++) {
-        const BtDevice *d = &model.devices[i];
-        if (a && strcmp(d->adapter, a->path)) continue;     /* the first adapter's devices */
-        if (!first) hb_printf(&b, ",");
-        first = 0;
-        dev_json(&b, d);
-    }
-    hb_printf(&b, "],\"prompt\":");
-    if (prompt.active) {
-        const BtDevice *d = device(&model, prompt.dev, 0);
-        hb_printf(&b, "{\"id\":%d,\"kind\":", prompt.id);
-        hb_str(&b, prompt.kind);
-        hb_printf(&b, ",\"device\":");
-        hb_str(&b, prompt.dev);
-        hb_printf(&b, ",\"name\":");
-        hb_str(&b, d ? (d->alias[0] ? d->alias : d->name[0] ? d->name : d->address) : "");
-        hb_printf(&b, ",\"value\":");
-        hb_str(&b, prompt.value);
-        hb_printf(&b, "}");
-    } else hb_printf(&b, "null");
-    hb_printf(&b, "}");
-    return hb_take(&b);
+    return axia_bt_state_json(&model, owner[0] != 0, agent_ok, prompt.active, prompt.id,
+                              prompt.kind, prompt.dev, prompt.value);
 }
 
 void bt_flush_events(void) {

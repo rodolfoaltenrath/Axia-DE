@@ -1,5 +1,6 @@
 //! BlueZ object-path validation and model removal, shared with the C transport.
 use std::ffi::{c_char, c_int, CStr};
+use std::io::Write;
 
 const ADAPTERS: usize = 4;
 const DEVICES: usize = 64;
@@ -158,6 +159,153 @@ pub unsafe extern "C" fn bt_remove_object(
     }
 }
 
+fn quote(out: &mut Vec<u8>, text: &[u8]) {
+    axia_codecs::json::quote(text, out);
+}
+fn boolean(v: c_int) -> &'static str {
+    if v != 0 {
+        "true"
+    } else {
+        "false"
+    }
+}
+fn name(device: &Device) -> &[u8] {
+    if device.alias[0] != 0 {
+        field(&device.alias)
+    } else if device.name[0] != 0 {
+        field(&device.name)
+    } else {
+        field(&device.address)
+    }
+}
+fn state_json(
+    model: &Model,
+    available: bool,
+    agent: bool,
+    prompt: Option<(i32, &[u8], &[u8], &[u8])>,
+) -> Option<Vec<u8>> {
+    let na = usize::try_from(model.nadapters)
+        .ok()
+        .filter(|n| *n <= ADAPTERS)?;
+    let nd = usize::try_from(model.ndevices)
+        .ok()
+        .filter(|n| *n <= DEVICES)?;
+    let adapter = model.adapters[..na].first();
+    let devices = &model.devices[..nd];
+    let mut out = Vec::new();
+    write!(
+        out,
+        "{{\"available\":{},\"agent\":{},\"adapter\":",
+        available, agent
+    )
+    .ok()?;
+    if let Some(a) = adapter {
+        out.extend_from_slice(b"{\"path\":");
+        quote(&mut out, field(&a.path));
+        out.extend_from_slice(b",\"address\":");
+        quote(&mut out, field(&a.address));
+        out.extend_from_slice(b",\"name\":");
+        quote(&mut out, field(&a.alias));
+        write!(
+            out,
+            ",\"powered\":{},\"discoverable\":{},\"discovering\":{}}}",
+            boolean(a.powered),
+            boolean(a.discoverable),
+            boolean(a.discovering)
+        )
+        .ok()?;
+    } else {
+        out.extend_from_slice(b"null");
+    }
+    out.extend_from_slice(b",\"devices\":[");
+    let mut first = true;
+    for d in devices {
+        if adapter.is_some_and(|a| field(&d.adapter) != field(&a.path)) {
+            continue;
+        }
+        if !first {
+            out.push(b',');
+        }
+        first = false;
+        out.extend_from_slice(b"{\"path\":");
+        quote(&mut out, field(&d.path));
+        out.extend_from_slice(b",\"address\":");
+        quote(&mut out, field(&d.address));
+        out.extend_from_slice(b",\"name\":");
+        quote(&mut out, name(d));
+        let named = d.name[0] != 0 || (d.alias[0] != 0 && field(&d.alias) != field(&d.address));
+        write!(out, ",\"named\":{},\"icon\":", named).ok()?;
+        quote(&mut out, field(&d.icon));
+        write!(out, ",\"class\":{},\"appearance\":{},\"paired\":{},\"trusted\":{},\"connected\":{},\"blocked\":{},\"busy\":{},\"battery\":{}", d.cls, d.appearance, d.paired != 0 || d.bonded != 0, boolean(d.trusted), boolean(d.connected), boolean(d.blocked), boolean(d.busy), d.battery).ok()?;
+        if d.has_rssi != 0 {
+            write!(out, ",\"rssi\":{}", d.rssi).ok()?;
+        }
+        out.push(b'}');
+    }
+    out.extend_from_slice(b"],\"prompt\":");
+    if let Some((id, kind, path, value)) = prompt {
+        let label = devices
+            .iter()
+            .find(|d| field(&d.path) == path)
+            .map(name)
+            .unwrap_or(b"");
+        write!(out, "{{\"id\":{},\"kind\":", id).ok()?;
+        quote(&mut out, kind);
+        out.extend_from_slice(b",\"device\":");
+        quote(&mut out, path);
+        out.extend_from_slice(b",\"name\":");
+        quote(&mut out, label);
+        out.extend_from_slice(b",\"value\":");
+        quote(&mut out, value);
+        out.push(b'}');
+    } else {
+        out.extend_from_slice(b"null");
+    }
+    out.push(b'}');
+    Some(out)
+}
+
+/// # Safety
+/// Model and any non-null prompt strings must be valid for this call.
+#[no_mangle]
+pub unsafe extern "C" fn axia_bt_state_json(
+    model: *const Model,
+    available: c_int,
+    agent: c_int,
+    active: c_int,
+    id: c_int,
+    kind: *const c_char,
+    path: *const c_char,
+    value: *const c_char,
+) -> *mut c_char {
+    let Some(model) = model.as_ref() else {
+        return std::ptr::null_mut();
+    };
+    let prompt = if active != 0 {
+        if kind.is_null() || path.is_null() || value.is_null() {
+            return std::ptr::null_mut();
+        }
+        Some((
+            id,
+            CStr::from_ptr(kind).to_bytes(),
+            CStr::from_ptr(path).to_bytes(),
+            CStr::from_ptr(value).to_bytes(),
+        ))
+    } else {
+        None
+    };
+    let Some(out) = state_json(model, available != 0, agent != 0, prompt) else {
+        return std::ptr::null_mut();
+    };
+    let result = libc::malloc(out.len() + 1).cast::<u8>();
+    if result.is_null() {
+        return std::ptr::null_mut();
+    }
+    std::ptr::copy_nonoverlapping(out.as_ptr(), result, out.len());
+    *result.add(out.len()) = 0;
+    result.cast()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +369,44 @@ mod tests {
             );
         }
         assert_eq!(m.ndevices, 0);
+    }
+    #[test]
+    fn state_json_filters_adapter_and_preserves_names_and_prompt() {
+        let mut m: Model = unsafe { std::mem::zeroed() };
+        m.nadapters = 1;
+        m.ndevices = 2;
+        write(&mut m.adapters[0].path, "/org/bluez/hci0");
+        write(&mut m.devices[0].path, "/org/bluez/hci0/dev_00");
+        write(&mut m.devices[0].adapter, "/org/bluez/hci0");
+        write(&mut m.devices[0].address, "AA:BB");
+        write(&mut m.devices[0].alias, "Fone \"azul\"");
+        m.devices[0].bonded = 1;
+        m.devices[0].battery = -1;
+        m.devices[0].rssi = -67;
+        m.devices[0].has_rssi = 1;
+        write(&mut m.devices[1].adapter, "/org/bluez/hci1");
+        let output = state_json(
+            &m,
+            true,
+            false,
+            Some((7, b"confirm", b"/org/bluez/hci0/dev_00", b"1234")),
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(value["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(value["devices"][0]["name"], "Fone \"azul\"");
+        assert_eq!(value["devices"][0]["paired"], true);
+        assert_eq!(value["devices"][0]["rssi"], -67);
+        assert_eq!(value["prompt"]["name"], "Fone \"azul\"");
+        assert_eq!(value["prompt"]["id"], 7);
+        m.nadapters = 0;
+        m.devices[0].has_rssi = 0;
+        let output = state_json(&m, false, false, None).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(value["adapter"], serde_json::Value::Null);
+        assert_eq!(value["devices"].as_array().unwrap().len(), 2);
+        assert!(value["devices"][0].get("rssi").is_none());
+        m.ndevices = 65;
+        assert!(state_json(&m, false, false, None).is_none());
     }
 }
