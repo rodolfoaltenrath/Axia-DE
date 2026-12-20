@@ -2566,8 +2566,9 @@ int main(int argc, char **argv) {
             if (pfd[2 + i].revents & POLLIN) { input_ready = 1; input_dispatch(&s.input, i, on_input, &s); }
             if (pfd[2 + i].revents & (POLLERR | POLLHUP | POLLNVAL)) lost[nlost++] = i;
         }
-        /* Deliver game input before other event handlers and the next render. */
-        if (input_ready && wl_fullscreen_active()) wl_flush_input();
+        /* Deliver captured game input before other handlers and the next render,
+         * including locked pointers in borderless or windowed games. */
+        if (input_ready && (wl_fullscreen_active() || wl_pointer_locked())) wl_flush_input();
         /* un dispositivo que dejó de servir (desenchufado, o revocado al cambiar de sesión): se cierra
          * solo ese. Dejar el monitor lo decide únicamente lord-sessiond (RP_UNDISPLAY), nunca un error */
         for (int k = nlost - 1; k >= 0; k--) input_remove(&s.input, lost[k]);
