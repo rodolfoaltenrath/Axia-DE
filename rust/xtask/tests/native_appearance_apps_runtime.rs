@@ -18,8 +18,14 @@ fn migrated_app_views_observe_native_appearance_without_theme_transport() {
             let report=ui::run_ui_with_capture(repo,&kind,&driver,mode,width,"appearance.png",|path|{
                 let pixels=image::open(path).unwrap().into_rgb8();
                 if *app != "camera" {
-                    let color=if mode=="light" {[46,52,54]} else {[238,238,236]};
-                    let dim=if mode=="light" {[104,108,109]} else {[170,170,170]};
+                    // Photos uses the shared app surface palette, rather than
+                    // the original native widget text colors used by the others.
+                    let (color,dim)=match (*app,mode) {
+                        ("photos","light") => ([29,29,31],[110,110,118]),
+                        ("photos",_) => ([242,242,245],[157,157,166]),
+                        (_,"light") => ([46,52,54],[104,108,109]),
+                        _ => ([238,238,236],[170,170,170]),
+                    };
                     let text=pixels.pixels().filter(|p|p.0==color||p.0==dim).count();
                     assert!(text>20,"native text palette was not painted: {app}/{mode}/{width}, {text}");
                 }
