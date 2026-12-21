@@ -394,6 +394,138 @@ fn field(bytes: &[c_char]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast(), len) }
 }
 
+/// Decoded Agent1 call. The transport retains the original message until a reply is sent.
+#[repr(C)]
+pub struct AgentRequest {
+    kind: [c_char; 20],
+    device: [c_char; 128],
+    value: [c_char; 20],
+}
+
+fn agent_copy<const N: usize>(dst: &mut [c_char; N], src: &[u8]) {
+    *dst = [0; N];
+    for (to, from) in dst.iter_mut().zip(src.iter().take(N - 1)) {
+        *to = *from as c_char;
+    }
+}
+
+/// Returns: unhandled, denied, unknown, invalid device, invalid args, release,
+/// cancel, automatic authorization, or a prompt (0 through 8 respectively).
+/// The system bus has already validated the message body and owns its storage.
+#[no_mangle]
+pub unsafe extern "C" fn axia_bt_agent_request(
+    model: *const Model,
+    owner: *const c_char,
+    message: *const Message,
+    output: *mut AgentRequest,
+) -> c_int {
+    let (Some(message), Some(output)) = (message.as_ref(), output.as_mut()) else {
+        return 0;
+    };
+    *output = AgentRequest {
+        kind: [0; 20],
+        device: [0; 128],
+        value: [0; 20],
+    };
+    if message.path.is_null()
+        || CStr::from_ptr(message.path).to_bytes() != b"/org/lordos/BluetoothAgent"
+    {
+        return 0;
+    }
+    if owner.is_null()
+        || CStr::from_ptr(owner).to_bytes().is_empty()
+        || message.sender.is_null()
+        || CStr::from_ptr(owner).to_bytes() != CStr::from_ptr(message.sender).to_bytes()
+    {
+        return 1;
+    }
+    if message.iface.is_null()
+        || CStr::from_ptr(message.iface).to_bytes() != b"org.bluez.Agent1"
+        || message.member.is_null()
+    {
+        return 2;
+    }
+    let member = CStr::from_ptr(message.member).to_bytes();
+    if member == b"Release" {
+        return 5;
+    }
+    if member == b"Cancel" {
+        return 6;
+    }
+    let signature = if message.sig.is_null() {
+        &[][..]
+    } else {
+        CStr::from_ptr(message.sig).to_bytes()
+    };
+    if signature.first() != Some(&b'o') || (message.body.is_null() && message.body_len != 0) {
+        return 3;
+    }
+    let bytes = if message.body_len == 0 {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts(message.body, message.body_len as usize)
+    };
+    let mut reader = Reader {
+        bytes,
+        pos: 0,
+        big: message.big_endian != 0,
+    };
+    let Some(device) = reader.string() else {
+        return 3;
+    };
+    if !valid_path(device) || !device.windows(5).any(|s| s == b"/dev_") {
+        return 3;
+    }
+    let (kind, value) = match (member, signature) {
+        (b"RequestPinCode", b"o") => (b"pin".as_slice(), Vec::new()),
+        (b"RequestPasskey", b"o") => (b"passkey".as_slice(), Vec::new()),
+        (b"RequestAuthorization", b"o") => (b"authorize".as_slice(), Vec::new()),
+        (b"AuthorizeService", b"os") => {
+            let Some(model) = model.as_ref() else {
+                return 4;
+            };
+            let Some(n) = usize::try_from(model.ndevices)
+                .ok()
+                .filter(|n| *n <= DEVICES)
+            else {
+                return 4;
+            };
+            if model.devices[..n]
+                .iter()
+                .any(|d| field(&d.path) == device && (d.paired != 0 || d.bonded != 0))
+            {
+                return 7;
+            }
+            (b"service".as_slice(), Vec::new())
+        }
+        (b"RequestConfirmation", b"ou") | (b"DisplayPasskey", b"ouq") => {
+            let Some(key) = reader.u32() else { return 4 };
+            let kind = if member == b"RequestConfirmation" {
+                b"confirm".as_slice()
+            } else {
+                b"display-passkey".as_slice()
+            };
+            (kind, format!("{key:06}").into_bytes())
+        }
+        (b"DisplayPinCode", b"os") => {
+            let Some(pin) = reader.string() else { return 4 };
+            (
+                b"display-pin".as_slice(),
+                if pin.len() <= 16 {
+                    pin.to_vec()
+                } else {
+                    Vec::new()
+                },
+            )
+        }
+        _ => return 2,
+    };
+    agent_copy(&mut output.kind, kind);
+    agent_copy(&mut output.device, device);
+    agent_copy(&mut output.value, &value);
+    8
+}
+
 /// # Safety
 /// `model` and `path` must be valid on the compositor thread; returned pointers
 /// borrow fixed model storage and are invalidated by removal or model reset.
@@ -779,6 +911,144 @@ mod tests {
             n.to_le_bytes()
         };
         out[array.0..array.0 + 4].copy_from_slice(&encoded);
+    }
+    #[test]
+    fn agent_validates_owner_decodes_requests_and_authorizes_only_paired_devices() {
+        for big in [false, true] {
+            let path = c"/org/bluez/hci0/dev_00_AA_01_01_00_01";
+            let mut model: Model = unsafe { std::mem::zeroed() };
+            let mut body = Vec::new();
+            wire_string(&mut body, path.to_bytes(), big);
+            wire_u32(&mut body, 12345, big);
+            let mut msg: Message = unsafe { std::mem::zeroed() };
+            msg.path = c"/org/lordos/BluetoothAgent".as_ptr();
+            msg.iface = c"org.bluez.Agent1".as_ptr();
+            msg.sender = c":1.20".as_ptr();
+            msg.member = c"RequestConfirmation".as_ptr();
+            msg.sig = c"ou".as_ptr();
+            msg.body = body.as_ptr();
+            msg.body_len = body.len() as u32;
+            msg.big_endian = u8::from(big);
+            let mut out: AgentRequest = unsafe { std::mem::zeroed() };
+            let call = |msg: &Message, out: &mut AgentRequest| unsafe {
+                axia_bt_agent_request(&model, c":1.20".as_ptr(), msg, out)
+            };
+            assert_eq!(call(&msg, &mut out), 8);
+            assert_eq!(field(&out.kind), b"confirm");
+            assert_eq!(field(&out.value), b"012345");
+            assert_eq!(field(&out.device), path.to_bytes());
+            msg.sender = c":1.21".as_ptr();
+            assert_eq!(call(&msg, &mut out), 1);
+            msg.sender = c":1.20".as_ptr();
+            msg.iface = c"wrong".as_ptr();
+            assert_eq!(call(&msg, &mut out), 2);
+            msg.iface = c"org.bluez.Agent1".as_ptr();
+            msg.body_len -= 1;
+            assert_eq!(call(&msg, &mut out), 4);
+            msg.body_len = body.len() as u32;
+            msg.member = c"AuthorizeService".as_ptr();
+            msg.sig = c"os".as_ptr();
+            assert_eq!(call(&msg, &mut out), 8);
+            assert_eq!(field(&out.kind), b"service");
+            let device = unsafe { axia_bt_model_device(&mut model, path.as_ptr(), 1) };
+            unsafe {
+                (*device).bonded = 1;
+            }
+            assert_eq!(
+                unsafe { axia_bt_agent_request(&model, c":1.20".as_ptr(), &msg, &mut out) },
+                7
+            );
+            msg.member = c"Cancel".as_ptr();
+            assert_eq!(
+                unsafe { axia_bt_agent_request(&model, c":1.20".as_ptr(), &msg, &mut out) },
+                6
+            );
+            msg.path = c"/other".as_ptr();
+            assert_eq!(
+                unsafe { axia_bt_agent_request(&model, c":1.20".as_ptr(), &msg, &mut out) },
+                0
+            );
+        }
+    }
+    #[test]
+    fn agent_checks_signatures_device_paths_and_display_pin() {
+        let model: Model = unsafe { std::mem::zeroed() };
+        let mut body = Vec::new();
+        wire_string(&mut body, b"/org/bluez/hci0/dev_00_AA_01_01_00_01", false);
+        wire_string(&mut body, b"abcd", false);
+        let mut msg: Message = unsafe { std::mem::zeroed() };
+        msg.path = c"/org/lordos/BluetoothAgent".as_ptr();
+        msg.iface = c"org.bluez.Agent1".as_ptr();
+        msg.sender = c":1.1".as_ptr();
+        msg.member = c"DisplayPinCode".as_ptr();
+        msg.sig = c"os".as_ptr();
+        msg.body = body.as_ptr();
+        msg.body_len = body.len() as u32;
+        let mut out: AgentRequest = unsafe { std::mem::zeroed() };
+        let call = |msg: &Message, out: &mut AgentRequest| unsafe {
+            axia_bt_agent_request(&model, c":1.1".as_ptr(), msg, out)
+        };
+        assert_eq!(call(&msg, &mut out), 8);
+        assert_eq!(field(&out.kind), b"display-pin");
+        assert_eq!(field(&out.value), b"abcd");
+        msg.sig = c"o".as_ptr();
+        assert_eq!(call(&msg, &mut out), 2);
+        msg.sig = c"s".as_ptr();
+        assert_eq!(call(&msg, &mut out), 3);
+        msg.sig = c"os".as_ptr();
+        msg.body_len = 1;
+        assert_eq!(call(&msg, &mut out), 3);
+        msg.member = c"Release".as_ptr();
+        assert_eq!(call(&msg, &mut out), 5);
+        msg.sender = std::ptr::null();
+        assert_eq!(call(&msg, &mut out), 1);
+    }
+    #[test]
+    fn agent_routes_all_supported_methods_and_limits_display_pin() {
+        let model: Model = unsafe { std::mem::zeroed() };
+        let mut body = Vec::new();
+        wire_string(&mut body, b"/org/bluez/hci1/dev_00_11_22_33_44_55", false);
+        wire_string(&mut body, b"12345678901234567", false);
+        let mut msg: Message = unsafe { std::mem::zeroed() };
+        msg.path = c"/org/lordos/BluetoothAgent".as_ptr();
+        msg.iface = c"org.bluez.Agent1".as_ptr();
+        msg.sender = c":1.1".as_ptr();
+        msg.sig = c"o".as_ptr();
+        msg.body = body.as_ptr();
+        msg.body_len = body.len() as u32;
+        let mut out: AgentRequest = unsafe { std::mem::zeroed() };
+        for (method, kind) in [
+            (c"RequestPinCode", b"pin".as_slice()),
+            (c"RequestPasskey", b"passkey".as_slice()),
+            (c"RequestAuthorization", b"authorize".as_slice()),
+        ] {
+            msg.member = method.as_ptr();
+            assert_eq!(
+                unsafe { axia_bt_agent_request(&model, c":1.1".as_ptr(), &msg, &mut out) },
+                8
+            );
+            assert_eq!(field(&out.kind), kind);
+        }
+        msg.member = c"DisplayPinCode".as_ptr();
+        msg.sig = c"os".as_ptr();
+        assert_eq!(
+            unsafe { axia_bt_agent_request(&model, c":1.1".as_ptr(), &msg, &mut out) },
+            8
+        );
+        assert!(field(&out.value).is_empty());
+        msg.member = c"NotAMethod".as_ptr();
+        assert_eq!(
+            unsafe { axia_bt_agent_request(&model, c":1.1".as_ptr(), &msg, &mut out) },
+            2
+        );
+        let mut invalid = Vec::new();
+        wire_string(&mut invalid, b"/org/bluez/hci0", false);
+        msg.body = invalid.as_ptr();
+        msg.body_len = invalid.len() as u32;
+        assert_eq!(
+            unsafe { axia_bt_agent_request(&model, c":1.1".as_ptr(), &msg, &mut out) },
+            3
+        );
     }
     #[test]
     fn managed_objects_and_added_interfaces_reject_truncation() {

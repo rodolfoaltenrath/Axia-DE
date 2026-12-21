@@ -94,51 +94,28 @@ static void prompt_drop(void) {
 
 static void agent_reject(const DMsg *m, const char *why) { dbus_error(sysbus_conn(), m, "org.bluez.Error.Rejected", why); }
 
+typedef struct { char kind[20], device[128], value[20]; } AgentRequest;
+extern int axia_bt_agent_request(const BtModel *, const char *, const DMsg *, AgentRequest *);
+
 static int on_call(DMsg *m) {
-    if (!m->path || strcmp(m->path, AGENT_PATH)) return 0;
-    if (!owner[0] || !m->sender || strcmp(m->sender, owner)) {    /* only bluetoothd talks to the agent */
-        dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.AccessDenied", "not bluetoothd");
-        return 1;
-    }
-    if (!m->iface || strcmp(m->iface, AGENT_IFACE) || !m->member) {
-        dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.UnknownMethod", "unknown method");
-        return 1;
-    }
-    const char *mem = m->member, *sig = m->sig ? m->sig : "";
-    DRd r;
-    dr_init(&r, m);
-    if (!strcmp(mem, "Release")) { dbus_reply(sysbus_conn(), m, NULL, NULL); agent_ok = 0; dirty = 1; return 1; }
-    if (!strcmp(mem, "Cancel")) { prompt_drop(); dbus_reply(sysbus_conn(), m, NULL, NULL); return 1; }
-    const char *dev = sig[0] == 'o' ? dr_str(&r, NULL) : NULL;
-    if (r.err || !dev || !is_device_path(dev)) { dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.InvalidArgs", "device"); return 1; }
-    const char *kind = NULL;
-    char value[20] = "";
-    if (!strcmp(mem, "RequestPinCode") && !strcmp(sig, "o")) kind = "pin";
-    else if (!strcmp(mem, "RequestPasskey") && !strcmp(sig, "o")) kind = "passkey";
-    else if (!strcmp(mem, "RequestConfirmation") && !strcmp(sig, "ou")) { kind = "confirm"; snprintf(value, sizeof value, "%06u", dr_u32(&r)); }
-    else if (!strcmp(mem, "RequestAuthorization") && !strcmp(sig, "o")) kind = "authorize";
-    else if (!strcmp(mem, "AuthorizeService") && !strcmp(sig, "os")) {
-        const BtDevice *d = device(&model, dev, 0);
-        /* a device that went through pairing (the user confirmed it) may use its services */
-        if (d && (d->paired || d->bonded)) { dbus_reply(sysbus_conn(), m, NULL, NULL); return 1; }
-        kind = "service";
-    } else if (!strcmp(mem, "DisplayPinCode") && !strcmp(sig, "os")) {
-        const char *pin = dr_str(&r, NULL);
-        kind = "display-pin";
-        snprintf(value, sizeof value, "%s", pin && strlen(pin) <= 16 ? pin : "");
-    } else if (!strcmp(mem, "DisplayPasskey") && !strcmp(sig, "ouq")) {
-        kind = "display-passkey";
-        snprintf(value, sizeof value, "%06u", dr_u32(&r));
-    } else { dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.UnknownMethod", "unknown method"); return 1; }
-    if (r.err) { dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.InvalidArgs", "args"); return 1; }
+    AgentRequest request;
+    int action = axia_bt_agent_request(&model, owner, m, &request);
+    if (!action) return 0;
+    if (action == 1) { dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.AccessDenied", "not bluetoothd"); return 1; }
+    if (action == 2) { dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.UnknownMethod", "unknown method"); return 1; }
+    if (action == 3 || action == 4) { dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.InvalidArgs", action == 3 ? "device" : "args"); return 1; }
+    if (action == 5) { dbus_reply(sysbus_conn(), m, NULL, NULL); agent_ok = 0; dirty = 1; return 1; }
+    if (action == 6) { prompt_drop(); dbus_reply(sysbus_conn(), m, NULL, NULL); return 1; }
+    if (action == 7) { dbus_reply(sysbus_conn(), m, NULL, NULL); return 1; }
+    if (action != 8) return 0;
     if (prompt.active) { dbus_error(sysbus_conn(), &prompt.call, "org.bluez.Error.Canceled", "replaced"); prompt_drop(); }
-    int display_only = !strncmp(kind, "display-", 8);
+    int display_only = !strncmp(request.kind, "display-", 8);
     if (display_only) dbus_reply(sysbus_conn(), m, NULL, NULL);       /* informational: answered now */
     prompt.id = next_prompt++;
     prompt.active = 1;
-    snprintf(prompt.kind, sizeof prompt.kind, "%s", kind);
-    snprintf(prompt.dev, sizeof prompt.dev, "%s", dev);
-    snprintf(prompt.value, sizeof prompt.value, "%s", value);
+    snprintf(prompt.kind, sizeof prompt.kind, "%s", request.kind);
+    snprintf(prompt.dev, sizeof prompt.dev, "%s", request.device);
+    snprintf(prompt.value, sizeof prompt.value, "%s", request.value);
     prompt.call = *m;
     m->raw = NULL;                      /* ours now: freed by prompt_drop */
     if (display_only) prompt.call.flags |= DBUS_NO_REPLY;
