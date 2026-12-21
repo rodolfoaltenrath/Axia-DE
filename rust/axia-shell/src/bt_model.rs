@@ -75,8 +75,8 @@ pub struct Device {
 pub struct Model {
     pub(super) adapters: [Adapter; ADAPTERS],
     pub(super) nadapters: c_int,
-    devices: [Device; DEVICES],
-    ndevices: c_int,
+    pub(super) devices: [Device; DEVICES],
+    pub(super) ndevices: c_int,
 }
 
 #[repr(C)]

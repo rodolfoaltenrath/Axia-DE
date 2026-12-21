@@ -1,4 +1,4 @@
-/* sysbus.h — one connection to the D-Bus system bus for Settings (BlueZ in hw/bt.c,
+/* sysbus.h — one connection to the D-Bus system bus for Settings (BlueZ in axia-shell/src/bt_service.rs,
  * power-profiles-daemon in axia-shell/src/ppd.rs), with our own D-Bus client (vault/dbus.c). Asynchronous:
  * replies go to callbacks by serial, signals and incoming method calls to the registered
  * handlers. Its fd is in the main loop's poll; nothing is polled. Only Hello blocks (at start). */

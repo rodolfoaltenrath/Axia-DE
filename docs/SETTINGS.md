@@ -58,7 +58,7 @@ pairing, Sound with a Bluetooth headset, a Linux app's notification and Files' "
 | Page | Sidebar group | Code |
 |---|---|---|
 | Displays | with Appearance, Wallpaper, Desktop & Dock | `apps/settings/displays.rs`, `hw/display.c`, `rust/axia-codecs/src/edid.rs` (EDID and modes), `rust/axia-codecs/src/night.rs`, `kms.c` |
-| Bluetooth | with Network and Sound | `apps/settings/hardware.rs`, `hw/bt.c`, `rust/axia-shell/src/sysbus.rs` |
+| Bluetooth | with Network and Sound | `apps/settings/hardware.rs`, `rust/axia-shell/src/bt_service.rs`, `rust/axia-shell/src/sysbus.rs` |
 | Notifications | with Sound | `apps/settings/personal.rs`, `sdk/notify.js`, `hw/notifyd.c` |
 | Date & Time | with Language & Region | `apps/settings/hardware.rs`, `rust/axia-shell/src/hw_start.rs` (timedated) |
 | Default Apps | with Keyboard and Trackpad | `apps/settings/privacy.rs`, `sdk/defaults.js`, `hw/defaults.c`, `hw/mimeapps.c` |
@@ -186,7 +186,8 @@ most five minutes apart otherwise); no JavaScript timer drives it.
 ## Bluetooth
 
 
-`hw/bt.c` talks to BlueZ (`bluetoothd`, Debian package `bluez`) on the system bus with our own D-Bus
+The Rust Bluetooth service (`rust/axia-shell/src/bt_service.rs`, `bt_model.rs`, `bt_agent.rs` and
+`bt_actions.rs`) talks to BlueZ (`bluetoothd`, Debian package `bluez`) on the system bus with our own D-Bus
 client (`vault/dbus.c`, plus `dbus_connect_system()`). One connection for Settings
 (`rust/axia-shell/src/sysbus.rs`) carries Bluetooth, power profiles and timedated,
 with replies matched by serial and signals dispatched to handlers. The wire codec
@@ -204,7 +205,7 @@ the coordinator with simulated backends and a private `dbus-daemon`.
 - **Pairing agent.** axia-server exports `org.bluez.Agent1` at `/org/lordos/BluetoothAgent` with
   the `KeyboardDisplay` capability and becomes the default agent. PIN, passkey, numeric comparison
   and authorization requests are drawn by the system (`BluetoothPrompt`, outside any app) and
-  answered with `lord.bt.answer`; PINs are 1–16 alphanumerics and passkeys 0–999999, validated in C.
+  answered with `lord.bt.answer`; PINs are 1–16 alphanumerics and passkeys 0–999999, validated in Rust.
   Calls to the agent from anyone but bluetoothd are refused. A device that went through pairing may
   use its services without asking again.
 

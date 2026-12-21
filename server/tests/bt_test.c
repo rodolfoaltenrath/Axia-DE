@@ -1,4 +1,4 @@
-/* bt_test.c — BlueZ parsing for Settings → Bluetooth (src/hw/bt.c), without a bus: messages
+/* bt_test.c — BlueZ parsing for Settings → Bluetooth (axia-shell), without a bus: messages
  * are built with our own D-Bus writer (vault/dbus.c), parsed by the strict reader and fed to
  * the model. Covers GetManagedObjects, PropertiesChanged-style dictionaries, Battery1, removal,
  * object path validation and the state JSON. Run by `make test` (mk/settings.mk). */

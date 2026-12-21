@@ -60,7 +60,7 @@ int  bt_forget(const char *dev_path);
 int  bt_answer(int id, int accept, const char *value);
 void bt_flush_events(void);             /* once per main-loop turn: sends "bt" if it changed */
 
-/* ---- parsing, exposed for tests/bt_test.c ---- */
+/* ---- parsing, exposed for existing integration tests ---- */
 BtModel *bt_model(void);
 /* Applies an interface's a{sv} properties (r positioned at the array) to the object at path. */
 void bt_apply_props(BtModel *mdl, const char *path, const char *iface, DRd *r);

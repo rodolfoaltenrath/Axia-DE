@@ -35,11 +35,11 @@ use tests::mock::{
 
 #[repr(C)]
 pub struct Snapshot {
-    id: c_int,
-    active: c_int,
-    kind: [c_char; 20],
-    device: [c_char; 128],
-    value: [c_char; 20],
+    pub(super) id: c_int,
+    pub(super) active: c_int,
+    pub(super) kind: [c_char; 20],
+    pub(super) device: [c_char; 128],
+    pub(super) value: [c_char; 20],
 }
 impl Default for Snapshot {
     fn default() -> Self {
