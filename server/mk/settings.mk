@@ -16,12 +16,11 @@ build/settings-hw-test: tests/settings_hw_test.c src/hw/hw_admin.c src/hw/jbuf.c
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/settings_hw_test.c src/hw/hw_admin.c src/hw/jbuf.c $(RUST_LIB) $(BENCH_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 	./$@ || { rm -f $@; exit 1; }
-# BlueZ parsing (GetManagedObjects, PropertiesChanged, Battery1, paths, state JSON) without a bus.
+# Rust integration exercises BlueZ parsing against the existing D-Bus wire codec.
 test: build/bt-test
-BT_TEST_SRC := tests/bt_test.c src/vault/dbus.c
-build/bt-test: $(BT_TEST_SRC) $(HW_HDR) $(RUST_LIB)
+build/bt-test: tests/bt_test.rs build/hardware-start-dbus.o $(HW_HDR) $(RUST_LIB)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ $(BT_TEST_SRC) $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
+	$(RUSTC) --edition=2021 --test -C link-arg=build/hardware-start-dbus.o -L native=$(dir $(abspath $(RUST_LIB))) -o $@ $<
 	./$@ || { rm -f $@; exit 1; }
 # power_supply, uevents, the Store's hardware facts and the browsers' title bar switch live in
 # rust/axia-hw (src/hw/{power,uevent,hwscan,brframe}.h are their C ABI); their tests are cargo tests there

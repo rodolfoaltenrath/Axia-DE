@@ -227,7 +227,7 @@ the coordinator with simulated backends and a private `dbus-daemon`.
 Tested with `btvirt -l2` (bluez-test-tools) on VM 118: two virtual controllers on one virtual
 radio. hci1 plays a headset (class 0x240404, discoverable, a `bluetoothctl` agent fed through a
 FIFO); from Settings on hci0: discovery, pairing with the numeric-comparison prompt, connection,
-the HFP output and input in Sound, disconnect and forget. Unit tests: `build/bt-test` (managed
+the HFP output and input in Sound, disconnect and forget. Rust integration tests: `build/bt-test` (managed
 objects, property dictionaries, battery, truncated input, removal, paths, state JSON). **Not tested
 with real hardware** (no controller in the VMs).
 
@@ -522,7 +522,7 @@ The validators are unit-tested in `build/settings-hw-test`.
   `rpi-eeprom-update` report parser (the real report from a Pi 5, verdicts that disagree with the
   numbers, repeated or missing lines, bad time stamps and release names, the Pi 4's VL805 block, the
   BCM2712 check).
-- `build/bt-test` (`make test`): BlueZ parsing. 32 checks.
+- `build/bt-test` (`make test`): Rust integration tests for BlueZ parsing with the D-Bus wire codec.
 - `cargo test -p axia-hw --test brframe`: the browsers' title bar switch (Chromium `Preferences`,
   Firefox `user.js`, running browsers, hostile profile folders). 90 checks.
 - `cargo test -p axia-fan` (`make test`): curves, hysteresis, `fan.json`, the socket requests and the fan
