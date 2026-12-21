@@ -3,27 +3,23 @@
 #include "jbuf.h"
 #include "sysbus.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define BLUEZ "org.bluez"
 #define AGENT_PATH "/org/lordos/BluetoothAgent"
-#define AGENT_IFACE "org.bluez.Agent1"
 
 static BtModel model;
 static BtEvent emit;
 static char owner[128];                 /* org.bluez's unique name, "" if not running */
 static int dirty, agent_ok;
 
-/* the agent request waiting for the user (one at a time) */
-static struct {
-    int id, active;
-    DMsg call;                          /* kept to reply later (we own call.raw) */
-    char kind[20], dev[128], value[20];
-} prompt;
-static int next_prompt = 1;
+typedef struct { int id, active; char kind[20], dev[128], value[20]; } AgentSnapshot;
+extern void axia_bt_agent_snapshot(AgentSnapshot *);
+extern void axia_bt_agent_drop(void);
+extern int axia_bt_agent_displaying(void);
+extern int axia_bt_agent_on_call(const BtModel *, const char *, DMsg *);
 
 BtModel *bt_model(void) { return &model; }
 int bt_available(void) { return owner[0] != 0; }
@@ -42,6 +38,8 @@ static BtDevice *device(BtModel *m, const char *path, int create) { return axia_
 extern char *axia_bt_state_json(const BtModel *model, int available, int agent, int active,
                                 int id, const char *kind, const char *path, const char *value);
 char *bt_state_json(void) {
+    AgentSnapshot prompt;
+    axia_bt_agent_snapshot(&prompt);
     return axia_bt_state_json(&model, owner[0] != 0, agent_ok, prompt.active, prompt.id,
                               prompt.kind, prompt.dev, prompt.value);
 }
@@ -86,77 +84,16 @@ static void on_signal(const DMsg *m) {
 
 /* ---- agent ---- */
 
-static void prompt_drop(void) {
-    if (prompt.active) dbus_msg_free(&prompt.call);
-    prompt.active = 0;
-    dirty = 1;
-}
-
-static void agent_reject(const DMsg *m, const char *why) { dbus_error(sysbus_conn(), m, "org.bluez.Error.Rejected", why); }
-
-typedef struct { char kind[20], device[128], value[20]; } AgentRequest;
-extern int axia_bt_agent_request(const BtModel *, const char *, const DMsg *, AgentRequest *);
-
-static int on_call(DMsg *m) {
-    AgentRequest request;
-    int action = axia_bt_agent_request(&model, owner, m, &request);
-    if (!action) return 0;
-    if (action == 1) { dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.AccessDenied", "not bluetoothd"); return 1; }
-    if (action == 2) { dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.UnknownMethod", "unknown method"); return 1; }
-    if (action == 3 || action == 4) { dbus_error(sysbus_conn(), m, "org.freedesktop.DBus.Error.InvalidArgs", action == 3 ? "device" : "args"); return 1; }
-    if (action == 5) { dbus_reply(sysbus_conn(), m, NULL, NULL); agent_ok = 0; dirty = 1; return 1; }
-    if (action == 6) { prompt_drop(); dbus_reply(sysbus_conn(), m, NULL, NULL); return 1; }
-    if (action == 7) { dbus_reply(sysbus_conn(), m, NULL, NULL); return 1; }
-    if (action != 8) return 0;
-    if (prompt.active) { dbus_error(sysbus_conn(), &prompt.call, "org.bluez.Error.Canceled", "replaced"); prompt_drop(); }
-    int display_only = !strncmp(request.kind, "display-", 8);
-    if (display_only) dbus_reply(sysbus_conn(), m, NULL, NULL);       /* informational: answered now */
-    prompt.id = next_prompt++;
-    prompt.active = 1;
-    snprintf(prompt.kind, sizeof prompt.kind, "%s", request.kind);
-    snprintf(prompt.dev, sizeof prompt.dev, "%s", request.device);
-    snprintf(prompt.value, sizeof prompt.value, "%s", request.value);
-    prompt.call = *m;
-    m->raw = NULL;                      /* ours now: freed by prompt_drop */
-    if (display_only) prompt.call.flags |= DBUS_NO_REPLY;
+void axia_bt_agent_dirty(void) { dirty = 1; }
+void axia_bt_agent_release(void) { agent_ok = 0; dirty = 1; }
+void axia_bt_agent_publish(void) {
     dirty = 1;
     bt_flush_events();
     char *j = bt_state_json();
     if (j && emit) emit("bt-prompt", j);
     free(j);
-    return 1;
 }
-
-int bt_answer(int id, int accept, const char *value) {
-    if (!prompt.active || id != prompt.id) return -1;
-    DMsg *m = &prompt.call;
-    DConn *c = sysbus_conn();
-    const char *k = prompt.kind;
-    if (!strncmp(k, "display-", 8)) { prompt_drop(); return 0; }
-    if (!accept) { agent_reject(m, "rejected by the user"); prompt_drop(); return 0; }
-    if (!strcmp(k, "pin")) {
-        size_t n = value ? strlen(value) : 0;
-        int ok = n >= 1 && n <= 16;
-        for (size_t i = 0; ok && i < n; i++) if (!isalnum((unsigned char)value[i])) ok = 0;
-        if (!ok) return -1;
-        DBuf b;
-        dw_init(&b);
-        dw_str(&b, value);
-        dbus_reply(c, m, "s", &b);
-        dw_free(&b);
-    } else if (!strcmp(k, "passkey")) {
-        char *e = NULL;
-        unsigned long v = value ? strtoul(value, &e, 10) : 0;
-        if (!value || !*value || *e || v > 999999) return -1;
-        DBuf b;
-        dw_init(&b);
-        dw_u32(&b, (uint32_t)v);
-        dbus_reply(c, m, "u", &b);
-        dw_free(&b);
-    } else dbus_reply(c, m, NULL, NULL);
-    prompt_drop();
-    return 0;
-}
+static int on_call(DMsg *m) { return axia_bt_agent_on_call(&model, owner, m); }
 
 /* ---- startup and owner changes ---- */
 
@@ -201,7 +138,9 @@ static void on_owner(const char *name, const char *now) {
     snprintf(owner, sizeof owner, "%s", now ? now : "");
     if (!owner[0]) {
         memset(&model, 0, sizeof model);
-        if (prompt.active) prompt_drop();
+        AgentSnapshot prompt;
+        axia_bt_agent_snapshot(&prompt);
+        if (prompt.active) axia_bt_agent_drop();
         agent_ok = 0;
         dirty = 1;
         return;
@@ -239,7 +178,7 @@ static void op_done(const DMsg *m, void *ctx) {
         if (!r.err && text && *text) { snprintf(full, sizeof full, "%s: %s", err, text); err = full; }
     }
     /* a code that was only shown has done its work, whether the pairing took or not: nothing else closes it */
-    if (!strcmp(o->op, "pair") && prompt.active && !strncmp(prompt.kind, "display-", 8)) prompt_drop();
+    if (!strcmp(o->op, "pair") && axia_bt_agent_displaying()) axia_bt_agent_drop();
     BtDevice *d = o->path[0] ? device(&model, o->path, 0) : NULL;
     if (!strcmp(o->op, "pair") && !err && d) {
         /* paired: trust it (reconnects without asking) and connect */

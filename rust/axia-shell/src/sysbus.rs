@@ -21,7 +21,7 @@ type Call = unsafe extern "C" fn(*mut Message) -> c_int;
 type Owner = unsafe extern "C" fn(*const c_char, *const c_char);
 
 #[repr(C)]
-struct Conn {
+pub(super) struct Conn {
     fd: c_int,
     serial: u32,
     unique: [u8; 256],

@@ -397,9 +397,9 @@ fn field(bytes: &[c_char]) -> &[u8] {
 /// Decoded Agent1 call. The transport retains the original message until a reply is sent.
 #[repr(C)]
 pub struct AgentRequest {
-    kind: [c_char; 20],
-    device: [c_char; 128],
-    value: [c_char; 20],
+    pub(super) kind: [c_char; 20],
+    pub(super) device: [c_char; 128],
+    pub(super) value: [c_char; 20],
 }
 
 fn agent_copy<const N: usize>(dst: &mut [c_char; N], src: &[u8]) {

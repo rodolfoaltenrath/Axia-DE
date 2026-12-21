@@ -15,6 +15,8 @@ mod sysbus;
 mod ppd;
 #[path = "bt_model.rs"]
 mod bt_model;
+#[path = "bt_agent.rs"]
+mod bt_agent;
 
 #[derive(Default)]
 struct BatteryRefresh {
