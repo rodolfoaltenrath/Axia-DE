@@ -41,10 +41,10 @@ pub unsafe extern "C" fn bt_path_valid(path: *const c_char) -> c_int {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Adapter {
-    path: [c_char; 96],
+    pub(super) path: [c_char; 96],
     address: [c_char; 20],
     alias: [c_char; 96],
-    powered: c_int,
+    pub(super) powered: c_int,
     discoverable: c_int,
     discovering: c_int,
     pairable: c_int,
@@ -52,8 +52,8 @@ pub struct Adapter {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Device {
-    path: [c_char; 128],
-    adapter: [c_char; 96],
+    pub(super) path: [c_char; 128],
+    pub(super) adapter: [c_char; 96],
     address: [c_char; 20],
     name: [c_char; 96],
     alias: [c_char; 96],
@@ -69,12 +69,12 @@ pub struct Device {
     rssi: c_int,
     has_rssi: c_int,
     battery: c_int,
-    busy: c_int,
+    pub(super) busy: c_int,
 }
 #[repr(C)]
 pub struct Model {
-    adapters: [Adapter; ADAPTERS],
-    nadapters: c_int,
+    pub(super) adapters: [Adapter; ADAPTERS],
+    pub(super) nadapters: c_int,
     devices: [Device; DEVICES],
     ndevices: c_int,
 }

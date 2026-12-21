@@ -17,6 +17,8 @@ mod ppd;
 mod bt_model;
 #[path = "bt_agent.rs"]
 mod bt_agent;
+#[path = "bt_actions.rs"]
+mod bt_actions;
 
 #[derive(Default)]
 struct BatteryRefresh {
