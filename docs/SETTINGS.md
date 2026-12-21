@@ -373,7 +373,8 @@ write; the SDK revision signal still refreshes the compatibility privacy UI.
   `NotificationClosed`, `ActionInvoked`), so GTK, Qt, Electron and `notify-send` notifications
   become LordOS banners with the app's icon and actions, and follow the same per-app settings (the
   key is `linux:<desktop id>`, from the `desktop-entry` hint). The Rust notification codec reads
-  the message, limits actions and reduces markup to text; sender identification remains in the C server.
+  the message, limits actions and reduces markup to text. Rust also owns the bounded sender-check
+  queue and enforces its fail-closed policy; the C server handles the bus connection and dispatch.
 
 
 ## Date & Time

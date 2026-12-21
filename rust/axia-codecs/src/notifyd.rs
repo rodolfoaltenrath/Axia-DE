@@ -5,6 +5,10 @@ use std::{
     ptr,
 };
 
+#[cfg(target_os = "linux")]
+#[path = "notifyd_pending.rs"]
+mod pending;
+
 #[repr(C)]
 pub struct Message {
     kind: u8,

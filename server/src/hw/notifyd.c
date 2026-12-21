@@ -1,9 +1,6 @@
 /* notifyd.c — org.freedesktop.Notifications server (see notifyd.h). */
 #include "notifyd.h"
 #include "../vault/dbus.h"
-#include "../fw/rules.h"
-#include "../sec/appid.h"
-#include "../sec/restrict.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,12 +15,13 @@ static int up;
 static uint32_t next_id = 1;
 static NotifydEvent emit;
 
-/* Notify calls waiting for the bus to say who sent them (GetConnectionUnixProcessID). */
-#define MAX_PENDING 32
-#define PENDING_MS  3000
-static struct { uint32_t serial; DMsg call; double since; } pending[MAX_PENDING];
-static int npending;
-static int (*app_of_pid)(uint32_t pid, char *out, size_t n);
+/* Pending calls and sender verification belong to Rust. */
+extern int axia_notifyd_pending_full(void);
+extern int axia_notifyd_pending_count(void);
+extern int axia_notifyd_pending_push(uint32_t serial, DMsg *message, double since);
+extern void axia_notifyd_pending_reply(const DMsg *, void (*finish)(const DMsg *, int), void (*free_message)(DMsg *));
+extern int axia_notifyd_pending_expire(double now, void (*finish)(const DMsg *, int), void (*free_message)(DMsg *));
+extern void axia_notifyd_pending_clear(void (*free_message)(DMsg *));
 
 static double mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 
@@ -73,20 +71,6 @@ static void on_notify(const DMsg *m) {
     free(js);
 }
 
-static int app_of_pid_proc(uint32_t pid, char *out, size_t n) { return appid_of_pid(pid, out, n); }
-
-void notifyd_set_app_of_pid(int (*fn)(uint32_t pid, char *out, size_t n)) { app_of_pid = fn; }
-
-/* Shown or not: only a PID the bus gave us whose process is outside any restricted app's scope.
- * Fails closed: no PID, or a process we can't read (it already exited), is not shown. */
-static int pid_blocked(uint32_t pid) {
-    char app[FW_APP_MAX];
-    if (!pid) return 1;
-    int r = (app_of_pid ? app_of_pid : app_of_pid_proc)(pid, app, sizeof app);
-    if (r < 0) return 1;
-    return r == 0 && restrict_blocks(app, FW_R_NO_NOTIFICATIONS);
-}
-
 /* A restricted app's notification: not shown, but answered with a real id (and closed at once),
  * so the app doesn't treat it as an error. */
 static void drop_notify(const DMsg *m) {
@@ -104,9 +88,11 @@ static void drop_notify(const DMsg *m) {
     notifyd_closed(id, 3);
 }
 
+static void finish_notify(const DMsg *m, int blocked) { if (blocked) drop_notify(m); else on_notify(m); }
+
 /* Asks the bus who sent the Notify; the call waits in `pending`. 1 kept, 0 handled now. */
 static int ask_sender(DMsg *m) {
-    if (!m->sender || npending == MAX_PENDING) {
+    if (!m->sender || axia_notifyd_pending_full()) {
         dbus_error(&conn, m, "org.freedesktop.DBus.Error.LimitsExceeded", "too many notifications at once");
         return 0;
     }
@@ -118,29 +104,16 @@ static int ask_sender(DMsg *m) {
     uint32_t s = dbus_send(&conn, &h, &b);
     dw_free(&b);
     if (!s) { drop_notify(m); return 0; }      /* fail closed: who sent it is unknown */
-    pending[npending].serial = s;
-    pending[npending].call = *m;
-    pending[npending].since = mono_ms();
-    npending++;
-    return 1;
+    if (axia_notifyd_pending_push(s, m, mono_ms())) return 1;
+    drop_notify(m);                             /* queue changed: still fail closed */
+    return 0;
 }
 
 /* The bus's answer about a pending Notify. Only the bus itself may answer (its sender can't be
  * forged: the bus daemon sets it); a reply from anyone else is ignored. An error, an odd answer
  * or no answer within PENDING_MS: the notification is dropped (with a valid id). */
 static void on_sender(const DMsg *m) {
-    if (!m->sender || strcmp(m->sender, "org.freedesktop.DBus")) return;
-    for (int i = 0; i < npending; i++) {
-        if (pending[i].serial != m->reply_serial) continue;
-        DMsg call = pending[i].call;
-        pending[i] = pending[--npending];
-        uint32_t pid = 0;
-        if (m->type == DBUS_RETURN && m->sig && !strcmp(m->sig, "u")) { DRd r; dr_init(&r, m); pid = dr_u32(&r); if (r.err) pid = 0; }
-        if (pid_blocked(pid)) drop_notify(&call);
-        else on_notify(&call);
-        dbus_msg_free(&call);
-        return;
-    }
+    axia_notifyd_pending_reply(m, finish_notify, dbus_msg_free);
 }
 
 /* 1 if the message was kept (a Notify waiting for its sender), 0 if the caller frees it. */
@@ -206,18 +179,8 @@ int notifyd_start(NotifydEvent fn) {
 }
 
 void notifyd_tick(void) {
-    if (!up || !npending) return;
-    double now = mono_ms();
-    int dropped = 0;
-    for (int i = 0; i < npending;) {                /* the bus never answered: fail closed */
-        if (now - pending[i].since < PENDING_MS) { i++; continue; }
-        DMsg call = pending[i].call;
-        pending[i] = pending[--npending];
-        drop_notify(&call);
-        dbus_msg_free(&call);
-        dropped = 1;
-    }
-    if (dropped) dbus_flush(&conn);
+    if (!up || !axia_notifyd_pending_count()) return;
+    if (axia_notifyd_pending_expire(mono_ms(), finish_notify, dbus_msg_free)) dbus_flush(&conn);
 }
 
 void notifyd_dispatch(void) {
@@ -228,8 +191,7 @@ void notifyd_dispatch(void) {
     notifyd_tick();
     if (r < 0 || dbus_flush(&conn) < 0) {
         fprintf(stderr, "notifyd: lost the session bus\n");
-        for (int i = 0; i < npending; i++) dbus_msg_free(&pending[i].call);
-        npending = 0;
+        axia_notifyd_pending_clear(dbus_msg_free);
         dbus_close(&conn);
         up = 0;
     }

@@ -367,7 +367,7 @@ settings folder isn't named after its id can't save its settings.
 reachable (NetworkManager, UPower, BlueZ...); a session-bus filtering proxy with an allowlist
 would let more apps keep their D-Bus integrations and is the next step.
 
-**Notifications (`hw/notifyd.c`).** Before a `Notify` is shown, the server asks the bus for the
+**Notifications (`hw/notifyd.c`, `rust/axia-codecs/src/notifyd_pending.rs`).** Before a `Notify` is shown, the server asks the bus for the
 caller's PID (`GetConnectionUnixProcessID`); only an answer whose sender is `org.freedesktop.DBus`
 counts (the bus daemon sets the sender: another client can't forge it). The PID's cgroup gives
 its app scope (`rust/axia-codecs/src/appid.rs`); if that app is restricted the notification is dropped and the call
