@@ -91,7 +91,7 @@ mod wayland;
 mod x11;
 mod window_policy;
 mod portal_chooser;
-mod dbus_reader;
+use axia_codecs::dbus_reader;
 mod canvas_shadow;
 mod canvas_ops;
 mod glass_pacing;

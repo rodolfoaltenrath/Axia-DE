@@ -59,6 +59,10 @@ pub mod edid;
 // The strict JSON reader (server/src/sec/json.h).
 #[cfg(not(feature = "secure-memory"))]
 pub mod json;
+#[cfg(not(feature = "secure-memory"))]
+pub mod dbus_reader;
+#[cfg(not(feature = "secure-memory"))]
+mod notifyd;
 // The firewall's rule store and decider (server/src/fw/rules.h).
 #[cfg(not(feature = "secure-memory"))]
 mod fwrules;

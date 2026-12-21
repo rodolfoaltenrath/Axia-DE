@@ -1,6 +1,5 @@
 /* notifyd.c — org.freedesktop.Notifications server (see notifyd.h). */
 #include "notifyd.h"
-#include "jbuf.h"
 #include "../vault/dbus.h"
 #include "../fw/rules.h"
 #include "../sec/appid.h"
@@ -31,29 +30,6 @@ static double mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, 
 int notifyd_fd(void) { return up ? conn.fd : -1; }
 int notifyd_wants_write(void) { return up && dbus_pending_out(&conn); }
 
-void notifyd_plain(const char *in, char *out, size_t n) {
-    size_t o = 0;
-    if (!n) return;
-    for (const char *p = in; *p && o + 1 < n;) {
-        if (*p == '<') {                                    /* a tag: dropped (a <br> becomes a newline) */
-            const char *e = strchr(p, '>');
-            if (!e) break;
-            if (!strncmp(p, "<br", 3) && o + 1 < n) out[o++] = '\n';
-            p = e + 1;
-            continue;
-        }
-        if (*p == '&') {
-            static const struct { const char *ent; char c; } ents[] = { { "&amp;", '&' }, { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' } };
-            int done = 0;
-            for (size_t i = 0; i < sizeof ents / sizeof ents[0]; i++)
-                if (!strncmp(p, ents[i].ent, strlen(ents[i].ent))) { out[o++] = ents[i].c; p += strlen(ents[i].ent); done = 1; break; }
-            if (done) continue;
-        }
-        out[o++] = *p++;
-    }
-    out[o] = 0;
-}
-
 static void reply_caps(const DMsg *m) {
     DBuf b;
     dw_init(&b);
@@ -77,66 +53,22 @@ static void reply_info(const DMsg *m) {
     dw_free(&b);
 }
 
+extern char *axia_notifyd_json(const DMsg *message, uint32_t next, uint32_t *id, int *generated);
 static void on_notify(const DMsg *m) {
-    DRd r;
-    dr_init(&r, m);
-    const char *app = dr_str(&r, NULL);
-    uint32_t replaces = dr_u32(&r);
-    const char *icon = dr_str(&r, NULL), *summary = dr_str(&r, NULL), *body = dr_str(&r, NULL);
-    (void)icon;
-    HBuf j = { 0 };
-    char plain[2048];
-    hb_printf(&j, "{\"actions\":[");
-    size_t end = dr_arr(&r, 4);
-    int na = 0;
-    while (!r.err && dr_more(&r, end)) {
-        const char *key = dr_str(&r, NULL);
-        const char *label = dr_more(&r, end) ? dr_str(&r, NULL) : NULL;
-        if (r.err || !key || !label || na >= 3) continue;
-        notifyd_plain(label, plain, 96);
-        hb_printf(&j, "%s[", na++ ? "," : "");
-        hb_str(&j, key);
-        hb_printf(&j, ",");
-        hb_str(&j, plain);
-        hb_printf(&j, "]");
-    }
-    char desktop[160] = "";
-    int urgency = 1;
-    end = dr_arr(&r, 8);
-    while (!r.err && dr_more(&r, end)) {
-        dr_struct(&r);
-        const char *k = dr_str(&r, NULL), *sig = dr_variant(&r);
-        if (r.err || !k || !sig) break;
-        if (!strcmp(k, "desktop-entry") && !strcmp(sig, "s")) { const char *v = dr_str(&r, NULL); snprintf(desktop, sizeof desktop, "%s", v ? v : ""); }
-        else if (!strcmp(k, "urgency") && !strcmp(sig, "y")) urgency = dr_u8(&r);
-        else dr_skip(&r, sig);
-    }
-    int32_t timeout = dr_i32(&r);
-    if (r.err || !app || !summary || !body) {
-        free(hb_take(&j));
+    uint32_t id = 0;
+    int generated = 0;
+    char *js = axia_notifyd_json(m, next_id, &id, &generated);
+    if (!js) {
         dbus_error(&conn, m, "org.freedesktop.DBus.Error.InvalidArgs", "Notify(susssasa{sv}i)");
         return;
     }
-    uint32_t id = replaces ? replaces : next_id++;
+    if (generated) next_id++;
     if (!next_id) next_id = 1;
-    hb_printf(&j, "],\"id\":%u,\"replaces\":%s,\"urgency\":%d,\"timeout\":%d,\"app\":", id, replaces ? "true" : "false", urgency, timeout);
-    notifyd_plain(app, plain, 128);
-    hb_str(&j, plain);
-    hb_printf(&j, ",\"desktop\":");
-    hb_str(&j, desktop);
-    hb_printf(&j, ",\"title\":");
-    notifyd_plain(summary, plain, 256);
-    hb_str(&j, plain);
-    hb_printf(&j, ",\"body\":");
-    notifyd_plain(body, plain, sizeof plain);
-    hb_str(&j, plain);
-    hb_printf(&j, "}");
     DBuf b;
     dw_init(&b);
     dw_u32(&b, id);
     dbus_reply(&conn, m, "u", &b);
     dw_free(&b);
-    char *js = hb_take(&j);
     if (js && emit) emit("notify", js);
     free(js);
 }

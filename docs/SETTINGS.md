@@ -372,7 +372,8 @@ write; the SDK revision signal still refreshes the compatibility privacy UI.
   (spec 1.2: `Notify`, `CloseNotification`, `GetCapabilities`, `GetServerInformation`,
   `NotificationClosed`, `ActionInvoked`), so GTK, Qt, Electron and `notify-send` notifications
   become LordOS banners with the app's icon and actions, and follow the same per-app settings (the
-  key is `linux:<desktop id>`, from the `desktop-entry` hint). Body markup is reduced to text.
+  key is `linux:<desktop id>`, from the `desktop-entry` hint). The Rust notification codec reads
+  the message, limits actions and reduces markup to text; sender identification remains in the C server.
 
 
 ## Date & Time
