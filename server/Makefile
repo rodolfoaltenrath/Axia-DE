@@ -496,7 +496,7 @@ build/defaults-test: tests/defaults_test.c $(LAUNCH_CLI_SRC) src/apps.h $(wildca
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/defaults_test.c $(LAUNCH_CLI_SRC) $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
 	./$@ || { rm -f $@; exit 1; }
 # tests/notifyd_cli.c: the real notification server on a private bus, for tests/fwlinux/notify.sh
-NOTIFYD_CLI_SRC := src/hw/notifyd.c src/vault/dbus.c src/fw/fwmap.c
+NOTIFYD_CLI_SRC := src/vault/dbus.c src/fw/fwmap.c
 test: build/notifyd-cli build/notifyd-test
 build/notifyd-test: tests/notifyd_test.c $(NOTIFYD_CLI_SRC) $(wildcard src/hw/*.h src/sec/*.h src/fw/*.h src/vault/*.h) $(CODEC_LIB)
 	@mkdir -p build

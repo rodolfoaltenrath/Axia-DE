@@ -87,7 +87,7 @@ function command(action, extra = {}) { return applyReply(rawRequest(action, extr
 //   grouping: 'app' | 'off', apps: { [app]: { allow, style: 'banner' | 'alert' | 'none', sound, lock } },
 //   seen: [app ids that have notified] }
 // app is an app id ('backup'), a package id, or 'linux:<desktop id or name>' for Linux apps
-// (org.freedesktop.Notifications, server/src/hw/notifyd.c). For .lpk packages "allow" is the
+// (org.freedesktop.Notifications, Rust notifyd service). For .lpk packages "allow" is the
 // sandbox's "notifications" permission (the same switch as in Privacy & Security).
 export const NOTIFY_DEFAULTS = { dnd: false, schedule: { on: false, from: 22 * 60, to: 7 * 60 }, grouping: 'app', apps: {}, seen: [] };
 export const notifyPrefs = (s) => appHost

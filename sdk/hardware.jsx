@@ -287,7 +287,7 @@ export function BluetoothPrompt() {
           onClick: () => valid && answer(true) })])));
 }
 
-// ---- Linux apps' notifications (org.freedesktop.Notifications, server/src/hw/notifyd.c) ----
+// ---- Linux apps' notifications (org.freedesktop.Notifications, Rust notifyd service) ----
 
 const fromLinux = new Map();            // D-Bus id → our notification id
 function linuxNotify(n) {

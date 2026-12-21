@@ -1,5 +1,5 @@
 #!/bin/bash
-# notify.sh — "no notifications" for Linux apps: the notification server (src/hw/notifyd.c) asks
+# notify.sh — "no notifications" for Linux apps: the Rust notification server asks
 # the bus for the caller's PID, maps it to its app scope and drops the restricted app's
 # notifications, still answering with a valid id. Runs the real server (build/notifyd-cli) on a
 # private session bus and notify-send inside an app scope. Applies to the next notification.

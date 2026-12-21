@@ -750,7 +750,7 @@ dismissNotification(id);
 - `notifyHistory`: the last 50 of the session, in memory only.
 - Up to three actions per notification. The API is stable: Clock and Backups use it.
 - Linux apps reach the same banners through the session's `org.freedesktop.Notifications` server
-  (`server/src/hw/notifyd.c`), with per-app settings in Settings → Notifications (`SETTINGS.md`).
+  (`rust/axia-codecs/src/notifyd_service.rs`), with per-app settings in Settings → Notifications (`SETTINGS.md`).
 
 ### Screenshots
 

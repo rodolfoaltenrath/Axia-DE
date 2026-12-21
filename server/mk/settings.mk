@@ -2,7 +2,7 @@
 # Bluetooth (BlueZ over our own D-Bus client), battery and power, date and time, default apps.
 # Objects are added to axia-server as extra prerequisites ($^ in its link rule takes them).
 HW_SRC := src/hw/jbuf.c src/hw/display.c \
-          src/hw/notifyd.c src/ui/js_hw.c \
+          src/ui/js_hw.c \
           src/sysreport/hwsnap.c \
           src/ui/js_fan.c
 HW_HDR := $(wildcard src/hw/*.h) src/apps.h $(wildcard src/sysreport/*.h) $(wildcard src/fan/*.h) src/ui/js_hw.h src/ui/js_fan.h src/kms.h src/vault/dbus.h

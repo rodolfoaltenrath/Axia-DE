@@ -8,6 +8,9 @@ use std::{
 #[cfg(target_os = "linux")]
 #[path = "notifyd_pending.rs"]
 mod pending;
+#[cfg(target_os = "linux")]
+#[path = "notifyd_service.rs"]
+mod service;
 
 #[repr(C)]
 pub struct Message {

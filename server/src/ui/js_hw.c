@@ -407,7 +407,7 @@ static JSValue f_td_refresh(JSContext *c, JSValueConst t, int argc, JSValueConst
 
 static const JSCFunctionListEntry td_funcs[] = { JS_CFUNC_DEF("refresh", 0, f_td_refresh) };
 
-/* ---- lord.notifyd (Linux apps' notifications, hw/notifyd.c) ---- */
+/* ---- lord.notifyd (Linux apps' notifications, Rust notifyd service) ---- */
 
 static JSValue f_nd_closed(JSContext *c, JSValueConst t, int argc, JSValueConst *argv) {
     (void)t;

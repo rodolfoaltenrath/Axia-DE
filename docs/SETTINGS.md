@@ -59,7 +59,7 @@ pairing, Sound with a Bluetooth headset, a Linux app's notification and Files' "
 |---|---|---|
 | Displays | with Appearance, Wallpaper, Desktop & Dock | `apps/settings/displays.rs`, `hw/display.c`, `rust/axia-codecs/src/edid.rs` (EDID and modes), `rust/axia-codecs/src/night.rs`, `kms.c` |
 | Bluetooth | with Network and Sound | `apps/settings/hardware.rs`, `rust/axia-shell/src/bt_service.rs`, `rust/axia-shell/src/sysbus.rs` |
-| Notifications | with Sound | `apps/settings/personal.rs`, `sdk/notify.js`, `hw/notifyd.c` |
+| Notifications | with Sound | `apps/settings/personal.rs`, `sdk/notify.js`, `rust/axia-codecs/src/notifyd_service.rs` |
 | Date & Time | with Language & Region | `apps/settings/hardware.rs`, `rust/axia-shell/src/hw_start.rs` (timedated) |
 | Default Apps | with Keyboard and Trackpad | `apps/settings/privacy.rs`, `sdk/defaults.js`, `hw/defaults.c`, `hw/mimeapps.c` |
 | Energy (Battery) | with Privacy | `apps/settings/hardware.rs`, `rust/axia-hw/src/power.rs`, `rust/axia-shell/src/ppd.rs` |
@@ -82,8 +82,8 @@ the time fields keep `direction: 'ltr'`.
         │
         ▼
  server/src/hw/   display.c ─ kms.c (modeset, gamma LUT, DPMS)        uevent.c (netlink: drm,
-                  bt.c, Rust ppd ─ Rust sysbus ─ vault/dbus.c (system bus) power_supply, backlight)
-                  notifyd.c ─ vault/dbus.c (session bus)              power (sysfs, Rust)
+                  Rust Bluetooth, ppd ─ Rust sysbus ─ vault/dbus.c (system bus) power_supply, backlight)
+                  Rust notifyd ─ vault/dbus.c (session bus)           power (sysfs, Rust)
                   defaults.c, mimeapps.c (~/.config/mimeapps.list)
         │
         ▼  root work: closed admin actions (hw/hw_admin.c)
@@ -368,13 +368,14 @@ write; the SDK revision signal still refreshes the compatibility privacy UI.
 - **Do Not Disturb:** manual, and every day on a schedule. Notifications are kept in the history
   without a banner or sound.
 - **Grouping:** several banners from the same app collapse into one with "+N".
-- **Linux apps:** `hw/notifyd.c` serves `org.freedesktop.Notifications` on the session bus
+- **Linux apps:** the Rust notification service serves `org.freedesktop.Notifications` on the session bus
   (spec 1.2: `Notify`, `CloseNotification`, `GetCapabilities`, `GetServerInformation`,
   `NotificationClosed`, `ActionInvoked`), so GTK, Qt, Electron and `notify-send` notifications
   become LordOS banners with the app's icon and actions, and follow the same per-app settings (the
   key is `linux:<desktop id>`, from the `desktop-entry` hint). The Rust notification codec reads
   the message, limits actions and reduces markup to text. Rust also owns the bounded sender-check
-  queue and enforces its fail-closed policy; the C server handles the bus connection and dispatch.
+  queue and enforces its fail-closed policy. Connection and dispatch are in Rust, using the existing
+  C D-Bus wire codec and socket transport.
 
 
 ## Date & Time

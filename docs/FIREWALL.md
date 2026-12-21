@@ -103,7 +103,7 @@ A valid id:
   | no Bluetooth | `no-bluetooth` | broker (the `bluetooth` permission; no Bluetooth API in app mode) | not offered (the desktop itself) | `axia-netperm` (`socket(AF_BLUETOOTH)`); BlueZ over D-Bus is not covered |
   | no access to your files | `no-files` | broker (file picker, camera saves, the `files` permission) | not offered (the desktop itself) | the launcher (own namespaces + Landlock), at the next launch |
   | no reading the clipboard | `no-clipboard` | broker (`BOP_CLIP_GET`, the `clipboard` permission) | not offered (the desktop itself) | not offered yet |
-  | no notifications | `no-notifications` | `sdk/notify.js` and the `notifications` permission | `sdk/notify.js` | `hw/notifyd.c` (by the caller's cgroup) |
+  | no notifications | `no-notifications` | `sdk/notify.js` and the `notifications` permission | `sdk/notify.js` | Rust notification service (by the caller's cgroup) |
 
   For Linux apps the details, what each one doesn't cover and how it is tested are in
   [Linux apps](#linux-apps).
@@ -178,7 +178,7 @@ the app gives itself.
 | no microphone | PipeWire guard | capture nodes (`Audio/Source*`, `Audio/Duplex`) and their ports hidden, the app's `Stream/Input/Audio` streams destroyed, including a recording already running | within 1 s | `tests/fwlinux/mic.sh` (`pw-record`, `parecord`, `arecord`) |
 | | `axia-netperm`, `cgroup/dev` | ALSA capture PCM nodes (`/dev/snd/pcmC*D*c`, from `/sys/class/sound`): recording from the card without PipeWire | at once (next `open`) | `mic.sh` |
 | no access to your files | the launcher (`apps.c`, `sec/sandbox.c`) | its own user, mount and PID namespace and Landlock (below) | at the next launch | `tests/fwlinux/files.sh` (a probe app, malicious `.desktop` files, `gtk4-print-editor`) |
-| no notifications | `hw/notifyd.c` | the caller's PID from the bus → its cgroup → its app: dropped, answered with a valid id | the next notification | `tests/fwlinux/notify.sh`, `notifyd-test` |
+| no notifications | Rust notification service | the caller's PID from the bus → its cgroup → its app: dropped, answered with a valid id | the next notification | `tests/fwlinux/notify.sh`, `notifyd-test` |
 | no reading the clipboard | — | not offered for Linux apps yet: the Wayland data device is not mediated per app | — | — |
 
 Settings → Privacy shows "(at next launch)" next to "No access to your files" for a Linux app,
@@ -367,7 +367,7 @@ settings folder isn't named after its id can't save its settings.
 reachable (NetworkManager, UPower, BlueZ...); a session-bus filtering proxy with an allowlist
 would let more apps keep their D-Bus integrations and is the next step.
 
-**Notifications (`hw/notifyd.c`, `rust/axia-codecs/src/notifyd_pending.rs`).** Before a `Notify` is shown, the server asks the bus for the
+**Notifications (`rust/axia-codecs/src/notifyd_service.rs` and `notifyd_pending.rs`).** Before a `Notify` is shown, the server asks the bus for the
 caller's PID (`GetConnectionUnixProcessID`); only an answer whose sender is `org.freedesktop.DBus`
 counts (the bus daemon sets the sender: another client can't forge it). The PID's cgroup gives
 its app scope (`rust/axia-codecs/src/appid.rs`); if that app is restricted the notification is dropped and the call

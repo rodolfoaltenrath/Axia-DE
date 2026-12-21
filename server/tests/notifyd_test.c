@@ -1,4 +1,4 @@
-/* notifyd_test.c — the notification server's "no notifications" check (src/hw/notifyd.c) against a
+/* notifyd_test.c — the Rust notification server's "no notifications" check against a
  * fake session bus, so the cases a real bus never produces can be forced:
  *   - an unrestricted app's notification is shown, a restricted one's is dropped with a valid id;
  *   - a reply to the PID question forged by another client (sender not org.freedesktop.DBus) is

@@ -1,4 +1,4 @@
-/* notifyd_cli.c — the real org.freedesktop.Notifications server (src/hw/notifyd.c) outside the
+/* notifyd_cli.c — the real Rust org.freedesktop.Notifications server outside the
  * desktop, for tests/fwlinux/notify.sh.
  *
  *   DBUS_SESSION_BUS_ADDRESS=<a private test bus> build/notifyd-cli <seconds>
