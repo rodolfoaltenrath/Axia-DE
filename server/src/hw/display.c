@@ -90,10 +90,6 @@ static Cfg *cfg_for(Conf *c, const char *id) {
     return axia_display_config_entry(c, id, 0);
 }
 
-static Cfg *cfg_make(Conf *c, const char *id) {
-    return axia_display_config_entry(c, id, 1);
-}
-
 /* ---- displays.json ---- */
 
 static void load(void) {
@@ -441,22 +437,16 @@ int display_set_main(uint32_t conn) {
     char id[ID_MAX];
     if (conn_identity(conn, id, sizeof id, outs, &n, &i)) return -1;
     kms_outputs_free(outs, n);
-    D.undo = D.live;
-    /* the arrangement stays: positions are relative to the main display, so they shift with it */
-    const DisplayOut *old = D.cur.n ? &D.cur.o[D.cur.main] : NULL;
+    if (D.cur.n < 0 || D.cur.n > OUT_MAX) return -1;
+    DisplayPlacementSnapshot positions[OUT_MAX] = { 0 };
     for (int j = 0; j < D.cur.n; j++) {
-        Cfg *f = cfg_make(&D.live, D.cur.o[j].id);
-        f->x = D.cur.o[j].v.x - (old ? old->v.x : 0);
-        f->y = D.cur.o[j].v.y - (old ? old->v.y : 0);
-        f->placed = 1;
+        memcpy(positions[j].id, D.cur.o[j].id, sizeof positions[j].id);
+        positions[j].x = D.cur.o[j].v.x;
+        positions[j].y = D.cur.o[j].v.y;
     }
-    const DisplayOut *nw = plan_out(conn, NULL);
-    if (nw) for (int j = 0; j < D.cur.n; j++) {
-        Cfg *f = cfg_make(&D.live, D.cur.o[j].id);
-        f->x -= nw->v.x - (old ? old->v.x : 0);
-        f->y -= nw->v.y - (old ? old->v.y : 0);
-    }
-    snprintf(D.live.main_id, sizeof D.live.main_id, "%s", id);
+    int next = -1;
+    plan_out(conn, &next);
+    if (axia_display_config_set_main(&D.live, &D.undo, id, positions, D.cur.n, D.cur.main, next)) return -1;
     D.dirty = 1;
     return 0;
 }

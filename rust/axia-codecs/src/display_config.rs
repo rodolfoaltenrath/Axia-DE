@@ -241,6 +241,87 @@ unsafe extern "C" fn axia_display_config_set_positions(
     0
 }
 
+/// Stage a new main display and rebase existing positions, preserving undo.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_set_main(
+    live: *mut Conf,
+    undo: *mut Conf,
+    id: *const c_char,
+    outputs: *const PlacementSnapshot,
+    n: c_int,
+    old_main: c_int,
+    new_main: c_int,
+) -> c_int {
+    if live.is_null()
+        || undo.is_null()
+        || live == undo
+        || id.is_null()
+        || !(0..=MAX_MONITORS as c_int).contains(&n)
+        || (n > 0 && (outputs.is_null() || !(0..n).contains(&old_main)))
+        || !(new_main == -1 || (0..n).contains(&new_main))
+    {
+        return -1;
+    }
+    let name = CStr::from_ptr(id).to_bytes();
+    let name = name[..name.len().min(ID_MAX - 1)].to_vec();
+    let outputs = if n == 0 {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(outputs, n as usize).to_vec()
+    };
+    let names = match outputs
+        .iter()
+        .map(|o| id_bytes(&o.id))
+        .collect::<Option<Vec<_>>>()
+    {
+        Some(names) => names,
+        None => return -1,
+    };
+    let old = *live;
+    if !(0..=MAX_SAVED as c_int).contains(&old.n) {
+        return -1;
+    }
+    let mut next = old;
+    let (ox, oy) = if n == 0 {
+        (0, 0)
+    } else {
+        (outputs[old_main as usize].x, outputs[old_main as usize].y)
+    };
+    for (output, name) in outputs.iter().zip(&names) {
+        let (Some(x), Some(y)) = (output.x.checked_sub(ox), output.y.checked_sub(oy)) else {
+            return -1;
+        };
+        let Some(item) = entry(&mut next, name, false, true) else {
+            return -1;
+        };
+        item.x = x;
+        item.y = y;
+        item.placed = 1;
+    }
+    if new_main >= 0 {
+        let target = &outputs[new_main as usize];
+        let (Some(dx), Some(dy)) = (target.x.checked_sub(ox), target.y.checked_sub(oy)) else {
+            return -1;
+        };
+        for name in &names {
+            let Some(item) = entry(&mut next, name, false, true) else {
+                return -1;
+            };
+            let (Some(x), Some(y)) = (item.x.checked_sub(dx), item.y.checked_sub(dy)) else {
+                return -1;
+            };
+            item.x = x;
+            item.y = y;
+        }
+    }
+    if !copy_id(&mut next.main_id, &name) {
+        return -1;
+    }
+    *undo = old;
+    *live = next;
+    0
+}
+
 fn keep_snapshot(
     saved: &mut Conf,
     live: &mut Conf,
@@ -578,6 +659,127 @@ mod tests {
         result.scale = scale;
         result.refresh = 165000;
         result
+    }
+
+    #[test]
+    fn main_change_rebases_positions_and_retains_undo() {
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        let mut undo = live;
+        let mut outputs: [PlacementSnapshot; 2] = unsafe { std::mem::zeroed() };
+        copy_id(&mut outputs[0].id, b"first");
+        outputs[0].x = -200;
+        outputs[0].y = 30;
+        copy_id(&mut outputs[1].id, b"second");
+        outputs[1].x = 800;
+        outputs[1].y = 20;
+        entry(&mut live, b"second", false, true).unwrap().w = 1200;
+        let before = live;
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_main(
+                    &mut live,
+                    &mut undo,
+                    c"second".as_ptr(),
+                    outputs.as_ptr(),
+                    2,
+                    0,
+                    1,
+                )
+            },
+            0
+        );
+        assert_eq!(undo, before);
+        assert_eq!(id_bytes(&live.main_id), Some(b"second".to_vec()));
+        let first = entry(&mut live, b"first", false, false).unwrap();
+        assert_eq!((first.x, first.y, first.placed), (-1000, 10, 1));
+        let second = entry(&mut live, b"second", false, false).unwrap();
+        assert_eq!((second.x, second.y, second.w), (0, 0, 1200));
+        let old = live;
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_main(
+                    &mut live,
+                    &mut undo,
+                    c"next".as_ptr(),
+                    outputs.as_ptr(),
+                    2,
+                    0,
+                    -1,
+                )
+            },
+            0
+        );
+        assert_eq!(undo, old);
+        assert_eq!(entry(&mut live, b"second", false, false).unwrap().x, 1000);
+    }
+
+    #[test]
+    fn main_change_handles_empty_outputs_and_invalid_input_atomically() {
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        let mut undo = live;
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_main(
+                    &mut live,
+                    &mut undo,
+                    c"new".as_ptr(),
+                    ptr::null(),
+                    0,
+                    0,
+                    -1,
+                )
+            },
+            0
+        );
+        assert_eq!(id_bytes(&live.main_id), Some(b"new".to_vec()));
+        let before = (live, undo);
+        let mut outputs: [PlacementSnapshot; 2] = unsafe { std::mem::zeroed() };
+        outputs[0].x = i32::MIN;
+        outputs[1].x = i32::MAX;
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_main(
+                    &mut live,
+                    &mut undo,
+                    c"new".as_ptr(),
+                    outputs.as_ptr(),
+                    2,
+                    0,
+                    1,
+                )
+            },
+            -1
+        );
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_main(
+                    &mut live,
+                    &mut undo,
+                    c"new".as_ptr(),
+                    outputs.as_ptr(),
+                    2,
+                    2,
+                    1,
+                )
+            },
+            -1
+        );
+        outputs[1].id.fill(65);
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_main(
+                    &mut live,
+                    &mut undo,
+                    c"new".as_ptr(),
+                    outputs.as_ptr(),
+                    2,
+                    0,
+                    1,
+                )
+            },
+            -1
+        );
+        assert_eq!((live, undo), before);
     }
 
     #[test]

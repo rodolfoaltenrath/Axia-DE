@@ -66,6 +66,15 @@ extern "C" {
         scale: c_int,
     ) -> c_int;
     fn axia_display_config_set_mirror(live: *mut Conf, undo: *mut Conf, on: c_int) -> c_int;
+    fn axia_display_config_set_main(
+        live: *mut Conf,
+        undo: *mut Conf,
+        id: *const c_char,
+        outputs: *const PlacementSnapshot,
+        n: c_int,
+        old_main: c_int,
+        new_main: c_int,
+    ) -> c_int;
     fn axia_display_config_set_positions(
         live: *mut Conf,
         undo: *mut Conf,
@@ -233,6 +242,23 @@ fn main() {
             -1
         );
         assert_eq!((loaded.c[0].x, undo.c[0].x), (-400, -20));
+        assert_eq!(
+            axia_display_config_set_main(
+                &mut loaded,
+                &mut undo,
+                c"second".as_ptr(),
+                positions.as_ptr(),
+                2,
+                0,
+                1
+            ),
+            0
+        );
+        assert_eq!((loaded.c[0].x, loaded.c[1].x, undo.c[0].x), (-400, 0, -400));
+        assert_eq!(
+            CStr::from_ptr(loaded.main_id.as_ptr()).to_bytes(),
+            b"second"
+        );
         let snapshot = MonitorSnapshot {
             id: loaded.c[0].id,
             w: 2560,
