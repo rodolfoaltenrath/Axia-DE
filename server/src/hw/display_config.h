@@ -14,6 +14,9 @@ typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale; } DisplayConfig
 
 /* Find or create an entry; at capacity the oldest entry is evicted. */
 Cfg *axia_display_config_entry(Conf *conf, const char *id, int create);
+/* Stage changes while preserving the previous configuration for undo. */
+int axia_display_config_set_mode(Conf *live, Conf *undo, const char *id, int w, int h, int refresh, int rotation, int scale);
+int axia_display_config_set_mirror(Conf *live, Conf *undo, int on);
 /* Save current output snapshots into the saved and live configurations. */
 int axia_display_config_keep(Conf *saved, Conf *live, const DisplayConfigSnapshot *outputs, int n, int main);
 /* Decode only publishes outputs after a complete successful parse. */

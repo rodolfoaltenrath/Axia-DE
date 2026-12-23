@@ -424,15 +424,12 @@ int display_request(uint32_t conn, int w, int h, int refresh_mhz, int rotation, 
     if (conn_identity(conn, id, sizeof id, outs, &n, &i)) return -1;
     int m = w > 0 ? mode_pick(outs[i].modes, outs[i].nmodes, w, h, refresh_mhz) : mode_preferred(outs[i].modes, outs[i].nmodes);
     if (m >= 0) {
-        D.undo = D.live;
-        Cfg *f = cfg_make(&D.live, id);
-        f->w = outs[i].modes[m].hdisplay;
-        f->h = outs[i].modes[m].vdisplay;
-        f->refresh = mode_refresh_mhz(&outs[i].modes[m]);
-        f->rot = rotation;
-        f->scale = scale;
-        D.dirty = 1;
-        ret = 0;
+        if (!axia_display_config_set_mode(&D.live, &D.undo, id,
+                outs[i].modes[m].hdisplay, outs[i].modes[m].vdisplay,
+                mode_refresh_mhz(&outs[i].modes[m]), rotation, scale)) {
+            D.dirty = 1;
+            ret = 0;
+        }
     }
     kms_outputs_free(outs, n);
     return ret;
@@ -466,8 +463,7 @@ int display_set_main(uint32_t conn) {
 
 int display_set_mirror(int on) {
     if (!kms()) return -1;
-    D.undo = D.live;
-    D.live.mirror = on != 0;
+    if (axia_display_config_set_mirror(&D.live, &D.undo, on)) return -1;
     D.dirty = 1;
     return 0;
 }

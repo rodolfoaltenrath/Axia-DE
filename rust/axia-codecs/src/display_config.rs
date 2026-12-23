@@ -122,6 +122,73 @@ unsafe extern "C" fn axia_display_config_entry(
     entry(&mut *conf, &name[..len], truncated, create != 0).map_or(ptr::null_mut(), |item| item)
 }
 
+/// Stage a mode change and preserve the previous configuration for undo.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_set_mode(
+    live: *mut Conf,
+    undo: *mut Conf,
+    id: *const c_char,
+    w: c_int,
+    h: c_int,
+    refresh: c_int,
+    rotation: c_int,
+    scale: c_int,
+) -> c_int {
+    let scale = match scale {
+        1 => 100,
+        2 => 200,
+        n => n,
+    };
+    if live.is_null()
+        || undo.is_null()
+        || live == undo
+        || id.is_null()
+        || !(0..=3).contains(&rotation)
+        || !(100..=200).contains(&scale)
+        || scale % 25 != 0
+    {
+        return -1;
+    }
+    // Copy the identifier first: callers may point it into either configuration.
+    let input = CStr::from_ptr(id).to_bytes();
+    let mut name = [0u8; ID_MAX - 1];
+    let len = input.len().min(name.len());
+    name[..len].copy_from_slice(&input[..len]);
+    let old = *live;
+    let mut next = old;
+    let Some(item) = entry(&mut next, &name[..len], input.len() > len, true) else {
+        return -1;
+    };
+    item.w = w;
+    item.h = h;
+    item.refresh = refresh;
+    item.rot = rotation;
+    item.scale = scale;
+    *undo = old;
+    *live = next;
+    0
+}
+
+/// Stage a mirror change and preserve the previous configuration for undo.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_set_mirror(
+    live: *mut Conf,
+    undo: *mut Conf,
+    on: c_int,
+) -> c_int {
+    if live.is_null()
+        || undo.is_null()
+        || live == undo
+        || !(0..=MAX_SAVED as c_int).contains(&(*live).n)
+    {
+        return -1;
+    }
+    let old = *live;
+    *undo = old;
+    (*live).mirror = c_int::from(on != 0);
+    0
+}
+
 fn keep_snapshot(
     saved: &mut Conf,
     live: &mut Conf,
@@ -459,6 +526,131 @@ mod tests {
         result.scale = scale;
         result.refresh = 165000;
         result
+    }
+
+    #[test]
+    fn mode_and_mirror_preserve_undo_and_existing_placement() {
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        let mut undo = live;
+        let item = entry(&mut live, b"screen", false, true).unwrap();
+        item.x = -42;
+        item.placed = 1;
+        let before = live;
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_mode(
+                    &mut live,
+                    &mut undo,
+                    c"screen".as_ptr(),
+                    1920,
+                    1080,
+                    165000,
+                    1,
+                    2,
+                )
+            },
+            0
+        );
+        assert_eq!(undo, before);
+        assert_eq!(
+            (
+                live.c[0].w,
+                live.c[0].h,
+                live.c[0].refresh,
+                live.c[0].rot,
+                live.c[0].scale,
+                live.c[0].x,
+                live.c[0].placed
+            ),
+            (1920, 1080, 165000, 1, 200, -42, 1)
+        );
+        let before = live;
+        assert_eq!(
+            unsafe { axia_display_config_set_mirror(&mut live, &mut undo, -7) },
+            0
+        );
+        assert_eq!(undo, before);
+        assert_eq!(live.mirror, 1);
+        let before = live;
+        assert_eq!(
+            unsafe { axia_display_config_set_mirror(&mut live, &mut undo, 0) },
+            0
+        );
+        assert_eq!(undo, before);
+        assert_eq!(live.mirror, 0);
+    }
+
+    #[test]
+    fn mode_rejects_invalid_changes_without_mutation() {
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        let mut undo = live;
+        undo.mirror = 23;
+        let old_live = live;
+        let old_undo = undo;
+        for (rotation, scale) in [(-1, 100), (4, 100), (0, 0), (0, 126), (0, 225)] {
+            assert_eq!(
+                unsafe {
+                    axia_display_config_set_mode(
+                        &mut live,
+                        &mut undo,
+                        c"a".as_ptr(),
+                        1,
+                        1,
+                        1,
+                        rotation,
+                        scale,
+                    )
+                },
+                -1
+            );
+            assert_eq!((live, undo), (old_live, old_undo));
+        }
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_mode(&mut live, &mut undo, ptr::null(), 1, 1, 1, 0, 100)
+            },
+            -1
+        );
+        assert_eq!(
+            unsafe { axia_display_config_set_mirror(&mut live, &mut live, 1) },
+            -1
+        );
+        live.n = 17;
+        let invalid = live;
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_mode(&mut live, &mut undo, c"a".as_ptr(), 1, 1, 1, 0, 100)
+            },
+            -1
+        );
+        assert_eq!(
+            unsafe { axia_display_config_set_mirror(&mut live, &mut undo, 1) },
+            -1
+        );
+        assert_eq!((live, undo), (invalid, old_undo));
+    }
+
+    #[test]
+    fn mode_accepts_identifier_inside_full_configuration() {
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        let mut undo = live;
+        for i in 0..MAX_SAVED {
+            let name = format!("screen-{i}");
+            entry(&mut live, name.as_bytes(), false, true).unwrap();
+        }
+        let before = live;
+        let inside = unsafe { live.c[0].id.as_ptr().add(7) };
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_mode(&mut live, &mut undo, inside, 800, 600, 60000, 0, 1)
+            },
+            0
+        );
+        assert_eq!(undo, before);
+        assert_eq!(live.n, 16);
+        assert_eq!(id_bytes(&live.c[15].id), Some(b"0".to_vec()));
+        assert_eq!((live.c[15].w, live.c[15].scale), (800, 100));
+        assert_eq!(id_bytes(&live.c[0].id), Some(b"screen-1".to_vec()));
     }
 
     #[test]

@@ -48,6 +48,17 @@ extern "C" {
     fn axia_display_config_load(path: *const c_char, out: *mut Conf, capture: *mut c_int) -> c_int;
     fn axia_display_config_store(path: *const c_char, conf: *const Conf, capture: c_int) -> c_int;
     fn axia_display_config_entry(conf: *mut Conf, id: *const c_char, create: c_int) -> *mut Cfg;
+    fn axia_display_config_set_mode(
+        live: *mut Conf,
+        undo: *mut Conf,
+        id: *const c_char,
+        w: c_int,
+        h: c_int,
+        refresh: c_int,
+        rotation: c_int,
+        scale: c_int,
+    ) -> c_int;
+    fn axia_display_config_set_mirror(live: *mut Conf, undo: *mut Conf, on: c_int) -> c_int;
     fn axia_display_config_keep(
         saved: *mut Conf,
         live: *mut Conf,
@@ -149,6 +160,40 @@ fn main() {
         let added = axia_display_config_entry(&mut loaded, c"second".as_ptr(), 1);
         assert!(!added.is_null());
         assert_eq!((loaded.n, (*added).w), (2, 0));
+        let mut undo: Conf = std::mem::zeroed();
+        assert_eq!(
+            axia_display_config_set_mode(
+                &mut loaded,
+                &mut undo,
+                c"second".as_ptr(),
+                1280,
+                720,
+                60000,
+                2,
+                150
+            ),
+            0
+        );
+        assert_eq!(
+            (undo.c[1].w, loaded.c[1].w, loaded.c[1].scale),
+            (0, 1280, 150)
+        );
+        assert_eq!(
+            axia_display_config_set_mode(
+                &mut loaded,
+                &mut undo,
+                c"second".as_ptr(),
+                1,
+                1,
+                1,
+                4,
+                150
+            ),
+            -1
+        );
+        assert_eq!((undo.c[1].w, loaded.c[1].w), (0, 1280));
+        assert_eq!(axia_display_config_set_mirror(&mut loaded, &mut undo, 0), 0);
+        assert_eq!((undo.mirror, loaded.mirror), (1, 0));
         let snapshot = MonitorSnapshot {
             id: loaded.c[0].id,
             w: 2560,
