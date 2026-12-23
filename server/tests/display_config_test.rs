@@ -36,6 +36,13 @@ struct MonitorSnapshot {
     scale: c_int,
 }
 
+#[repr(C)]
+struct PlacementSnapshot {
+    id: [c_char; 96],
+    x: c_int,
+    y: c_int,
+}
+
 #[link(name = "axia_codecs", kind = "static")]
 extern "C" {
     fn axia_display_config_parse(
@@ -59,6 +66,13 @@ extern "C" {
         scale: c_int,
     ) -> c_int;
     fn axia_display_config_set_mirror(live: *mut Conf, undo: *mut Conf, on: c_int) -> c_int;
+    fn axia_display_config_set_positions(
+        live: *mut Conf,
+        undo: *mut Conf,
+        outputs: *const PlacementSnapshot,
+        n: c_int,
+        main: c_int,
+    ) -> c_int;
     fn axia_display_config_keep(
         saved: *mut Conf,
         live: *mut Conf,
@@ -194,6 +208,31 @@ fn main() {
         assert_eq!((undo.c[1].w, loaded.c[1].w), (0, 1280));
         assert_eq!(axia_display_config_set_mirror(&mut loaded, &mut undo, 0), 0);
         assert_eq!((undo.mirror, loaded.mirror), (1, 0));
+        let positions = [
+            PlacementSnapshot {
+                id: loaded.c[0].id,
+                x: -100,
+                y: 50,
+            },
+            PlacementSnapshot {
+                id: loaded.c[1].id,
+                x: 300,
+                y: 100,
+            },
+        ];
+        assert_eq!(
+            axia_display_config_set_positions(&mut loaded, &mut undo, positions.as_ptr(), 2, 1),
+            0
+        );
+        assert_eq!(
+            (loaded.c[0].x, loaded.c[0].y, loaded.c[1].x, undo.c[0].x),
+            (-400, -50, 0, -20)
+        );
+        assert_eq!(
+            axia_display_config_set_positions(&mut loaded, &mut undo, positions.as_ptr(), 2, 2),
+            -1
+        );
+        assert_eq!((loaded.c[0].x, undo.c[0].x), (-400, -20));
         let snapshot = MonitorSnapshot {
             id: loaded.c[0].id,
             w: 2560,
@@ -215,7 +254,7 @@ fn main() {
                 saved.c[0].x,
                 saved.c[0].placed
             ),
-            (1, 2560, 125, -20, 1)
+            (1, 2560, 125, -400, 1)
         );
         assert_eq!(
             axia_display_config_keep(&mut saved, &mut loaded, &snapshot, 5, 0),

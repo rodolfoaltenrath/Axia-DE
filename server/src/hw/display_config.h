@@ -11,12 +11,14 @@
 typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale, x, y, placed; } Cfg;
 typedef struct { Cfg c[MAX_SAVED]; int n, mirror; char main_id[ID_MAX]; } Conf;
 typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale; } DisplayConfigSnapshot;
+typedef struct { char id[ID_MAX]; int x, y; } DisplayPlacementSnapshot;
 
 /* Find or create an entry; at capacity the oldest entry is evicted. */
 Cfg *axia_display_config_entry(Conf *conf, const char *id, int create);
 /* Stage changes while preserving the previous configuration for undo. */
 int axia_display_config_set_mode(Conf *live, Conf *undo, const char *id, int w, int h, int refresh, int rotation, int scale);
 int axia_display_config_set_mirror(Conf *live, Conf *undo, int on);
+int axia_display_config_set_positions(Conf *live, Conf *undo, const DisplayPlacementSnapshot *outputs, int n, int main);
 /* Save current output snapshots into the saved and live configurations. */
 int axia_display_config_keep(Conf *saved, Conf *live, const DisplayConfigSnapshot *outputs, int n, int main);
 /* Decode only publishes outputs after a complete successful parse. */

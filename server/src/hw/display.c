@@ -476,7 +476,8 @@ void display_set_capture_all(int all) {
 int display_capture_all(void) { return D.capture_all; }
 
 int display_arrange(uint32_t conn, int x, int y, int apply, int *sx, int *sy) {
-    if (D.cur.mirror || D.cur.n < 2) return -1;
+    if (D.cur.mirror || D.cur.n < 2 || D.cur.n > OUT_MAX ||
+        D.cur.main < 0 || D.cur.main >= D.cur.n) return -1;
     int mv = -1;
     plan_out(conn, &mv);
     if (mv < 0) return -1;
@@ -489,15 +490,13 @@ int display_arrange(uint32_t conn, int x, int y, int apply, int *sx, int *sy) {
     *sx = r[mv].x;
     *sy = r[mv].y;
     if (!apply) return 0;
-    D.undo = D.live;
-    const DisplayOut *m = &D.cur.o[D.cur.main];
-    int mx = mv == D.cur.main ? r[mv].x : m->v.x, my = mv == D.cur.main ? r[mv].y : m->v.y;
+    DisplayPlacementSnapshot positions[OUT_MAX] = { 0 };
     for (int j = 0; j < D.cur.n; j++) {
-        Cfg *f = cfg_make(&D.live, D.cur.o[j].id);
-        f->x = r[j].x - mx;
-        f->y = r[j].y - my;
-        f->placed = 1;
+        memcpy(positions[j].id, D.cur.o[j].id, sizeof positions[j].id);
+        positions[j].x = r[j].x;
+        positions[j].y = r[j].y;
     }
+    if (axia_display_config_set_positions(&D.live, &D.undo, positions, D.cur.n, D.cur.main)) return -1;
     D.dirty = 1;
     return 0;
 }

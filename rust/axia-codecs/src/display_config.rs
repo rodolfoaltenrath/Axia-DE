@@ -46,6 +46,14 @@ struct MonitorSnapshot {
     scale: c_int,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PlacementSnapshot {
+    id: [c_char; ID_MAX],
+    x: c_int,
+    y: c_int,
+}
+
 fn copy_id(dest: &mut [c_char; ID_MAX], value: &[u8]) -> bool {
     if value.len() >= ID_MAX || value.contains(&0) {
         return false;
@@ -186,6 +194,50 @@ unsafe extern "C" fn axia_display_config_set_mirror(
     let old = *live;
     *undo = old;
     (*live).mirror = c_int::from(on != 0);
+    0
+}
+
+/// Stage output positions relative to the main display, preserving undo atomically.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_set_positions(
+    live: *mut Conf,
+    undo: *mut Conf,
+    outputs: *const PlacementSnapshot,
+    n: c_int,
+    main: c_int,
+) -> c_int {
+    if live.is_null()
+        || undo.is_null()
+        || live == undo
+        || outputs.is_null()
+        || !(1..=MAX_MONITORS as c_int).contains(&n)
+        || !(0..n).contains(&main)
+    {
+        return -1;
+    }
+    let outputs = std::slice::from_raw_parts(outputs, n as usize).to_vec();
+    let origin = &outputs[main as usize];
+    let old = *live;
+    let mut next = old;
+    for output in &outputs {
+        let Some(name) = id_bytes(&output.id) else {
+            return -1;
+        };
+        let (Some(x), Some(y)) = (
+            output.x.checked_sub(origin.x),
+            output.y.checked_sub(origin.y),
+        ) else {
+            return -1;
+        };
+        let Some(item) = entry(&mut next, &name, false, true) else {
+            return -1;
+        };
+        item.x = x;
+        item.y = y;
+        item.placed = 1;
+    }
+    *undo = old;
+    *live = next;
     0
 }
 
@@ -526,6 +578,75 @@ mod tests {
         result.scale = scale;
         result.refresh = 165000;
         result
+    }
+
+    #[test]
+    fn positions_are_relative_to_main_and_undo_is_preserved() {
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        let mut undo = live;
+        entry(&mut live, b"b", false, true).unwrap().w = 123;
+        let before = live;
+        let mut outputs: [PlacementSnapshot; 3] = unsafe { std::mem::zeroed() };
+        for (output, (id, x, y)) in outputs.iter_mut().zip([
+            (b"a".as_slice(), -100, 20),
+            (b"b".as_slice(), 50, 40),
+            (b"c".as_slice(), 300, -60),
+        ]) {
+            copy_id(&mut output.id, id);
+            output.x = x;
+            output.y = y;
+        }
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_positions(&mut live, &mut undo, outputs.as_ptr(), 3, 1)
+            },
+            0
+        );
+        assert_eq!(undo, before);
+        let a = entry(&mut live, b"a", false, false).unwrap();
+        assert_eq!((a.x, a.y, a.placed), (-150, -20, 1));
+        let b = entry(&mut live, b"b", false, false).unwrap();
+        assert_eq!((b.x, b.y, b.w), (0, 0, 123));
+        let c = entry(&mut live, b"c", false, false).unwrap();
+        assert_eq!((c.x, c.y), (250, -100));
+    }
+
+    #[test]
+    fn positions_reject_invalid_input_atomically() {
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        let mut undo = live;
+        undo.mirror = 9;
+        let old = (live, undo);
+        let mut outputs: [PlacementSnapshot; 2] = unsafe { std::mem::zeroed() };
+        copy_id(&mut outputs[0].id, b"a");
+        outputs[1].id.fill(65);
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_positions(&mut live, &mut undo, outputs.as_ptr(), 2, 0)
+            },
+            -1
+        );
+        assert_eq!((live, undo), old);
+        outputs[1].id.fill(0);
+        outputs[0].x = i32::MIN;
+        outputs[1].x = 1;
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_positions(&mut live, &mut undo, outputs.as_ptr(), 2, 1)
+            },
+            -1
+        );
+        assert_eq!(
+            unsafe {
+                axia_display_config_set_positions(&mut live, &mut undo, outputs.as_ptr(), 2, 2)
+            },
+            -1
+        );
+        assert_eq!(
+            unsafe { axia_display_config_set_positions(&mut live, &mut undo, ptr::null(), 0, 0) },
+            -1
+        );
+        assert_eq!((live, undo), old);
     }
 
     #[test]
