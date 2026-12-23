@@ -383,3 +383,6 @@ mod mail_queue;
 
 #[cfg(not(feature = "secure-memory"))]
 mod mail_policy;
+
+#[cfg(not(feature = "secure-memory"))]
+mod outputs;

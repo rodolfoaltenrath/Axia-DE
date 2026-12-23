@@ -1,7 +1,7 @@
 //! The arrangement math of Settings → Displays (docs/DISPLAYS.md, "Numbers, identify and snapping"):
 //! numbering, the magnetic position while a display is dragged, and the drop that always touches
 //! another display edge to edge and overlaps none (the rule axia-server checks too: out_fits in
-//! outputs.c). Rects are { x, y, w, h } in the desktop's logical px; `threshold` in the same units.
+//! outputs.rs). Rects are { x, y, w, h } in the desktop's logical px; `threshold` in the same units.
 use super::{get, js_round, num, truthy, Rect};
 use serde_json::{Map, Value};
 

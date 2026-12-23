@@ -30,6 +30,7 @@ struct OutView {
     dx: c_int,
     dy: c_int,
 }
+#[link(name = "axia_codecs", kind = "static")]
 extern "C" {
     fn out_scale_valid(pct: c_int) -> c_int;
     fn out_scale_round(f: c_double) -> c_int;
@@ -359,6 +360,77 @@ fn pointer_and_windows() {
             (5000., 0., 6000., 10., -1),
         ] {
             assert_eq!(out_best(screens.as_ptr(), 2, x0, y0, x1, y1), expected);
+        }
+    }
+}
+
+#[test]
+fn boundaries_and_aliased_output_positions() {
+    unsafe {
+        let mut screens = [r(0, 0, 1280, 800), r(0, 0, 1920, 1080)];
+        let p = screens.as_mut_ptr();
+        out_snap(
+            p,
+            2,
+            1,
+            1300,
+            12,
+            24,
+            &raw mut (*p.add(1)).x,
+            &raw mut (*p.add(1)).y,
+        );
+        assert_eq!((screens[1].x, screens[1].y), (1280, 0));
+        let mut chain: Vec<_> = (0..64).map(|i| r(i * 100, 0, 100, 100)).collect();
+        assert_ne!(out_valid(chain.as_ptr(), chain.len() as i32), 0);
+        chain[32].x += 1;
+        assert_eq!(out_valid(chain.as_ptr(), chain.len() as i32), 0);
+        assert_eq!(out_valid(std::ptr::null(), 2), 0);
+        assert_eq!(out_valid(screens.as_ptr(), 65), 0);
+        let (mut width, mut height) = (1, 1);
+        out_normalize(std::ptr::null_mut(), -1, &mut width, &mut height);
+        assert_eq!((width, height), (0, 0));
+        assert_eq!(out_at(std::ptr::null(), 0, 0, 0), -1);
+        let extreme = [r(i32::MAX - 10, i32::MAX - 10, 100, 100)];
+        assert_eq!(out_at(extreme.as_ptr(), 1, i32::MAX, i32::MAX), 0);
+        for (threshold, lower, upper) in [
+            (1.125_f64, 100, 125),
+            (1.375, 125, 150),
+            (1.625, 150, 175),
+            (1.875, 175, 200),
+        ] {
+            assert_eq!(
+                out_scale_round(f64::from_bits(threshold.to_bits() - 1)),
+                lower
+            );
+            assert_eq!(out_scale_round(threshold), upper);
+            assert_eq!(
+                out_scale_round(f64::from_bits(threshold.to_bits() + 1)),
+                upper
+            );
+        }
+        assert_eq!(out_scale_round(f64::NAN), 100);
+        assert_eq!(out_scale_round(f64::INFINITY), 200);
+        let (mut x, mut y) = (9, 10);
+        out_snap(std::ptr::null(), 2, 0, 0, 0, 0, &mut x, &mut y);
+        assert_eq!((x, y), (9, 10));
+    }
+}
+
+#[test]
+fn snapping_and_pointer_remain_on_a_display_for_many_positions() {
+    unsafe {
+        let screens = [r(-1200, 300, 1200, 800), r(0, 0, 1900, 1100)];
+        let mut seed = 0x8a31_f217u32;
+        for _ in 0..5000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let x = (seed % 12001) as i32 - 6000;
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let y = (seed % 10001) as i32 - 5000;
+            let (sx, sy) = snap(&screens, 1, x, y, 24);
+            assert_ne!(out_fits(screens.as_ptr(), 2, 1, sx, sy), 0);
+            let (mut px, mut py) = (x, y);
+            out_clamp(screens.as_ptr(), 2, &mut px, &mut py);
+            assert!(out_at(screens.as_ptr(), 2, px, py) >= 0);
         }
     }
 }

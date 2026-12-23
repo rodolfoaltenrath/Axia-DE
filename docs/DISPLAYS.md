@@ -33,7 +33,7 @@ shows in the captures.
 - The **main display** gets the menu bar and the Dock; with "Show menu bar on all displays" the
   menu bar is drawn on each one. The work area is per display.
 
-The math is in `server/src/outputs.c` (pure functions, `build/outputs-test`, 131 checks): scale
+The math is in `rust/axia-codecs/src/outputs.rs` (pure geometry exposed through `server/src/outputs.h`, tested by `build/outputs-test`): scale
 rounding and the recommended scale, logical ↔ physical, damage rectangles, mirrored views,
 snapping, checking a dropped position (`out_fits`) and a whole arrangement (`out_valid`), fixing overlaps after a change, normalizing, the pointer across displays and the
 display with most of a window.

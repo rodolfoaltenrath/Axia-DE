@@ -31,7 +31,7 @@ Limites da prova de conceito: só CPU, uma saída em escala 1, sem QuickJS nem o
 1. **Backend wlroots no `axia-server`**, ao lado do atual (`WLR=1`): `wl_display`, backend, renderer e alocador do wlroots; o laço de eventos do servidor passa a ser o do `wl_display`. Saída única e caminho de CPU, como na prova de conceito.
 2. **Protocolos e janelas**: a API de `server/src/wl/wl.h` (cerca de 60 funções usadas pelo resto do servidor) reimplementada sobre `wlr_xdg_shell`, `wlr_subcompositor`, `wlr_seat`, `wlr_data_device`, `wlr_primary_selection`, `wlr_xwayland`, `wlr_pointer_constraints`, `wlr_relative_pointer`, `wlr_text_input_v3` e os demais que o `wl.c` já anuncia.
 3. **Entrada**: `wlr_cursor` e libinput no lugar de `input.c` e do driver próprio de touchpad (`tp/`); os gestos do shell passam a vir de `wlr_pointer_gestures`.
-4. **Várias telas e escala**: `wlr_output_layout` e `wlr_output_management` no lugar de `outputs.c`/`kms.c`.
+4. **Várias telas e escala**: `wlr_output_layout` e `wlr_output_management` no lugar de `outputs.rs`/`kms.c`.
 5. **GPU**: compor com o renderer do wlroots (texturas dos apps sem cópia pela CPU). O blur atrás das janelas dos apps, hoje pendente, pode vir da scenefx (pacote `scenefx` do Fedora, feita para o wlroots 0.20).
 6. **Remoção** de `server/src/wl`, `kms.c`, `input.c`, `tp/` e `platform/seat.c` quando houver paridade; a suíte de renderização (`engine-test`, hashes de arrasto) continua valendo, porque o motor não muda.
 

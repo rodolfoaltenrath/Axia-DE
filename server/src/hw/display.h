@@ -69,7 +69,7 @@ char *display_list_json(void);
  * percent (100–200, 25 % steps; 1 and 2 are read as 100 and 200). 0 if accepted. */
 int  display_request(uint32_t conn, int w, int h, int refresh_mhz, int rotation, int scale);
 /* Arrangement (extend): drop display conn at logical (x, y) relative to the main display's top-left
- * corner; it snaps next to the others (outputs.c). apply = 0 only computes. Returns 0 and the
+ * corner; it snaps next to the others (outputs.rs). apply = 0 only computes. Returns 0 and the
  * snapped position. */
 int  display_arrange(uint32_t conn, int x, int y, int apply, int *sx, int *sy);
 int  display_set_mirror(int on);        /* mirror every display to the main one, or extend */

@@ -208,8 +208,8 @@ build/glass-renderer-test: tests/glass_renderer_test.c tests/glass_renderer_gold
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ $< src/canvas.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 build/glass-damage-test: tests/glass_damage_test.c src/ui/paint.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< -lm
-build/ui-damage-test: tests/ui_damage_test.c src/main.c $(HDR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/outputs.c -lm
+build/ui-damage-test: tests/ui_damage_test.c src/main.c $(HDR) $(CODEC_LIB)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(CODEC_LIB) $(CODEC_NATIVE_LIBS)
 build/battery-refresh-test: tests/battery_refresh_test.rs src/hw/power.h $(RUST_LIB)
 	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/hardware-poll-test: tests/hardware_poll_test.rs build/hardware-start-dbus.o $(RUST_LIB)
@@ -246,8 +246,8 @@ build/media-preview-test: tests/media_preview_test.c src/media/mview.c src/media
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/media/mview.c src/canvas.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 build/host-power-test: tests/host_power_test.rs src/platform/power.h $(RUST_LIB)
 	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
-build/cpu-cursor-test: tests/cpu_cursor_test.c src/main.c src/outputs.c $(HDR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/outputs.c -lm
+build/cpu-cursor-test: tests/cpu_cursor_test.c src/main.c $(HDR) $(CODEC_LIB)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(CODEC_LIB) $(CODEC_NATIVE_LIBS)
 build/kms-cursor-test: tests/kms_cursor_test.c src/kms.c src/kms.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $<
 # These existing host tests supply their own scene fixtures. Keep their symbols
@@ -563,15 +563,15 @@ ENGINE_SRC := src/gpu/gcontend.c src/ui/text.c src/ui/textlayout.c \
               src/ui/paint.c src/ui/otf.c src/ui/fonts.c src/ui/unicode.c src/ui/bidi.c src/ui/shape.c src/ui/shape_indic.c \
               src/ui/shape_syl.c src/ui/shape_khmer.c src/ui/shape_myanmar.c src/ui/shape_use.c src/canvas.c
 test: build/engine-test
-build/engine-test: tests/engine_test.c $(ENGINE_SRC) src/outputs.c $(HDR) tests/drag_golden_cpu.txt tests/drag_golden_gpu.txt $(RUST_LIB) $(BENCH_LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/engine_test.c $(ENGINE_SRC) src/outputs.c $(RUST_LIB) $(BENCH_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
+build/engine-test: tests/engine_test.c $(ENGINE_SRC) $(HDR) tests/drag_golden_cpu.txt tests/drag_golden_gpu.txt $(RUST_LIB) $(BENCH_LIB)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/engine_test.c $(ENGINE_SRC) $(RUST_LIB) $(BENCH_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
 	./$@ || { rm -f $@; exit 1; }
 # wlroots proof of concept (poc/axia-wlr.c, docs/WLROOTS.md): the UI engine on wlroots 0.20, with
 # wlroots doing the backend, protocols and input. Built on request only, never installed.
 WLR_PKGS := wlroots-0.20 wayland-server xkbcommon pixman-1 libdrm
-build/axia-wlr: poc/axia-wlr.c $(ENGINE_SRC) src/outputs.c $(HDR) $(RUST_LIB) $(BENCH_LIB)
+build/axia-wlr: poc/axia-wlr.c $(ENGINE_SRC) $(HDR) $(RUST_LIB) $(BENCH_LIB)
 	$(CC) $(CPPFLAGS) -DWLR_USE_UNSTABLE $(shell pkg-config --cflags $(WLR_PKGS)) $(CFLAGS) $(WARN) -std=c11 -o $@ \
-	    poc/axia-wlr.c $(ENGINE_SRC) src/outputs.c $(shell pkg-config --libs $(WLR_PKGS)) $(RUST_LIB) $(BENCH_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
+	    poc/axia-wlr.c $(ENGINE_SRC) $(shell pkg-config --libs $(WLR_PKGS)) $(RUST_LIB) $(BENCH_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
 # the frame pipeline's decisions (Rust frame_pipeline.rs, docs/GPU.md "The frame pipeline"): LORD_PIPELINE, the auto
 # mode, what a display does next, when input waits, and a display on a vblank grid with and without it
 test: build/fpipe-test
@@ -582,8 +582,8 @@ build/fpipe-test: tests/fpipe_test.c src/fpipe.h $(RUST_LIB)
 # Re-record only after an intentional rasterizer change has been reviewed and
 # independent damage/composition checks pass. Never use this to mask a regression.
 # The Rust font migration baseline is documented in docs/RUST-CODECS.md.
-drag-golden: tests/engine_test.c $(ENGINE_SRC) src/outputs.c $(HDR) $(RUST_LIB) $(BENCH_LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o build/engine-golden tests/engine_test.c $(ENGINE_SRC) src/outputs.c $(RUST_LIB) $(BENCH_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
+drag-golden: tests/engine_test.c $(ENGINE_SRC) $(HDR) $(RUST_LIB) $(BENCH_LIB)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o build/engine-golden tests/engine_test.c $(ENGINE_SRC) $(RUST_LIB) $(BENCH_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
 	./build/engine-golden drag-golden
 build/shadow-ffi-test: tests/shadow_ffi_test.c src/canvas.c src/canvas.h src/shadow_ffi.h $(RUST_LIB)
 	@mkdir -p build
@@ -781,7 +781,7 @@ include $(sort $(wildcard mk/*.mk))
 
 # The modules above add compositor objects outside SRC; rebuild them on GPU
 # changes too, so switching builds cannot retain a GPU object.
-$(HW_OBJ) $(LAN_SRV_OBJ) $(LB_SRV_OBJ) $(MAILC_OBJ) $(VC_OBJ) build/obj/outputs.o: build/gen/profile.h
+$(HW_OBJ) $(LAN_SRV_OBJ) $(LB_SRV_OBJ) $(MAILC_OBJ) $(VC_OBJ): build/gen/profile.h
 build/axia-bench: build/gen/profile.h
 
 

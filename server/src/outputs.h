@@ -1,6 +1,6 @@
 /* outputs.h — layout math for several displays (docs/DISPLAYS.md): the global logical space,
  * per-display scale, logical ↔ physical conversion, arranging and snapping displays, the pointer
- * across displays. Pure functions, no KMS or UI state: tested by tests/outputs_test.c.
+ * across displays. Pure functions, no KMS or UI state: tested by tests/outputs_test.rs.
  *
  * Terms:
  *   - logical px: the unit of the UI engine (styles, layout, pointer, windows, Wayland surface
