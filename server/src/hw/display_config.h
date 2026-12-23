@@ -10,6 +10,8 @@
 typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale, x, y, placed; } Cfg;
 typedef struct { Cfg c[MAX_SAVED]; int n, mirror; char main_id[ID_MAX]; } Conf;
 
+/* Find or create an entry; at capacity the oldest entry is evicted. */
+Cfg *axia_display_config_entry(Conf *conf, const char *id, int create);
 /* Decode only publishes outputs after a complete successful parse. */
 int axia_display_config_parse(const char *text, size_t len, Conf *out, int *capture_all);
 /* Returns a malloc-owned JSON string, or NULL for invalid input/allocation failure. */

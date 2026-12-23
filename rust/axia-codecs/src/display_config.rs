@@ -59,6 +59,61 @@ fn boolean(obj: &Json, name: &[u8]) -> bool {
     matches!(obj.get(name), Some(Json::Bool(true)))
 }
 
+/// Find or create a monitor entry. `id` may point into `conf`, including an entry that is
+/// shifted or cleared when the bounded list is full.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_entry(
+    conf: *mut Conf,
+    id: *const c_char,
+    create: c_int,
+) -> *mut Cfg {
+    if conf.is_null() || id.is_null() {
+        return ptr::null_mut();
+    }
+    let input = CStr::from_ptr(id).to_bytes();
+    let mut name = [0u8; ID_MAX - 1];
+    let len = input.len().min(name.len());
+    name[..len].copy_from_slice(&input[..len]);
+    let truncated = input.len() > name.len();
+    // The source may be inside the configuration; borrow it only after copying the name.
+    let conf = &mut *conf;
+    let Ok(count) = usize::try_from(conf.n) else {
+        return ptr::null_mut();
+    };
+    if count > MAX_SAVED {
+        return ptr::null_mut();
+    }
+    if !truncated {
+        for item in &mut conf.c[..count] {
+            let Some(end) = item.id.iter().position(|c| *c == 0) else {
+                continue;
+            };
+            if end == len
+                && item.id[..end]
+                    .iter()
+                    .zip(&name[..len])
+                    .all(|(a, b)| *a as u8 == *b)
+            {
+                return item;
+            }
+        }
+    }
+    if create == 0 {
+        return ptr::null_mut();
+    }
+    let index = if count < MAX_SAVED {
+        conf.n += 1;
+        count
+    } else {
+        conf.c.copy_within(1..MAX_SAVED, 0);
+        MAX_SAVED - 1
+    };
+    let item = &mut conf.c[index];
+    *item = std::mem::zeroed();
+    copy_id(&mut item.id, &name[..len]);
+    item
+}
+
 fn parse(text: &[u8]) -> Result<(Conf, c_int), ()> {
     let root = json::parse(text).map_err(|_| ())?;
     // All fields consist exclusively of integers and byte arrays.
@@ -291,6 +346,41 @@ mod tests {
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn entries_deduplicate_preserve_data_evict_oldest_and_accept_internal_names() {
+        let mut conf: Conf = unsafe { std::mem::zeroed() };
+        unsafe {
+            let first = axia_display_config_entry(&mut conf, c"device00".as_ptr(), 1);
+            assert!(!first.is_null());
+            (*first).w = 1920;
+            assert_eq!(
+                axia_display_config_entry(&mut conf, c"device00".as_ptr(), 0),
+                first
+            );
+            assert_eq!((*first).w, 1920);
+            assert!(axia_display_config_entry(&mut conf, c"missing".as_ptr(), 0).is_null());
+            for n in 1..MAX_SAVED {
+                let id = std::ffi::CString::new(format!("device{n:02}")).unwrap();
+                assert!(!axia_display_config_entry(&mut conf, id.as_ptr(), 1).is_null());
+            }
+            assert_eq!(conf.n, 16);
+            let internal_suffix = conf.c[0].id.as_ptr().add(1);
+            let added = axia_display_config_entry(&mut conf, internal_suffix, 1);
+            assert_eq!(id_bytes(&(*added).id), Some(b"evice00".to_vec()));
+            assert_eq!(id_bytes(&conf.c[0].id), Some(b"device01".to_vec()));
+            assert_eq!(conf.n, 16);
+            assert!(axia_display_config_entry(&mut conf, c"device00".as_ptr(), 0).is_null());
+            conf.n = 17;
+            assert!(axia_display_config_entry(&mut conf, c"new".as_ptr(), 1).is_null());
+            let mut empty: Conf = std::mem::zeroed();
+            let long = std::ffi::CString::new(vec![b'x'; ID_MAX + 5]).unwrap();
+            let truncated = axia_display_config_entry(&mut empty, long.as_ptr(), 1);
+            assert_eq!(id_bytes(&(*truncated).id).unwrap().len(), ID_MAX - 1);
+            assert!(axia_display_config_entry(&mut empty, long.as_ptr(), 0).is_null());
+            assert!(axia_display_config_entry(ptr::null_mut(), long.as_ptr(), 1).is_null());
         }
     }
     #[test]

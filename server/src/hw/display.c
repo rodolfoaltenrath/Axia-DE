@@ -85,18 +85,11 @@ static void unique_identity(const KmsOutput *o, int i, char *id, size_t len, cha
 }
 
 static Cfg *cfg_for(Conf *c, const char *id) {
-    for (int i = 0; i < c->n; i++) if (!strcmp(c->c[i].id, id)) return &c->c[i];
-    return NULL;
+    return axia_display_config_entry(c, id, 0);
 }
 
 static Cfg *cfg_make(Conf *c, const char *id) {
-    Cfg *f = cfg_for(c, id);
-    if (f) return f;
-    if (c->n < MAX_SAVED) f = &c->c[c->n++];
-    else { memmove(c->c, c->c + 1, sizeof c->c[0] * (MAX_SAVED - 1)); f = &c->c[MAX_SAVED - 1]; }
-    memset(f, 0, sizeof *f);
-    snprintf(f->id, sizeof f->id, "%s", id);
-    return f;
+    return axia_display_config_entry(c, id, 1);
 }
 
 /* ---- displays.json ---- */

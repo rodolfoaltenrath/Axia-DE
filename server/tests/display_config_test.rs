@@ -38,6 +38,7 @@ extern "C" {
     fn axia_display_config_json(conf: *const Conf, capture: c_int) -> *mut c_char;
     fn axia_display_config_load(path: *const c_char, out: *mut Conf, capture: *mut c_int) -> c_int;
     fn axia_display_config_store(path: *const c_char, conf: *const Conf, capture: c_int) -> c_int;
+    fn axia_display_config_entry(conf: *mut Conf, id: *const c_char, create: c_int) -> *mut Cfg;
 }
 extern "C" {
     fn free(p: *mut c_void);
@@ -118,6 +119,13 @@ fn main() {
             (loaded.n, loaded_capture, loaded.c[0].refresh),
             (1, 1, 165000)
         );
+        let found = axia_display_config_entry(&mut loaded, c"screen\"1".as_ptr(), 0);
+        assert_eq!(found, &mut loaded.c[0] as *mut Cfg);
+        assert_eq!((*found).refresh, 165000);
+        assert!(axia_display_config_entry(&mut loaded, c"absent".as_ptr(), 0).is_null());
+        let added = axia_display_config_entry(&mut loaded, c"second".as_ptr(), 1);
+        assert!(!added.is_null());
+        assert_eq!((loaded.n, (*added).w), (2, 0));
     }
     println!("display-config: production ABI, file round trip and invalid input passed");
 }
