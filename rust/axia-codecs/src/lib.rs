@@ -56,6 +56,8 @@ pub mod ids;
 pub mod night;
 #[cfg(not(feature = "secure-memory"))]
 pub mod edid;
+#[cfg(not(feature = "secure-memory"))]
+mod display_config;
 // The strict JSON reader (server/src/sec/json.h).
 #[cfg(not(feature = "secure-memory"))]
 pub mod json;

@@ -1,10 +1,10 @@
 /* display.c — Settings → Displays, axia-server side (see display.h, docs/DISPLAYS.md). */
 #include "display.h"
+#include "display_config.h"
 #include "edid.h"
 #include "jbuf.h"
 #include "modes.h"
 #include "night.h"
-#include "../sec/json.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -16,19 +16,6 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-
-#define MAX_SAVED 16
-#define ID_MAX 96
-
-/* One display's configuration, by identity. x, y: top-left corner relative to the main display's
- * (logical px), valid when placed. scale in percent. */
-typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale, x, y, placed; } Cfg;
-
-typedef struct {
-    Cfg c[MAX_SAVED];
-    int n, mirror;
-    char main_id[ID_MAX];
-} Conf;
 
 static struct {
     const DisplayHost *host;
@@ -121,59 +108,17 @@ static void load(void) {
     char buf[16384];
     ssize_t r = read(fd, buf, sizeof buf - 1);
     close(fd);
-    JDoc doc;
-    if (r <= 0 || json_parse(buf, (size_t)r, &doc, NULL, 0)) {
+    if (r <= 0 || axia_display_config_parse(buf, (size_t)r, &D.saved, &D.capture_all)) {
         if (r > 0) fprintf(stderr, "displays: invalid displays.json\n");
         D.live = D.saved;
         return;
     }
-    const char *m = json_str(doc.root, "main");
-    if (m && strlen(m) < ID_MAX) snprintf(D.saved.main_id, sizeof D.saved.main_id, "%s", m);
-    const JVal *mv = json_get(doc.root, "mirror");
-    D.saved.mirror = mv && mv->type == J_BOOL && mv->num != 0;
-    const JVal *ca = json_get(doc.root, "captureAll");
-    D.capture_all = ca && ca->type == J_BOOL && ca->num != 0;
-    const JVal *ds = json_get(doc.root, "displays");
-    for (const JVal *v = ds && ds->type == J_OBJ ? ds->kid : NULL; v && D.saved.n < MAX_SAVED; v = v->next) {
-        if (v->type != J_OBJ || !v->key || strlen(v->key) >= ID_MAX) continue;
-        Cfg *s = &D.saved.c[D.saved.n++];
-        memset(s, 0, sizeof *s);
-        snprintf(s->id, sizeof s->id, "%s", v->key);
-        s->w = (int)json_num(v, "w", 0);
-        s->h = (int)json_num(v, "h", 0);
-        s->refresh = (int)json_num(v, "refresh", 0);
-        s->rot = (int)json_num(v, "rotation", 0) & 3;
-        int sc = (int)json_num(v, "scale", 0);
-        if (sc == 1 || sc == 2) sc *= 100;                  /* files from before fractional scales */
-        s->scale = out_scale_valid(sc) ? sc : 0;            /* 0 = the recommended one */
-        const JVal *px = json_get(v, "x"), *py = json_get(v, "y");
-        if (px && py && px->type == J_NUM && py->type == J_NUM) {
-            s->x = (int)json_num(v, "x", 0);
-            s->y = (int)json_num(v, "y", 0);
-            s->placed = s->x > -65536 && s->x < 65536 && s->y > -65536 && s->y < 65536;
-        }
-        if (s->w < 0 || s->w > 16384 || s->h < 0 || s->h > 16384) s->w = s->h = 0;
-    }
-    json_free(&doc);
     D.live = D.saved;
 }
 
 static int store(void) {
     if (!D.path[0]) return -1;
-    HBuf b = { 0 };
-    hb_printf(&b, "{\n  \"main\": ");
-    hb_str(&b, D.saved.main_id);
-    hb_printf(&b, ",\n  \"mirror\": %s,\n  \"captureAll\": %s,\n  \"displays\": {", D.saved.mirror ? "true" : "false", D.capture_all ? "true" : "false");
-    for (int i = 0; i < D.saved.n; i++) {
-        const Cfg *s = &D.saved.c[i];
-        hb_printf(&b, "%s\n    ", i ? "," : "");
-        hb_str(&b, s->id);
-        hb_printf(&b, ": { \"w\": %d, \"h\": %d, \"refresh\": %d, \"rotation\": %d, \"scale\": %d", s->w, s->h, s->refresh, s->rot, s->scale);
-        if (s->placed) hb_printf(&b, ", \"x\": %d, \"y\": %d", s->x, s->y);
-        hb_printf(&b, " }");
-    }
-    hb_printf(&b, "\n  }\n}\n");
-    char *txt = hb_take(&b);
+    char *txt = axia_display_config_json(&D.saved, D.capture_all);
     if (!txt) return -1;
     char tmp[PATH_MAX + 8];
     snprintf(tmp, sizeof tmp, "%s.tmp", D.path);

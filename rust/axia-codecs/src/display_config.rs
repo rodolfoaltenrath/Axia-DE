@@ -1,0 +1,265 @@
+//! Saved monitor configuration, preserving the existing strict JSON format and C ABI.
+use crate::json::{self, Json};
+use std::{
+    ffi::{c_char, c_int},
+    ptr,
+};
+
+const MAX_SAVED: usize = 16;
+const ID_MAX: usize = 96;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Cfg {
+    id: [c_char; ID_MAX],
+    w: c_int,
+    h: c_int,
+    refresh: c_int,
+    rot: c_int,
+    scale: c_int,
+    x: c_int,
+    y: c_int,
+    placed: c_int,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Conf {
+    c: [Cfg; MAX_SAVED],
+    n: c_int,
+    mirror: c_int,
+    main_id: [c_char; ID_MAX],
+}
+
+fn copy_id(dest: &mut [c_char; ID_MAX], value: &[u8]) -> bool {
+    if value.len() >= ID_MAX || value.contains(&0) {
+        return false;
+    }
+    for (d, s) in dest.iter_mut().zip(value) {
+        *d = *s as c_char;
+    }
+    dest[value.len()] = 0;
+    true
+}
+fn id_bytes(id: &[c_char; ID_MAX]) -> Option<Vec<u8>> {
+    let end = id.iter().position(|c| *c == 0)?;
+    Some(id[..end].iter().map(|c| *c as u8).collect())
+}
+fn num(obj: &Json, name: &[u8]) -> i32 {
+    match obj.get(name) {
+        Some(Json::Num(n)) => *n as i32,
+        _ => 0,
+    }
+}
+fn boolean(obj: &Json, name: &[u8]) -> bool {
+    matches!(obj.get(name), Some(Json::Bool(true)))
+}
+
+fn parse(text: &[u8]) -> Result<(Conf, c_int), ()> {
+    let root = json::parse(text).map_err(|_| ())?;
+    // All fields consist exclusively of integers and byte arrays.
+    let mut conf: Conf = unsafe { std::mem::zeroed() };
+    if let Some(Json::Str(main)) = root.get(b"main") {
+        copy_id(&mut conf.main_id, main);
+    }
+    conf.mirror = c_int::from(boolean(&root, b"mirror"));
+    let capture = c_int::from(boolean(&root, b"captureAll"));
+    if let Some(Json::Obj(displays)) = root.get(b"displays") {
+        for (id, value) in displays {
+            if conf.n as usize == MAX_SAVED {
+                break;
+            }
+            if !matches!(value, Json::Obj(_)) {
+                continue;
+            }
+            let item = &mut conf.c[conf.n as usize];
+            if !copy_id(&mut item.id, id) {
+                continue;
+            }
+            conf.n += 1;
+            item.w = num(value, b"w");
+            item.h = num(value, b"h");
+            item.refresh = num(value, b"refresh");
+            item.rot = num(value, b"rotation") & 3;
+            let scale = match num(value, b"scale") {
+                1 => 100,
+                2 => 200,
+                n => n,
+            };
+            item.scale = if (100..=200).contains(&scale) && scale % 25 == 0 {
+                scale
+            } else {
+                0
+            };
+            if matches!(value.get(b"x"), Some(Json::Num(_)))
+                && matches!(value.get(b"y"), Some(Json::Num(_)))
+            {
+                item.x = num(value, b"x");
+                item.y = num(value, b"y");
+                item.placed = c_int::from(
+                    (-65535..=65535).contains(&item.x) && (-65535..=65535).contains(&item.y),
+                );
+            }
+            if !(0..=16384).contains(&item.w) || !(0..=16384).contains(&item.h) {
+                item.w = 0;
+                item.h = 0;
+            }
+        }
+    }
+    Ok((conf, capture))
+}
+
+fn encode(conf: &Conf, capture: c_int) -> Option<Vec<u8>> {
+    let count = usize::try_from(conf.n).ok().filter(|n| *n <= MAX_SAVED)?;
+    let mut out = b"{\n  \"main\": ".to_vec();
+    json::quote(&id_bytes(&conf.main_id)?, &mut out);
+    out.extend_from_slice(
+        format!(
+            ",\n  \"mirror\": {},\n  \"captureAll\": {},\n  \"displays\": {{",
+            conf.mirror != 0,
+            capture != 0
+        )
+        .as_bytes(),
+    );
+    for (i, s) in conf.c[..count].iter().enumerate() {
+        out.extend_from_slice(if i == 0 { b"\n    " } else { b",\n    " });
+        json::quote(&id_bytes(&s.id)?, &mut out);
+        out.extend_from_slice(
+            format!(
+                ": {{ \"w\": {}, \"h\": {}, \"refresh\": {}, \"rotation\": {}, \"scale\": {}",
+                s.w, s.h, s.refresh, s.rot, s.scale
+            )
+            .as_bytes(),
+        );
+        if s.placed != 0 {
+            out.extend_from_slice(format!(", \"x\": {}, \"y\": {}", s.x, s.y).as_bytes());
+        }
+        out.extend_from_slice(b" }");
+    }
+    out.extend_from_slice(b"\n  }\n}\n");
+    Some(out)
+}
+
+/// Input and outputs must point to valid storage; outputs are changed only on success.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_parse(
+    text: *const u8,
+    len: usize,
+    out: *mut Conf,
+    capture: *mut c_int,
+) -> c_int {
+    if text.is_null() || out.is_null() || capture.is_null() || len > isize::MAX as usize {
+        return -1;
+    }
+    let Ok((conf, flag)) = parse(std::slice::from_raw_parts(text, len)) else {
+        return -1;
+    };
+    ptr::write(out, conf);
+    ptr::write(capture, flag);
+    0
+}
+
+/// Returns a C-owned allocation, freed with free(), or null on invalid input/allocation failure.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_json(conf: *const Conf, capture: c_int) -> *mut c_char {
+    let Some(conf) = conf.as_ref() else {
+        return ptr::null_mut();
+    };
+    let Some(bytes) = encode(conf, capture) else {
+        return ptr::null_mut();
+    };
+    let Some(len) = bytes.len().checked_add(1) else {
+        return ptr::null_mut();
+    };
+    let out = libc::malloc(len).cast::<u8>();
+    if out.is_null() {
+        return ptr::null_mut();
+    }
+    ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+    *out.add(bytes.len()) = 0;
+    out.cast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reads_legacy_scales_positions_and_validates_ranges() {
+        let (c, capture) = parse(br#"{"main":"a","mirror":true,"captureAll":true,"displays":{"a":{"w":1920,"h":1080,"rotation":-1,"scale":2,"x":-65535,"y":65535},"b":{"w":-1,"h":700,"scale":130,"x":65536,"y":0},"c":{"scale":1,"x":1},"skip":3}}"#).unwrap();
+        assert_eq!((c.n, c.mirror, capture), (3, 1, 1));
+        assert_eq!(
+            (c.c[0].w, c.c[0].h, c.c[0].rot, c.c[0].scale, c.c[0].placed),
+            (1920, 1080, 3, 200, 1)
+        );
+        assert_eq!(
+            (c.c[1].w, c.c[1].h, c.c[1].scale, c.c[1].placed),
+            (0, 0, 0, 0)
+        );
+        assert_eq!((c.c[2].scale, c.c[2].placed), (100, 0));
+    }
+    #[test]
+    fn serializes_escaped_names_and_round_trips_optional_positions() {
+        let text = br#"{"main":"a\"b","mirror":true,"captureAll":false,"displays":{"a\"b":{"w":800,"h":600,"scale":125,"x":-2,"y":3},"a\\b":{"scale":150}}}"#;
+        let (first, capture) = parse(text).unwrap();
+        let encoded = encode(&first, capture).unwrap();
+        assert!(encoded.windows(4).any(|w| w == b"a\\\"b"));
+        let (second, flag) = parse(&encoded).unwrap();
+        assert_eq!(
+            (
+                second.n,
+                flag,
+                second.c[0].x,
+                second.c[0].y,
+                second.c[0].placed,
+                second.c[1].placed
+            ),
+            (2, 0, -2, 3, 1, 0)
+        );
+        assert_eq!(id_bytes(&second.main_id), Some(b"a\"b".to_vec()));
+    }
+    #[test]
+    fn refuses_invalid_json_and_bounds_display_count_and_ids() {
+        for s in [
+            &b"{"[..],
+            &b"{\"mirror\":true,\"mirror\":false}"[..],
+            &b"{\"main\":\"\\u0000\"}"[..],
+        ] {
+            assert!(parse(s).is_err());
+        }
+        let mut text = b"{\"displays\":{".to_vec();
+        for i in 0..20 {
+            text.extend_from_slice(
+                format!("{}\"d{i}\":{{}}", if i == 0 { "" } else { "," }).as_bytes(),
+            );
+        }
+        text.extend_from_slice(b"}}");
+        assert_eq!(parse(&text).unwrap().0.n, 16);
+        let long = "x".repeat(ID_MAX);
+        let short = "x".repeat(ID_MAX - 1);
+        let text =
+            format!("{{\"main\":\"{long}\",\"displays\":{{\"{long}\":{{}},\"{short}\":{{}}}}}}");
+        let (bounded, _) = parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            (bounded.n, id_bytes(&bounded.main_id)),
+            (1, Some(Vec::new()))
+        );
+        assert_eq!(id_bytes(&bounded.c[0].id).unwrap().len(), ID_MAX - 1);
+        let mut conf: Conf = unsafe { std::mem::zeroed() };
+        conf.n = 17;
+        assert!(encode(&conf, 0).is_none());
+        conf.n = 0;
+        conf.main_id.fill(b'x' as c_char);
+        assert!(encode(&conf, 0).is_none());
+    }
+    #[test]
+    fn ffi_failure_does_not_overwrite_outputs() {
+        let mut conf: Conf = unsafe { std::mem::zeroed() };
+        conf.n = 7;
+        let mut capture = 9;
+        assert_eq!(
+            unsafe { axia_display_config_parse(b"{".as_ptr(), 1, &mut conf, &mut capture) },
+            -1
+        );
+        assert_eq!((conf.n, capture), (7, 9));
+        assert!(unsafe { axia_display_config_json(ptr::null(), 0) }.is_null());
+    }
+}

@@ -11,6 +11,11 @@ $(HW_OBJ): $(HW_HDR)
 build/axia-server: $(HW_OBJ)
 # pure parts: EDID, mode selection, mimeapps.list, globs2 and admin validators.
 # Night Light math and ABI coverage run in the Rust test-night target.
+test: build/display-config-test
+build/display-config-test: tests/display_config_test.rs src/hw/display_config.h $(CODEC_LIB)
+	@mkdir -p build
+	$(RUSTC) --edition=2021 -o $@ $< -L native=$(abspath $(dir $(CODEC_LIB)))
+	./$@ || { rm -f $@; exit 1; }
 test: build/settings-hw-test
 build/settings-hw-test: tests/settings_hw_test.c src/hw/hw_admin.c src/hw/jbuf.c $(HW_HDR) src/bench/boottest.h $(RUST_LIB) $(BENCH_LIB)
 	@mkdir -p build

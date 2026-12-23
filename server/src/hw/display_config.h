@@ -1,0 +1,18 @@
+/* Saved display settings, shared with the Rust configuration codec. */
+#ifndef AXIA_DISPLAY_CONFIG_H
+#define AXIA_DISPLAY_CONFIG_H
+
+#include <stddef.h>
+
+#define MAX_SAVED 16
+#define ID_MAX 96
+
+typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale, x, y, placed; } Cfg;
+typedef struct { Cfg c[MAX_SAVED]; int n, mirror; char main_id[ID_MAX]; } Conf;
+
+/* Decode only publishes outputs after a complete successful parse. */
+int axia_display_config_parse(const char *text, size_t len, Conf *out, int *capture_all);
+/* Returns a malloc-owned JSON string, or NULL for invalid input/allocation failure. */
+char *axia_display_config_json(const Conf *conf, int capture_all);
+
+#endif
