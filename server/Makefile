@@ -212,9 +212,9 @@ build/ui-damage-test: tests/ui_damage_test.c src/main.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/outputs.c -lm
 build/battery-refresh-test: tests/battery_refresh_test.rs src/hw/power.h $(RUST_LIB)
 	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
-build/hardware-poll-test: tests/hardware_poll_test.rs $(RUST_LIB)
-	# Test doubles override the existing hardware backend symbols, as in TEST_DOUBLES.
-	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
+build/hardware-poll-test: tests/hardware_poll_test.rs build/hardware-start-dbus.o $(RUST_LIB)
+	# Bluetooth uses its real Rust implementation; other hardware backends are simulated.
+	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -C link-arg=build/hardware-start-dbus.o -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/hardware-start-dbus.o: src/vault/dbus.c src/vault/dbus.h
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -fno-lto -ffunction-sections -fdata-sections -c -o $@ $<
