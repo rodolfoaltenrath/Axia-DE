@@ -495,16 +495,25 @@ build/defaults-test: tests/defaults_test.c $(LAUNCH_CLI_SRC) src/apps.h $(wildca
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/defaults_test.c $(LAUNCH_CLI_SRC) $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
 	./$@ || { rm -f $@; exit 1; }
-# tests/notifyd_cli.c: the real notification server on a private bus, for tests/fwlinux/notify.sh
+# tests/notifyd_cli.rs: the real notification server on a private bus, for tests/fwlinux/notify.sh
 NOTIFYD_CLI_SRC := src/vault/dbus.c src/fw/fwmap.c
-test: build/notifyd-cli build/notifyd-test
+test: build/notifyd-cli build/notifyd-test build/notifyd-cli-test
 build/notifyd-test: tests/notifyd_test.c $(NOTIFYD_CLI_SRC) $(wildcard src/hw/*.h src/sec/*.h src/fw/*.h src/vault/*.h) $(CODEC_LIB)
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/notifyd_test.c $(NOTIFYD_CLI_SRC) $(FW_LINK)
 	./$@ || { rm -f $@; exit 1; }
-build/notifyd-cli: tests/notifyd_cli.c $(NOTIFYD_CLI_SRC) $(wildcard src/hw/*.h src/sec/*.h src/fw/*.h src/vault/*.h) $(CODEC_LIB)
+build/notifyd-cli: tests/notifyd_cli.rs build/notifyd-cli-dbus.o build/notifyd-cli-fwmap.o $(CODEC_LIB)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/notifyd_cli.c $(NOTIFYD_CLI_SRC) $(FW_LINK)
+	$(RUSTC) --edition=2021 -C link-arg=build/notifyd-cli-dbus.o -C link-arg=build/notifyd-cli-fwmap.o -o $@ $< -L native=$(abspath $(dir $(CODEC_LIB)))
+build/notifyd-cli-dbus.o: src/vault/dbus.c src/vault/dbus.h
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -fno-lto -ffunction-sections -fdata-sections -c -o $@ $<
+build/notifyd-cli-fwmap.o: src/fw/fwmap.c $(wildcard src/fw/*.h src/sec/*.h)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -fno-lto -ffunction-sections -fdata-sections -c -o $@ $<
+build/notifyd-cli-test: tests/notifyd_cli_test.rs build/notifyd-cli
+	$(RUSTC) --edition=2021 -o $@ $<
+	@if command -v dbus-daemon >/dev/null && command -v gdbus >/dev/null; then ./$@ ./build/notifyd-cli; else echo "notifyd-cli-test: skipped (dbus-daemon or gdbus unavailable)"; fi
 # tests/pwguard_cli.c: the PipeWire guard against the session's PipeWire, for tests/fwlinux/mic.sh;
 # tests/pwguard_test.c: its POD reader and node classes
 PWGUARD_SRC := src/sec/pwguard.c src/fw/fwmap.c
