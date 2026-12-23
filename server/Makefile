@@ -496,11 +496,10 @@ build/defaults-test: tests/defaults_test.c $(LAUNCH_CLI_SRC) src/apps.h $(wildca
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/defaults_test.c $(LAUNCH_CLI_SRC) $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lm -lpthread
 	./$@ || { rm -f $@; exit 1; }
 # tests/notifyd_cli.rs: the real notification server on a private bus, for tests/fwlinux/notify.sh
-NOTIFYD_CLI_SRC := src/vault/dbus.c src/fw/fwmap.c
 test: build/notifyd-cli build/notifyd-test build/notifyd-cli-test
-build/notifyd-test: tests/notifyd_test.c $(NOTIFYD_CLI_SRC) $(wildcard src/hw/*.h src/sec/*.h src/fw/*.h src/vault/*.h) $(CODEC_LIB)
+build/notifyd-test: tests/notifyd_test.rs build/notifyd-cli-dbus.o build/notifyd-cli-fwmap.o $(CODEC_LIB)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/notifyd_test.c $(NOTIFYD_CLI_SRC) $(FW_LINK)
+	$(RUSTC) --edition=2021 -C link-arg=build/notifyd-cli-dbus.o -C link-arg=build/notifyd-cli-fwmap.o -o $@ $< -L native=$(abspath $(dir $(CODEC_LIB)))
 	./$@ || { rm -f $@; exit 1; }
 build/notifyd-cli: tests/notifyd_cli.rs build/notifyd-cli-dbus.o build/notifyd-cli-fwmap.o $(CODEC_LIB)
 	@mkdir -p build
