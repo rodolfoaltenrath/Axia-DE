@@ -103,31 +103,13 @@ static Cfg *cfg_make(Conf *c, const char *id) {
 
 static void load(void) {
     memset(&D.saved, 0, sizeof D.saved);
-    int fd = open(D.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) { D.live = D.saved; return; }
-    char buf[16384];
-    ssize_t r = read(fd, buf, sizeof buf - 1);
-    close(fd);
-    if (r <= 0 || axia_display_config_parse(buf, (size_t)r, &D.saved, &D.capture_all)) {
-        if (r > 0) fprintf(stderr, "displays: invalid displays.json\n");
-        D.live = D.saved;
-        return;
-    }
+    if (axia_display_config_load(D.path, &D.saved, &D.capture_all) < 0)
+        fprintf(stderr, "displays: invalid displays.json\n");
     D.live = D.saved;
 }
 
 static int store(void) {
-    if (!D.path[0]) return -1;
-    char *txt = axia_display_config_json(&D.saved, D.capture_all);
-    if (!txt) return -1;
-    char tmp[PATH_MAX + 8];
-    snprintf(tmp, sizeof tmp, "%s.tmp", D.path);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    int ok = fd >= 0 && write(fd, txt, strlen(txt)) == (ssize_t)strlen(txt);
-    if (fd >= 0) { ok = fsync(fd) == 0 && ok; close(fd); }
-    free(txt);
-    if (!ok || rename(tmp, D.path)) { unlink(tmp); return -1; }
-    return 0;
+    return axia_display_config_store(D.path, &D.saved, D.capture_all);
 }
 
 void display_init(const DisplayHost *h) {

@@ -1,7 +1,9 @@
 //! Exercise the saved-display ABI through the optimized production library.
 use std::{
-    ffi::{c_char, c_int, c_void, CStr},
+    ffi::{c_char, c_int, c_void, CStr, CString},
     mem::{offset_of, size_of},
+    os::unix::ffi::OsStrExt,
+    path::PathBuf,
     ptr,
 };
 
@@ -34,9 +36,17 @@ extern "C" {
         capture: *mut c_int,
     ) -> c_int;
     fn axia_display_config_json(conf: *const Conf, capture: c_int) -> *mut c_char;
+    fn axia_display_config_load(path: *const c_char, out: *mut Conf, capture: *mut c_int) -> c_int;
+    fn axia_display_config_store(path: *const c_char, conf: *const Conf, capture: c_int) -> c_int;
 }
 extern "C" {
     fn free(p: *mut c_void);
+}
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn main() {
@@ -93,6 +103,21 @@ fn main() {
         );
         assert_eq!((copy.n, copy_capture), (1, 1));
         assert!(axia_display_config_json(ptr::null(), 0).is_null());
+        let dir =
+            Scratch(std::env::temp_dir().join(format!("axia-display-abi-{}", std::process::id())));
+        std::fs::create_dir(&dir.0).unwrap();
+        let path = CString::new(dir.0.join("displays.json").as_os_str().as_bytes()).unwrap();
+        assert_eq!(axia_display_config_store(path.as_ptr(), &conf, capture), 0);
+        let mut loaded: Conf = std::mem::zeroed();
+        let mut loaded_capture = -1;
+        assert_eq!(
+            axia_display_config_load(path.as_ptr(), &mut loaded, &mut loaded_capture),
+            0
+        );
+        assert_eq!(
+            (loaded.n, loaded_capture, loaded.c[0].refresh),
+            (1, 1, 165000)
+        );
     }
-    println!("display-config: production ABI, round trip and invalid input passed");
+    println!("display-config: production ABI, file round trip and invalid input passed");
 }

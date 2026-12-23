@@ -1,8 +1,13 @@
 //! Saved monitor configuration, preserving the existing strict JSON format and C ABI.
 use crate::json::{self, Json};
 use std::{
-    ffi::{c_char, c_int},
+    ffi::{c_char, c_int, CStr, OsStr},
+    fs::{self, OpenOptions},
+    io::{Read, Write},
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    path::{Path, PathBuf},
     ptr,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 const MAX_SAVED: usize = 16;
@@ -139,6 +144,104 @@ fn encode(conf: &Conf, capture: c_int) -> Option<Vec<u8>> {
     Some(out)
 }
 
+// An exclusive sibling prevents a stale or concurrent writer's temporary file being truncated.
+struct TempFile(Option<PathBuf>);
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+fn load_file(path: &Path) -> Result<Option<(Conf, c_int)>, ()> {
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+    else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    if file.take(16383).read_to_end(&mut bytes).is_err() || bytes.is_empty() {
+        return Ok(None);
+    }
+    parse(&bytes).map(Some)
+}
+
+fn store_file(path: &Path, conf: &Conf, capture: c_int) -> Result<(), ()> {
+    let bytes = encode(conf, capture).ok_or(())?;
+    for _ in 0..32 {
+        let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let mut name = path.as_os_str().to_os_string();
+        name.push(format!(".tmp.{}.{id}", std::process::id()));
+        let temp = PathBuf::from(name);
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&temp);
+        let mut file = match file {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err(()),
+        };
+        let mut cleanup = TempFile(Some(temp.clone()));
+        file.write_all(&bytes).map_err(|_| ())?;
+        file.sync_all().map_err(|_| ())?;
+        fs::rename(&temp, path).map_err(|_| ())?;
+        cleanup.0 = None;
+        return Ok(());
+    }
+    Err(())
+}
+
+/// 0: loaded, 1: absent/unreadable/empty, -1: invalid JSON or invalid arguments.
+/// Outputs are unchanged unless a complete configuration was loaded.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_load(
+    path: *const c_char,
+    out: *mut Conf,
+    capture: *mut c_int,
+) -> c_int {
+    if path.is_null() || out.is_null() || capture.is_null() {
+        return -1;
+    }
+    let path = Path::new(OsStr::from_bytes(CStr::from_ptr(path).to_bytes()));
+    match load_file(path) {
+        Ok(Some((conf, flag))) => {
+            ptr::write(out, conf);
+            ptr::write(capture, flag);
+            0
+        }
+        Ok(None) => 1,
+        Err(()) => -1,
+    }
+}
+
+/// Atomically replace the settings file; never follows a temporary-file symlink.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_store(
+    path: *const c_char,
+    conf: *const Conf,
+    capture: c_int,
+) -> c_int {
+    if path.is_null() || conf.is_null() {
+        return -1;
+    }
+    let path = Path::new(OsStr::from_bytes(CStr::from_ptr(path).to_bytes()));
+    if path.as_os_str().is_empty() {
+        return -1;
+    }
+    if store_file(path, &*conf, capture).is_ok() {
+        0
+    } else {
+        -1
+    }
+}
+
 /// Input and outputs must point to valid storage; outputs are changed only on success.
 #[no_mangle]
 unsafe extern "C" fn axia_display_config_parse(
@@ -182,6 +285,14 @@ unsafe extern "C" fn axia_display_config_json(conf: *const Conf, capture: c_int)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
     #[test]
     fn reads_legacy_scales_positions_and_validates_ranges() {
         let (c, capture) = parse(br#"{"main":"a","mirror":true,"captureAll":true,"displays":{"a":{"w":1920,"h":1080,"rotation":-1,"scale":2,"x":-65535,"y":65535},"b":{"w":-1,"h":700,"scale":130,"x":65536,"y":0},"c":{"scale":1,"x":1},"skip":3}}"#).unwrap();
@@ -261,5 +372,65 @@ mod tests {
         );
         assert_eq!((conf.n, capture), (7, 9));
         assert!(unsafe { axia_display_config_json(ptr::null(), 0) }.is_null());
+    }
+
+    #[test]
+    fn file_io_is_atomic_private_and_does_not_follow_symlinks() {
+        let dir = Scratch(std::env::temp_dir().join(format!(
+            "axia-display-config-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        )));
+        fs::create_dir(&dir.0).unwrap();
+        let path = dir.0.join("displays.json");
+        let target = dir.0.join("untouched");
+        fs::write(&target, b"untouched").unwrap();
+        let seq = NEXT_TEMP.load(Ordering::Relaxed);
+        let stale = dir
+            .0
+            .join(format!("displays.json.tmp.{}.{seq}", std::process::id()));
+        symlink(&target, &stale).unwrap();
+        let (conf, capture) =
+            parse(br#"{"main":"test","captureAll":true,"displays":{"test":{"scale":125}}}"#)
+                .unwrap();
+        store_file(&path, &conf, capture).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"untouched");
+        assert!(fs::symlink_metadata(&stale)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        let (loaded, flag) = load_file(&path).unwrap().unwrap();
+        assert_eq!((loaded.n, loaded.c[0].scale, flag), (1, 125, 1));
+        let previous = fs::read(&path).unwrap();
+        let mut invalid = conf;
+        invalid.n = 17;
+        assert!(store_file(&path, &invalid, capture).is_err());
+        assert_eq!(fs::read(&path).unwrap(), previous);
+
+        let link = dir.0.join("link");
+        symlink(&path, &link).unwrap();
+        assert!(load_file(&link).unwrap().is_none());
+        fs::write(&path, b"{").unwrap();
+        let path_c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let mut unchanged = conf;
+        let mut unchanged_flag = 7;
+        assert_eq!(
+            unsafe {
+                axia_display_config_load(path_c.as_ptr(), &mut unchanged, &mut unchanged_flag)
+            },
+            -1
+        );
+        assert_eq!((unchanged.n, unchanged_flag), (1, 7));
+
+        let destination_dir = dir.0.join("directory");
+        fs::create_dir(&destination_dir).unwrap();
+        assert!(store_file(&destination_dir, &conf, capture).is_err());
+        assert!(destination_dir.is_dir());
+        assert!(!fs::read_dir(&dir.0).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("directory.tmp.")));
     }
 }

@@ -14,5 +14,9 @@ typedef struct { Cfg c[MAX_SAVED]; int n, mirror; char main_id[ID_MAX]; } Conf;
 int axia_display_config_parse(const char *text, size_t len, Conf *out, int *capture_all);
 /* Returns a malloc-owned JSON string, or NULL for invalid input/allocation failure. */
 char *axia_display_config_json(const Conf *conf, int capture_all);
+/* 0 loaded, 1 missing/unreadable/empty, -1 invalid; outputs change only on success. */
+int axia_display_config_load(const char *path, Conf *out, int *capture_all);
+/* Atomic replacement, 0 on success. */
+int axia_display_config_store(const char *path, const Conf *conf, int capture_all);
 
 #endif
