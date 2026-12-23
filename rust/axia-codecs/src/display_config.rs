@@ -12,9 +12,10 @@ use std::{
 
 const MAX_SAVED: usize = 16;
 const ID_MAX: usize = 96;
+const MAX_MONITORS: usize = 4;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cfg {
     id: [c_char; ID_MAX],
     w: c_int,
@@ -27,12 +28,22 @@ struct Cfg {
     placed: c_int,
 }
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Conf {
     c: [Cfg; MAX_SAVED],
     n: c_int,
     mirror: c_int,
     main_id: [c_char; ID_MAX],
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MonitorSnapshot {
+    id: [c_char; ID_MAX],
+    w: c_int,
+    h: c_int,
+    refresh: c_int,
+    rot: c_int,
+    scale: c_int,
 }
 
 fn copy_id(dest: &mut [c_char; ID_MAX], value: &[u8]) -> bool {
@@ -59,6 +70,38 @@ fn boolean(obj: &Json, name: &[u8]) -> bool {
     matches!(obj.get(name), Some(Json::Bool(true)))
 }
 
+fn entry<'a>(
+    conf: &'a mut Conf,
+    name: &[u8],
+    truncated: bool,
+    create: bool,
+) -> Option<&'a mut Cfg> {
+    let count = usize::try_from(conf.n).ok().filter(|n| *n <= MAX_SAVED)?;
+    if !truncated {
+        if let Some(index) = conf.c[..count].iter().position(|item| {
+            item.id.iter().position(|c| *c == 0).is_some_and(|end| {
+                end == name.len() && item.id[..end].iter().zip(name).all(|(a, b)| *a as u8 == *b)
+            })
+        }) {
+            return Some(&mut conf.c[index]);
+        }
+    }
+    if !create {
+        return None;
+    }
+    let index = if count < MAX_SAVED {
+        conf.n += 1;
+        count
+    } else {
+        conf.c.copy_within(1..MAX_SAVED, 0);
+        MAX_SAVED - 1
+    };
+    let item = &mut conf.c[index];
+    *item = unsafe { std::mem::zeroed() };
+    copy_id(&mut item.id, name);
+    Some(item)
+}
+
 /// Find or create a monitor entry. `id` may point into `conf`, including an entry that is
 /// shifted or cleared when the bounded list is full.
 #[no_mangle]
@@ -76,42 +119,101 @@ unsafe extern "C" fn axia_display_config_entry(
     name[..len].copy_from_slice(&input[..len]);
     let truncated = input.len() > name.len();
     // The source may be inside the configuration; borrow it only after copying the name.
-    let conf = &mut *conf;
-    let Ok(count) = usize::try_from(conf.n) else {
-        return ptr::null_mut();
-    };
-    if count > MAX_SAVED {
-        return ptr::null_mut();
+    entry(&mut *conf, &name[..len], truncated, create != 0).map_or(ptr::null_mut(), |item| item)
+}
+
+fn keep_snapshot(
+    saved: &mut Conf,
+    live: &mut Conf,
+    monitors: &[MonitorSnapshot],
+    main: c_int,
+) -> Result<(), ()> {
+    let saved_count = usize::try_from(saved.n)
+        .ok()
+        .filter(|n| *n <= MAX_SAVED)
+        .ok_or(())?;
+    let live_count = usize::try_from(live.n)
+        .ok()
+        .filter(|n| *n <= MAX_SAVED)
+        .ok_or(())?;
+    if monitors.len() > MAX_MONITORS
+        || (!monitors.is_empty() && (main < 0 || main as usize >= monitors.len()))
+    {
+        return Err(());
     }
-    if !truncated {
-        for item in &mut conf.c[..count] {
-            let Some(end) = item.id.iter().position(|c| *c == 0) else {
-                continue;
-            };
-            if end == len
-                && item.id[..end]
-                    .iter()
-                    .zip(&name[..len])
-                    .all(|(a, b)| *a as u8 == *b)
-            {
-                return item;
-            }
+    // Validate all names before updating either configuration.
+    let names: Vec<Vec<u8>> = monitors
+        .iter()
+        .map(|m| id_bytes(&m.id))
+        .collect::<Option<_>>()
+        .ok_or(())?;
+    if saved.c[..saved_count]
+        .iter()
+        .chain(&live.c[..live_count])
+        .any(|c| id_bytes(&c.id).is_none())
+        || id_bytes(&saved.main_id).is_none()
+        || id_bytes(&live.main_id).is_none()
+    {
+        return Err(());
+    }
+    for (monitor, name) in monitors.iter().zip(&names) {
+        let previous = entry(live, name, false, false).copied();
+        let target = entry(saved, name, false, true).ok_or(())?;
+        target.w = monitor.w;
+        target.h = monitor.h;
+        target.refresh = monitor.refresh;
+        target.rot = monitor.rot;
+        target.scale = if previous.is_some_and(|c| c.scale != 0) {
+            monitor.scale
+        } else {
+            0
+        };
+        if let Some(old) = previous.filter(|c| c.placed != 0) {
+            target.x = old.x;
+            target.y = old.y;
+            target.placed = 1;
         }
     }
-    if create == 0 {
-        return ptr::null_mut();
+    if !monitors.is_empty() {
+        copy_id(&mut saved.main_id, &names[main as usize]);
     }
-    let index = if count < MAX_SAVED {
-        conf.n += 1;
-        count
+    saved.mirror = live.mirror;
+    for source in &saved.c[..saved.n as usize] {
+        let name = id_bytes(&source.id).ok_or(())?;
+        *entry(live, &name, false, true).ok_or(())? = *source;
+    }
+    let main = id_bytes(&saved.main_id).ok_or(())?;
+    copy_id(&mut live.main_id, &main);
+    Ok(())
+}
+
+/// `saved` and `live` are distinct configurations; monitor records must be initialized.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_keep(
+    saved: *mut Conf,
+    live: *mut Conf,
+    monitors: *const MonitorSnapshot,
+    n: c_int,
+    main: c_int,
+) -> c_int {
+    if saved.is_null()
+        || live.is_null()
+        || saved == live
+        || !(0..=MAX_MONITORS as c_int).contains(&n)
+        || (n > 0 && monitors.is_null())
+    {
+        return -1;
+    }
+    let snapshots = if n == 0 {
+        Vec::new()
     } else {
-        conf.c.copy_within(1..MAX_SAVED, 0);
-        MAX_SAVED - 1
+        std::slice::from_raw_parts(monitors, n as usize).to_vec()
     };
-    let item = &mut conf.c[index];
-    *item = std::mem::zeroed();
-    copy_id(&mut item.id, &name[..len]);
-    item
+    if keep_snapshot(&mut *saved, &mut *live, &snapshots, main).is_ok() {
+        0
+    } else {
+        -1
+    }
 }
 
 fn parse(text: &[u8]) -> Result<(Conf, c_int), ()> {
@@ -347,6 +449,99 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn monitor(id: &[u8], w: i32, h: i32, scale: i32) -> MonitorSnapshot {
+        let mut result: MonitorSnapshot = unsafe { std::mem::zeroed() };
+        assert!(copy_id(&mut result.id, id));
+        result.w = w;
+        result.h = h;
+        result.scale = scale;
+        result.refresh = 165000;
+        result
+    }
+
+    #[test]
+    fn keep_snapshot_retains_automatic_scale_and_user_placement() {
+        let mut saved: Conf = unsafe { std::mem::zeroed() };
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        live.mirror = 1;
+        let a = entry(&mut live, b"a", false, true).unwrap();
+        a.scale = 125;
+        a.x = -100;
+        a.y = 7;
+        a.placed = 1;
+        let b = entry(&mut saved, b"b", false, true).unwrap();
+        b.x = 11;
+        b.y = 22;
+        b.placed = 1;
+        let monitors = [
+            monitor(b"a", 1920, 1080, 125),
+            monitor(b"b", 2560, 1440, 150),
+        ];
+        assert_eq!(
+            unsafe { axia_display_config_keep(&mut saved, &mut live, monitors.as_ptr(), 2, 1) },
+            0
+        );
+        let a = entry(&mut saved, b"a", false, false).unwrap();
+        assert_eq!(
+            (a.w, a.h, a.refresh, a.scale, a.x, a.y, a.placed),
+            (1920, 1080, 165000, 125, -100, 7, 1)
+        );
+        let b = entry(&mut saved, b"b", false, false).unwrap();
+        assert_eq!(
+            (b.w, b.h, b.scale, b.x, b.y, b.placed),
+            (2560, 1440, 0, 11, 22, 1)
+        );
+        assert_eq!(
+            (
+                saved.mirror,
+                id_bytes(&saved.main_id),
+                id_bytes(&live.main_id)
+            ),
+            (1, Some(b"b".to_vec()), Some(b"b".to_vec()))
+        );
+        assert_eq!(entry(&mut live, b"a", false, false).unwrap().scale, 125);
+        assert_eq!(entry(&mut live, b"b", false, false).unwrap().placed, 1);
+    }
+
+    #[test]
+    fn keep_snapshot_bounds_capacity_and_rejects_invalid_input_without_mutation() {
+        let mut saved: Conf = unsafe { std::mem::zeroed() };
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        for i in 0..MAX_SAVED {
+            let name = format!("d{i:02}");
+            entry(&mut saved, name.as_bytes(), false, true).unwrap().w = i as i32;
+            entry(&mut live, name.as_bytes(), false, true).unwrap().w = i as i32;
+        }
+        let monitors = [monitor(b"new", 800, 600, 100)];
+        assert_eq!(
+            unsafe { axia_display_config_keep(&mut saved, &mut live, monitors.as_ptr(), 1, 0) },
+            0
+        );
+        assert_eq!((saved.n, live.n), (16, 16));
+        assert!(entry(&mut saved, b"d00", false, false).is_none());
+        assert!(entry(&mut live, b"d00", false, false).is_none());
+        assert_eq!(entry(&mut live, b"new", false, false).unwrap().w, 800);
+        let before_saved = saved;
+        let before_live = live;
+        assert_eq!(
+            unsafe { axia_display_config_keep(&mut saved, &mut live, monitors.as_ptr(), 1, 3) },
+            -1
+        );
+        assert_eq!((saved, live), (before_saved, before_live));
+        let mut invalid = monitors;
+        invalid[0].id.fill(b'x' as c_char);
+        assert_eq!(
+            unsafe { axia_display_config_keep(&mut saved, &mut live, invalid.as_ptr(), 1, 0) },
+            -1
+        );
+        assert_eq!((saved, live), (before_saved, before_live));
+        assert_eq!(
+            unsafe { axia_display_config_keep(&mut saved, &mut live, ptr::null(), 0, 0) },
+            0
+        );
+        assert_eq!(id_bytes(&saved.main_id), Some(b"new".to_vec()));
     }
 
     #[test]

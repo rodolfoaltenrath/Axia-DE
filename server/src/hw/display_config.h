@@ -6,12 +6,16 @@
 
 #define MAX_SAVED 16
 #define ID_MAX 96
+#define DISPLAY_CONFIG_MAX_OUTPUTS 4
 
 typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale, x, y, placed; } Cfg;
 typedef struct { Cfg c[MAX_SAVED]; int n, mirror; char main_id[ID_MAX]; } Conf;
+typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale; } DisplayConfigSnapshot;
 
 /* Find or create an entry; at capacity the oldest entry is evicted. */
 Cfg *axia_display_config_entry(Conf *conf, const char *id, int create);
+/* Save current output snapshots into the saved and live configurations. */
+int axia_display_config_keep(Conf *saved, Conf *live, const DisplayConfigSnapshot *outputs, int n, int main);
 /* Decode only publishes outputs after a complete successful parse. */
 int axia_display_config_parse(const char *text, size_t len, Conf *out, int *capture_all);
 /* Returns a malloc-owned JSON string, or NULL for invalid input/allocation failure. */

@@ -26,6 +26,15 @@ struct Conf {
     mirror: c_int,
     main_id: [c_char; 96],
 }
+#[repr(C)]
+struct MonitorSnapshot {
+    id: [c_char; 96],
+    w: c_int,
+    h: c_int,
+    refresh: c_int,
+    rot: c_int,
+    scale: c_int,
+}
 
 #[link(name = "axia_codecs", kind = "static")]
 extern "C" {
@@ -39,6 +48,13 @@ extern "C" {
     fn axia_display_config_load(path: *const c_char, out: *mut Conf, capture: *mut c_int) -> c_int;
     fn axia_display_config_store(path: *const c_char, conf: *const Conf, capture: c_int) -> c_int;
     fn axia_display_config_entry(conf: *mut Conf, id: *const c_char, create: c_int) -> *mut Cfg;
+    fn axia_display_config_keep(
+        saved: *mut Conf,
+        live: *mut Conf,
+        monitors: *const MonitorSnapshot,
+        n: c_int,
+        main: c_int,
+    ) -> c_int;
 }
 extern "C" {
     fn free(p: *mut c_void);
@@ -66,6 +82,13 @@ fn main() {
             offset_of!(Conf, main_id)
         ),
         (2152, 2048, 2056)
+    );
+    assert_eq!(
+        (
+            size_of::<MonitorSnapshot>(),
+            offset_of!(MonitorSnapshot, scale)
+        ),
+        (116, 112)
     );
     let text = br#"{"main":"screen\"1","mirror":true,"captureAll":true,"displays":{"screen\"1":{"w":1920,"h":1080,"refresh":165000,"scale":1,"x":-20,"y":4}}}"#;
     let mut conf: Conf = unsafe { std::mem::zeroed() };
@@ -126,6 +149,34 @@ fn main() {
         let added = axia_display_config_entry(&mut loaded, c"second".as_ptr(), 1);
         assert!(!added.is_null());
         assert_eq!((loaded.n, (*added).w), (2, 0));
+        let snapshot = MonitorSnapshot {
+            id: loaded.c[0].id,
+            w: 2560,
+            h: 1440,
+            refresh: 144000,
+            rot: 1,
+            scale: 125,
+        };
+        let mut saved: Conf = std::mem::zeroed();
+        assert_eq!(
+            axia_display_config_keep(&mut saved, &mut loaded, &snapshot, 1, 0),
+            0
+        );
+        assert_eq!(
+            (
+                saved.n,
+                saved.c[0].w,
+                saved.c[0].scale,
+                saved.c[0].x,
+                saved.c[0].placed
+            ),
+            (1, 2560, 125, -20, 1)
+        );
+        assert_eq!(
+            axia_display_config_keep(&mut saved, &mut loaded, &snapshot, 5, 0),
+            -1
+        );
+        assert_eq!((saved.n, saved.c[0].w), (1, 2560));
     }
     println!("display-config: production ABI, file round trip and invalid input passed");
 }

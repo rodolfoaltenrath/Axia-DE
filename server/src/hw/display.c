@@ -17,6 +17,8 @@
 #include <time.h>
 #include <unistd.h>
 
+_Static_assert(OUT_MAX == DISPLAY_CONFIG_MAX_OUTPUTS, "update Rust display snapshot capacity");
+
 static struct {
     const DisplayHost *host;
     char path[PATH_MAX];                /* ~/.config/axia/displays.json */
@@ -512,25 +514,18 @@ int display_save(uint32_t conn) {
 }
 
 static int save_now(void) {
+    if (D.cur.n < 0 || D.cur.n > OUT_MAX) return -1;
+    DisplayConfigSnapshot outputs[OUT_MAX] = { 0 };
     for (int j = 0; j < D.cur.n; j++) {
-        const Cfg *f = cfg_for(&D.live, D.cur.o[j].id);
-        Cfg *s = cfg_make(&D.saved, D.cur.o[j].id);
         const DisplayOut *d = &D.cur.o[j];
-        s->w = d->mode.hdisplay;
-        s->h = d->mode.vdisplay;
-        s->refresh = mode_refresh_mhz(&d->mode);
-        s->rot = d->rot;
-        s->scale = f && f->scale ? d->scale : 0;     /* never chosen: keeps following the recommendation */
-        if (f && f->placed) { s->x = f->x; s->y = f->y; s->placed = 1; }
+        memcpy(outputs[j].id, d->id, sizeof outputs[j].id);
+        outputs[j].w = d->mode.hdisplay;
+        outputs[j].h = d->mode.vdisplay;
+        outputs[j].refresh = mode_refresh_mhz(&d->mode);
+        outputs[j].rot = d->rot;
+        outputs[j].scale = d->scale;
     }
-    if (D.cur.n) snprintf(D.saved.main_id, sizeof D.saved.main_id, "%s", D.cur.o[D.cur.main].id);
-    D.saved.mirror = D.live.mirror;
-    /* what is shown is now what is kept */
-    for (int i = 0; i < D.saved.n; i++) {
-        Cfg *l = cfg_make(&D.live, D.saved.c[i].id);
-        *l = D.saved.c[i];
-    }
-    snprintf(D.live.main_id, sizeof D.live.main_id, "%s", D.saved.main_id);
+    if (axia_display_config_keep(&D.saved, &D.live, outputs, D.cur.n, D.cur.main)) return -1;
     D.undo = D.live;
     return store();
 }
