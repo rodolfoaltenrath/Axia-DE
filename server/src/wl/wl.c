@@ -83,15 +83,13 @@ typedef struct Dmabuf {
 typedef struct Surf Surf;
 /* wl_region uses surface-local coordinates. Keep copies: clients may destroy or
  * mutate a region immediately after set_input_region, before surface.commit. */
-typedef struct { int64_t x1, y1, x2, y2; } InputRect;
-typedef struct { InputRect *rects; size_t len, cap; } InputRegion;
+typedef struct InputRegion InputRegion;
 
 /* Geometry and ownership are implemented in Rust; NULL means infinite input. */
+InputRegion *input_region_new(void);
 void input_region_free(InputRegion *r);
-int input_region_append(InputRegion *r, InputRect rect);
 InputRegion *input_region_copy(const InputRegion *r);
 int input_region_contains(const InputRegion *r, float x, float y);
-int input_region_subtract(InputRegion *r, InputRect cut);
 
 struct Surf {
     struct wl_resource *res;
@@ -741,19 +739,8 @@ static void surface_gone(struct wl_resource *r) {
 
 /* ---- wl_compositor / wl_region ---- */
 
-static void rgn_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void rgn_add(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
-    if (w <= 0 || h <= 0) return;
-    InputRect b = { x, y, (int64_t)x + w, (int64_t)y + h };
-    if (!input_region_append(wl_resource_get_user_data(r), b)) wl_client_post_no_memory(c);
-}
-static void rgn_subtract(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
-    if (w <= 0 || h <= 0) return;
-    InputRect cut = { x, y, (int64_t)x + w, (int64_t)y + h };
-    if (!input_region_subtract(wl_resource_get_user_data(r), cut)) wl_client_post_no_memory(c);
-}
-static void rgn_gone(struct wl_resource *r) { input_region_free(wl_resource_get_user_data(r)); }
-static const struct wl_region_interface region_impl = { .destroy = rgn_destroy, .add = rgn_add, .subtract = rgn_subtract };
+/* wl_region requests and their resource lifetime are owned by Rust. */
+void axia_wl_region_create(struct wl_client *, struct wl_resource *, uint32_t);
 
 static void comp_create_surface(struct wl_client *c, struct wl_resource *r, uint32_t id) {
     int slot = -1;
@@ -777,16 +764,9 @@ static void comp_create_surface(struct wl_client *c, struct wl_resource *r, uint
     if (c == xwl_client) xwm_surface_created(id);   /* WL_SURFACE_ID may have come first */
 }
 
-static void comp_create_region(struct wl_client *c, struct wl_resource *r, uint32_t id) {
-    InputRegion *region = calloc(1, sizeof *region);
-    if (!region) { wl_client_post_no_memory(c); return; }
-    struct wl_resource *res = wl_resource_create(c, &wl_region_interface, wl_resource_get_version(r), id);
-    if (!res) { free(region); wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(res, &region_impl, region, rgn_gone);
-}
 
 static const struct wl_compositor_interface compositor_impl = {
-    .create_surface = comp_create_surface, .create_region = comp_create_region,
+    .create_surface = comp_create_surface, .create_region = axia_wl_region_create,
 };
 
 static void bind_compositor(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {

@@ -7,3 +7,5 @@ mod text_input;
 
 mod dnd;
 pub(crate) mod dnd_protocol;
+
+mod region;

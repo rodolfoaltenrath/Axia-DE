@@ -82,6 +82,7 @@ extern "C" {
     pub fn wl_client_destroy(client: *mut Client);
     pub fn wl_client_add_destroy_listener(client: *mut Client, listener: *mut Listener);
     pub static wl_surface_interface: Interface;
+    pub static wl_region_interface: Interface;
     pub static wl_seat_interface: Interface;
     pub static wl_pointer_interface: Interface;
     pub static wl_touch_interface: Interface;
@@ -111,6 +112,7 @@ extern "C" {
         destroy: Option<Destroy>,
     );
     pub fn wl_resource_get_version(resource: *mut Resource) -> c_int;
+    pub fn wl_resource_get_user_data(resource: *mut Resource) -> *mut c_void;
     pub fn wl_resource_post_error(resource: *mut Resource, code: u32, message: *const c_char, ...);
     pub fn wl_resource_destroy(resource: *mut Resource);
     pub fn wl_resource_post_event(resource: *mut Resource, opcode: u32, ...);

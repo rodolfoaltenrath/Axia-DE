@@ -265,8 +265,16 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
-build/wl-input-region-test: tests/wl_input_region_test.c src/wl/wl.c $(HDR) $(RUST_LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections $(TEST_DOUBLES) -o $@ $< $(RUST_LIB) $(RUST_NATIVE_LIBS) -lwayland-server -lwayland-client -ldl -lpthread -lm
+# Rust drives actual Wayland requests and the remaining C surface fixture.
+.PHONY: test-wl-input-region
+test: test-wl-input-region
+test-wl-input-region: build/wl-input-region-test
+	./$<
+build/wl-region-surface-fixture.o: tests/wl_region_surface_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+build/wl-input-region-test: tests/wl_region_protocol_test.rs build/wl-region-surface-fixture.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-region-surface-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 test-rust:
 	$(CARGO) test --manifest-path $(RUST_MANIFEST) --target-dir $(abspath $(RUST_TARGET_DIR)) --workspace --exclude axia-bench --exclude xtask --locked --offline
 # Isolated app mode: Rust policies/Wayland with a deterministic compositor and real QuickJS.

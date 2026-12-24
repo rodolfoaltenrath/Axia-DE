@@ -18,6 +18,11 @@ pub struct InputRegion {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn input_region_new() -> *mut InputRegion {
+    libc::calloc(1, mem::size_of::<InputRegion>()).cast()
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn input_region_free(region: *mut InputRegion) {
     if !region.is_null() {
         libc::free((*region).rects.cast());
