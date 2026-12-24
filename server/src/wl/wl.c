@@ -1,12 +1,12 @@
 #include "clipboard_native.h"
 #include "dnd.h"
-/* wl.c — LordOS's own Wayland compositor: Linux apps (GTK, Qt, foot…) open as LordOS
+/* wl.c — Axia's own Wayland compositor: Linux apps (GTK, Qt, foot…) open as Axia
  * windows. It only uses libwayland-server (it serializes the protocol; the dependency policy
  * allows it since M1) and the code wayland-scanner generates for xdg-shell and xdg-decoration.
  *
  * Globals: wl_compositor 6, wl_subcompositor, wl_shm (from libwayland), wl_output 4, wl_seat 7
  * (pointer and keyboard with the XKB keymap from Rust keyboard), wl_data_device_manager 3 (clipboard
- * shared with LordOS's), xdg_wm_base 6 and zxdg_decoration_manager_v1.
+ * shared with Axia's), xdg_wm_base 6 and zxdg_decoration_manager_v1.
  *
  * Each surface copies its shared-memory buffer on commit (and releases it right away):
  * the UI draws it as one more node (NODE_SURFACE) inside the theme's window frame. Windows
@@ -86,39 +86,13 @@ typedef struct Surf Surf;
 typedef struct { int64_t x1, y1, x2, y2; } InputRect;
 typedef struct { InputRect *rects; size_t len, cap; } InputRegion;
 
-static void input_region_free(InputRegion *r) {
-    if (r) { free(r->rects); free(r); }
-}
-static int input_region_append(InputRegion *r, InputRect rect) {
-    if (r->len == r->cap) {
-        size_t cap = r->cap ? r->cap * 2 : 8;
-        if (cap < r->cap || cap > SIZE_MAX / sizeof *r->rects) return 0;
-        InputRect *p = realloc(r->rects, cap * sizeof *p);
-        if (!p) return 0;
-        r->rects = p; r->cap = cap;
-    }
-    r->rects[r->len++] = rect;
-    return 1;
-}
-static InputRegion *input_region_copy(const InputRegion *r) {
-    InputRegion *copy = calloc(1, sizeof *copy);
-    if (!copy) return NULL;
-    if (r->len) {
-        copy->rects = malloc(r->len * sizeof *r->rects);
-        if (!copy->rects) { free(copy); return NULL; }
-        memcpy(copy->rects, r->rects, r->len * sizeof *r->rects);
-        copy->len = copy->cap = r->len;
-    }
-    return copy;
-}
-static int input_region_contains(const InputRegion *r, float x, float y) {
-    if (!r) return 1;            /* NULL is the default infinite input region */
-    for (size_t i = 0; i < r->len; i++) {
-        InputRect b = r->rects[i];
-        if ((double)x >= b.x1 && (double)y >= b.y1 && (double)x < b.x2 && (double)y < b.y2) return 1;
-    }
-    return 0;
-}
+/* Geometry and ownership are implemented in Rust; NULL means infinite input. */
+void input_region_free(InputRegion *r);
+int input_region_append(InputRegion *r, InputRect rect);
+InputRegion *input_region_copy(const InputRegion *r);
+int input_region_contains(const InputRegion *r, float x, float y);
+int input_region_subtract(InputRegion *r, InputRect cut);
+
 struct Surf {
     struct wl_resource *res;
     struct wl_client *client;
@@ -245,7 +219,7 @@ static void fs_rect(float *x, float *y, float *w, float *h) {
     *x = 0; *y = 0; *w = ui.width; *h = ui.height;
 }
 
-/* cursor of the app with the pointer: 0 LordOS arrow, 1 app image, 2 hidden */
+/* cursor of the app with the pointer: 0 Axia arrow, 1 app image, 2 hidden */
 static Surf *cursor_surf;
 static Surf *drag_icon;
 static int cursor_mode;
@@ -775,27 +749,8 @@ static void rgn_add(struct wl_client *c, struct wl_resource *r, int32_t x, int32
 }
 static void rgn_subtract(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
     if (w <= 0 || h <= 0) return;
-    InputRegion *region = wl_resource_get_user_data(r), next = {0};
     InputRect cut = { x, y, (int64_t)x + w, (int64_t)y + h };
-    for (size_t i = 0; i < region->len; i++) {
-        InputRect b = region->rects[i];
-        int64_t x1 = b.x1 > cut.x1 ? b.x1 : cut.x1, y1 = b.y1 > cut.y1 ? b.y1 : cut.y1;
-        int64_t x2 = b.x2 < cut.x2 ? b.x2 : cut.x2, y2 = b.y2 < cut.y2 ? b.y2 : cut.y2;
-        if (x1 >= x2 || y1 >= y2) {
-            if (!input_region_append(&next, b)) goto oom;
-            continue;
-        }
-        if (b.y1 < y1 && !input_region_append(&next, (InputRect){b.x1, b.y1, b.x2, y1})) goto oom;
-        if (y2 < b.y2 && !input_region_append(&next, (InputRect){b.x1, y2, b.x2, b.y2})) goto oom;
-        if (b.x1 < x1 && !input_region_append(&next, (InputRect){b.x1, y1, x1, y2})) goto oom;
-        if (x2 < b.x2 && !input_region_append(&next, (InputRect){x2, y1, b.x2, y2})) goto oom;
-    }
-    free(region->rects);
-    *region = next;
-    return;
-oom:
-    free(next.rects);
-    wl_client_post_no_memory(c);
+    if (!input_region_subtract(wl_resource_get_user_data(r), cut)) wl_client_post_no_memory(c);
 }
 static void rgn_gone(struct wl_resource *r) { input_region_free(wl_resource_get_user_data(r)); }
 static const struct wl_region_interface region_impl = { .destroy = rgn_destroy, .add = rgn_add, .subtract = rgn_subtract };
@@ -893,7 +848,7 @@ static void bind_subcompositor(struct wl_client *c, void *data, uint32_t ver, ui
  * Each display is a slot with its own global. Resources keep the slot index + 1 as user data (0
  * once the display is gone). Geometry and xdg-output carry the position in the global logical
  * space; mode is the physical one; scale is the integer one for legacy clients (they render at it
- * and LordOS downscales), and fractional-scale-v1 tells the others the exact one. */
+ * and Axia downscales), and fractional-scale-v1 tells the others the exact one. */
 typedef struct {
     WlOutput o;
     struct wl_global *global;
@@ -916,7 +871,7 @@ static OutSlot *slot_of(struct wl_resource *r) {
 
 static void send_output(struct wl_resource *r, const WlOutput *o) {
     int ver = wl_resource_get_version(r);
-    wl_output_send_geometry(r, o->x, o->y, o->mm_w, o->mm_h, WL_OUTPUT_SUBPIXEL_UNKNOWN, "LordOS", o->desc[0] ? o->desc : "axia-server",
+    wl_output_send_geometry(r, o->x, o->y, o->mm_w, o->mm_h, WL_OUTPUT_SUBPIXEL_UNKNOWN, "Axia", o->desc[0] ? o->desc : "axia-server",
                             WL_OUTPUT_TRANSFORM_NORMAL);
     wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, o->pw, o->ph, o->refresh > 0 ? o->refresh : 60000);
     if (ver >= 2) wl_output_send_scale(r, int_scale(o->scale));
@@ -1128,7 +1083,7 @@ static void ptr_set_cursor(struct wl_client *c, struct wl_resource *r, uint32_t 
 }
 static void res_release(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
 
-/* cursor-shape-v1: the app asks for a shape by name (Chromium, GTK 4, Qt 6) and LordOS draws its own
+/* cursor-shape-v1: the app asks for a shape by name (Chromium, GTK 4, Qt 6) and Axia draws its own
  * (cursor.c); cursor_mode 3. Only valid if the pointer is over a surface of that app. */
 static unsigned cursor_shape;
 static void csd_set_shape(struct wl_client *c, struct wl_resource *r, uint32_t serial, uint32_t shape) {
@@ -1265,19 +1220,19 @@ void wl_keymap_changed(void) {
 }
 
 /* ---- clipboard (wl_data_device_manager) ----
- * An app's text selection is read in full (text/plain) and goes to the LordOS
+ * An app's text selection is read in full (text/plain) and goes to the Axia
  * clipboard; if it is only an image (image/png), it is kept here, so it stays available when the app
- * closes and LordOS shows it in the history. While the owning app lives, the other apps
- * receive from it any format it offers (the request is forwarded to it). The LordOS
+ * closes and Axia shows it in the history. While the owning app lives, the other apps
+ * receive from it any format it offers (the request is forwarded to it). The Axia
  * selection (terminal, text fields, an image from the history) is offered to the focused app. */
 
 #define MAX_MIMES 32
 typedef struct { struct wl_resource *res; char mimes[MAX_MIMES][64]; int nmimes; DndSource *drag; } Source;
-static Source *selection;           /* source of the app owning the selection, or NULL (LordOS) */
+static Source *selection;           /* source of the app owning the selection, or NULL (Axia) */
 /* Bumped whenever the selection changes: an offer is only good for the selection it was made for,
  * and only while its client has the keyboard (an app can't keep an old offer to read later copies). */
 typedef struct { Source *src; unsigned gen; } OfferRef;
-static unsigned clip_seen;          /* LordOS clipboard generation already offered */
+static unsigned clip_seen;          /* Axia clipboard generation already offered */
 static int text_mime(const char *m) { return axia_native_mime_rank(m) > 0; }
 
 static void src_offer(struct wl_client *c, struct wl_resource *r, const char *mime) {
@@ -1393,7 +1348,7 @@ static void send_native(int fd, int kind) {
     if (!transfer_watch()) writer_free(w);
 }
 
-/* offers: from another app (forwarded) or from the LordOS clipboard (written) */
+/* offers: from another app (forwarded) or from the Axia clipboard (written) */
 static void ofr_accept(struct wl_client *c, struct wl_resource *r, uint32_t serial, const char *mime) {
     (void)c; (void)r; (void)serial; (void)mime;
 }
@@ -1441,7 +1396,7 @@ static void offer_selection(struct wl_resource *dev) {
         wl_data_offer_send_offer(o, "text/plain;charset=utf-8");
         wl_data_offer_send_offer(o, "text/plain");
         wl_data_offer_send_offer(o, "UTF8_STRING");
-        /* a secret copied in LordOS (Passwords, password fields): Linux clipboard managers must not keep it */
+        /* a secret copied in Axia (Passwords, password fields): Linux clipboard managers must not keep it */
         if (term_clipboard_sensitive()) wl_data_offer_send_offer(o, "x-kde-passwordManagerHint");
     }
     wl_data_device_send_selection(dev, o);
@@ -2168,7 +2123,7 @@ static void surface_commit_role(Surf *s) {
  * CPU path: each surface's pixels are copied into the UI canvas.
  * GPU path: the UI leaves a transparent hole where each window goes and the surface is noted;
  * when presenting, their textures are drawn below the UI (layer 0). App menus and
- * fullscreen go on top (layer 1). This keeps the order between LordOS windows and
+ * fullscreen go on top (layer 1). This keeps the order between Axia windows and
  * app windows, and app content does not go through the CPU. */
 
 /* "Structural" clip of a node (overflow of its ancestors), without the frame's damage. */
@@ -2864,7 +2819,7 @@ void wl_pointer_grab(int nbuttons, const int *down) {
     if (buttons_held < 0) buttons_held = 0;
 }
 
-/* Pastes into the Linux app with the keyboard: a synthetic Ctrl+V only for that app (the LordOS
+/* Pastes into the Linux app with the keyboard: a synthetic Ctrl+V only for that app (the Axia
  * clipboard panel uses it after copying something again). Control is XKB core
  * modifier 2 in all keymaps. 1 if there was an app with the keyboard. */
 int wl_has_key_focus(void) { return dpy && key_focus; }
@@ -2889,7 +2844,7 @@ static int focus_is_lord_app(void);
 static int node_protected(int node);
 static Surf *toplevel_of(Surf *s);
 
-/* Key latency trace (keylag.h): only keys for a Linux app, never an isolated LordOS app or a
+/* Key latency trace (keylag.h): only keys for a Linux app, never an isolated Axia app or a
  * protected window. */
 static int keylag_traceable(void) {
     Surf *top = toplevel_of(key_focus);
@@ -2913,7 +2868,7 @@ static void send_key_to_focus(int code, int value) {
     mods_sent[0] = d; mods_sent[1] = l; mods_sent[2] = lk; mods_sent[3] = g;
 }
 
-/* The client with the keyboard is an isolated LordOS app (`axia-server --app`): its pid is the one
+/* The client with the keyboard is an isolated Axia app (`axia-server --app`): its pid is the one
  * axia-server registered when it spawned it (brokersrv). A Linux app never matches. */
 static int focus_is_lord_app(void) {
     pid_t pid = 0;
@@ -2924,7 +2879,7 @@ static int focus_is_lord_app(void) {
     return brokersrv_app_of_pid((int)pid) != NULL;
 }
 
-/* ❖ shortcuts that stay with LordOS even when an isolated app has the keyboard: lock (❖L, ❖⌃Q),
+/* ❖ shortcuts that stay with Axia even when an isolated app has the keyboard: lock (❖L, ❖⌃Q),
  * quit (❖Q), search and keyboard layout (❖Space, ❖⌥Space), clipboard history (❖V, ❖⇧V), emoji
  * (❖.), window switching (❖Tab, ❖`), screenshots (❖⇧3/4/5) and ❖Esc. */
 static int system_meta_key(int code, const KeyInfo *k) {
@@ -3013,14 +2968,14 @@ int wl_key(int code, int value, const KeyInfo *k) {
     }
     int super = code == KEY_LEFTMETA || code == KEY_RIGHTMETA;
     if (k->meta || super) {
-        /* ❖ + key: LordOS shortcuts. An isolated LordOS app also gets the ones that are not the
+        /* ❖ + key: Axia shortcuts. An isolated Axia app also gets the ones that are not the
          * system's (❖N, ❖C, ❖A, ❖W…), with the ❖ key itself so it knows the modifier, as an app in
          * the theme would; the theme still sees them (it tracks ❖ pressed alone). A Linux app only
          * gets the release of ❖, as before. */
         if (value != 2 && (focus_is_lord_app() ? super || !system_meta_key(code, k) : super && !value)) send_key_to_focus(code, value);
         return 0;
     }
-    /* media keys and Print Screen: always LordOS's (Player, Screenshots) */
+    /* media keys and Print Screen: always Axia's (Player, Screenshots) */
     if (code == KEY_PLAYPAUSE || code == KEY_NEXTSONG || code == KEY_PREVIOUSSONG || code == KEY_STOPCD || code == KEY_PLAYCD ||
         code == KEY_PAUSECD || code == KEY_SYSRQ) return 0;
     if (value == 2) return 1;                   /* apps repeat on their own (repeat_info) */
@@ -3562,7 +3517,7 @@ void wl_pointer_confine(int *x, int *y) {
     if (*y > y1) *y = y1;
 }
 
-/* Cursor requested by the app with the pointer: 0 = LordOS arrow, 1 = image, 2 = hidden. */
+/* Cursor requested by the app with the pointer: 0 = Axia arrow, 1 = image, 2 = hidden. */
 void wl_set_pointer_scale(int pct) { if (pct != pointer_scale) { pointer_scale = pct; cursor_gen++; } }
 
 /* A bounded compositor-owned drag preview. The badge changes with negotiated
@@ -3690,7 +3645,7 @@ void wl_set_focus(int id) {
         prim_offer_focus();
         clip_seen = term_clipboard_gen();
     }
-    /* X11: the X focus follows (and with it whether X apps may read LordOS's clipboard) */
+    /* X11: the X focus follows (and with it whether X apps may read Axia's clipboard) */
     xwm_focus(s && s->xw ? s->xw : NULL);
     constraint_update();                /* a pointer lock holds only with the keyboard (ptrlock.h) */
     wl_display_flush_clients(dpy);
@@ -3809,7 +3764,7 @@ void wl_set_parked(int id, int parked) {
 void wl_output_resized(void) {
     if (!dpy) return;
     int w = (int)ui.width, h = (int)ui.height;
-    WlOutput o = { 0, 0, w, h, w, h, 60000, 100, w * 254 / 960, h * 254 / 960, "LORD-1", "LordOS display" };
+    WlOutput o = { 0, 0, w, h, w, h, 60000, 100, w * 254 / 960, h * 254 / 960, "LORD-1", "Axia display" };
     wl_set_outputs(&o, 1, 0);
 }
 
@@ -3927,7 +3882,7 @@ void wl_flush_input(void) { if (dpy) wl_display_flush_clients(dpy); }
 void wl_flush(void) {
     if (!dpy) return;
     if (clip_readers || clip_writers) transfer_gc(NULL);
-    /* LordOS copied something (terminal, text field): the focused app sees it as the selection */
+    /* Axia copied something (terminal, text field): the focused app sees it as the selection */
     unsigned g = term_clipboard_gen();
     if (g != clip_seen) {
         clip_seen = g;
@@ -4045,7 +4000,7 @@ void wlx_fullscreen_rect(int *x, int *y, int *w, int *h) {
     *x = (int)fx; *y = (int)fy; *w = (int)fw; *h = (int)fh;
 }
 
-/* What an X11 app copied: LordOS's clipboard (the next wl_flush offers it to the focused Wayland app
+/* What an X11 app copied: Axia's clipboard (the next wl_flush offers it to the focused Wayland app
  * and cancels a Wayland app's selection). */
 void wlx_native_changed(int kind) {
     if (kind == 2) {

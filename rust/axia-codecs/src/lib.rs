@@ -419,3 +419,6 @@ mod display_state;
 
 #[cfg(not(feature = "secure-memory"))]
 mod display_host;
+
+#[cfg(not(feature = "secure-memory"))]
+mod wayland_region;
