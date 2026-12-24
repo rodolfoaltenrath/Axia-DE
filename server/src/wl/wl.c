@@ -44,7 +44,6 @@
 #include "xdg-decoration-unstable-v1-protocol.h"
 #include "linux-dmabuf-v1-protocol.h"
 #include "presentation-time-protocol.h"
-#include "viewporter-protocol.h"
 #include "relative-pointer-unstable-v1-protocol.h"
 #include "pointer-constraints-unstable-v1-protocol.h"
 #include "cursor-shape-v1-protocol.h"
@@ -99,6 +98,23 @@ void axia_tearing_surface_gone(void *state);
 extern const struct wl_interface axia_tearing_manager_interface;
 void axia_wl_bind_tearing(struct wl_client *, void *, uint32_t, uint32_t);
 
+/* Surface storage is shared with Rust until wl_surface itself migrates. */
+typedef struct {
+    struct wl_resource *object;
+    float pending_source[4], source[4];
+    int pending_width, pending_height, width, height, dirty;
+} AxiaViewport;
+void axia_viewport_init(AxiaViewport *state);
+void axia_viewport_commit(AxiaViewport *state);
+void axia_viewport_apply(AxiaViewport *state, int w, int h, int scale, int *lw, int *lh);
+void axia_viewport_source(const AxiaViewport *state, int w, int h, int scale, float *sx, float *sy, float *sw, float *sh);
+int axia_viewport_has_crop(const AxiaViewport *state);
+int axia_viewport_blocks_scanout(const AxiaViewport *state);
+int axia_viewport_has_object(const AxiaViewport *state);
+void axia_viewport_surface_gone(AxiaViewport *state);
+extern const struct wl_interface axia_viewporter_interface;
+void axia_wl_bind_viewporter(struct wl_client *, void *, uint32_t, uint32_t);
+
 struct Surf {
     struct wl_resource *res;
     struct wl_client *client;
@@ -139,10 +155,7 @@ struct Surf {
     GpuTex *tex;                /* uploaded px (GPU path) */
     int tex_dirty;
     int lw, lh;                 /* logical size (viewporter; otherwise the buffer's) */
-    /* wp_viewporter: pending and current (vsw < 0 = no crop, vdw <= 0 = no scaling) */
-    struct wl_resource *viewport;
-    float p_vsx, p_vsy, p_vsw, p_vsh, vsx, vsy, vsw, vsh;
-    int p_vdw, p_vdh, vdw, vdh, p_vp;
+    AxiaViewport viewport;        /* crop and scale state owned by Rust */
     /* Presentation hint: Rust owns the pending and committed values. */
     struct { struct wl_resource *object; int pending, current; } tearing;
     /* wp_presentation */
@@ -294,7 +307,7 @@ static int surface_commit_area(Surf *from, const Node *n, Box *area) {
     float x, y;
     if (!from || from->commit_whole || n->has_tf || !origin(from, &x, &y)) return 1;
     AxiaSurfaceShape shape = { x, y, from->lw, from->lh, from->w, from->h,
-                               from->vsw >= 0, from->commit_attached != 0, from->nkids > 0 };
+                               axia_viewport_has_crop(&from->viewport), from->commit_attached != 0, from->nkids > 0 };
     float out[4];
     int kind = axia_surface_damage_box(&from->commit_damage, &shape, out);
     if (kind == 0) return 0;
@@ -562,14 +575,7 @@ static void take_buffer(Surf *s, struct wl_resource *buf) {
 
 /* Logical size: the viewport destination, else the crop, else the buffer. */
 static void apply_viewport(Surf *s) {
-    if (s->p_vp) {
-        s->vsx = s->p_vsx; s->vsy = s->p_vsy; s->vsw = s->p_vsw; s->vsh = s->p_vsh;
-        s->vdw = s->p_vdw; s->vdh = s->p_vdh;
-        s->p_vp = 0;
-    }
-    if (s->viewport && s->vdw > 0 && s->vdh > 0) { s->lw = s->vdw; s->lh = s->vdh; }
-    else if (s->viewport && s->vsw > 0 && s->vsh > 0) { s->lw = (int)s->vsw; s->lh = (int)s->vsh; }
-    else { int b = s->bscale > 0 ? s->bscale : 1; s->lw = s->w / b; s->lh = s->h / b; }
+    axia_viewport_apply(&s->viewport, s->w, s->h, s->bscale, &s->lw, &s->lh);
 }
 
 /* ---- wl_surface ---- */
@@ -639,6 +645,7 @@ static void srf_commit(struct wl_client *c, struct wl_resource *r) {
         s->p_attached = 0;
     }
     s->bscale = s->p_bscale;
+    axia_viewport_commit(&s->viewport);
     axia_tearing_commit(&s->tearing);
     apply_viewport(s);
     wl_list_insert_list(s->frames.prev, &s->p_frames);
@@ -718,7 +725,7 @@ static void surface_gone(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, tmp, &s->p_feedback) { wp_presentation_feedback_send_discarded(cb); wl_resource_destroy(cb); }
     wl_resource_for_each_safe(cb, tmp, &s->feedback) { wp_presentation_feedback_send_discarded(cb); wl_resource_destroy(cb); }
     wl_resource_for_each_safe(cb, tmp, &s->sent_feedback) { wp_presentation_feedback_send_discarded(cb); wl_resource_destroy(cb); }
-    if (s->viewport) wl_resource_set_user_data(s->viewport, NULL);
+    axia_viewport_surface_gone(&s->viewport);
     axia_tearing_surface_gone(&s->tearing);
     if (s->frac) wl_resource_set_user_data(s->frac, NULL);
     if (s->kde) wl_resource_set_user_data(s->kde, NULL);
@@ -757,7 +764,7 @@ static void comp_create_surface(struct wl_client *c, struct wl_resource *r, uint
     wl_list_init(&s->feedback);
     wl_list_init(&s->sent_feedback);
     wl_list_init(&s->p_buf_destroy.link);
-    s->vsw = s->p_vsw = -1;
+    axia_viewport_init(&s->viewport);
     s->bscale = s->p_bscale = 1;
     surfs[slot] = s;
     wl_resource_set_implementation(res, &surface_impl, s, surface_gone);
@@ -2040,7 +2047,7 @@ static void surface_commit_role(Surf *s) {
         if (ratio != s->logged_ratio) {
             s->logged_ratio = ratio;
             fprintf(stderr, "wayland: %s: buffer %dx%d for %dx%d logical (%.2fx; buffer_scale %d, viewport %s, fractional %s, preferred %d%%)\n",
-                    s->app_id[0] ? s->app_id : "?", s->w, s->h, s->lw, s->lh, ratio / 100.0, s->bscale, s->viewport ? "yes" : "no",
+                    s->app_id[0] ? s->app_id : "?", s->w, s->h, s->lw, s->lh, ratio / 100.0, s->bscale, axia_viewport_has_object(&s->viewport) ? "yes" : "no",
                     s->frac ? "yes" : "no", s->pref_scale);
         }
     }
@@ -2141,11 +2148,7 @@ static Rect phys_rect(Rect r) {
 
 /* Source rect of a surface's buffer (the viewport crop is in surface coordinates: × buffer scale). */
 static void source_rect(const Surf *s, float *sx, float *sy, float *sw, float *sh) {
-    *sx = 0; *sy = 0; *sw = (float)s->w; *sh = (float)s->h;
-    if (s->viewport && s->vsw > 0) {
-        float b = (float)(s->bscale > 0 ? s->bscale : 1);
-        *sx = s->vsx * b; *sy = s->vsy * b; *sw = s->vsw * b; *sh = s->vsh * b;
-    }
+    axia_viewport_source(&s->viewport, s->w, s->h, s->bscale, sx, sy, sw, sh);
 }
 
 /* GPU path, a window inside a transformed node (the Overview, the minimize effect): ui/paint.c rasterizes
@@ -2589,7 +2592,7 @@ int wl_try_scanout(int cursor_free) {
     Dmabuf *d = fs_surf->dmabuf;
     int pw = 0, ph = 0, nused = 0;              /* one display, at its physical size */
     for (int i = 0; i < OUT_MAX; i++) if (oslots[i].used) { nused++; pw = oslots[i].o.pw; ph = oslots[i].o.ph; }
-    if (nused != 1 || fs_surf->viewport || fs_surf->gx || fs_surf->gy || !gpu_can_scanout(&d->d, pw, ph)) return 0;
+    if (nused != 1 || axia_viewport_blocks_scanout(&fs_surf->viewport) || fs_surf->gx || fs_surf->gy || !gpu_can_scanout(&d->d, pw, ph)) return 0;
     d->refs++;
     d->scanned = 1;
     if (gpu_scanout(&d->d, axia_tearing_current(&fs_surf->tearing), scanout_done, d)) { d->scanned = 0; dm_unref(d); return 0; }
@@ -3264,54 +3267,8 @@ void wl_presented(uint64_t ns, unsigned seq, unsigned refresh_ns) {
 
 /* ---- wp_viewporter: crop and scale of a surface ---- */
 
-static void vp_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void vp_gone(struct wl_resource *r) {
-    Surf *s = wl_resource_get_user_data(r);
-    if (!s) return;
-    s->viewport = NULL;
-    s->p_vsw = -1;
-    s->p_vdw = s->p_vdh = 0;
-    s->p_vp = 1;
-}
-static void vp_source(struct wl_client *c, struct wl_resource *r, wl_fixed_t x, wl_fixed_t y, wl_fixed_t w, wl_fixed_t h) {
-    (void)c;
-    Surf *s = wl_resource_get_user_data(r);
-    if (!s) { wl_resource_post_error(r, WP_VIEWPORT_ERROR_NO_SURFACE, "no surface"); return; }
-    if (w == wl_fixed_from_int(-1)) { s->p_vsw = -1; s->p_vp = 1; return; }
-    if (x < 0 || y < 0 || w <= 0 || h <= 0) { wl_resource_post_error(r, WP_VIEWPORT_ERROR_BAD_VALUE, "invalid source rectangle"); return; }
-    s->p_vsx = (float)wl_fixed_to_double(x);
-    s->p_vsy = (float)wl_fixed_to_double(y);
-    s->p_vsw = (float)wl_fixed_to_double(w);
-    s->p_vsh = (float)wl_fixed_to_double(h);
-    s->p_vp = 1;
-}
-static void vp_destination(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h) {
-    (void)c;
-    Surf *s = wl_resource_get_user_data(r);
-    if (!s) { wl_resource_post_error(r, WP_VIEWPORT_ERROR_NO_SURFACE, "no surface"); return; }
-    if ((w == -1 && h == -1)) { s->p_vdw = s->p_vdh = 0; s->p_vp = 1; return; }
-    if (w <= 0 || h <= 0) { wl_resource_post_error(r, WP_VIEWPORT_ERROR_BAD_VALUE, "invalid destination"); return; }
-    s->p_vdw = w;
-    s->p_vdh = h;
-    s->p_vp = 1;
-}
-static const struct wp_viewport_interface viewport_impl = { .destroy = vp_destroy, .set_source = vp_source, .set_destination = vp_destination };
-static void vpr_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void vpr_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface) {
-    Surf *s = wl_resource_get_user_data(surface);
-    if (s->viewport) { wl_resource_post_error(r, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS, "already has a viewport"); return; }
-    struct wl_resource *v = wl_resource_create(c, &wp_viewport_interface, 1, id);
-    if (!v) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(v, &viewport_impl, s, vp_gone);
-    s->viewport = v;
-}
-static const struct wp_viewporter_interface viewporter_impl = { .destroy = vpr_destroy, .get_viewport = vpr_get };
-static void bind_viewporter(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &wp_viewporter_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &viewporter_impl, NULL, NULL);
-}
+/* Surface storage remains in C until wl_surface migrates. */
+void *axia_viewport_state(Surf *s) { return s ? &s->viewport : NULL; }
 
 /* ---- wp_tearing_control_v1: a game that prefers latency to a clean frame (the flip is made in game_mode.rs) ---- */
 
@@ -3775,7 +3732,7 @@ int wl_start(void) {
     gpu_set_hooks(wl_gpu_lost, wl_gpu_changed);
     wl_global_create(dpy, &zwp_linux_dmabuf_v1_interface, 4, NULL, bind_dmabuf);
     wl_global_create(dpy, &wp_presentation_interface, 1, NULL, bind_presentation);
-    wl_global_create(dpy, &wp_viewporter_interface, 1, NULL, bind_viewporter);
+    wl_global_create(dpy, &axia_viewporter_interface, 1, NULL, axia_wl_bind_viewporter);
     wl_global_create(dpy, &axia_tearing_manager_interface, 1, NULL, axia_wl_bind_tearing);   /* games: no wait for the vblank */
     wl_global_create(dpy, &zwp_relative_pointer_manager_v1_interface, 1, NULL, bind_relm);
     wl_global_create(dpy, &zwp_pointer_constraints_v1_interface, 1, NULL, bind_consm);
