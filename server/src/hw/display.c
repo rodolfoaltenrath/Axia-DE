@@ -170,25 +170,17 @@ int display_plan(const KmsOutput *o, int n, DisplayPlan *p) {
     p->n = m;
     p->main = 0;
     p->mirror = c->mirror && m > 1;
-    if (p->mirror) {
-        int lw = p->o[0].v.w, lh = p->o[0].v.h;
-        for (int j = 1; j < m; j++) p->o[j].v = out_view_mirror(lw, lh, p->o[j].v.pw, p->o[j].v.ph);
-        p->bw = lw;
-        p->bh = lh;
-        return m;
+    DisplayLayoutOutput layout[OUT_MAX] = { 0 };
+    for (int j = 0; j < m; j++) {
+        layout[j].view = p->o[j].v;
+        layout[j].rect = r[j];
+        layout[j].placed = placed[j];
     }
-    /* positions are relative to the main display; a display never placed goes right of the others */
-    r[0].x -= r[0].x; r[0].y = 0;
-    for (int j = 1; j < m; j++) {
-        if (placed[j]) continue;
-        int right = 0;
-        for (int q = 0; q < j; q++) if (r[q].x + r[q].w > right) right = r[q].x + r[q].w;
-        r[j].x = right;
-        r[j].y = 0;
+    if (axia_display_plan_layout(layout, m, p->mirror, &p->bw, &p->bh)) {
+        memset(p, 0, sizeof *p);
+        return 0;
     }
-    out_fix(r, m);
-    out_normalize(r, m, &p->bw, &p->bh);
-    for (int j = 0; j < m; j++) { p->o[j].v.x = r[j].x; p->o[j].v.y = r[j].y; }
+    for (int j = 0; j < m; j++) p->o[j].v = layout[j].view;
     return m;
 }
 

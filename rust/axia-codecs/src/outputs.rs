@@ -34,6 +34,67 @@ struct OutView {
     dy: c_int,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LayoutOutput {
+    view: OutView,
+    rect: ORect,
+    placed: c_int,
+}
+
+/// Finish a bounded display plan without exposing intermediate changes on failure.
+#[no_mangle]
+unsafe extern "C" fn axia_display_plan_layout(
+    outputs: *mut LayoutOutput,
+    n: c_int,
+    mirror: c_int,
+    bw: *mut c_int,
+    bh: *mut c_int,
+) -> c_int {
+    if outputs.is_null() || bw.is_null() || bh.is_null() || !(1..=4).contains(&n) {
+        return -1;
+    }
+    let mut plan = slice::from_raw_parts(outputs, n as usize).to_vec();
+    let (width, height);
+    if mirror != 0 && n > 1 {
+        width = plan[0].view.w;
+        height = plan[0].view.h;
+        for output in &mut plan[1..] {
+            output.view = out_view_mirror(width, height, output.view.pw, output.view.ph);
+        }
+    } else {
+        let mut rects: Vec<ORect> = plan.iter().map(|o| o.rect).collect();
+        rects[0].x = 0;
+        rects[0].y = 0;
+        for j in 1..rects.len() {
+            if plan[j].placed != 0 {
+                continue;
+            }
+            let right = rects[..j]
+                .iter()
+                .map(|r| r.x as i64 + r.w as i64)
+                .max()
+                .unwrap_or(0)
+                .max(0);
+            rects[j].x = int(right);
+            rects[j].y = 0;
+        }
+        out_fix(rects.as_mut_ptr(), n);
+        let (mut w, mut h) = (0, 0);
+        out_normalize(rects.as_mut_ptr(), n, &mut w, &mut h);
+        width = w;
+        height = h;
+        for (output, r) in plan.iter_mut().zip(rects) {
+            output.view.x = r.x;
+            output.view.y = r.y;
+        }
+    }
+    std::ptr::copy_nonoverlapping(plan.as_ptr(), outputs, n as usize);
+    *bw = width;
+    *bh = height;
+    0
+}
+
 fn valid_scale(p: i32) -> bool {
     (100..=200).contains(&p) && p % 25 == 0
 }

@@ -31,6 +31,10 @@ typedef struct {
     int dx, dy;
 } OutView;
 
+/* Intermediate plan produced by the display backend and completed by Rust. */
+typedef struct { OutView view; ORect rect; int placed; } DisplayLayoutOutput;
+int axia_display_plan_layout(DisplayLayoutOutput *outputs, int n, int mirror, int *bw, int *bh);
+
 /* ---- scale ---- */
 int  out_scale_valid(int pct);                          /* 100, 125, 150, 175 or 200 */
 int  out_scale_round(double factor);                    /* 1.37 → 125: nearest valid step, clamped */

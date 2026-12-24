@@ -30,8 +30,22 @@ struct OutView {
     dx: c_int,
     dy: c_int,
 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct LayoutOutput {
+    view: OutView,
+    rect: ORect,
+    placed: c_int,
+}
 #[link(name = "axia_codecs", kind = "static")]
 extern "C" {
+    fn axia_display_plan_layout(
+        outputs: *mut LayoutOutput,
+        n: c_int,
+        mirror: c_int,
+        bw: *mut c_int,
+        bh: *mut c_int,
+    ) -> c_int;
     fn out_scale_valid(pct: c_int) -> c_int;
     fn out_scale_round(f: c_double) -> c_int;
     fn out_scale_recommended(pw: c_int, ph: c_int, mw: c_int, mh: c_int) -> c_int;
@@ -432,5 +446,77 @@ fn snapping_and_pointer_remain_on_a_display_for_many_positions() {
             out_clamp(screens.as_ptr(), 2, &mut px, &mut py);
             assert!(out_at(screens.as_ptr(), 2, px, py) >= 0);
         }
+    }
+}
+
+#[test]
+fn plan_layout_handles_extend_mirror_and_invalid_input() {
+    unsafe {
+        let alignment = std::mem::align_of::<LayoutOutput>();
+        assert_eq!(
+            std::mem::size_of::<LayoutOutput>(),
+            (60 + alignment - 1) & !(alignment - 1)
+        );
+        assert_eq!(std::mem::offset_of!(LayoutOutput, rect), 40);
+        assert_eq!(std::mem::offset_of!(LayoutOutput, placed), 56);
+        let mut outputs = [
+            LayoutOutput {
+                view: out_view(0, 0, 1280, 800, 100),
+                rect: r(20, 30, 1280, 800),
+                placed: 1,
+            },
+            LayoutOutput {
+                view: out_view(0, 0, 1920, 1080, 100),
+                rect: r(0, 0, 1920, 1080),
+                placed: 0,
+            },
+            LayoutOutput {
+                view: out_view(0, 0, 800, 600, 100),
+                rect: r(-800, 0, 800, 600),
+                placed: 1,
+            },
+        ];
+        let original = outputs;
+        let (mut bw, mut bh) = (-1, -1);
+        assert_eq!(
+            axia_display_plan_layout(outputs.as_mut_ptr(), 3, 0, &mut bw, &mut bh),
+            0
+        );
+        assert_eq!(
+            (
+                outputs[0].view.x,
+                outputs[1].view.x,
+                outputs[2].view.x,
+                bw,
+                bh
+            ),
+            (800, 2080, 0, 4000, 1080)
+        );
+        let mut mirror = original;
+        assert_eq!(
+            axia_display_plan_layout(mirror.as_mut_ptr(), 3, 1, &mut bw, &mut bh),
+            0
+        );
+        assert_eq!(
+            (
+                bw,
+                bh,
+                mirror[1].view.w,
+                mirror[1].view.h,
+                mirror[1].view.dx
+            ),
+            (1280, 800, 1280, 800, 96)
+        );
+        near(mirror[1].view.k, 1.35);
+        let before = (mirror[0].view.w, mirror[1].view.dx, bw, bh);
+        assert_eq!(
+            axia_display_plan_layout(mirror.as_mut_ptr(), 5, 0, &mut bw, &mut bh),
+            -1
+        );
+        assert_eq!(
+            axia_display_plan_layout(std::ptr::null_mut(), 1, 0, &mut bw, &mut bh),
+            -1
+        );
+        assert_eq!((mirror[0].view.w, mirror[1].view.dx, bw, bh), before);
     }
 }
