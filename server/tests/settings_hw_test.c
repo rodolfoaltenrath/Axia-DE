@@ -1,9 +1,7 @@
 /* settings_hw_test.c — tests for the pure parts of Settings' hardware pages (src/hw):
- * EDID parsing, KMS mode selection, mimeapps.list editing and globs2. Run by `make test` (mk/settings.mk). */
-#include "hw/edid.h"
+ * mimeapps.list editing and admin validators. Run by `make test` (mk/settings.mk). */
 #include "hw/hw_admin.h"
 #include "hw/mimeapps.h"
-#include "hw/modes.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,130 +11,6 @@
 
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #c); } } while (0)
-
-static int unhex(const char *h, unsigned char *out, size_t max) {
-    size_t n = 0;
-    for (; h[0] && h[1] && n < max; h += 2) {
-        unsigned v;
-        if (sscanf(h, "%2x", &v) != 1) return -1;
-        out[n++] = (unsigned char)v;
-    }
-    return (int)n;
-}
-
-/* The EDID QEMU's virtio-gpu sends (VM 118, /sys/class/drm/card0-Virtual-1/edid), base block. */
-static const char *qemu_edid =
-    "00ffffffffffff0049143412000000002a180104a520147806ee91a3544c99260f5054210800e1c0d1c0d100a940b300950081808140ea2900c051201c304026444045cb10000018000000f7000a004082002820000000000000000000fd00327d1ea0ff010a202020202020000000fc0051454d55204d6f6e69746f720a013a";
-
-static void put_desc(unsigned char *d, int slot, unsigned char tag, const char *text) {
-    unsigned char *x = d + 54 + 18 * slot;
-    memset(x, 0, 18);
-    x[3] = tag;
-    size_t n = strlen(text);
-    for (int i = 0; i < 13; i++) x[5 + i] = i < (int)n ? (unsigned char)text[i] : i == (int)n ? 0x0a : 0x20;
-}
-
-static void fix_sum(unsigned char *d) {
-    unsigned char s = 0;
-    for (int i = 0; i < 127; i++) s = (unsigned char)(s + d[i]);
-    d[127] = (unsigned char)(256 - s);
-}
-
-static void test_edid(void) {
-    unsigned char d[256];
-    int n = unhex(qemu_edid, d, sizeof d);
-    CHECK(n == 128);
-    Edid e;
-    CHECK(edid_parse(d, (size_t)n, &e) == 0);
-    CHECK(!strcmp(e.vendor, "RHT"));
-    CHECK(e.product == 0x1234);
-    CHECK(!strcmp(e.name, "QEMU Monitor"));
-    CHECK(e.pref_w == 1280 && e.pref_h == 800);
-    CHECK(e.width_cm == 32 && e.height_cm == 20);
-    CHECK(e.year == 2014 && e.version == 1 && e.revision == 4);
-    char id[64], name[64];
-    edid_identity(&e, id, sizeof id);
-    CHECK(!strcmp(id, "RHT-1234-QEMU_Monitor"));
-    edid_display_name(&e, name, sizeof name);
-    CHECK(!strcmp(name, "QEMU Monitor"));
-    CHECK(edid_diagonal_tenths(&e) == 149);           /* √(32²+20²)/2.54 = 14.86" */
-
-    /* a monitor with a text serial and a binary serial: the text one wins */
-    unsigned char m[128];
-    memcpy(m, d, 128);
-    m[8] = 0x10; m[9] = 0xac;                          /* "DEL" */
-    m[10] = 0xc4; m[11] = 0xa0;
-    m[12] = 0x78; m[13] = 0x56; m[14] = 0x34; m[15] = 0x12;
-    put_desc(m, 2, 0xff, "7HQ2C93");
-    put_desc(m, 3, 0xfc, "DELL U2720Q");
-    fix_sum(m);
-    CHECK(edid_parse(m, 128, &e) == 0);
-    CHECK(!strcmp(e.vendor, "DEL") && e.product == 0xa0c4 && e.serial == 0x12345678);
-    edid_identity(&e, id, sizeof id);
-    CHECK(!strcmp(id, "DEL-a0c4-7HQ2C93"));
-    put_desc(m, 2, 0x10, "");                          /* no text serial: the binary one */
-    fix_sum(m);
-    CHECK(edid_parse(m, 128, &e) == 0);
-    edid_identity(&e, id, sizeof id);
-    CHECK(!strcmp(id, "DEL-a0c4-12345678"));
-
-    /* broken: checksum, header, short */
-    m[60] ^= 1;
-    CHECK(edid_parse(m, 128, &e) != 0);
-    CHECK(edid_parse(d, 100, &e) != 0);
-    d[0] = 1;
-    CHECK(edid_parse(d, 128, &e) != 0);
-    CHECK(edid_parse(NULL, 0, &e) != 0);
-}
-
-static struct drm_mode_modeinfo mk(int w, int h, int clock, int htot, int vtot, int pref, int flags) {
-    struct drm_mode_modeinfo m;
-    memset(&m, 0, sizeof m);
-    m.hdisplay = (uint16_t)w; m.vdisplay = (uint16_t)h;
-    m.clock = (uint32_t)clock; m.htotal = (uint16_t)htot; m.vtotal = (uint16_t)vtot;
-    m.type = pref ? DRM_MODE_TYPE_PREFERRED : 0;
-    m.flags = (uint32_t)flags;
-    return m;
-}
-
-static void test_modes(void) {
-    struct drm_mode_modeinfo modes[] = {
-        mk(1920, 1080, 148500, 2200, 1125, 1, 0),   /* 60.000 */
-        mk(1920, 1080, 148352, 2200, 1125, 0, 0),   /* 59.940 */
-        mk(1920, 1080, 74250, 2200, 1125, 0, 0),    /* 30 */
-        mk(1920, 1080, 74250, 2200, 1125, 0, DRM_MODE_FLAG_INTERLACE),   /* 60i */
-        mk(2560, 1440, 241500, 2720, 1481, 0, 0),   /* 59.951 */
-        mk(1280, 720, 74250, 1650, 750, 0, 0),      /* 60 */
-        mk(1280, 720, 74250, 1980, 750, 0, 0),      /* 50 */
-        mk(1920, 1080, 297000, 2200, 1125, 0, 0),   /* 120 */
-    };
-    int n = (int)(sizeof modes / sizeof modes[0]);
-    CHECK(mode_refresh_mhz(&modes[0]) == 60000);
-    CHECK(mode_refresh_mhz(&modes[1]) == 59940);
-    CHECK(mode_refresh_mhz(&modes[3]) == 60000);
-    CHECK(mode_refresh_mhz(&modes[4]) == 59951);
-    struct drm_mode_modeinfo z = { 0 };
-    CHECK(mode_refresh_mhz(&z) == 0);
-    CHECK(mode_preferred(modes, n) == 0);
-    CHECK(mode_pick(modes, n, 0, 0, 0) == 0);
-    CHECK(mode_pick(modes, n, 1920, 1080, 59940) == 1);
-    CHECK(mode_pick(modes, n, 1920, 1080, 60000) == 0);  /* progressive, not 60i */
-    CHECK(mode_pick(modes, n, 1920, 1080, 0) == 7);      /* highest */
-    CHECK(mode_pick(modes, n, 1920, 1080, 75000) == 0);  /* closest to 75 */
-    CHECK(mode_pick(modes, n, 1280, 720, 50000) == 6);
-    CHECK(mode_pick(modes, n, 800, 600, 0) == -1);
-    int res[8];
-    int k = mode_resolutions(modes, n, res, 8);
-    CHECK(k == 3);
-    CHECK(modes[res[0]].hdisplay == 2560 && modes[res[1]].hdisplay == 1920 && modes[res[2]].hdisplay == 1280);
-    CHECK(res[1] == 7);                                  /* the 120 Hz one of that size */
-    int rates[8];
-    k = mode_rates(modes, n, 1920, 1080, rates, 8);
-    CHECK(k == 4 && rates[0] == 120000 && rates[1] == 60000 && rates[2] == 59940 && rates[3] == 30000);
-    CHECK(mode_preferred(modes, 0) == -1);
-    modes[0].type = 0;
-    CHECK(mode_preferred(modes, n) == 4);                /* largest without a preferred one */
-}
 
 static void test_mimeapps(void) {
     CHECK(mime_valid("text/plain") && mime_valid("x-scheme-handler/https") && mime_valid("application/vnd.oasis.opendocument.text"));
@@ -339,8 +213,6 @@ static void test_admin(void) {
 int main(void) {
     test_admin();
     test_eeprom();
-    test_edid();
-    test_modes();
     test_mimeapps();
     test_serial_clean();
     printf("settings-hw: %d/%d passed\n", checks - fails, checks);
