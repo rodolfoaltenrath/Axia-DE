@@ -26,7 +26,7 @@ ViewportFixture *viewport_fixture_new(struct wl_client *client) {
     axia_viewport_init(&f->surface->viewport);
     f->surface->w = 640; f->surface->h = 480; f->surface->bscale = f->surface->p_bscale = 2;
     f->surface->content = 1;
-    wl_list_init(&f->surface->p_frames); wl_list_init(&f->surface->frames);
+    axia_frames_init(&f->surface->frames);
     axia_presentation_init(&f->surface->presentation); wl_list_init(&f->surface->p_buf_destroy.link);
     apply_viewport(f->surface);
     wl_resource_set_implementation(f->resource, NULL, f->surface, NULL);
@@ -36,6 +36,17 @@ int viewport_fixture_commit(ViewportFixture *f) {
     uint64_t previous = f->surface->preview_gen;
     srf_commit(f->client, f->resource);
     return f->surface->preview_gen != previous;
+}
+/* Expose only the real frame and commit requests for socket-level tests. */
+static const struct wl_surface_interface viewport_frame_impl = {
+    .frame = axia_wl_surface_frame,
+    .commit = srf_commit,
+};
+void viewport_fixture_enable_frame(ViewportFixture *f) {
+    wl_resource_set_implementation(f->resource, &viewport_frame_impl, f->surface, NULL);
+}
+int viewport_fixture_frames_done(ViewportFixture *f, uint32_t time) {
+    return axia_frames_done(&f->surface->frames, time);
 }
 int viewport_fixture_presentation_unseen(ViewportFixture *f) {
     return axia_presentation_discard_unseen(&f->surface->presentation);
@@ -80,6 +91,8 @@ void viewport_fixture_source(ViewportFixture *f, float *out) { source_rect(f->su
 void viewport_fixture_drop(ViewportFixture *f) {
     if (!f->surface) return;
     viewport_fixture_clear_pending_buffer(f);
+    axia_frames_clear(&f->surface->frames);
+    axia_presentation_clear(&f->surface->presentation);
     axia_viewport_surface_gone(&f->surface->viewport);
     wl_resource_set_user_data(f->resource, NULL);
     wl_resource_destroy(f->resource);

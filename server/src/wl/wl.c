@@ -113,6 +113,14 @@ void axia_presentation_sync_output(struct wl_resource *feedback, struct wl_resou
 extern const struct wl_interface axia_presentation_interface;
 void axia_wl_bind_presentation(struct wl_client *, void *, uint32_t, uint32_t);
 
+/* Rust owns the frame callback queues embedded in the C surface. */
+typedef struct { struct wl_list pending, committed; } AxiaFrames;
+void axia_frames_init(AxiaFrames *state);
+void axia_frames_commit(AxiaFrames *state);
+int axia_frames_done(AxiaFrames *state, uint32_t time);
+void axia_frames_clear(AxiaFrames *state);
+void axia_wl_surface_frame(struct wl_client *, struct wl_resource *, uint32_t);
+
 /* Surface storage is shared with Rust until wl_surface itself migrates. */
 typedef struct {
     struct wl_resource *object;
@@ -143,7 +151,7 @@ struct Surf {
     AxiaSurfaceDamage p_damage, commit_damage;  /* what the app says it changed, pending and last commit */
     int commit_attached, commit_whole;          /* last commit: a new buffer; its geometry changed */
     InputRegionState input_state;     /* Rust owns current and pending region copies */
-    struct wl_list p_frames, frames;
+    AxiaFrames frames;
     /* current */
     uint32_t *px;
     int w, h, opaque;
@@ -620,15 +628,8 @@ static void srf_damage_buffer(struct wl_client *c, struct wl_resource *r, int32_
     axia_surface_damage_add(&((Surf *)wl_resource_get_user_data(r))->p_damage, true, x, y, w, h);
 }
 
-static void callback_gone(struct wl_resource *r) { wl_list_remove(wl_resource_get_link(r)); }
-
-static void srf_frame(struct wl_client *c, struct wl_resource *r, uint32_t id) {
-    Surf *s = wl_resource_get_user_data(r);
-    struct wl_resource *cb = wl_resource_create(c, &wl_callback_interface, 1, id);
-    if (!cb) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(cb, NULL, NULL, callback_gone);
-    wl_list_insert(s->p_frames.prev, wl_resource_get_link(cb));
-}
+/* The wl_surface itself remains in C until the rest of its state migrates. */
+AxiaFrames *axia_frames_state(Surf *s) { return s ? &s->frames : NULL; }
 
 static void srf_region(struct wl_client *c, struct wl_resource *r, struct wl_resource *region) {
     (void)c; (void)r; (void)region;
@@ -680,8 +681,7 @@ static void srf_commit(struct wl_client *c, struct wl_resource *r) {
     axia_viewport_commit(&s->viewport);
     axia_tearing_commit(&s->tearing);
     apply_viewport(s);
-    wl_list_insert_list(s->frames.prev, &s->p_frames);
-    wl_list_init(&s->p_frames);
+    axia_frames_commit(&s->frames);
     axia_presentation_commit(&s->presentation);
     if (s->role == R_CURSOR || s->role == R_DRAG_ICON) {
         s->cursor_hx = s->p_hx;
@@ -714,7 +714,7 @@ static void srf_scale(struct wl_client *c, struct wl_resource *r, int32_t sc) {
 static void srf_offset(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y) { (void)c; (void)r; (void)x; (void)y; }
 
 static const struct wl_surface_interface surface_impl = {
-    .destroy = srf_destroy, .attach = srf_attach, .damage = srf_damage, .frame = srf_frame,
+    .destroy = srf_destroy, .attach = srf_attach, .damage = srf_damage, .frame = axia_wl_surface_frame,
     .set_opaque_region = srf_region, .set_input_region = srf_input_region, .commit = srf_commit,
     .set_buffer_transform = srf_transform, .set_buffer_scale = srf_scale, .damage_buffer = srf_damage_buffer,
     .offset = srf_offset,
@@ -754,9 +754,7 @@ static void surface_gone(struct wl_resource *r) {
         else if (surfs[i] && surfs[i]->parent == s) surfs[i]->parent = NULL;
     }
     if (s->p_buf) wl_list_remove(&s->p_buf_destroy.link);
-    struct wl_resource *cb, *tmp;
-    wl_resource_for_each_safe(cb, tmp, &s->p_frames) wl_resource_destroy(cb);
-    wl_resource_for_each_safe(cb, tmp, &s->frames) wl_resource_destroy(cb);
+    axia_frames_clear(&s->frames);
     axia_presentation_clear(&s->presentation);
     axia_viewport_surface_gone(&s->viewport);
     axia_tearing_surface_gone(&s->tearing);
@@ -791,8 +789,7 @@ static void comp_create_surface(struct wl_client *c, struct wl_resource *r, uint
     s->res = res;
     s->client = c;
     s->id = next_id++;
-    wl_list_init(&s->p_frames);
-    wl_list_init(&s->frames);
+    axia_frames_init(&s->frames);
     axia_presentation_init(&s->presentation);
     wl_list_init(&s->p_buf_destroy.link);
     axia_viewport_init(&s->viewport);
@@ -2574,11 +2571,7 @@ void wl_frame_done(unsigned t) {
     for (int i = 0; i < MAX_SURF; i++) {
         Surf *s = surfs[i];
         if (!s) continue;
-        struct wl_resource *cb, *tmp;
-        wl_resource_for_each_safe(cb, tmp, &s->frames) {
-            wl_callback_send_done(cb, t);
-            wl_resource_destroy(cb);
-        }
+        axia_frames_done(&s->frames, t);
         axia_presentation_frame_done(&s->presentation);
     }
     wl_display_flush_clients(dpy);
@@ -2591,8 +2584,7 @@ int wl_frame_unseen(unsigned t) {
     for (int i = 0; i < MAX_SURF; i++) {
         Surf *s = surfs[i];
         if (!s) continue;
-        struct wl_resource *r, *tmp;
-        wl_resource_for_each_safe(r, tmp, &s->frames) { wl_callback_send_done(r, t); wl_resource_destroy(r); waiting = 1; }
+        if (axia_frames_done(&s->frames, t)) waiting = 1;
         if (axia_presentation_discard_unseen(&s->presentation)) waiting = 1;
     }
     need_frame = 0;

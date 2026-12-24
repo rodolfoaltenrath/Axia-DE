@@ -24,3 +24,4 @@ mod idle_inhibit;
 mod cursor_shape;
 mod fractional_scale;
 mod presentation;
+mod frames;

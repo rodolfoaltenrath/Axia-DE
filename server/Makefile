@@ -263,6 +263,14 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# wl_surface frame callbacks and commits through a real Wayland socket.
+.PHONY: test-wl-frame
+test test-platform: test-wl-frame
+test-wl-frame: build/wl-frame-test
+	./$<
+build/wl-frame-test: tests/wl_frame_protocol_test.rs build/wl-viewport-fixture.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-viewport-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
+
 # Presentation queues and feedback events through a real Wayland socket.
 .PHONY: test-wl-presentation
 test test-platform: test-wl-presentation
