@@ -62,7 +62,7 @@ WL_OBJ  := build/gen/xdg-shell-protocol.o build/gen/xdg-decoration-unstable-v1-p
 WL_MORE := staging/xdg-activation/xdg-activation-v1 stable/linux-dmabuf/linux-dmabuf-v1 stable/presentation-time/presentation-time \
            staging/cursor-shape/cursor-shape-v1 unstable/tablet/tablet-unstable-v2 \
            staging/fractional-scale/fractional-scale-v1 unstable/xdg-output/xdg-output-unstable-v1 \
-           unstable/primary-selection/primary-selection-unstable-v1 unstable/idle-inhibit/idle-inhibit-unstable-v1
+           unstable/primary-selection/primary-selection-unstable-v1
 WL_GEN  += $(foreach p,$(WL_MORE),build/gen/$(notdir $(p))-protocol.h)
 WL_OBJ  += $(foreach p,$(WL_MORE),build/gen/$(notdir $(p))-protocol.o)
 
@@ -263,6 +263,15 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# Idle inhibition and surface lifetime through a real Wayland socket.
+.PHONY: test-wl-idle-inhibit
+test test-platform: test-wl-idle-inhibit
+test-wl-idle-inhibit: build/wl-idle-inhibit-test
+	./$<
+build/wl-idle-inhibit-test: tests/wl_idle_inhibit_test.rs $(RUST_LIB)
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test $< -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
+
 # Pointer constraints and resource lifetime through a real Wayland socket.
 .PHONY: test-wl-pointer-constraints
 test test-platform: test-wl-pointer-constraints

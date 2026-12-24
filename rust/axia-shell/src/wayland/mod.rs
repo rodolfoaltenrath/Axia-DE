@@ -20,3 +20,4 @@ mod relative_pointer;
 
 mod ptrlock;
 mod pointer_constraints;
+mod idle_inhibit;

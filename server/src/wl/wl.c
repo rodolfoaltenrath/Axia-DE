@@ -46,7 +46,6 @@
 #include "presentation-time-protocol.h"
 #include "cursor-shape-v1-protocol.h"
 #include "fractional-scale-v1-protocol.h"
-#include "idle-inhibit-unstable-v1-protocol.h"
 #include "xdg-output-unstable-v1-protocol.h"
 #include "primary-selection-unstable-v1-protocol.h"
 #include "xwm.h"
@@ -1118,24 +1117,9 @@ static const struct wl_keyboard_interface keyboard_impl = { .release = res_relea
 static const struct wl_touch_interface touch_impl = { .release = res_release };
 static void link_gone(struct wl_resource *r) { wl_list_remove(wl_resource_get_link(r)); }
 
-/* ---- idle-inhibit: a video player or a presentation keeps the screen on while its surface is shown ---- */
-static struct wl_list inhibitors;
-static void inh_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static const struct zwp_idle_inhibitor_v1_interface inh_impl = { .destroy = inh_destroy };
-static void iim_create(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface) {
-    struct wl_resource *i = wl_resource_create(c, &zwp_idle_inhibitor_v1_interface, wl_resource_get_version(r), id);
-    if (!i) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(i, &inh_impl, surface, link_gone);   /* the surface, only compared below */
-    wl_list_insert(&inhibitors, wl_resource_get_link(i));
-}
-static void iim_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static const struct zwp_idle_inhibit_manager_v1_interface iim_impl = { .destroy = iim_destroy, .create_inhibitor = iim_create };
-static void bind_iim(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &zwp_idle_inhibit_manager_v1_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &iim_impl, NULL, NULL);
-}
+/* Idle inhibitors are owned in Rust; the surface mapping state remains in C. */
+extern const struct wl_interface axia_idle_inhibit_manager_interface;
+void axia_wl_bind_idle_inhibit(struct wl_client *, void *, uint32_t, uint32_t);
 
 static void send_keymap(struct wl_resource *kb) {
     char *km = kb_keymap_string();
@@ -3635,7 +3619,6 @@ int wl_start(void) {
     wl_global_create(dpy, &wl_seat_interface, 9, NULL, bind_seat);    /* 8: axis_value120, 9: relative_direction */
     wl_global_create(dpy, &wl_data_device_manager_interface, 3, NULL, bind_ddm);
     wl_list_init(&prim_devices);
-    wl_list_init(&inhibitors);
     wl_global_create(dpy, &zwp_primary_selection_device_manager_v1_interface, 1, NULL, bind_pdm);   /* middle-click paste */
     memset(activation_tokens, 0, sizeof activation_tokens);
     activation_input_client = NULL;
@@ -3653,7 +3636,7 @@ int wl_start(void) {
     wl_global_create(dpy, &axia_relative_pointer_manager_interface, 1, NULL, axia_wl_bind_relative_pointer);
     wl_global_create(dpy, &axia_pointer_constraints_interface, 1, NULL, axia_wl_bind_pointer_constraints);
     wl_global_create(dpy, &wp_cursor_shape_manager_v1_interface, 1, NULL, bind_csm);   /* cursors by name */
-    wl_global_create(dpy, &zwp_idle_inhibit_manager_v1_interface, 1, NULL, bind_iim);  /* video keeps the screen on */
+    wl_global_create(dpy, &axia_idle_inhibit_manager_interface, 1, NULL, axia_wl_bind_idle_inhibit);  /* video keeps the screen on */
     wl_global_create(dpy, &kde_mgr_interface, 1, NULL, bind_kde_deco);   /* theme frame for GTK 3 (Firefox) */
     wl_input_globals(dpy);              /* zwp_pointer_gestures_v1 (Rust wayland/input.rs) */
     wl_textinput_globals(dpy, text_field_report);    /* Rust wayland/text_input.rs: zwp_text_input_v3 */
@@ -3828,12 +3811,8 @@ const char *wlx_primary(size_t *n, unsigned *gen) {
     return axia_native_primary(n, gen);
 }
 
-int wl_idle_inhibited(void) {
-    if (!inhibitors.next) return 0;     /* before wl_start */
-    struct wl_resource *r;
-    wl_resource_for_each(r, &inhibitors) {
-        struct wl_resource *sr = wl_resource_get_user_data(r);
-        for (int i = 0; i < MAX_SURF; i++) if (surfs[i] && surfs[i]->res == sr && surfs[i]->mapped) return 1;
-    }
+int axia_idle_surface_mapped(struct wl_resource *surface) {
+    for (int i = 0; i < MAX_SURF; i++)
+        if (surfs[i] && surfs[i]->res == surface && surfs[i]->mapped) return 1;
     return 0;
 }
