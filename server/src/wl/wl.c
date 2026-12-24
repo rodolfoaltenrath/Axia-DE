@@ -43,7 +43,6 @@
 #include "xdg-shell-protocol.h"
 #include "xdg-decoration-unstable-v1-protocol.h"
 #include "linux-dmabuf-v1-protocol.h"
-#include "presentation-time-protocol.h"
 #include "xdg-output-unstable-v1-protocol.h"
 #include "primary-selection-unstable-v1-protocol.h"
 #include "xwm.h"
@@ -101,6 +100,18 @@ int axia_fractional_set_preferred(AxiaFractional *state, int pct);
 void axia_fractional_surface_gone(AxiaFractional *state);
 extern const struct wl_interface axia_fractional_manager_interface;
 void axia_wl_bind_fractional(struct wl_client *, void *, uint32_t, uint32_t);
+
+/* Rust owns presentation feedback lists embedded until surface storage migrates. */
+typedef struct { struct wl_list pending, committed, sent; } AxiaPresentation;
+void axia_presentation_init(AxiaPresentation *state);
+void axia_presentation_commit(AxiaPresentation *state);
+void axia_presentation_frame_done(AxiaPresentation *state);
+int axia_presentation_discard_unseen(AxiaPresentation *state);
+void axia_presentation_clear(AxiaPresentation *state);
+void axia_presentation_presented(AxiaPresentation *state, void *surface, uint64_t ns, unsigned seq, unsigned refresh);
+void axia_presentation_sync_output(struct wl_resource *feedback, struct wl_resource *output);
+extern const struct wl_interface axia_presentation_interface;
+void axia_wl_bind_presentation(struct wl_client *, void *, uint32_t, uint32_t);
 
 /* Surface storage is shared with Rust until wl_surface itself migrates. */
 typedef struct {
@@ -164,10 +175,9 @@ struct Surf {
     /* Presentation hint: Rust owns the pending and committed values. */
     struct { struct wl_resource *object; int pending, current; } tearing;
     /* wp_presentation */
-    struct wl_list p_feedback, feedback;
+    AxiaPresentation presentation;
     int cursor_hx, cursor_hy, p_hx, p_hy;   /* cursor role: hotspot */
     unsigned hole_sig;          /* GPU path: shape of the hole the UI left last time */
-    struct wl_list sent_feedback;   /* presentation: already in a frame, flip pending */
     int fs_saved_w, fs_saved_h;     /* size before fullscreen */
     uint32_t conf_serial, acked_serial;   /* xdg_surface: the last configure sent, the last one acked */
     int parked, fs_resume;          /* on a hidden desktop (wl_set_parked); fullscreen waits for its return */
@@ -672,8 +682,7 @@ static void srf_commit(struct wl_client *c, struct wl_resource *r) {
     apply_viewport(s);
     wl_list_insert_list(s->frames.prev, &s->p_frames);
     wl_list_init(&s->p_frames);
-    wl_list_insert_list(s->feedback.prev, &s->p_feedback);
-    wl_list_init(&s->p_feedback);
+    axia_presentation_commit(&s->presentation);
     if (s->role == R_CURSOR || s->role == R_DRAG_ICON) {
         s->cursor_hx = s->p_hx;
         s->cursor_hy = s->p_hy;
@@ -748,9 +757,7 @@ static void surface_gone(struct wl_resource *r) {
     struct wl_resource *cb, *tmp;
     wl_resource_for_each_safe(cb, tmp, &s->p_frames) wl_resource_destroy(cb);
     wl_resource_for_each_safe(cb, tmp, &s->frames) wl_resource_destroy(cb);
-    wl_resource_for_each_safe(cb, tmp, &s->p_feedback) { wp_presentation_feedback_send_discarded(cb); wl_resource_destroy(cb); }
-    wl_resource_for_each_safe(cb, tmp, &s->feedback) { wp_presentation_feedback_send_discarded(cb); wl_resource_destroy(cb); }
-    wl_resource_for_each_safe(cb, tmp, &s->sent_feedback) { wp_presentation_feedback_send_discarded(cb); wl_resource_destroy(cb); }
+    axia_presentation_clear(&s->presentation);
     axia_viewport_surface_gone(&s->viewport);
     axia_tearing_surface_gone(&s->tearing);
     axia_fractional_surface_gone(&s->fractional);
@@ -786,9 +793,7 @@ static void comp_create_surface(struct wl_client *c, struct wl_resource *r, uint
     s->id = next_id++;
     wl_list_init(&s->p_frames);
     wl_list_init(&s->frames);
-    wl_list_init(&s->p_feedback);
-    wl_list_init(&s->feedback);
-    wl_list_init(&s->sent_feedback);
+    axia_presentation_init(&s->presentation);
     wl_list_init(&s->p_buf_destroy.link);
     axia_viewport_init(&s->viewport);
     s->bscale = s->p_bscale = 1;
@@ -2574,8 +2579,7 @@ void wl_frame_done(unsigned t) {
             wl_callback_send_done(cb, t);
             wl_resource_destroy(cb);
         }
-        wl_list_insert_list(s->sent_feedback.prev, &s->feedback);
-        wl_list_init(&s->feedback);
+        axia_presentation_frame_done(&s->presentation);
     }
     wl_display_flush_clients(dpy);
     if (keylag_enabled()) keylag_flushed();
@@ -2589,8 +2593,7 @@ int wl_frame_unseen(unsigned t) {
         if (!s) continue;
         struct wl_resource *r, *tmp;
         wl_resource_for_each_safe(r, tmp, &s->frames) { wl_callback_send_done(r, t); wl_resource_destroy(r); waiting = 1; }
-        wl_resource_for_each_safe(r, tmp, &s->feedback) { wp_presentation_feedback_send_discarded(r); wl_resource_destroy(r); waiting = 1; }
-        wl_resource_for_each_safe(r, tmp, &s->sent_feedback) { wp_presentation_feedback_send_discarded(r); wl_resource_destroy(r); waiting = 1; }
+        if (axia_presentation_discard_unseen(&s->presentation)) waiting = 1;
     }
     need_frame = 0;
     if (waiting) wl_display_flush_clients(dpy);
@@ -3181,23 +3184,14 @@ static void wl_gpu_changed(void) {
 
 /* ---- wp_presentation: when each frame was seen ---- */
 
-static void pres_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void feedback_link_gone(struct wl_resource *r) { wl_list_remove(wl_resource_get_link(r)); }
-static void pres_feedback(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface, uint32_t id) {
-    (void)r;
-    Surf *s = wl_resource_get_user_data(surface);
-    struct wl_resource *fb = wl_resource_create(c, &wp_presentation_feedback_interface, 1, id);
-    if (!fb) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(fb, NULL, NULL, feedback_link_gone);
-    wl_list_insert(s->p_feedback.prev, wl_resource_get_link(fb));
-}
-static const struct wp_presentation_interface presentation_impl = { .destroy = pres_destroy, .feedback = pres_feedback };
-static void bind_presentation(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &wp_presentation_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &presentation_impl, NULL, NULL);
-    wp_presentation_send_clock_id(r, CLOCK_MONOTONIC);
+/* The surface tree and output slots remain in C until their migration. */
+AxiaPresentation *axia_presentation_state(Surf *s) { return s ? &s->presentation : NULL; }
+void axia_presentation_sync_outputs(Surf *s, struct wl_resource *feedback) {
+    for (int k = 0; k < OUT_MAX; k++) {
+        if (!oslots[k].used || !((s->outmask >> k & 1) || (!s->outmask && k == out_main))) continue;
+        struct wl_resource *output;
+        FOR_CLIENT(&oslots[k].res, s->client, output) axia_presentation_sync_output(feedback, output);
+    }
 }
 
 /* The flip finished (main.c, with the KMS time and vblank number). */
@@ -3205,20 +3199,7 @@ void wl_presented(uint64_t ns, unsigned seq, unsigned refresh_ns) {
     if (!dpy) return;
     for (int i = 0; i < MAX_SURF; i++) {
         Surf *s = surfs[i];
-        if (!s) continue;
-        struct wl_resource *fb, *tmp;
-        wl_resource_for_each_safe(fb, tmp, &s->sent_feedback) {
-            struct wl_resource *o;
-            for (int k = 0; k < OUT_MAX; k++)          /* the display it is on (the main one if none) */
-                if (oslots[k].used && ((s->outmask >> k & 1) || (!s->outmask && k == out_main)))
-                    FOR_CLIENT(&oslots[k].res, s->client, o) wp_presentation_feedback_send_sync_output(fb, o);
-            uint64_t sec = ns / 1000000000ull;
-            wp_presentation_feedback_send_presented(fb, (uint32_t)(sec >> 32), (uint32_t)sec, (uint32_t)(ns % 1000000000ull),
-                                                    refresh_ns, 0, seq,
-                                                    WP_PRESENTATION_FEEDBACK_KIND_VSYNC | WP_PRESENTATION_FEEDBACK_KIND_HW_CLOCK |
-                                                    WP_PRESENTATION_FEEDBACK_KIND_HW_COMPLETION);
-            wl_resource_destroy(fb);
-        }
+        if (s) axia_presentation_presented(&s->presentation, s, ns, seq, refresh_ns);
     }
 }
 
@@ -3583,7 +3564,7 @@ int wl_start(void) {
     if (gpu_active()) ngpu_fmt = gpu_formats(gpu_fmt_cache, 256);
     gpu_set_hooks(wl_gpu_lost, wl_gpu_changed);
     wl_global_create(dpy, &zwp_linux_dmabuf_v1_interface, 4, NULL, bind_dmabuf);
-    wl_global_create(dpy, &wp_presentation_interface, 1, NULL, bind_presentation);
+    wl_global_create(dpy, &axia_presentation_interface, 1, NULL, axia_wl_bind_presentation);
     wl_global_create(dpy, &axia_viewporter_interface, 1, NULL, axia_wl_bind_viewporter);
     wl_global_create(dpy, &axia_tearing_manager_interface, 1, NULL, axia_wl_bind_tearing);   /* games: no wait for the vblank */
     wl_global_create(dpy, &axia_relative_pointer_manager_interface, 1, NULL, axia_wl_bind_relative_pointer);

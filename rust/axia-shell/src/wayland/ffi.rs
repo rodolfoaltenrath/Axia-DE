@@ -82,6 +82,7 @@ extern "C" {
     pub fn wl_client_destroy(client: *mut Client);
     pub fn wl_client_add_destroy_listener(client: *mut Client, listener: *mut Listener);
     pub static wl_surface_interface: Interface;
+    pub static wl_output_interface: Interface;
     pub static wl_region_interface: Interface;
     pub static wl_subcompositor_interface: Interface;
     pub static wl_subsurface_interface: Interface;
@@ -92,8 +93,12 @@ extern "C" {
     pub fn wl_display_next_serial(display: *mut Display) -> u32;
     pub fn wl_resource_get_client(resource: *mut Resource) -> *mut Client;
     pub fn wl_resource_from_link(link: *mut List) -> *mut Resource;
+    pub fn wl_resource_get_link(resource: *mut Resource) -> *mut List;
     pub fn wl_resource_add_destroy_listener(resource: *mut Resource, listener: *mut Listener);
     pub fn wl_list_remove(link: *mut List);
+    pub fn wl_list_init(list: *mut List);
+    pub fn wl_list_insert(list: *mut List, element: *mut List);
+    pub fn wl_list_insert_list(list: *mut List, other: *mut List);
     pub fn wl_global_create(
         display: *mut Display,
         interface: *const Interface,

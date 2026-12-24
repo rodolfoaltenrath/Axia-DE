@@ -27,8 +27,7 @@ ViewportFixture *viewport_fixture_new(struct wl_client *client) {
     f->surface->w = 640; f->surface->h = 480; f->surface->bscale = f->surface->p_bscale = 2;
     f->surface->content = 1;
     wl_list_init(&f->surface->p_frames); wl_list_init(&f->surface->frames);
-    wl_list_init(&f->surface->p_feedback); wl_list_init(&f->surface->feedback);
-    wl_list_init(&f->surface->sent_feedback); wl_list_init(&f->surface->p_buf_destroy.link);
+    axia_presentation_init(&f->surface->presentation); wl_list_init(&f->surface->p_buf_destroy.link);
     apply_viewport(f->surface);
     wl_resource_set_implementation(f->resource, NULL, f->surface, NULL);
     return f;
@@ -37,6 +36,9 @@ int viewport_fixture_commit(ViewportFixture *f) {
     uint64_t previous = f->surface->preview_gen;
     srf_commit(f->client, f->resource);
     return f->surface->preview_gen != previous;
+}
+int viewport_fixture_presentation_unseen(ViewportFixture *f) {
+    return axia_presentation_discard_unseen(&f->surface->presentation);
 }
 int viewport_fixture_validate(ViewportFixture *f) { return viewport_validate_commit(f->surface); }
 void viewport_fixture_transform(ViewportFixture *f, int transform) { srf_transform(f->client, f->resource, transform); }

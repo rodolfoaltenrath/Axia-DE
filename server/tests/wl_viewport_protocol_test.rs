@@ -22,8 +22,10 @@ extern "C" {
     fn wl_client_get_object(client: *mut Handle, id: u32) -> *mut Handle;
     fn wl_resource_get_user_data(resource: *mut Handle) -> *mut c_void;
     fn axia_wl_bind_viewporter(client: *mut Handle, data: *mut c_void, version: u32, id: u32);
+    fn axia_wl_bind_presentation(client: *mut Handle, data: *mut c_void, version: u32, id: u32);
     fn viewport_fixture_new(client: *mut Handle) -> *mut Handle;
     fn viewport_fixture_commit(fixture: *mut Handle) -> c_int;
+    fn viewport_fixture_presentation_unseen(fixture: *mut Handle) -> c_int;
     fn viewport_fixture_validate(fixture: *mut Handle) -> c_int;
     fn viewport_fixture_transform(fixture: *mut Handle, transform: c_int);
     fn viewport_fixture_pending_empty_input(fixture: *mut Handle) -> c_int;
@@ -151,7 +153,38 @@ fn crop_scale_pending_lifetime_and_errors() {
         }
         pending_buffer_validation();
         real_shm_buffer_validation();
+        presentation_uses_real_surface_commit();
     }
+}
+unsafe fn presentation_uses_real_surface_commit() {
+    let display = wl_display_create();
+    let (server, mut peer) = UnixStream::pair().unwrap();
+    peer.set_read_timeout(Some(std::time::Duration::from_secs(1)))
+        .unwrap();
+    let client = wl_client_create(display, server.into_raw_fd());
+    axia_wl_bind_presentation(client, ptr::null_mut(), 1, 2);
+    let fixture = viewport_fixture_new(client);
+    assert!(!fixture.is_null());
+    wl_display_flush_clients(display);
+    let mut clock = [0; 12];
+    peer.read_exact(&mut clock).unwrap();
+    assert_eq!(u32::from_ne_bytes(clock[0..4].try_into().unwrap()), 2);
+    send(&mut peer, 2, 1, &[3, 4]);
+    dispatch(display);
+    assert_eq!(viewport_fixture_presentation_unseen(fixture), 0);
+    assert_eq!(viewport_fixture_commit(fixture), 1); // real wl_surface commit
+    assert_eq!(viewport_fixture_presentation_unseen(fixture), 1);
+    wl_display_flush_clients(display);
+    let mut discarded = [0; 8];
+    peer.read_exact(&mut discarded).unwrap();
+    assert_eq!(u32::from_ne_bytes(discarded[0..4].try_into().unwrap()), 4);
+    assert_eq!(
+        u32::from_ne_bytes(discarded[4..8].try_into().unwrap()),
+        (8 << 16) | 2
+    );
+    viewport_fixture_free(fixture);
+    wl_client_destroy(client);
+    wl_display_destroy(display);
 }
 unsafe fn invalid_request(case: i32) {
     let display = wl_display_create();

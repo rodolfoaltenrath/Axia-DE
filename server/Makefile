@@ -59,7 +59,7 @@ WL_XML  := $(WLPROTO)/stable/xdg-shell/xdg-shell.xml $(WLPROTO)/unstable/xdg-dec
 WL_GEN  := build/gen/xdg-shell-protocol.h build/gen/xdg-decoration-unstable-v1-protocol.h
 WL_OBJ  := build/gen/xdg-shell-protocol.o build/gen/xdg-decoration-unstable-v1-protocol.o
 # dmabuf, presentation, viewporter and mouse for games (M7/GPU): they also work on the CPU path
-WL_MORE := staging/xdg-activation/xdg-activation-v1 stable/linux-dmabuf/linux-dmabuf-v1 stable/presentation-time/presentation-time \
+WL_MORE := staging/xdg-activation/xdg-activation-v1 stable/linux-dmabuf/linux-dmabuf-v1 \
            unstable/tablet/tablet-unstable-v2 \
            unstable/xdg-output/xdg-output-unstable-v1 \
            unstable/primary-selection/primary-selection-unstable-v1
@@ -263,6 +263,17 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# Presentation queues and feedback events through a real Wayland socket.
+.PHONY: test-wl-presentation
+test test-platform: test-wl-presentation
+test-wl-presentation: build/wl-presentation-test
+	./$<
+build/wl-presentation-fixture.o: tests/wl_presentation_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+build/wl-presentation-test: tests/wl_presentation_protocol_test.rs build/wl-presentation-fixture.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-presentation-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
+
 # Fractional scale and surface lifetime through a real Wayland socket.
 .PHONY: test-wl-fractional-scale
 test test-platform: test-wl-fractional-scale
