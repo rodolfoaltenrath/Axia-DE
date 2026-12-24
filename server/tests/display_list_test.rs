@@ -108,6 +108,31 @@ struct Sync {
     save_pending: i32,
 }
 #[repr(C)]
+struct StateIdle {
+    off_s: i32,
+    lock_s: i32,
+    sleep_s: i32,
+    done: i32,
+    off: i32,
+    last: f64,
+}
+#[repr(C)]
+struct DisplayStateLayout {
+    host: *const c_void,
+    path: [c_char; 4096],
+    saved: Conf,
+    live: Conf,
+    undo: Conf,
+    capture_all: i32,
+    sync: Sync,
+    cur: DisplayPlan,
+    kelvin: i32,
+    soft: i32,
+    lut: [[u8; 256]; 3],
+    idle: StateIdle,
+    hotplug_seq: u32,
+}
+#[repr(C)]
 struct Host {
     kms: Option<unsafe extern "C" fn() -> *mut c_void>,
     redraw: Option<unsafe extern "C" fn()>,
@@ -116,6 +141,10 @@ struct Host {
 }
 extern "C" {
     fn display_init(host: *const Host);
+    fn display_temperature() -> i32;
+    fn display_hotplug();
+    fn display_hotplug_seq() -> u32;
+    fn axia_display_state_checked(size: usize, offsets: *const usize, n: usize) -> *mut c_void;
     fn display_plan(outs: *const KmsOutput, n: c_int, plan: *mut DisplayPlan) -> c_int;
     fn axia_display_plan(
         conf: *const Conf,
@@ -357,7 +386,13 @@ fn simulated_host_serializes_headless_inactive_and_active_outputs() {
     std::fs::write(tmp.join(".config/axia/displays.json"), br#"{"captureAll":true,"displays":{"HDMI\"A-2":{"w":1920,"h":1080,"refresh":60000,"rotation":0,"scale":125}}}"#).unwrap();
     std::env::set_var("HOME", &tmp);
     unsafe {
+        assert_eq!(display_temperature(), 6500);
+        assert_eq!(display_hotplug_seq(), 0);
         display_init(&HOST);
+        display_hotplug();
+        assert_eq!(display_hotplug_seq(), 1);
+        display_hotplug();
+        assert_eq!(display_hotplug_seq(), 2);
         let headless = json();
         assert!(headless.starts_with("{\"onMonitor\":false,\"scale\":100,\"rotation\":0"));
         assert!(headless.contains("\"outputs\":[]"));
@@ -1132,5 +1167,66 @@ fn mode_requests_picker_and_mirror_preserve_undo() {
             -1
         );
         assert_eq!(sync.dirty, 0);
+    }
+}
+
+#[test]
+fn rust_owned_state_checks_abi_layout_and_returns_stable_address() {
+    use std::mem::{offset_of, size_of};
+    let mut offsets = [
+        offset_of!(DisplayStateLayout, host),
+        offset_of!(DisplayStateLayout, path),
+        offset_of!(DisplayStateLayout, saved),
+        offset_of!(DisplayStateLayout, live),
+        offset_of!(DisplayStateLayout, undo),
+        offset_of!(DisplayStateLayout, capture_all),
+        offset_of!(DisplayStateLayout, sync),
+        offset_of!(DisplayStateLayout, cur),
+        offset_of!(DisplayStateLayout, kelvin),
+        offset_of!(DisplayStateLayout, soft),
+        offset_of!(DisplayStateLayout, lut),
+        offset_of!(DisplayStateLayout, idle),
+        offset_of!(DisplayStateLayout, hotplug_seq),
+    ];
+    unsafe {
+        let state = axia_display_state_checked(
+            size_of::<DisplayStateLayout>(),
+            offsets.as_ptr(),
+            offsets.len(),
+        );
+        assert!(!state.is_null());
+        assert_eq!(
+            state,
+            axia_display_state_checked(
+                size_of::<DisplayStateLayout>(),
+                offsets.as_ptr(),
+                offsets.len()
+            )
+        );
+        assert!(axia_display_state_checked(
+            size_of::<DisplayStateLayout>() - 1,
+            offsets.as_ptr(),
+            offsets.len()
+        )
+        .is_null());
+        assert!(axia_display_state_checked(
+            size_of::<DisplayStateLayout>(),
+            std::ptr::null(),
+            offsets.len()
+        )
+        .is_null());
+        assert!(axia_display_state_checked(
+            size_of::<DisplayStateLayout>(),
+            offsets.as_ptr(),
+            offsets.len() - 1
+        )
+        .is_null());
+        offsets[8] += 1;
+        assert!(axia_display_state_checked(
+            size_of::<DisplayStateLayout>(),
+            offsets.as_ptr(),
+            offsets.len()
+        )
+        .is_null());
     }
 }

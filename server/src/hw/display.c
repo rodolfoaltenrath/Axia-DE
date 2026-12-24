@@ -5,6 +5,7 @@
 #include "display_json.h"
 #include "display_plan.h"
 #include "display_idle.h"
+#include "display_state.h"
 #include "night.h"
 
 #include <limits.h>
@@ -18,19 +19,23 @@
 _Static_assert(OUT_MAX == DISPLAY_CONFIG_MAX_OUTPUTS, "update Rust display snapshot capacity");
 _Static_assert(KMS_MAX_OUTPUTS == DISPLAY_CONFIG_MAX_CONNECTORS, "update Rust connector capacity");
 
-static struct {
-    const DisplayHost *host;
-    char path[PATH_MAX];                /* ~/.config/axia/displays.json */
-    Conf saved, live, undo;             /* the file, what is shown now, before the last change */
-    int capture_all;
-    DisplaySync sync;
-    DisplayPlan cur;                    /* what main.c applied */
-    /* Night Light */
-    int kelvin, soft;
-    uint8_t lut[3][256];
-    /* idle */
-    DisplayIdle idle;
-} D = { .kelvin = NIGHT_K_MAX };
+/* Validate the C/Rust layout before the first use, including before display_init. */
+static DisplayState *cached_state;
+static __attribute__((cold, noinline)) DisplayState *state_slow(void) {
+    const size_t offsets[] = {
+        offsetof(DisplayState, host), offsetof(DisplayState, path), offsetof(DisplayState, saved),
+        offsetof(DisplayState, live), offsetof(DisplayState, undo), offsetof(DisplayState, capture_all),
+        offsetof(DisplayState, sync), offsetof(DisplayState, cur), offsetof(DisplayState, kelvin),
+        offsetof(DisplayState, soft), offsetof(DisplayState, lut), offsetof(DisplayState, idle),
+        offsetof(DisplayState, hotplug_seq)
+    };
+    cached_state = axia_display_state_checked(sizeof(DisplayState), offsets, sizeof offsets / sizeof offsets[0]);
+    if (!cached_state) { fputs("displays: incompatible Rust state layout\n", stderr); abort(); }
+    return cached_state;
+}
+static inline DisplayState *state(void) { return cached_state ? cached_state : state_slow(); }
+#define D (*state())
+_Static_assert(NIGHT_K_MAX == 6500, "update Rust display state default");
 
 static void apply_tint_all(void);
 static int save_now(void);
@@ -238,11 +243,10 @@ void display_attached(void) {
 
 void display_detached(void) { axia_display_idle_detached(&D.idle); D.soft = D.soft && D.kelvin != NIGHT_K_MAX; memset(&D.cur, 0, sizeof D.cur); }
 
-static unsigned hotplug_seq;
-unsigned display_hotplug_seq(void) { return hotplug_seq; }
+unsigned display_hotplug_seq(void) { return D.hotplug_seq; }
 
 void display_hotplug(void) {
-    hotplug_seq++;
+    D.hotplug_seq++;
     Kms *k = kms();
     if (k) {
         KmsOutput outs[KMS_MAX_OUTPUTS];

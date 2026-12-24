@@ -8,7 +8,7 @@ const WAKE: c_int = 8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-struct DisplayIdle {
+pub(crate) struct DisplayIdle {
     off_s: c_int,
     lock_s: c_int,
     sleep_s: c_int,
