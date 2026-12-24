@@ -44,7 +44,6 @@
 #include "xdg-decoration-unstable-v1-protocol.h"
 #include "linux-dmabuf-v1-protocol.h"
 #include "presentation-time-protocol.h"
-#include "cursor-shape-v1-protocol.h"
 #include "fractional-scale-v1-protocol.h"
 #include "xdg-output-unstable-v1-protocol.h"
 #include "primary-selection-unstable-v1-protocol.h"
@@ -239,6 +238,7 @@ static Surf *cursor_surf;
 static Surf *drag_icon;
 static int cursor_mode;
 static unsigned cursor_gen;
+static unsigned cursor_shape;
 
 /* Pointer constraint protocol and state live in Rust on the Wayland thread. */
 void axia_constraint_update(void);
@@ -1074,43 +1074,14 @@ static void ptr_set_cursor(struct wl_client *c, struct wl_resource *r, uint32_t 
 }
 static void res_release(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
 
-/* cursor-shape-v1: the app asks for a shape by name (Chromium, GTK 4, Qt 6) and Axia draws its own
- * (cursor.c); cursor_mode 3. Only valid if the pointer is over a surface of that app. */
-static unsigned cursor_shape;
-static void csd_set_shape(struct wl_client *c, struct wl_resource *r, uint32_t serial, uint32_t shape) {
-    (void)serial;
-    if (shape < 1 || shape > 36) {
-        wl_resource_post_error(r, WP_CURSOR_SHAPE_DEVICE_V1_ERROR_INVALID_SHAPE, "invalid shape %u", shape);
-        return;
-    }
-    if (!pointer_focus || pointer_focus->client != c) return;
+/* The cursor-shape protocol is in Rust; the cursor state still belongs to this host. */
+extern const struct wl_interface axia_cursor_shape_manager_interface;
+void axia_wl_bind_cursor_shape(struct wl_client *, void *, uint32_t, uint32_t);
+void axia_cursor_shape_apply(uint32_t shape) {
     cursor_surf = NULL;
     cursor_mode = 3;
     cursor_shape = shape;
     cursor_gen++;
-}
-static const struct wp_cursor_shape_device_v1_interface csd_impl = { .destroy = res_release, .set_shape = csd_set_shape };
-static void csm_device(struct wl_client *c, struct wl_resource *r, uint32_t id) {
-    struct wl_resource *d = wl_resource_create(c, &wp_cursor_shape_device_v1_interface, wl_resource_get_version(r), id);
-    if (!d) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(d, &csd_impl, NULL, NULL);
-}
-static void csm_get_pointer(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *pointer) {
-    (void)pointer;
-    csm_device(c, r, id);
-}
-static void csm_get_tablet(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *tool) {
-    (void)tool;
-    csm_device(c, r, id);               /* no tablets: the device exists but is unused */
-}
-static const struct wp_cursor_shape_manager_v1_interface csm_impl = {
-    .destroy = res_release, .get_pointer = csm_get_pointer, .get_tablet_tool_v2 = csm_get_tablet,
-};
-static void bind_csm(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &wp_cursor_shape_manager_v1_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &csm_impl, NULL, NULL);
 }
 static const struct wl_pointer_interface pointer_impl = { .set_cursor = ptr_set_cursor, .release = res_release };
 static const struct wl_keyboard_interface keyboard_impl = { .release = res_release };
@@ -3635,7 +3606,7 @@ int wl_start(void) {
     wl_global_create(dpy, &axia_tearing_manager_interface, 1, NULL, axia_wl_bind_tearing);   /* games: no wait for the vblank */
     wl_global_create(dpy, &axia_relative_pointer_manager_interface, 1, NULL, axia_wl_bind_relative_pointer);
     wl_global_create(dpy, &axia_pointer_constraints_interface, 1, NULL, axia_wl_bind_pointer_constraints);
-    wl_global_create(dpy, &wp_cursor_shape_manager_v1_interface, 1, NULL, bind_csm);   /* cursors by name */
+    wl_global_create(dpy, &axia_cursor_shape_manager_interface, 1, NULL, axia_wl_bind_cursor_shape);   /* cursors by name */
     wl_global_create(dpy, &axia_idle_inhibit_manager_interface, 1, NULL, axia_wl_bind_idle_inhibit);  /* video keeps the screen on */
     wl_global_create(dpy, &kde_mgr_interface, 1, NULL, bind_kde_deco);   /* theme frame for GTK 3 (Firefox) */
     wl_input_globals(dpy);              /* zwp_pointer_gestures_v1 (Rust wayland/input.rs) */

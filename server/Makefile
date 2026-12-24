@@ -60,7 +60,7 @@ WL_GEN  := build/gen/xdg-shell-protocol.h build/gen/xdg-decoration-unstable-v1-p
 WL_OBJ  := build/gen/xdg-shell-protocol.o build/gen/xdg-decoration-unstable-v1-protocol.o
 # dmabuf, presentation, viewporter and mouse for games (M7/GPU): they also work on the CPU path
 WL_MORE := staging/xdg-activation/xdg-activation-v1 stable/linux-dmabuf/linux-dmabuf-v1 stable/presentation-time/presentation-time \
-           staging/cursor-shape/cursor-shape-v1 unstable/tablet/tablet-unstable-v2 \
+           unstable/tablet/tablet-unstable-v2 \
            staging/fractional-scale/fractional-scale-v1 unstable/xdg-output/xdg-output-unstable-v1 \
            unstable/primary-selection/primary-selection-unstable-v1
 WL_GEN  += $(foreach p,$(WL_MORE),build/gen/$(notdir $(p))-protocol.h)
@@ -263,6 +263,18 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# Cursor shape, client focus and protocol validation over Wayland sockets.
+.PHONY: test-wl-cursor-shape
+test test-platform: test-wl-cursor-shape
+test-wl-cursor-shape: build/wl-cursor-shape-test
+	./$<
+build/wl-cursor-shape-tablet.o: build/gen/tablet-unstable-v2-protocol.c
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -c $< -o $@
+build/wl-cursor-shape-test: tests/wl_cursor_shape_test.rs build/wl-cursor-shape-tablet.o $(RUST_LIB)
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test $< -C link-arg=$(abspath build/wl-cursor-shape-tablet.o) -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
+
 # Idle inhibition and surface lifetime through a real Wayland socket.
 .PHONY: test-wl-idle-inhibit
 test test-platform: test-wl-idle-inhibit
