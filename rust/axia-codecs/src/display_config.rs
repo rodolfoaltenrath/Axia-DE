@@ -36,6 +36,80 @@ struct Conf {
     main_id: [c_char; ID_MAX],
 }
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DisplaySync {
+    dirty: c_int,
+    retry: c_int,
+    save_pending: c_int,
+}
+
+#[no_mangle]
+unsafe extern "C" fn axia_display_sync_mark(s: *mut DisplaySync) {
+    if let Some(s) = s.as_mut() {
+        s.dirty = 1;
+    }
+}
+#[no_mangle]
+unsafe extern "C" fn axia_display_sync_dirty(s: *const DisplaySync) -> c_int {
+    s.as_ref().map_or(0, |s| c_int::from(s.dirty != 0))
+}
+#[no_mangle]
+unsafe extern "C" fn axia_display_sync_take(s: *mut DisplaySync) -> c_int {
+    let Some(s) = s.as_mut() else {
+        return 0;
+    };
+    if s.dirty == 0 {
+        return 0;
+    }
+    s.dirty = 0;
+    1
+}
+/// Record the result and roll back the live configuration on the first failure.
+#[no_mangle]
+unsafe extern "C" fn axia_display_sync_finish(
+    s: *mut DisplaySync,
+    ok: c_int,
+    live: *mut Conf,
+    undo: *const Conf,
+) -> c_int {
+    if s.is_null() || live.is_null() || undo.is_null() || std::ptr::eq(live, undo) {
+        return -1;
+    }
+    let s = &mut *s;
+    if ok == 0 && s.retry == 0 {
+        *live = *undo;
+        s.retry = 1;
+        s.dirty = 1;
+        1
+    } else {
+        s.retry = 0;
+        0
+    }
+}
+#[no_mangle]
+unsafe extern "C" fn axia_display_sync_request_save(s: *mut DisplaySync) -> c_int {
+    let Some(s) = s.as_mut() else {
+        return 0;
+    };
+    if s.dirty == 0 {
+        return 0;
+    }
+    s.save_pending = 1;
+    1
+}
+#[no_mangle]
+unsafe extern "C" fn axia_display_sync_take_save(s: *mut DisplaySync) -> c_int {
+    let Some(s) = s.as_mut() else {
+        return 0;
+    };
+    if s.save_pending == 0 || s.dirty != 0 {
+        return 0;
+    }
+    s.save_pending = 0;
+    1
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 struct MonitorSnapshot {
     id: [c_char; ID_MAX],
@@ -724,6 +798,54 @@ mod tests {
         result.scale = scale;
         result.refresh = 165000;
         result
+    }
+
+    #[test]
+    fn sync_rolls_back_once_and_defers_save_until_applied() {
+        let mut sync = DisplaySync::default();
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        let mut undo = live;
+        live.mirror = 1;
+        unsafe {
+            assert_eq!(axia_display_sync_request_save(&mut sync), 0);
+            axia_display_sync_mark(&mut sync);
+            assert_eq!(axia_display_sync_request_save(&mut sync), 1);
+            assert_eq!(axia_display_sync_take(&mut sync), 1);
+            assert_eq!(axia_display_sync_take(&mut sync), 0);
+            assert_eq!(axia_display_sync_finish(&mut sync, 0, &mut live, &undo), 1);
+            assert_eq!((live.mirror, sync.retry, sync.dirty), (0, 1, 1));
+            assert_eq!(axia_display_sync_take_save(&mut sync), 0);
+            assert_eq!(axia_display_sync_take(&mut sync), 1);
+            assert_eq!(axia_display_sync_finish(&mut sync, 1, &mut live, &undo), 0);
+            assert_eq!(axia_display_sync_take_save(&mut sync), 1);
+            assert_eq!(axia_display_sync_take_save(&mut sync), 0);
+            undo.mirror = 1;
+            assert_eq!(axia_display_sync_finish(&mut sync, 0, &mut live, &undo), 1);
+            assert_eq!(axia_display_sync_take(&mut sync), 1);
+            live.mirror = 2;
+            assert_eq!(axia_display_sync_finish(&mut sync, 0, &mut live, &undo), 0);
+            assert_eq!((live.mirror, sync.retry, sync.dirty), (2, 0, 0));
+        }
+    }
+
+    #[test]
+    fn sync_invalid_finish_does_not_change_state() {
+        let mut sync = DisplaySync {
+            dirty: 1,
+            retry: 0,
+            save_pending: 1,
+        };
+        let mut live: Conf = unsafe { std::mem::zeroed() };
+        let before = sync;
+        unsafe {
+            assert_eq!(
+                axia_display_sync_finish(&mut sync, 0, &mut live, ptr::null()),
+                -1
+            );
+            let p = &mut live as *mut Conf;
+            assert_eq!(axia_display_sync_finish(&mut sync, 0, p, p), -1);
+        }
+        assert_eq!(sync, before);
     }
 
     #[test]

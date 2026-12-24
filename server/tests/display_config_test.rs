@@ -27,6 +27,13 @@ struct Conf {
     main_id: [c_char; 96],
 }
 #[repr(C)]
+#[derive(Default)]
+struct DisplaySync {
+    dirty: c_int,
+    retry: c_int,
+    save_pending: c_int,
+}
+#[repr(C)]
 struct MonitorSnapshot {
     id: [c_char; 96],
     w: c_int,
@@ -57,6 +64,17 @@ extern "C" {
         n: c_int,
         indexes: *mut c_int,
     ) -> c_int;
+    fn axia_display_sync_mark(sync: *mut DisplaySync);
+    fn axia_display_sync_dirty(sync: *const DisplaySync) -> c_int;
+    fn axia_display_sync_take(sync: *mut DisplaySync) -> c_int;
+    fn axia_display_sync_finish(
+        sync: *mut DisplaySync,
+        ok: c_int,
+        live: *mut Conf,
+        undo: *const Conf,
+    ) -> c_int;
+    fn axia_display_sync_request_save(sync: *mut DisplaySync) -> c_int;
+    fn axia_display_sync_take_save(sync: *mut DisplaySync) -> c_int;
     fn axia_display_config_parse(
         text: *const u8,
         len: usize,
@@ -173,6 +191,17 @@ fn main() {
         );
         assert_eq!((copy.n, copy_capture), (1, 1));
         assert!(axia_display_config_json(ptr::null(), 0).is_null());
+        let mut sync = DisplaySync::default();
+        let undo: Conf = std::mem::zeroed();
+        axia_display_sync_mark(&mut sync);
+        assert_eq!(axia_display_sync_dirty(&sync), 1);
+        assert_eq!(axia_display_sync_request_save(&mut sync), 1);
+        assert_eq!(axia_display_sync_take(&mut sync), 1);
+        assert_eq!(axia_display_sync_finish(&mut sync, 0, &mut copy, &undo), 1);
+        assert_eq!((copy.n, axia_display_sync_take_save(&mut sync)), (0, 0));
+        assert_eq!(axia_display_sync_take(&mut sync), 1);
+        assert_eq!(axia_display_sync_finish(&mut sync, 1, &mut copy, &undo), 0);
+        assert_eq!(axia_display_sync_take_save(&mut sync), 1);
         let dir =
             Scratch(std::env::temp_dir().join(format!("axia-display-abi-{}", std::process::id())));
         std::fs::create_dir(&dir.0).unwrap();

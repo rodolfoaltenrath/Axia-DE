@@ -16,6 +16,7 @@ struct DisplayHost {
 }
 extern "C" {
     fn display_init(host: *const DisplayHost);
+    fn display_take_resync() -> c_int;
     fn display_set_idle(off: c_int, lock: c_int, sleep: c_int);
     fn display_activity(now: f64);
     fn display_tick(now: f64);
@@ -70,6 +71,11 @@ fn simulated_host_observes_idle_wake_failure_and_reentrancy() {
     std::env::set_var("HOME", &dir);
     unsafe {
         display_init(&HOST);
+        CONNECTED.store(false, Ordering::SeqCst);
+        assert_eq!(display_take_resync(), 0);
+        CONNECTED.store(true, Ordering::SeqCst);
+        assert_eq!(display_take_resync(), 1);
+        assert_eq!(display_take_resync(), 0);
         display_set_idle(1, 2, 3);
         display_activity(0.0);
         assert_eq!(display_timeout(0.0), 1000.0);

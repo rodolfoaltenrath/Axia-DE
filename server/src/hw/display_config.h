@@ -11,10 +11,18 @@
 
 typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale, x, y, placed; } Cfg;
 typedef struct { Cfg c[MAX_SAVED]; int n, mirror; char main_id[ID_MAX]; } Conf;
+typedef struct { int dirty, retry, save_pending; } DisplaySync;
 typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale; } DisplayConfigSnapshot;
 typedef struct { char id[ID_MAX]; int x, y; } DisplayPlacementSnapshot;
 typedef struct { char id[ID_MAX]; int available; } DisplayOutputIdentity;
 
+/* Application, rollback and deferred-save state. */
+void axia_display_sync_mark(DisplaySync *sync);
+int axia_display_sync_dirty(const DisplaySync *sync);
+int axia_display_sync_take(DisplaySync *sync);
+int axia_display_sync_finish(DisplaySync *sync, int ok, Conf *live, const Conf *undo);
+int axia_display_sync_request_save(DisplaySync *sync);
+int axia_display_sync_take_save(DisplaySync *sync);
 /* Returns the selected output count or -1 for invalid input. */
 int axia_display_config_select_outputs(const Conf *conf, const DisplayOutputIdentity *outputs, int n, int *indexes);
 /* Find or create an entry; at capacity the oldest entry is evicted. */

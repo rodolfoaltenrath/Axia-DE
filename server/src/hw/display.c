@@ -26,7 +26,7 @@ static struct {
     char path[PATH_MAX];                /* ~/.config/axia/displays.json */
     Conf saved, live, undo;             /* the file, what is shown now, before the last change */
     int capture_all;
-    int dirty, retry, save_pending;
+    DisplaySync sync;
     DisplayPlan cur;                    /* what main.c applied */
     /* Night Light */
     int kelvin, soft;
@@ -117,7 +117,7 @@ void display_init(const DisplayHost *h) {
     }
     /* axia-server started on its own card as root (development): the picker ran before $HOME was
      * the user's, so the saved configuration is applied now (and the other displays are opened) */
-    D.dirty = 1;
+    axia_display_sync_mark(&D.sync);
 }
 
 /* ---- the plan ---- */
@@ -194,20 +194,16 @@ int display_pick(const KmsOutput *o, int n, int *index, struct drm_mode_modeinfo
 }
 
 int display_take_resync(void) {
-    if (!D.dirty || !kms()) return 0;
-    D.dirty = 0;
+    if (!axia_display_sync_dirty(&D.sync) || !kms()) return 0;
+    axia_display_sync_take(&D.sync);
     return 1;
 }
 
 void display_resync_done(int ok, const DisplayPlan *applied) {
-    if (!ok && !D.retry) {                      /* back to what worked before */
-        D.live = D.undo;
-        D.retry = 1;
-        D.dirty = 1;
+    if (axia_display_sync_finish(&D.sync, ok, &D.live, &D.undo) > 0)
         fprintf(stderr, "displays: the new configuration failed; restoring the previous one\n");
-    } else D.retry = 0;
     if (applied) D.cur = *applied;
-    if (D.save_pending && !D.dirty) { D.save_pending = 0; save_now(); }
+    if (axia_display_sync_take_save(&D.sync)) save_now();
     apply_tint_all();
     notify_list();
 }
@@ -405,7 +401,7 @@ int display_request(uint32_t conn, int w, int h, int refresh_mhz, int rotation, 
         if (!axia_display_config_set_mode(&D.live, &D.undo, id,
                 outs[i].modes[m].hdisplay, outs[i].modes[m].vdisplay,
                 mode_refresh_mhz(&outs[i].modes[m]), rotation, scale)) {
-            D.dirty = 1;
+            axia_display_sync_mark(&D.sync);
             ret = 0;
         }
     }
@@ -429,14 +425,14 @@ int display_set_main(uint32_t conn) {
     int next = -1;
     plan_out(conn, &next);
     if (axia_display_config_set_main(&D.live, &D.undo, id, positions, D.cur.n, D.cur.main, next)) return -1;
-    D.dirty = 1;
+    axia_display_sync_mark(&D.sync);
     return 0;
 }
 
 int display_set_mirror(int on) {
     if (!kms()) return -1;
     if (axia_display_config_set_mirror(&D.live, &D.undo, on)) return -1;
-    D.dirty = 1;
+    axia_display_sync_mark(&D.sync);
     return 0;
 }
 
@@ -469,14 +465,14 @@ int display_arrange(uint32_t conn, int x, int y, int apply, int *sx, int *sy) {
         positions[j].y = r[j].y;
     }
     if (axia_display_config_set_positions(&D.live, &D.undo, positions, D.cur.n, D.cur.main)) return -1;
-    D.dirty = 1;
+    axia_display_sync_mark(&D.sync);
     return 0;
 }
 
 int display_save(uint32_t conn) {
     (void)conn;                         /* the whole arrangement is kept together */
     if (!kms()) return -1;
-    if (D.dirty) { D.save_pending = 1; return 0; }     /* after main.c applies the change */
+    if (axia_display_sync_request_save(&D.sync)) return 0; /* after main.c applies the change */
     return save_now();
 }
 
@@ -499,7 +495,7 @@ static int save_now(void) {
 
 void display_attached(void) {
     axia_display_idle_attached(&D.idle, now_ms());
-    D.dirty = 1;                        /* the other displays (and their saved modes) */
+    axia_display_sync_mark(&D.sync);                        /* the other displays (and their saved modes) */
     apply_tint_all();
     notify_list();
 }
@@ -517,7 +513,7 @@ void display_hotplug(void) {
         int n = kms_outputs(k->fd, outs, KMS_MAX_OUTPUTS);
         fprintf(stderr, "displays: hotplug, %d connected\n", connected_count(outs, n));
         kms_outputs_free(outs, n);
-        D.dirty = 1;                    /* main.c opens the new display or closes the one unplugged */
+        axia_display_sync_mark(&D.sync);                    /* main.c opens the new display or closes the one unplugged */
     }
     notify_list();
 }
