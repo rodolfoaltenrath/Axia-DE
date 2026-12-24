@@ -8,6 +8,16 @@ use std::{
 };
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Idle {
+    off_s: i32,
+    lock_s: i32,
+    sleep_s: i32,
+    done: i32,
+    off: i32,
+    last: f64,
+}
+#[repr(C)]
 struct DisplayHost {
     kms: Option<unsafe extern "C" fn() -> *mut c_void>,
     redraw: Option<unsafe extern "C" fn()>,
@@ -23,10 +33,35 @@ extern "C" {
     fn display_timeout(now: f64) -> f64;
     fn display_is_off() -> c_int;
     fn display_detached();
+    fn display_wake();
+    fn axia_display_idle_tick_host(
+        s: *mut Idle,
+        now: f64,
+        connected: i32,
+        ctx: *mut c_void,
+        dpms: Option<unsafe extern "C" fn(*mut c_void, i32) -> i32>,
+        event: Option<unsafe extern "C" fn(*mut c_void, i32)>,
+    );
+    fn axia_display_idle_wake_host(
+        s: *mut Idle,
+        connected: i32,
+        ctx: *mut c_void,
+        dpms: Option<unsafe extern "C" fn(*mut c_void, i32) -> i32>,
+        redraw: Option<unsafe extern "C" fn(*mut c_void)>,
+        event: Option<unsafe extern "C" fn(*mut c_void, i32)>,
+    );
+    fn axia_display_dpms_all(
+        heads: *const *mut c_void,
+        n: c_int,
+        on: c_int,
+        set: Option<unsafe extern "C" fn(*mut c_void, c_int) -> c_int>,
+    ) -> c_int;
 }
 static CONNECTED: AtomicBool = AtomicBool::new(true);
 static DPMS_OK: AtomicBool = AtomicBool::new(true);
 static REENTER: AtomicBool = AtomicBool::new(false);
+static MULTI: AtomicBool = AtomicBool::new(false);
+static FAIL_FIRST: AtomicBool = AtomicBool::new(false);
 static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static DPMS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 static REDRAW: Mutex<usize> = Mutex::new(0);
@@ -36,6 +71,17 @@ unsafe extern "C" fn kms() -> *mut c_void {
     } else {
         std::ptr::null_mut()
     }
+}
+unsafe extern "C" fn heads(out: *mut *mut c_void, max: c_int) -> c_int {
+    if !CONNECTED.load(Ordering::SeqCst) {
+        return 0;
+    }
+    let count = if MULTI.load(Ordering::SeqCst) { 2 } else { 1 };
+    assert!(max >= count);
+    for i in 0..count {
+        *out.add(i as usize) = (i as usize + 1) as *mut c_void;
+    }
+    count
 }
 unsafe extern "C" fn redraw() {
     *REDRAW.lock().unwrap() += 1;
@@ -49,15 +95,22 @@ unsafe extern "C" fn event(kind: *const c_char, json: *const c_char) {
     }
 }
 #[no_mangle]
-unsafe extern "C" fn kms_dpms(_: *mut c_void, on: c_int) -> c_int {
+unsafe extern "C" fn kms_dpms(head: *mut c_void, on: c_int) -> c_int {
     DPMS.lock().unwrap().push(on);
-    if DPMS_OK.load(Ordering::SeqCst) {
+    if DPMS_OK.load(Ordering::SeqCst) && !(FAIL_FIRST.load(Ordering::SeqCst) && head as usize == 1)
+    {
         0
     } else {
         -1
     }
 }
 static HOST: DisplayHost = DisplayHost {
+    kms: Some(kms),
+    redraw: Some(redraw),
+    event: Some(event),
+    heads: Some(heads),
+};
+static FALLBACK_HOST: DisplayHost = DisplayHost {
     kms: Some(kms),
     redraw: Some(redraw),
     event: Some(event),
@@ -132,6 +185,91 @@ fn simulated_host_observes_idle_wake_failure_and_reentrancy() {
         assert_eq!(display_timeout(3200.0), 1000.0);
         display_detached();
         assert_eq!(display_is_off(), 0);
+        MULTI.store(true, Ordering::SeqCst);
+        FAIL_FIRST.store(true, Ordering::SeqCst);
+        EVENTS.lock().unwrap().clear();
+        DPMS.lock().unwrap().clear();
+        display_wake();
+        assert!(DPMS.lock().unwrap().is_empty());
+        display_activity(10000.0);
+        display_tick(11000.0);
+        assert_eq!(display_is_off(), 1);
+        assert_eq!(*DPMS.lock().unwrap(), [0, 0]);
+        display_activity(11100.0);
+        assert_eq!(display_is_off(), 0);
+        assert_eq!(*DPMS.lock().unwrap(), [0, 0, 1, 1]);
+        assert_eq!(
+            *EVENTS.lock().unwrap(),
+            ["{\"stage\":\"off\"}", "{\"stage\":\"wake\"}"]
+        );
+        DPMS.lock().unwrap().clear();
+        let handles = [1usize as *mut c_void, 2usize as *mut c_void];
+        assert_eq!(
+            axia_display_dpms_all(handles.as_ptr(), 2, 0, Some(kms_dpms)),
+            1
+        );
+        assert_eq!(*DPMS.lock().unwrap(), [0, 0]);
+        DPMS.lock().unwrap().clear();
+        DPMS_OK.store(false, Ordering::SeqCst);
+        assert_eq!(
+            axia_display_dpms_all(handles.as_ptr(), 2, 0, Some(kms_dpms)),
+            0
+        );
+        assert_eq!(*DPMS.lock().unwrap(), [0, 0]);
+        assert_eq!(
+            axia_display_dpms_all(handles.as_ptr(), 5, 0, Some(kms_dpms)),
+            0
+        );
+        assert_eq!(
+            axia_display_dpms_all(std::ptr::null(), 1, 0, Some(kms_dpms)),
+            0
+        );
+        assert_eq!(axia_display_dpms_all(handles.as_ptr(), 2, 0, None), 0);
+        assert_eq!(*DPMS.lock().unwrap(), [0, 0]);
+        DPMS_OK.store(true, Ordering::SeqCst);
+        FAIL_FIRST.store(false, Ordering::SeqCst);
+        DPMS.lock().unwrap().clear();
+        display_init(&FALLBACK_HOST);
+        display_set_idle(1, 0, 0);
+        display_activity(0.0);
+        display_tick(1000.0);
+        assert_eq!(display_is_off(), 1);
+        assert_eq!(*DPMS.lock().unwrap(), [0]);
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn missing_callbacks_leave_idle_state_untouched() {
+    let mut idle = Idle {
+        off_s: 1,
+        lock_s: 2,
+        sleep_s: 3,
+        done: 0,
+        off: 1,
+        last: 0.0,
+    };
+    let before = idle;
+    unsafe {
+        axia_display_idle_tick_host(&mut idle, 3000.0, 1, std::ptr::null_mut(), None, None);
+        assert_eq!(idle, before);
+        axia_display_idle_wake_host(&mut idle, 1, std::ptr::null_mut(), None, None, None);
+        assert_eq!(idle, before);
+        axia_display_idle_tick_host(
+            std::ptr::null_mut(),
+            3000.0,
+            1,
+            std::ptr::null_mut(),
+            None,
+            None,
+        );
+        axia_display_idle_wake_host(
+            std::ptr::null_mut(),
+            1,
+            std::ptr::null_mut(),
+            None,
+            None,
+            None,
+        );
+    }
 }

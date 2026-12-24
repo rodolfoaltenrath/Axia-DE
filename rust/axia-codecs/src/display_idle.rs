@@ -1,9 +1,10 @@
 //! State and deadlines for display idle stages; hardware actions stay in the host.
-use std::ffi::c_int;
+use std::ffi::{c_int, c_void};
 
 const OFF: c_int = 1;
 const LOCK: c_int = 2;
 const SLEEP: c_int = 4;
+const WAKE: c_int = 8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -137,6 +138,84 @@ unsafe extern "C" fn axia_display_idle_off_result(s: *mut DisplayIdle, succeeded
         if succeeded != 0 {
             s.off = 1;
         }
+    }
+}
+
+// Backend callbacks are invoked only after each short-lived state access ends. This allows
+// an event handler to synchronously report activity or wake the display.
+type Dpms = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
+type Redraw = unsafe extern "C" fn(*mut c_void);
+type Event = unsafe extern "C" fn(*mut c_void, c_int);
+#[no_mangle]
+unsafe extern "C" fn axia_display_dpms_all(
+    heads: *const *mut c_void,
+    n: c_int,
+    on: c_int,
+    set: Option<Dpms>,
+) -> c_int {
+    if !(0..=4).contains(&n) || (n > 0 && heads.is_null()) {
+        return 0;
+    }
+    let Some(set) = set else {
+        return 0;
+    };
+    let mut copied = [std::ptr::null_mut(); 4];
+    if n > 0 {
+        std::ptr::copy_nonoverlapping(heads, copied.as_mut_ptr(), n as usize);
+    }
+    let mut ok = 0;
+    for head in copied.into_iter().take(n as usize) {
+        ok |= c_int::from(set(head, on) == 0);
+    }
+    ok
+}
+#[no_mangle]
+unsafe extern "C" fn axia_display_idle_wake_host(
+    s: *mut DisplayIdle,
+    connected: c_int,
+    ctx: *mut c_void,
+    dpms: Option<Dpms>,
+    redraw: Option<Redraw>,
+    event: Option<Event>,
+) {
+    let (Some(dpms), Some(redraw), Some(event)) = (dpms, redraw, event) else {
+        return;
+    };
+    if axia_display_idle_wake(s) == 0 {
+        return;
+    }
+    if connected != 0 {
+        dpms(ctx, 1);
+    }
+    redraw(ctx);
+    event(ctx, WAKE);
+}
+#[no_mangle]
+unsafe extern "C" fn axia_display_idle_tick_host(
+    s: *mut DisplayIdle,
+    now: f64,
+    connected: c_int,
+    ctx: *mut c_void,
+    dpms: Option<Dpms>,
+    event: Option<Event>,
+) {
+    let (Some(dpms), Some(event)) = (dpms, event) else {
+        return;
+    };
+    let due = axia_display_idle_due(s, now, connected);
+    if due & OFF != 0 {
+        axia_display_idle_mark(s, OFF);
+        let ok = dpms(ctx, 0);
+        axia_display_idle_off_result(s, ok);
+        event(ctx, OFF);
+    }
+    if due & LOCK != 0 {
+        axia_display_idle_mark(s, LOCK);
+        event(ctx, LOCK);
+    }
+    if due & SLEEP != 0 {
+        axia_display_idle_mark(s, SLEEP);
+        event(ctx, SLEEP);
     }
 }
 
