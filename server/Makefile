@@ -205,6 +205,7 @@ endif
 	./build/defaults-test
 	./build/settings-hw-test
 	./build/display-edid-test
+	./build/display-identity-test
 	./build/display-backlight-test
 	./build/display-list-test
 build/glass-renderer-test: tests/glass_renderer_test.c tests/glass_renderer_golden.h src/canvas.c src/canvas.h src/glass_ffi.h $(RUST_LIB)

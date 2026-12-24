@@ -3,7 +3,10 @@ use std::{
     ffi::{c_char, c_int, c_void, CStr},
     mem::MaybeUninit,
     ptr,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
 };
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -99,6 +102,11 @@ extern "C" {
 }
 static CONNECTED: AtomicBool = AtomicBool::new(false);
 static SECONDARY: AtomicBool = AtomicBool::new(false);
+static DUPLICATE: AtomicBool = AtomicBool::new(false);
+fn fixture_edid() -> &'static [u8] {
+    static EDID: OnceLock<Vec<u8>> = OnceLock::new();
+    EDID.get_or_init(|| "00ffffffffffff0049143412000000002a180104a520147806ee91a3544c99260f5054210800e1c0d1c0d100a940b300950081808140ea2900c051201c304026444045cb10000018000000f7000a004082002820000000000000000000fd00327d1ea0ff010a202020202020000000fc0051454d55204d6f6e69746f720a013a".as_bytes().chunks_exact(2).map(|c|u8::from_str_radix(std::str::from_utf8(c).unwrap(),16).unwrap()).collect())
+}
 static mut KMS: [u64; 256] = [0; 256];
 static mut MODES: [Mode; 3] = [
     Mode {
@@ -170,6 +178,12 @@ static HOST: Host = Host {
 #[no_mangle]
 unsafe extern "C" fn kms_outputs(_: c_int, out: *mut KmsOutput, max: c_int) -> c_int {
     assert!(max >= 2);
+    let duplicate = DUPLICATE.load(Ordering::SeqCst);
+    let edid = if duplicate {
+        fixture_edid().as_ptr() as *mut u8
+    } else {
+        ptr::null_mut()
+    };
     *out = KmsOutput {
         id: 42,
         ty: 11,
@@ -181,8 +195,8 @@ unsafe extern "C" fn kms_outputs(_: c_int, out: *mut KmsOutput, max: c_int) -> c
         current_crtc: 0,
         nmodes: 3,
         modes: ptr::addr_of_mut!(MODES).cast(),
-        edid: ptr::null_mut(),
-        edid_len: 0,
+        edid,
+        edid_len: if duplicate { 128 } else { 0 },
     };
     *out.add(1) = KmsOutput {
         id: 43,
@@ -193,10 +207,14 @@ unsafe extern "C" fn kms_outputs(_: c_int, out: *mut KmsOutput, max: c_int) -> c
         mm_h: 0,
         possible_crtcs: 0,
         current_crtc: 0,
-        nmodes: 0,
-        modes: ptr::null_mut(),
-        edid: ptr::null_mut(),
-        edid_len: 0,
+        nmodes: if duplicate { 3 } else { 0 },
+        modes: if duplicate {
+            ptr::addr_of_mut!(MODES).cast()
+        } else {
+            ptr::null_mut()
+        },
+        edid,
+        edid_len: if duplicate { 128 } else { 0 },
     };
     2
 }
@@ -266,6 +284,11 @@ fn simulated_host_serializes_headless_inactive_and_active_outputs() {
         assert!(extra
             .contains("\"preferred\":{\"w\":0,\"h\":0},\"recommended\":100,\"resolutions\":[]"));
         println!("EXTRA={extra}");
+        DUPLICATE.store(true, Ordering::SeqCst);
+        let duplicate = json();
+        assert!(duplicate.contains("\"identity\":\"RHT-1234-QEMU_Monitor\""));
+        assert!(duplicate.contains("\"identity\":\"RHT-1234-QEMU_Monitor@HDMI\\\"A-3\""));
+        println!("DUPLICATE={duplicate}");
     }
     std::fs::remove_dir_all(tmp).unwrap();
 }

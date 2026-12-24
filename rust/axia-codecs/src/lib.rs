@@ -404,3 +404,6 @@ mod display_backlight;
 
 #[cfg(not(feature = "secure-memory"))]
 mod display_json;
+
+#[cfg(not(feature = "secure-memory"))]
+mod display_identity;

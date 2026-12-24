@@ -3,6 +3,7 @@
 #include "display_config.h"
 #include "display_json.h"
 #include "display_idle.h"
+#include "display_identity.h"
 #include "edid.h"
 #include "modes.h"
 #include "night.h"
@@ -57,29 +58,11 @@ static void notify_list(void) {
 
 /* ---- identity ---- */
 
-static void output_identity(const KmsOutput *o, char *id, size_t n, char *name, size_t nn) {
-    Edid e;
-    if (o->edid && edid_parse(o->edid, o->edid_len, &e) == 0) {
-        edid_identity(&e, id, n);
-        if (name) edid_display_name(&e, name, nn);
-        return;
-    }
-    snprintf(id, n, "%s-%u", kms_connector_type_name(o->type), o->type_id);
-    if (name) snprintf(name, nn, "%s", id);
-}
-
-/* Identity of outs[i] among the connected ones: two monitors with the same EDID identity (no
- * serial, or two virtual heads) get the connector appended, so each keeps its own place. */
+/* Identity is computed before KMS frees its connector and EDID buffers. */
 static void unique_identity(const KmsOutput *o, int i, char *id, size_t len, char *name, size_t nn) {
-    output_identity(&o[i], id, len, name, nn);
-    for (int j = 0; j < i; j++) {
-        if (!o[j].connected || !o[j].nmodes) continue;
-        char other[ID_MAX];
-        output_identity(&o[j], other, sizeof other, NULL, 0);
-        if (strcmp(other, id)) continue;
-        size_t l = strlen(id);
-        snprintf(id + l, len - l, "@%s-%u", kms_connector_type_name(o[i].type), o[i].type_id);
-        return;
+    if (axia_display_unique_identity(o, i, id, len, name, nn, kms_connector_type_name)) {
+        if (len) id[0] = 0;
+        if (name && nn) name[0] = 0;
     }
 }
 
