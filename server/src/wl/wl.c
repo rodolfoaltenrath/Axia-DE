@@ -101,11 +101,12 @@ void axia_wl_bind_tearing(struct wl_client *, void *, uint32_t, uint32_t);
 /* Surface storage is shared with Rust until wl_surface itself migrates. */
 typedef struct {
     struct wl_resource *object;
-    float pending_source[4], source[4];
+    int32_t pending_source[4], source[4];
     int pending_width, pending_height, width, height, dirty;
 } AxiaViewport;
 void axia_viewport_init(AxiaViewport *state);
 void axia_viewport_commit(AxiaViewport *state);
+int axia_viewport_validate(const AxiaViewport *state, int has_buffer, int w, int h, int scale, int transform);
 void axia_viewport_apply(AxiaViewport *state, int w, int h, int scale, int *lw, int *lh);
 void axia_viewport_source(const AxiaViewport *state, int w, int h, int scale, float *sx, float *sy, float *sw, float *sh);
 int axia_viewport_has_crop(const AxiaViewport *state);
@@ -169,7 +170,7 @@ struct Surf {
     /* HiDPI (docs/DISPLAYS.md): wl_surface.set_buffer_scale, the displays it is on (wl_surface
      * enter/leave, bit = output slot) and the scale it should render at (fractional-scale-v1,
      * preferred_buffer_scale) */
-    int bscale, p_bscale;
+    int bscale, p_bscale, p_transform;
     struct wl_resource *frac;
     unsigned outmask;
     int pref_scale;
@@ -625,9 +626,26 @@ static void srf_input_region(struct wl_client *c, struct wl_resource *r, struct 
     if (!input_region_state_set(&s->input_state, value, region != NULL)) wl_client_post_no_memory(c);
 }
 
+/* Resolve pending dimensions without mapping or consuming a client buffer. */
+static int viewport_validate_commit(Surf *s) {
+    int w = s->w, h = s->h, has_buffer = s->content && w > 0 && h > 0;
+    if (s->dmabuf) { w = s->dmabuf->d.width; h = s->dmabuf->d.height; has_buffer = 1; }
+    if (s->p_attached) {
+        has_buffer = 0; w = h = 0;
+        if (s->p_buf) {
+            Dmabuf *d = dmabuf_of(s->p_buf);
+            struct wl_shm_buffer *shm = d ? NULL : wl_shm_buffer_get(s->p_buf);
+            if (d) { w = d->d.width; h = d->d.height; has_buffer = 1; }
+            else if (shm) { w = wl_shm_buffer_get_width(shm); h = wl_shm_buffer_get_height(shm); has_buffer = 1; }
+        }
+    }
+    return axia_viewport_validate(&s->viewport, has_buffer, w, h, s->p_bscale, s->p_transform);
+}
+
 static void srf_commit(struct wl_client *c, struct wl_resource *r) {
     (void)c;
     Surf *s = wl_resource_get_user_data(r);
+    if (!viewport_validate_commit(s)) return;
     if (keylag_enabled() && key_focus && c == key_focus->client) keylag_commit();
     s->preview_gen++;
     input_region_state_commit(&s->input_state);
@@ -669,7 +687,11 @@ static void srf_commit(struct wl_client *c, struct wl_resource *r) {
     surface_commit_role(s);
 }
 
-static void srf_transform(struct wl_client *c, struct wl_resource *r, int32_t t) { (void)c; (void)r; (void)t; }
+static void srf_transform(struct wl_client *c, struct wl_resource *r, int32_t t) {
+    (void)c;
+    Surf *s = wl_resource_get_user_data(r);
+    if (s && t >= WL_OUTPUT_TRANSFORM_NORMAL && t <= WL_OUTPUT_TRANSFORM_FLIPPED_270) s->p_transform = t;
+}
 static void srf_scale(struct wl_client *c, struct wl_resource *r, int32_t sc) {
     (void)c;
     Surf *s = wl_resource_get_user_data(r);

@@ -9,8 +9,8 @@ extern "C" {
 #[repr(C)]
 pub struct ViewportState {
     object: *mut Resource,
-    pending_source: [f32; 4],
-    source: [f32; 4],
+    pending_source: [i32; 4],
+    source: [i32; 4],
     pending_width: i32,
     pending_height: i32,
     width: i32,
@@ -80,13 +80,13 @@ unsafe extern "C" fn source(
         return;
     }
     if [x, y, w, h] == [-256; 4] {
-        (*state).pending_source[2] = -1.0;
+        (*state).pending_source[2] = -256;
     } else {
         if x < 0 || y < 0 || w <= 0 || h <= 0 {
             wl_resource_post_error(resource, 0, c"invalid source rectangle".as_ptr());
             return;
         }
-        (*state).pending_source = [x, y, w, h].map(|v| (v as f64 / 256.0) as f32);
+        (*state).pending_source = [x, y, w, h];
     }
     (*state).dirty = 1;
 }
@@ -118,7 +118,7 @@ unsafe extern "C" fn gone(resource: *mut Resource) {
         return;
     }
     (*state).object = ptr::null_mut();
-    (*state).pending_source[2] = -1.0;
+    (*state).pending_source[2] = -256;
     (*state).pending_width = 0;
     (*state).pending_height = 0;
     (*state).dirty = 1;
@@ -180,10 +180,67 @@ pub unsafe extern "C" fn axia_wl_bind_viewporter(
 #[no_mangle]
 pub unsafe extern "C" fn axia_viewport_init(state: *mut ViewportState) {
     if !state.is_null() {
-        (*state).source[2] = -1.0;
-        (*state).pending_source[2] = -1.0;
+        (*state).source[2] = -256;
+        (*state).pending_source[2] = -256;
     }
 }
+/// Check the effective pending state before wl_surface.commit changes anything.
+/// `has_buffer` describes the buffer after the pending attach, if any.
+#[no_mangle]
+pub unsafe extern "C" fn axia_viewport_validate(
+    state: *const ViewportState,
+    has_buffer: i32,
+    buffer_w: i32,
+    buffer_h: i32,
+    scale: i32,
+    transform: i32,
+) -> i32 {
+    if state.is_null() {
+        return 1;
+    }
+    let (source, width, height) = if (*state).dirty != 0 {
+        (
+            (*state).pending_source,
+            (*state).pending_width,
+            (*state).pending_height,
+        )
+    } else {
+        ((*state).source, (*state).width, (*state).height)
+    };
+    if source[2] <= 0 || source[3] <= 0 {
+        return 1;
+    }
+    let bad_size = (width <= 0 || height <= 0) && (source[2] % 256 != 0 || source[3] % 256 != 0);
+    let scale = i64::from(scale.max(1));
+    let (buffer_w, buffer_h) = if matches!(transform, 1 | 3 | 5 | 7) {
+        (buffer_h, buffer_w)
+    } else {
+        (buffer_w, buffer_h)
+    };
+    let outside = has_buffer != 0
+        && ((i64::from(source[0]) + i64::from(source[2])) * scale > i64::from(buffer_w) * 256
+            || (i64::from(source[1]) + i64::from(source[3])) * scale > i64::from(buffer_h) * 256);
+    if bad_size || outside {
+        if !(*state).object.is_null() {
+            if bad_size {
+                wl_resource_post_error(
+                    (*state).object,
+                    1,
+                    c"fractional source requires a destination".as_ptr(),
+                );
+            } else {
+                wl_resource_post_error(
+                    (*state).object,
+                    2,
+                    c"source rectangle outside buffer".as_ptr(),
+                );
+            }
+        }
+        return 0;
+    }
+    1
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn axia_viewport_commit(state: *mut ViewportState) {
     if state.is_null() {
@@ -211,9 +268,9 @@ pub unsafe extern "C" fn axia_viewport_apply(
     if (*state).width > 0 && (*state).height > 0 {
         *lw = (*state).width;
         *lh = (*state).height;
-    } else if (*state).source[2] > 0.0 && (*state).source[3] > 0.0 {
-        *lw = (*state).source[2] as i32;
-        *lh = (*state).source[3] as i32;
+    } else if (*state).source[2] > 0 && (*state).source[3] > 0 {
+        *lw = (*state).source[2] / 256;
+        *lh = (*state).source[3] / 256;
     } else {
         let scale = scale.max(1);
         *lw = w / scale;
@@ -235,19 +292,19 @@ pub unsafe extern "C" fn axia_viewport_source(
         return;
     }
     (*sx, *sy, *sw, *sh) = (0.0, 0.0, w as f32, h as f32);
-    if !state.is_null() && (*state).source[2] > 0.0 {
+    if !state.is_null() && (*state).source[2] > 0 {
         let scale = scale.max(1) as f32;
         (*sx, *sy, *sw, *sh) = (
-            (*state).source[0] * scale,
-            (*state).source[1] * scale,
-            (*state).source[2] * scale,
-            (*state).source[3] * scale,
+            ((*state).source[0] as f64 / 256.0) as f32 * scale,
+            ((*state).source[1] as f64 / 256.0) as f32 * scale,
+            ((*state).source[2] as f64 / 256.0) as f32 * scale,
+            ((*state).source[3] as f64 / 256.0) as f32 * scale,
         );
     }
 }
 #[no_mangle]
 pub unsafe extern "C" fn axia_viewport_has_crop(state: *const ViewportState) -> i32 {
-    i32::from(!state.is_null() && (*state).source[2] >= 0.0)
+    i32::from(!state.is_null() && (*state).source[2] >= 0)
 }
 #[no_mangle]
 pub unsafe extern "C" fn axia_viewport_has_object(state: *const ViewportState) -> i32 {
@@ -258,7 +315,7 @@ pub unsafe extern "C" fn axia_viewport_blocks_scanout(state: *const ViewportStat
     i32::from(
         !state.is_null()
             && (!(*state).object.is_null()
-                || (*state).source[2] > 0.0
+                || (*state).source[2] > 0
                 || ((*state).width > 0 && (*state).height > 0)),
     )
 }
@@ -267,5 +324,51 @@ pub unsafe extern "C" fn axia_viewport_surface_gone(state: *mut ViewportState) {
     if !state.is_null() && !(*state).object.is_null() {
         wl_resource_set_user_data((*state).object, ptr::null_mut());
         (*state).object = ptr::null_mut();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validation_uses_exact_fixed_values_and_pending_buffer_scale() {
+        unsafe {
+            let mut state = ViewportState {
+                object: ptr::null_mut(),
+                pending_source: [0, 0, 5120, 5120],
+                source: [0, 0, -256, 0],
+                pending_width: 0,
+                pending_height: 0,
+                width: 0,
+                height: 0,
+                dirty: 1,
+            };
+            assert_eq!(axia_viewport_validate(&state, 1, 40, 40, 2, 0), 1);
+            state.pending_source[0] = 1; // one 24.8 unit beyond the buffer
+            assert_eq!(axia_viewport_validate(&state, 1, 40, 40, 2, 0), 0);
+            assert_eq!(axia_viewport_validate(&state, 0, 0, 0, 2, 0), 1);
+            state.pending_source = [0, 0, 257, 256];
+            assert_eq!(axia_viewport_validate(&state, 0, 0, 0, 2, 0), 0);
+            state.pending_source = [0, 0, i32::MAX, 256]; // f32 would round away the fraction
+            assert_eq!(axia_viewport_validate(&state, 0, 0, 0, 2, 0), 0);
+            state.pending_source = [0, 0, 257, 256];
+            state.pending_width = 10;
+            state.pending_height = 10;
+            assert_eq!(axia_viewport_validate(&state, 1, 40, 40, 2, 0), 1);
+            state.pending_source = [i32::MAX, i32::MAX, i32::MAX, i32::MAX];
+            assert_eq!(
+                axia_viewport_validate(&state, 1, i32::MAX, i32::MAX, i32::MAX, 0),
+                0
+            );
+            state.pending_source = [0, 299 * 256, 256, 20 * 256];
+            for transform in [1, 3, 5, 7] {
+                assert_eq!(axia_viewport_validate(&state, 1, 640, 480, 2, transform), 1);
+            }
+            for transform in [0, 2, 4, 6] {
+                assert_eq!(axia_viewport_validate(&state, 1, 640, 480, 2, transform), 0);
+            }
+            state.dirty = 0; // unchanged committed state takes precedence over pending
+            assert_eq!(axia_viewport_validate(&state, 1, 1, 1, 1, 0), 1);
+        }
     }
 }
