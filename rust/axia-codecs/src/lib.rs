@@ -401,3 +401,6 @@ mod display_gamma;
 
 #[cfg(not(feature = "secure-memory"))]
 mod display_backlight;
+
+#[cfg(not(feature = "secure-memory"))]
+mod display_json;

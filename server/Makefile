@@ -206,6 +206,7 @@ endif
 	./build/settings-hw-test
 	./build/display-edid-test
 	./build/display-backlight-test
+	./build/display-list-test
 build/glass-renderer-test: tests/glass_renderer_test.c tests/glass_renderer_golden.h src/canvas.c src/canvas.h src/glass_ffi.h $(RUST_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ $< src/canvas.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 build/glass-damage-test: tests/glass_damage_test.c src/ui/paint.c $(HDR)

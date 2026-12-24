@@ -1,10 +1,9 @@
 /* display.c — Settings → Displays, axia-server side (see display.h, docs/DISPLAYS.md). */
 #include "display.h"
 #include "display_config.h"
-#include "display_backlight.h"
+#include "display_json.h"
 #include "display_idle.h"
 #include "edid.h"
-#include "jbuf.h"
 #include "modes.h"
 #include "night.h"
 
@@ -262,78 +261,49 @@ static const DisplayOut *plan_out(uint32_t conn, int *index) {
     return NULL;
 }
 
-static void out_json(HBuf *b, const KmsOutput *all, int i) {
+/* Collect backend data while KMS owns its mode buffers; Rust builds the response. */
+static void output_snapshot(DisplayJsonOutput *out, const KmsOutput *all, int i) {
     const KmsOutput *o = &all[i];
-    char id[ID_MAX], name[64], conn[48];
-    unique_identity(all, i, id, sizeof id, name, sizeof name);
-    snprintf(conn, sizeof conn, "%s-%u", kms_connector_type_name(o->type), o->type_id);
+    unique_identity(all, i, out->identity, sizeof out->identity, out->name, sizeof out->name);
+    snprintf(out->connector, sizeof out->connector, "%s-%u", kms_connector_type_name(o->type), o->type_id);
     Edid e;
     int has_edid = o->edid && edid_parse(o->edid, o->edid_len, &e) == 0;
     int pi = -1;
     const DisplayOut *d = plan_out(o->id, &pi);
-    hb_printf(b, "{\"id\":%u,\"connector\":", o->id);
-    hb_str(b, conn);
-    hb_printf(b, ",\"identity\":");
-    hb_str(b, id);
-    hb_printf(b, ",\"name\":");
-    hb_str(b, name);
-    hb_printf(b, ",\"builtin\":%s,\"connected\":%s,\"current\":%s,\"main\":%s,\"active\":%s,\"mmWidth\":%u,\"mmHeight\":%u,\"diagonal\":%d,\"vendor\":",
-              o->type == DRM_MODE_CONNECTOR_eDP || o->type == DRM_MODE_CONNECTOR_LVDS || o->type == DRM_MODE_CONNECTOR_DSI ? "true" : "false",
-              o->connected ? "true" : "false", pi == D.cur.main ? "true" : "false", pi == D.cur.main ? "true" : "false", d ? "true" : "false",
-              o->mm_w, o->mm_h, has_edid ? edid_diagonal_tenths(&e) : 0);
-    hb_str(b, has_edid ? e.vendor : "");
+    out->id = o->id; out->mm_w = o->mm_w; out->mm_h = o->mm_h;
+    out->builtin = o->type == DRM_MODE_CONNECTOR_eDP || o->type == DRM_MODE_CONNECTOR_LVDS || o->type == DRM_MODE_CONNECTOR_DSI;
+    out->connected = o->connected; out->current = pi == D.cur.main; out->active = d != NULL;
+    out->diagonal = has_edid ? edid_diagonal_tenths(&e) : 0;
+    if (has_edid) memcpy(out->vendor, e.vendor, sizeof out->vendor);
     int pref = mode_preferred(o->modes, o->nmodes);
-    hb_printf(b, ",\"preferred\":{\"w\":%d,\"h\":%d}", pref >= 0 ? o->modes[pref].hdisplay : 0, pref >= 0 ? o->modes[pref].vdisplay : 0);
+    out->pref_w = pref >= 0 ? o->modes[pref].hdisplay : 0;
+    out->pref_h = pref >= 0 ? o->modes[pref].vdisplay : 0;
     if (d) {
-        hb_printf(b, ",\"mode\":{\"w\":%u,\"h\":%u,\"refresh\":%d},\"rotation\":%d,\"scale\":%d,\"recommended\":%d", d->mode.hdisplay,
-                  d->mode.vdisplay, mode_refresh_mhz(&d->mode), d->rot, d->scale, d->recommended);
-        hb_printf(b, ",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"pw\":%d,\"ph\":%d", d->v.x, d->v.y, d->v.w, d->v.h, d->v.pw, d->v.ph);
-    } else {
-        int pw = pref >= 0 ? o->modes[pref].hdisplay : 0, ph = pref >= 0 ? o->modes[pref].vdisplay : 0;
-        hb_printf(b, ",\"recommended\":%d", out_scale_recommended(pw, ph, (int)o->mm_w, (int)o->mm_h));
+        out->mode_w = d->mode.hdisplay; out->mode_h = d->mode.vdisplay; out->mode_rate = mode_refresh_mhz(&d->mode);
+        out->rotation = d->rot; out->scale = d->scale; out->recommended = d->recommended;
+        out->x = d->v.x; out->y = d->v.y; out->w = d->v.w; out->h = d->v.h; out->pw = d->v.pw; out->ph = d->v.ph;
+    } else out->recommended = out_scale_recommended(out->pref_w, out->pref_h, (int)o->mm_w, (int)o->mm_h);
+    const Cfg *saved = cfg_for(&D.saved, out->identity);
+    if (saved) {
+        out->has_saved = 1; out->saved_w = saved->w; out->saved_h = saved->h; out->saved_refresh = saved->refresh;
+        out->saved_rotation = saved->rot; out->saved_scale = saved->scale;
     }
-    const Cfg *s = cfg_for(&D.saved, id);
-    if (s) hb_printf(b, ",\"saved\":{\"w\":%d,\"h\":%d,\"refresh\":%d,\"rotation\":%d,\"scale\":%d}", s->w, s->h, s->refresh, s->rot, s->scale);
-    hb_printf(b, ",\"resolutions\":[");
-    int res[64];
-    int nr = mode_resolutions(o->modes, o->nmodes, res, 64);
-    for (int r = 0; r < nr; r++) {
-        int w = o->modes[res[r]].hdisplay, h = o->modes[res[r]].vdisplay, rates[16];
-        int nrt = mode_rates(o->modes, o->nmodes, w, h, rates, 16);
-        hb_printf(b, "%s{\"w\":%d,\"h\":%d,\"rates\":[", r ? "," : "", w, h);
-        for (int j = 0; j < nrt; j++) hb_printf(b, "%s%d", j ? "," : "", rates[j]);
-        hb_printf(b, "]}");
-    }
-    hb_printf(b, "]}");
+    out->modes = o->modes; out->nmodes = o->nmodes;
 }
 
 char *display_list_json(void) {
     Kms *k = kms();
-    HBuf b = { 0 };
     const DisplayOut *m = D.cur.n ? &D.cur.o[D.cur.main] : NULL;
-    hb_printf(&b, "{\"onMonitor\":%s,\"scale\":%d,\"rotation\":%d,\"mirror\":%s,\"captureAll\":%s,\"width\":%d,\"height\":%d,"
-                  "\"temperature\":%d,\"gammaSize\":%d,\"softTint\":%s,\"maxOutputs\":%d,\"outputs\":[",
-              k ? "true" : "false", m ? m->scale : 100, m ? m->rot : 0, D.cur.mirror ? "true" : "false", D.capture_all ? "true" : "false",
-              D.cur.bw, D.cur.bh, D.kelvin, k ? kms_gamma_size(k) : 0, D.soft ? "true" : "false", OUT_MAX);
-    if (k) {
-        KmsOutput outs[KMS_MAX_OUTPUTS];
-        int n = kms_outputs(k->fd, outs, KMS_MAX_OUTPUTS), first = 1;
-        for (int i = 0; i < n; i++) {
-            if (!outs[i].connected) continue;
-            if (!first) hb_printf(&b, ",");
-            first = 0;
-            out_json(&b, outs, i);
-        }
-        kms_outputs_free(outs, n);
-    }
-    char *backlights = axia_display_backlights_json("/sys/class/backlight");
-    if (backlights) {
-        hb_printf(&b, "],\"backlight\":%s}", backlights);
-        free(backlights);
-    } else {
-        b.oom = 1;
-    }
-    return hb_take(&b);
+    DisplayJsonState state = { k != NULL, m ? m->scale : 100, m ? m->rot : 0, D.cur.mirror, D.capture_all,
+        D.cur.bw, D.cur.bh, D.kelvin, k ? kms_gamma_size(k) : 0, D.soft, OUT_MAX };
+    KmsOutput outs[KMS_MAX_OUTPUTS];
+    DisplayJsonOutput snapshot[KMS_MAX_OUTPUTS] = { 0 };
+    int n = k ? kms_outputs(k->fd, outs, KMS_MAX_OUTPUTS) : 0;
+    int count = 0;
+    for (int i = 0; i < n; i++) if (outs[i].connected) output_snapshot(&snapshot[count++], outs, i);
+    char *json = axia_display_list_json(&state, snapshot, count, "/sys/class/backlight");
+    if (k) kms_outputs_free(outs, n);
+    return json;
 }
 
 /* The identity (and the KMS output) of a connector, for the requests below. */

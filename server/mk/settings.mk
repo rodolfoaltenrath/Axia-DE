@@ -1,7 +1,7 @@
 # Settings' hardware pages (src/hw, docs/SETTINGS.md): displays (EDID, modes, Night Light),
 # Bluetooth (BlueZ over our own D-Bus client), battery and power, date and time, default apps.
 # Objects are added to axia-server as extra prerequisites ($^ in its link rule takes them).
-HW_SRC := src/hw/jbuf.c src/hw/display.c \
+HW_SRC := src/hw/display.c \
           src/ui/js_hw.c \
           src/sysreport/hwsnap.c \
           src/ui/js_fan.c
@@ -21,15 +21,21 @@ build/display-backlight-test: tests/display_backlight_test.rs src/hw/display_bac
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test $< -L native=$(abspath $(dir $(CODEC_LIB))) -o $@
 	./$@ || { rm -f $@; exit 1; }
+test test-platform: build/display-list-test
+build/display-list-test: tests/display_list_test.rs src/hw/display.c src/hw/display_json.h $(HW_HDR) build/gen/profile.h $(CODEC_LIB)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -fPIC -ffunction-sections -fdata-sections -c src/hw/display.c -o build/display-list-host.o
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/display-list-host.o -C link-arg=$(abspath $(CODEC_LIB)) -C link-arg=-lm -o $@
+	./$@ || { rm -f $@; exit 1; }
 test: build/display-config-test
 build/display-config-test: tests/display_config_test.rs src/hw/display_config.h $(CODEC_LIB)
 	@mkdir -p build
 	$(RUSTC) --edition=2021 -o $@ $< -L native=$(abspath $(dir $(CODEC_LIB)))
 	./$@ || { rm -f $@; exit 1; }
 test: build/settings-hw-test
-build/settings-hw-test: tests/settings_hw_test.c src/hw/hw_admin.c src/hw/jbuf.c $(HW_HDR) src/bench/boottest.h $(RUST_LIB) $(BENCH_LIB)
+build/settings-hw-test: tests/settings_hw_test.c src/hw/hw_admin.c $(HW_HDR) src/bench/boottest.h $(RUST_LIB) $(BENCH_LIB)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/settings_hw_test.c src/hw/hw_admin.c src/hw/jbuf.c $(RUST_LIB) $(BENCH_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/settings_hw_test.c src/hw/hw_admin.c $(RUST_LIB) $(BENCH_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 	./$@ || { rm -f $@; exit 1; }
 # Rust integration exercises BlueZ parsing against the existing D-Bus wire codec.
 test: build/bt-test

@@ -21,7 +21,7 @@ fn read_field(path: &Path) -> Vec<u8> {
         .unwrap_or(count);
     data[..end].to_vec()
 }
-fn quote(out: &mut Vec<u8>, bytes: &[u8]) {
+pub(crate) fn quote(out: &mut Vec<u8>, bytes: &[u8]) {
     let mut input = bytes.to_vec();
     input.push(0);
     let mut quoted = vec![0; bytes.len() * 6 + 12];
@@ -39,7 +39,7 @@ fn number(data: &[u8]) -> libc::c_long {
     value.push(0);
     unsafe { libc::strtol(value.as_ptr().cast(), ptr::null_mut(), 10) }
 }
-fn build(root: &Path) -> Vec<u8> {
+pub(crate) fn build(root: &Path) -> Vec<u8> {
     let mut result = Vec::from(&b"["[..]);
     let mut first = true;
     if let Ok(entries) = fs::read_dir(root) {

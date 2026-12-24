@@ -197,12 +197,12 @@ const DRM_MODE_TYPE_PREFERRED: u32 = 1 << 3;
 #[derive(Clone, Copy)]
 pub struct ModeInfo {
     clock: u32,
-    hdisplay: u16,
+    pub(crate) hdisplay: u16,
     hsync_start: u16,
     hsync_end: u16,
     htotal: u16,
     hskew: u16,
-    vdisplay: u16,
+    pub(crate) vdisplay: u16,
     vsync_start: u16,
     vsync_end: u16,
     vtotal: u16,
