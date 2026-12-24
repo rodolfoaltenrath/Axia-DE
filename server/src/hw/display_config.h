@@ -7,12 +7,16 @@
 #define MAX_SAVED 16
 #define ID_MAX 96
 #define DISPLAY_CONFIG_MAX_OUTPUTS 4
+#define DISPLAY_CONFIG_MAX_CONNECTORS 8
 
 typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale, x, y, placed; } Cfg;
 typedef struct { Cfg c[MAX_SAVED]; int n, mirror; char main_id[ID_MAX]; } Conf;
 typedef struct { char id[ID_MAX]; int w, h, refresh, rot, scale; } DisplayConfigSnapshot;
 typedef struct { char id[ID_MAX]; int x, y; } DisplayPlacementSnapshot;
+typedef struct { char id[ID_MAX]; int available; } DisplayOutputIdentity;
 
+/* Returns the selected output count or -1 for invalid input. */
+int axia_display_config_select_outputs(const Conf *conf, const DisplayOutputIdentity *outputs, int n, int *indexes);
 /* Find or create an entry; at capacity the oldest entry is evicted. */
 Cfg *axia_display_config_entry(Conf *conf, const char *id, int create);
 /* Stage changes while preserving the previous configuration for undo. */

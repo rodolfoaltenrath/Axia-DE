@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 _Static_assert(OUT_MAX == DISPLAY_CONFIG_MAX_OUTPUTS, "update Rust display snapshot capacity");
+_Static_assert(KMS_MAX_OUTPUTS == DISPLAY_CONFIG_MAX_CONNECTORS, "update Rust connector capacity");
 
 static struct {
     const DisplayHost *host;
@@ -131,18 +132,18 @@ static int connected_count(const KmsOutput *o, int n) {
 int display_plan(const KmsOutput *o, int n, DisplayPlan *p) {
     memset(p, 0, sizeof *p);
     const Conf *c = &D.live;
-    int idx[OUT_MAX], m = 0, main_i = -1;
+    int idx[OUT_MAX];
+    int count = n < 0 ? 0 : n < KMS_MAX_OUTPUTS ? n : KMS_MAX_OUTPUTS;
     char ids[KMS_MAX_OUTPUTS][ID_MAX], names[KMS_MAX_OUTPUTS][64];
-    for (int i = 0; i < n && i < KMS_MAX_OUTPUTS; i++) {
+    DisplayOutputIdentity available[KMS_MAX_OUTPUTS] = { 0 };
+    for (int i = 0; i < count; i++) {
         if (!o[i].connected || !o[i].nmodes) continue;
         unique_identity(o, i, ids[i], ID_MAX, names[i], sizeof names[i]);
-        if (main_i < 0 && c->main_id[0] && !strcmp(ids[i], c->main_id)) main_i = i;
+        snprintf(available[i].id, sizeof available[i].id, "%s", ids[i]);
+        available[i].available = 1;
     }
-    for (int i = 0; i < n && i < KMS_MAX_OUTPUTS && main_i < 0; i++) if (o[i].connected && o[i].nmodes) main_i = i;
-    if (main_i < 0) return 0;
-    idx[m++] = main_i;                                      /* the main display first */
-    for (int i = 0; i < n && i < KMS_MAX_OUTPUTS && m < OUT_MAX; i++)
-        if (i != main_i && o[i].connected && o[i].nmodes) idx[m++] = i;
+    int m = axia_display_config_select_outputs(c, available, count, idx);
+    if (m <= 0) return 0;
     ORect r[OUT_MAX];
     int placed[OUT_MAX];
     for (int j = 0; j < m; j++) {

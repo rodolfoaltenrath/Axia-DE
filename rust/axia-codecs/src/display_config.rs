@@ -6,7 +6,7 @@ use std::{
     io::{Read, Write},
     os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
-    ptr,
+    ptr, slice,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -52,6 +52,71 @@ struct PlacementSnapshot {
     id: [c_char; ID_MAX],
     x: c_int,
     y: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OutputIdentity {
+    id: [c_char; ID_MAX],
+    available: c_int,
+}
+
+/// Select the configured main output first, followed by the other connected outputs.
+#[no_mangle]
+unsafe extern "C" fn axia_display_config_select_outputs(
+    conf: *const Conf,
+    outputs: *const OutputIdentity,
+    n: c_int,
+    indexes: *mut c_int,
+) -> c_int {
+    const MAX_OUTPUTS: c_int = 8;
+    if conf.is_null()
+        || indexes.is_null()
+        || !(0..=MAX_OUTPUTS).contains(&n)
+        || (n > 0 && outputs.is_null())
+    {
+        return -1;
+    }
+    let Some(main) = id_bytes(&(*conf).main_id) else {
+        return -1;
+    };
+    let outputs = if n == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(outputs, n as usize)
+    };
+    let mut available = Vec::new();
+    for (i, output) in outputs.iter().enumerate() {
+        if output.available == 0 {
+            continue;
+        }
+        let Some(id) = id_bytes(&output.id) else {
+            return -1;
+        };
+        available.push((i, id));
+    }
+    let Some(first) = available
+        .iter()
+        .position(|(_, id)| !main.is_empty() && *id == main)
+        .or_else(|| (!available.is_empty()).then_some(0))
+    else {
+        return 0;
+    };
+    let mut selected = [0; MAX_MONITORS];
+    selected[0] = available[first].0 as c_int;
+    let mut count = 1;
+    for (i, _) in available.iter().enumerate() {
+        if i == first {
+            continue;
+        }
+        if count == MAX_MONITORS {
+            break;
+        }
+        selected[count] = available[i].0 as c_int;
+        count += 1;
+    }
+    ptr::copy_nonoverlapping(selected.as_ptr(), indexes, count);
+    count as c_int
 }
 
 fn copy_id(dest: &mut [c_char; ID_MAX], value: &[u8]) -> bool {
@@ -659,6 +724,104 @@ mod tests {
         result.scale = scale;
         result.refresh = 165000;
         result
+    }
+
+    #[test]
+    fn selection_uses_saved_main_then_connected_order_and_capacity() {
+        let mut conf: Conf = unsafe { std::mem::zeroed() };
+        let mut outputs: [OutputIdentity; 8] = unsafe { std::mem::zeroed() };
+        for (i, output) in outputs.iter_mut().enumerate() {
+            copy_id(&mut output.id, format!("screen-{i}").as_bytes());
+            output.available = 1;
+        }
+        outputs[1].available = 0;
+        copy_id(&mut conf.main_id, b"screen-5");
+        let mut selected = [-1; 4];
+        assert_eq!(
+            unsafe {
+                axia_display_config_select_outputs(
+                    &conf,
+                    outputs.as_ptr(),
+                    8,
+                    selected.as_mut_ptr(),
+                )
+            },
+            4
+        );
+        assert_eq!(selected, [5, 0, 2, 3]);
+        outputs[5].available = 0;
+        assert_eq!(
+            unsafe {
+                axia_display_config_select_outputs(
+                    &conf,
+                    outputs.as_ptr(),
+                    8,
+                    selected.as_mut_ptr(),
+                )
+            },
+            4
+        );
+        assert_eq!(selected, [0, 2, 3, 4]);
+        for output in &mut outputs {
+            output.available = 0;
+        }
+        assert_eq!(
+            unsafe {
+                axia_display_config_select_outputs(
+                    &conf,
+                    outputs.as_ptr(),
+                    8,
+                    selected.as_mut_ptr(),
+                )
+            },
+            0
+        );
+        assert_eq!(selected, [0, 2, 3, 4]);
+    }
+
+    #[test]
+    fn selection_rejects_invalid_data_without_publishing_indexes() {
+        let mut conf: Conf = unsafe { std::mem::zeroed() };
+        let mut outputs: [OutputIdentity; 2] = unsafe { std::mem::zeroed() };
+        outputs[0].available = 1;
+        outputs[1].available = 1;
+        outputs[1].id.fill(65);
+        let mut selected = [77; 4];
+        assert_eq!(
+            unsafe {
+                axia_display_config_select_outputs(
+                    &conf,
+                    outputs.as_ptr(),
+                    2,
+                    selected.as_mut_ptr(),
+                )
+            },
+            -1
+        );
+        assert_eq!(
+            unsafe {
+                axia_display_config_select_outputs(
+                    &conf,
+                    outputs.as_ptr(),
+                    9,
+                    selected.as_mut_ptr(),
+                )
+            },
+            -1
+        );
+        conf.main_id.fill(65);
+        assert_eq!(
+            unsafe {
+                axia_display_config_select_outputs(
+                    &conf,
+                    outputs.as_ptr(),
+                    2,
+                    selected.as_mut_ptr(),
+                )
+            },
+            -1
+        );
+        assert_eq!(selected, [77; 4]);
     }
 
     #[test]

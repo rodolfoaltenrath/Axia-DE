@@ -43,8 +43,20 @@ struct PlacementSnapshot {
     y: c_int,
 }
 
+#[repr(C)]
+struct OutputIdentity {
+    id: [c_char; 96],
+    available: c_int,
+}
+
 #[link(name = "axia_codecs", kind = "static")]
 extern "C" {
+    fn axia_display_config_select_outputs(
+        conf: *const Conf,
+        outputs: *const OutputIdentity,
+        n: c_int,
+        indexes: *mut c_int,
+    ) -> c_int;
     fn axia_display_config_parse(
         text: *const u8,
         len: usize,
@@ -176,6 +188,22 @@ fn main() {
             (loaded.n, loaded_capture, loaded.c[0].refresh),
             (1, 1, 165000)
         );
+        let mut outputs: [OutputIdentity; 3] = std::mem::zeroed();
+        outputs[0].available = 1;
+        outputs[1].available = 1;
+        outputs[2].available = 1;
+        outputs[1].id = loaded.main_id;
+        let mut order = [-1; 4];
+        assert_eq!(
+            axia_display_config_select_outputs(&loaded, outputs.as_ptr(), 3, order.as_mut_ptr()),
+            3
+        );
+        assert_eq!(order, [1, 0, 2, -1]);
+        assert_eq!(
+            axia_display_config_select_outputs(&loaded, outputs.as_ptr(), 9, order.as_mut_ptr()),
+            -1
+        );
+        assert_eq!(order, [1, 0, 2, -1]);
         let found = axia_display_config_entry(&mut loaded, c"screen\"1".as_ptr(), 0);
         assert_eq!(found, &mut loaded.c[0] as *mut Cfg);
         assert_eq!((*found).refresh, 165000);
