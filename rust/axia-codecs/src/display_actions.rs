@@ -19,7 +19,7 @@ fn positions(plan: &DisplayPlan) -> [PlacementSnapshot; 4] {
     positions
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_arrange(
+pub(crate) unsafe extern "C" fn axia_display_arrange(
     plan: *const DisplayPlan,
     live: *mut Conf,
     undo: *mut Conf,
@@ -301,7 +301,7 @@ unsafe extern "C" fn axia_display_main_snapshot(
     axia_display_set_main(plan, live, undo, sync, conn, id.as_ptr())
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_set_mirror(
+pub(crate) unsafe extern "C" fn axia_display_set_mirror(
     live: *mut Conf,
     undo: *mut Conf,
     sync: *mut DisplaySync,

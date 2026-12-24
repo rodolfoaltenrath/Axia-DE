@@ -416,3 +416,6 @@ mod display_actions;
 
 #[cfg(not(feature = "secure-memory"))]
 mod display_state;
+
+#[cfg(not(feature = "secure-memory"))]
+mod display_host;

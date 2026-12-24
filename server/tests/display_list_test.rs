@@ -72,6 +72,7 @@ struct DisplayOut {
     view: View,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct DisplayPlan {
     n: i32,
     main: i32,
@@ -142,6 +143,13 @@ struct Host {
 extern "C" {
     fn display_init(host: *const Host);
     fn display_temperature() -> i32;
+    fn display_soft_lut() -> *const u8;
+    fn display_current() -> *const DisplayPlan;
+    fn display_cpu_only() -> i32;
+    fn display_set_mirror(on: i32) -> i32;
+    fn display_take_resync() -> i32;
+    fn display_set_capture_all(all: i32);
+    fn display_capture_all() -> i32;
     fn display_hotplug();
     fn display_hotplug_seq() -> u32;
     fn axia_display_state_checked(size: usize, offsets: *const usize, n: usize) -> *mut c_void;
@@ -387,8 +395,21 @@ fn simulated_host_serializes_headless_inactive_and_active_outputs() {
     std::env::set_var("HOME", &tmp);
     unsafe {
         assert_eq!(display_temperature(), 6500);
+        assert!(display_soft_lut().is_null());
+        assert_eq!(display_cpu_only(), 0);
+        assert_eq!(display_set_mirror(1), -1);
         assert_eq!(display_hotplug_seq(), 0);
         display_init(&HOST);
+        assert_eq!(display_capture_all(), 1);
+        display_set_capture_all(0);
+        assert_eq!(display_capture_all(), 0);
+        assert!(
+            std::fs::read_to_string(tmp.join(".config/axia/displays.json"))
+                .unwrap()
+                .contains("\"captureAll\": false")
+        );
+        display_set_capture_all(9);
+        assert_eq!(display_capture_all(), 1);
         display_hotplug();
         assert_eq!(display_hotplug_seq(), 1);
         display_hotplug();
@@ -462,6 +483,17 @@ fn simulated_host_serializes_headless_inactive_and_active_outputs() {
         assert_eq!(display_request(42, 1920, 1080, 120000, 0, 125), 0);
         assert_eq!(display_request(42, 1920, 1080, 120000, 0, 126), -1);
         assert_eq!(display_request(999, 1920, 1080, 120000, 0, 125), -1);
+        assert_eq!(display_take_resync(), 1);
+        assert_eq!(display_take_resync(), 0);
+        assert_eq!(display_set_mirror(1), 0);
+        assert_eq!(display_set_mirror(0), 0);
+        let mut rotated = multi;
+        rotated.out[0].rot = 1;
+        display_resync_done(1, &rotated);
+        assert_eq!(display_cpu_only(), 1);
+        assert_eq!((*display_current()).n, 2);
+        display_resync_done(1, &multi);
+        assert_eq!(display_cpu_only(), 0);
     }
     std::fs::remove_dir_all(tmp).unwrap();
 }

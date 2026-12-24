@@ -192,7 +192,7 @@ pub(crate) unsafe extern "C" fn axia_display_plan(
 
 /// Select the first output of the computed plan for the KMS picker.
 #[no_mangle]
-unsafe extern "C" fn axia_display_pick(
+pub(crate) unsafe extern "C" fn axia_display_pick(
     conf: *const Conf,
     outputs: *const Output,
     n: c_int,

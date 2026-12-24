@@ -2,7 +2,7 @@
 use std::{
     ffi::{c_char, c_int, c_void, CStr},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI32, Ordering},
         Mutex,
     },
 };
@@ -60,12 +60,17 @@ extern "C" {
 static CONNECTED: AtomicBool = AtomicBool::new(true);
 static DPMS_OK: AtomicBool = AtomicBool::new(true);
 static REENTER: AtomicBool = AtomicBool::new(false);
+static REENTER_KMS: AtomicBool = AtomicBool::new(false);
+static INNER_RESYNC: AtomicI32 = AtomicI32::new(-1);
 static MULTI: AtomicBool = AtomicBool::new(false);
 static FAIL_FIRST: AtomicBool = AtomicBool::new(false);
 static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static DPMS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 static REDRAW: Mutex<usize> = Mutex::new(0);
 unsafe extern "C" fn kms() -> *mut c_void {
+    if REENTER_KMS.swap(false, Ordering::SeqCst) {
+        INNER_RESYNC.store(display_take_resync(), Ordering::SeqCst);
+    }
     if CONNECTED.load(Ordering::SeqCst) {
         1usize as *mut c_void
     } else {
@@ -127,7 +132,9 @@ fn simulated_host_observes_idle_wake_failure_and_reentrancy() {
         CONNECTED.store(false, Ordering::SeqCst);
         assert_eq!(display_take_resync(), 0);
         CONNECTED.store(true, Ordering::SeqCst);
+        REENTER_KMS.store(true, Ordering::SeqCst);
         assert_eq!(display_take_resync(), 1);
+        assert_eq!(INNER_RESYNC.load(Ordering::SeqCst), 1);
         assert_eq!(display_take_resync(), 0);
         display_set_idle(1, 2, 3);
         display_activity(0.0);

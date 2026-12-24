@@ -98,20 +98,6 @@ static int connected_count(const KmsOutput *o, int n) {
     return c;
 }
 
-int display_plan(const KmsOutput *o, int n, DisplayPlan *p) {
-    return axia_display_plan(&D.live, o, n, p, kms_connector_type_name);
-}
-
-int display_pick(const KmsOutput *o, int n, int *index, struct drm_mode_modeinfo *mode) {
-    return axia_display_pick(&D.live, o, n, index, mode, kms_connector_type_name);
-}
-
-int display_take_resync(void) {
-    if (!axia_display_sync_dirty(&D.sync) || !kms()) return 0;
-    axia_display_sync_take(&D.sync);
-    return 1;
-}
-
 void display_resync_done(int ok, const DisplayPlan *applied) {
     if (axia_display_sync_finish(&D.sync, ok, &D.live, &D.undo) > 0)
         fprintf(stderr, "displays: the new configuration failed; restoring the previous one\n");
@@ -119,13 +105,6 @@ void display_resync_done(int ok, const DisplayPlan *applied) {
     if (axia_display_sync_take_save(&D.sync)) save_now();
     apply_tint_all();
     notify_list();
-}
-
-const DisplayPlan *display_current(void) { return &D.cur; }
-
-int display_cpu_only(void) {
-    for (int i = 0; i < D.cur.n; i++) if (D.cur.o[i].rot) return 1;
-    return 0;
 }
 
 /* ---- Night Light ---- */
@@ -161,9 +140,6 @@ void display_set_temperature(int kelvin) {
     D.kelvin = kelvin;
     apply_tint();
 }
-
-int display_temperature(void) { return D.kelvin; }
-const uint8_t *display_soft_lut(void) { return D.soft ? &D.lut[0][0] : NULL; }
 
 void display_tint(Canvas *c, Rect r) {
     if (!D.soft) return;
@@ -206,22 +182,6 @@ int display_set_main(uint32_t conn) {
     return ret;
 }
 
-int display_set_mirror(int on) {
-    if (!kms()) return -1;
-    return axia_display_set_mirror(&D.live, &D.undo, &D.sync, on);
-}
-
-void display_set_capture_all(int all) {
-    if (D.capture_all == (all != 0)) return;
-    D.capture_all = all != 0;
-    store();
-}
-int display_capture_all(void) { return D.capture_all; }
-
-int display_arrange(uint32_t conn, int x, int y, int apply, int *sx, int *sy) {
-    return axia_display_arrange(&D.cur, &D.live, &D.undo, &D.sync, conn, x, y, apply, sx, sy);
-}
-
 int display_save(uint32_t conn) {
     (void)conn;                         /* the whole arrangement is kept together */
     if (!kms()) return -1;
@@ -242,8 +202,6 @@ void display_attached(void) {
 }
 
 void display_detached(void) { axia_display_idle_detached(&D.idle); D.soft = D.soft && D.kelvin != NIGHT_K_MAX; memset(&D.cur, 0, sizeof D.cur); }
-
-unsigned display_hotplug_seq(void) { return D.hotplug_seq; }
 
 void display_hotplug(void) {
     D.hotplug_seq++;

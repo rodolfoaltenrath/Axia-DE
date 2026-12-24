@@ -10,20 +10,20 @@ use std::{
     ptr, slice,
 };
 #[repr(C)]
-struct DisplayState {
-    host: *const c_void,
-    path: [c_char; 4096],
-    saved: Conf,
-    live: Conf,
-    undo: Conf,
-    capture_all: c_int,
-    sync: DisplaySync,
-    cur: DisplayPlan,
-    kelvin: c_int,
-    soft: c_int,
-    lut: [[u8; 256]; 3],
-    idle: DisplayIdle,
-    hotplug_seq: c_uint,
+pub(crate) struct DisplayState {
+    pub(crate) host: *const c_void,
+    pub(crate) path: [c_char; 4096],
+    pub(crate) saved: Conf,
+    pub(crate) live: Conf,
+    pub(crate) undo: Conf,
+    pub(crate) capture_all: c_int,
+    pub(crate) sync: DisplaySync,
+    pub(crate) cur: DisplayPlan,
+    pub(crate) kelvin: c_int,
+    pub(crate) soft: c_int,
+    pub(crate) lut: [[u8; 256]; 3],
+    pub(crate) idle: DisplayIdle,
+    pub(crate) hotplug_seq: c_uint,
 }
 // All fields have valid all-zero representations. No Rust references to this mutable global
 // cross a host call; its lifetime and single-threaded use match the compositor's former C state.
@@ -31,6 +31,9 @@ static mut STATE: DisplayState = DisplayState {
     kelvin: 6500,
     ..unsafe { std::mem::zeroed() }
 };
+pub(crate) fn state_ptr() -> *mut DisplayState {
+    ptr::addr_of_mut!(STATE)
+}
 #[no_mangle]
 unsafe extern "C" fn axia_display_state_checked(
     size: usize,
@@ -58,5 +61,5 @@ unsafe extern "C" fn axia_display_state_checked(
     if slice::from_raw_parts(offsets, n) != expected {
         return ptr::null_mut();
     }
-    ptr::addr_of_mut!(STATE)
+    state_ptr()
 }

@@ -50,11 +50,11 @@ pub(crate) unsafe extern "C" fn axia_display_sync_mark(s: *mut DisplaySync) {
     }
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_sync_dirty(s: *const DisplaySync) -> c_int {
+pub(crate) unsafe extern "C" fn axia_display_sync_dirty(s: *const DisplaySync) -> c_int {
     s.as_ref().map_or(0, |s| c_int::from(s.dirty != 0))
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_sync_take(s: *mut DisplaySync) -> c_int {
+pub(crate) unsafe extern "C" fn axia_display_sync_take(s: *mut DisplaySync) -> c_int {
     let Some(s) = s.as_mut() else {
         return 0;
     };
@@ -719,7 +719,7 @@ unsafe extern "C" fn axia_display_config_load(
 
 /// Atomically replace the settings file; never follows a temporary-file symlink.
 #[no_mangle]
-unsafe extern "C" fn axia_display_config_store(
+pub(crate) unsafe extern "C" fn axia_display_config_store(
     path: *const c_char,
     conf: *const Conf,
     capture: c_int,
