@@ -75,3 +75,10 @@ build/display-gamma-test: tests/display_gamma_test.rs src/hw/night.h $(CODEC_LIB
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test $< -L native=$(abspath $(dir $(CODEC_LIB))) -o $@
 	./$@ || { rm -f $@; exit 1; }
+# Night Light integration with simulated KMS heads and reentrant host callbacks.
+test test-platform: build/display-light-test
+build/display-light-test: tests/display_light_test.rs src/hw/display.c src/hw/night.h $(HW_HDR) build/gen/profile.h $(CODEC_LIB)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -fPIC -ffunction-sections -fdata-sections -c src/hw/display.c -o build/display-light-host.o
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/display-light-host.o -C link-arg=$(abspath $(CODEC_LIB)) -C link-arg=-lm -o $@
+	./$@ || { rm -f $@; exit 1; }

@@ -3,7 +3,7 @@ use std::{ffi::c_int, ptr};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Rect {
+pub(crate) struct Rect {
     x0: c_int,
     y0: c_int,
     x1: c_int,
@@ -12,7 +12,7 @@ struct Rect {
 
 /// `pixels` covers `height` rows of `stride` pixels; `lut` contains 3 × 256 bytes.
 #[no_mangle]
-unsafe extern "C" fn axia_display_apply_tint(
+pub(crate) unsafe extern "C" fn axia_display_apply_tint(
     pixels: *mut u32,
     width: c_int,
     height: c_int,

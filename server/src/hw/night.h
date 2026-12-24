@@ -17,6 +17,8 @@ void night_temp_rgb(int kelvin, double *r, double *g, double *b);
 /* Gamma ramp of n entries per channel (0..65535) for these gains and brightness (0..1). */
 void night_ramp(int n, double r, double g, double b, double bright, uint16_t *red, uint16_t *green, uint16_t *blue);
 
+void axia_display_apply_tint_all(void);
+
 /* Returns flags: software tint (1), neutral gamma reset failed (2); -1 invalid. */
 int axia_display_apply_gamma(int kelvin, int force_software, void *const *heads, int n, uint8_t *lut,
     int (*size)(void *), int (*set)(void *, int, const uint16_t *, const uint16_t *, const uint16_t *));

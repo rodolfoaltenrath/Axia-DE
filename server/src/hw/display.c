@@ -37,7 +37,6 @@ static inline DisplayState *state(void) { return cached_state ? cached_state : s
 #define D (*state())
 _Static_assert(NIGHT_K_MAX == 6500, "update Rust display state default");
 
-static void apply_tint_all(void);
 static int save_now(void);
 
 static double now_ms(void) {
@@ -48,13 +47,6 @@ static double now_ms(void) {
 
 static Kms *kms(void) { return D.host && D.host->kms ? D.host->kms() : NULL; }
 static void event(const char *kind, const char *json) { if (D.host && D.host->event) D.host->event(kind, json); }
-static int heads(Kms **out, int max) {
-    if (D.host && D.host->heads) return D.host->heads(out, max);
-    Kms *k = kms();
-    if (!k || max < 1) return 0;
-    out[0] = k;
-    return 1;
-}
 static void notify_list(void) {
     char *j = display_list_json();
     if (j) { event("display", j); free(j); }
@@ -103,47 +95,8 @@ void display_resync_done(int ok, const DisplayPlan *applied) {
         fprintf(stderr, "displays: the new configuration failed; restoring the previous one\n");
     if (applied) D.cur = *applied;
     if (axia_display_sync_take_save(&D.sync)) save_now();
-    apply_tint_all();
+    axia_display_apply_tint_all();
     notify_list();
-}
-
-/* ---- Night Light ---- */
-
-static int gamma_size(void *head) { return kms_gamma_size(head); }
-static int gamma_set(void *head, int n, const uint16_t *r, const uint16_t *g, const uint16_t *b) {
-    return kms_set_gamma(head, n, r, g, b);
-}
-static void apply_tint(void) { apply_tint_all(); }
-static void apply_tint_all(void) {
-    Kms *hs[OUT_MAX];
-    int nh = heads(hs, OUT_MAX);
-    int was_soft = D.soft;
-    D.soft = 0;
-    void *handles[OUT_MAX];
-    if (nh < 0 || nh > OUT_MAX) nh = 0;
-    for (int i = 0; i < nh; i++) handles[i] = hs[i];
-    int flags = axia_display_apply_gamma(D.kelvin, getenv("LORD_SOFT_GAMMA") != NULL,
-        handles, nh, &D.lut[0][0], gamma_size, gamma_set);
-    if (flags >= 0) D.soft = (flags & 1) != 0;
-    if (flags > 0 && (flags & 2)) fprintf(stderr, "displays: failed to restore neutral gamma on a display\n");
-    if ((D.soft || was_soft) && D.host && D.host->redraw) D.host->redraw();
-    if (D.soft != was_soft) {                   /* Settings shows when the tint is by software */
-        char *j = display_list_json();
-        if (j) { event("display", j); free(j); }
-    }
-}
-
-void display_set_temperature(int kelvin) {
-    if (kelvin < NIGHT_K_MIN) kelvin = NIGHT_K_MIN;
-    if (kelvin > NIGHT_K_MAX) kelvin = NIGHT_K_MAX;
-    if (kelvin == D.kelvin) return;
-    D.kelvin = kelvin;
-    apply_tint();
-}
-
-void display_tint(Canvas *c, Rect r) {
-    if (!D.soft) return;
-    axia_display_apply_tint(c->px, c->w, c->h, c->stride, r, &D.lut[0][0]);
 }
 
 /* ---- outputs, modes ---- */
@@ -197,7 +150,7 @@ static int save_now(void) {
 void display_attached(void) {
     axia_display_idle_attached(&D.idle, now_ms());
     axia_display_sync_mark(&D.sync);                        /* the other displays (and their saved modes) */
-    apply_tint_all();
+    axia_display_apply_tint_all();
     notify_list();
 }
 

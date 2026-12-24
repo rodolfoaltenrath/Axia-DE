@@ -45,7 +45,7 @@ unsafe fn set_ramp(head: *mut c_void, n: usize, rgb: (f64, f64, f64), set: Gamma
 /// Returns bit 1 for software tint and bit 2 if neutral hardware reset failed.
 /// `heads` has at most four valid backend handles, `lut` has 768 writable bytes.
 #[no_mangle]
-unsafe extern "C" fn axia_display_apply_gamma(
+pub(crate) unsafe extern "C" fn axia_display_apply_gamma(
     kelvin: c_int,
     force_software: c_int,
     heads: *const *mut c_void,

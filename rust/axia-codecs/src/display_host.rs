@@ -1,11 +1,12 @@
 //! Public display entry points that no longer need a C implementation.
 //! Access is confined to the compositor thread; no Rust borrow is held over host callbacks.
 use crate::{
-    display_actions, display_config,
+    display_actions, display_config, display_gamma,
     display_identity::{ConnectorName, Output},
     display_idle,
     display_plan::{self, DisplayPlan},
     display_state::state_ptr,
+    display_tint,
     edid::ModeInfo,
 };
 use std::{
@@ -22,6 +23,15 @@ struct Host {
 extern "C" {
     fn kms_connector_type_name(t: u32) -> *const c_char;
     fn kms_dpms(head: *mut c_void, on: c_int) -> c_int;
+    fn kms_gamma_size(head: *mut c_void) -> c_int;
+    fn kms_set_gamma(
+        head: *mut c_void,
+        n: c_int,
+        r: *const u16,
+        g: *const u16,
+        b: *const u16,
+    ) -> c_int;
+    fn display_list_json() -> *mut c_char;
 }
 unsafe fn kms() -> *mut c_void {
     let s = state_ptr();
@@ -286,4 +296,94 @@ unsafe extern "C" fn display_tick(now: f64) {
 unsafe extern "C" fn display_is_off() -> c_int {
     let s = state_ptr();
     display_idle::axia_display_idle_is_off(ptr::addr_of!((*s).idle))
+}
+
+#[repr(C)]
+struct Canvas {
+    pixels: *mut u32,
+    width: c_int,
+    height: c_int,
+    stride: c_int,
+    clip: display_tint::Rect,
+}
+unsafe fn notify_display() {
+    let json = display_list_json();
+    if json.is_null() {
+        return;
+    }
+    let s = state_ptr();
+    let host = ptr::read(ptr::addr_of!((*s).host)).cast::<Host>();
+    if !host.is_null() {
+        if let Some(event) = ptr::read(ptr::addr_of!((*host).event)) {
+            event(c"display".as_ptr(), json);
+        }
+    }
+    libc::free(json.cast());
+}
+/// Host callbacks can reenter this function; no Rust reference to shared state crosses them.
+#[no_mangle]
+unsafe extern "C" fn axia_display_apply_tint_all() {
+    let mut values = [ptr::null_mut(); 4];
+    let mut n = heads(values.as_mut_ptr(), 4);
+    let s = state_ptr();
+    let soft = ptr::addr_of_mut!((*s).soft);
+    let previous = ptr::read(soft);
+    ptr::write(soft, 0);
+    if !(0..=4).contains(&n) {
+        n = 0;
+    }
+    let kelvin = ptr::read(ptr::addr_of!((*s).kelvin));
+    let forced = c_int::from(!libc::getenv(c"LORD_SOFT_GAMMA".as_ptr()).is_null());
+    let flags = display_gamma::axia_display_apply_gamma(
+        kelvin,
+        forced,
+        values.as_ptr(),
+        n,
+        ptr::addr_of_mut!((*s).lut).cast(),
+        Some(kms_gamma_size),
+        Some(kms_set_gamma),
+    );
+    if flags >= 0 {
+        ptr::write(soft, c_int::from(flags & 1 != 0));
+    }
+    if flags > 0 && flags & 2 != 0 {
+        let msg = b"displays: failed to restore neutral gamma on a display\n";
+        libc::write(libc::STDERR_FILENO, msg.as_ptr().cast(), msg.len());
+    }
+    if ptr::read(soft) != 0 || previous != 0 {
+        idle_redraw(ptr::null_mut());
+    }
+    if ptr::read(soft) != previous {
+        notify_display();
+    }
+}
+#[no_mangle]
+unsafe extern "C" fn display_set_temperature(kelvin: c_int) {
+    let value = kelvin.clamp(1900, 6500);
+    let s = state_ptr();
+    let target = ptr::addr_of_mut!((*s).kelvin);
+    if ptr::read(target) == value {
+        return;
+    }
+    ptr::write(target, value);
+    axia_display_apply_tint_all();
+}
+#[no_mangle]
+unsafe extern "C" fn display_tint(canvas: *mut Canvas, rect: display_tint::Rect) {
+    let s = state_ptr();
+    if ptr::read(ptr::addr_of!((*s).soft)) == 0 || canvas.is_null() {
+        return;
+    }
+    let pixels = ptr::read(ptr::addr_of!((*canvas).pixels));
+    let width = ptr::read(ptr::addr_of!((*canvas).width));
+    let height = ptr::read(ptr::addr_of!((*canvas).height));
+    let stride = ptr::read(ptr::addr_of!((*canvas).stride));
+    display_tint::axia_display_apply_tint(
+        pixels,
+        width,
+        height,
+        stride,
+        rect,
+        ptr::addr_of!((*s).lut).cast(),
+    );
 }
