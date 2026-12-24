@@ -61,7 +61,7 @@ WL_OBJ  := build/gen/xdg-shell-protocol.o build/gen/xdg-decoration-unstable-v1-p
 # dmabuf, presentation, viewporter and mouse for games (M7/GPU): they also work on the CPU path
 WL_MORE := staging/xdg-activation/xdg-activation-v1 stable/linux-dmabuf/linux-dmabuf-v1 stable/presentation-time/presentation-time \
            unstable/tablet/tablet-unstable-v2 \
-           staging/fractional-scale/fractional-scale-v1 unstable/xdg-output/xdg-output-unstable-v1 \
+           unstable/xdg-output/xdg-output-unstable-v1 \
            unstable/primary-selection/primary-selection-unstable-v1
 WL_GEN  += $(foreach p,$(WL_MORE),build/gen/$(notdir $(p))-protocol.h)
 WL_OBJ  += $(foreach p,$(WL_MORE),build/gen/$(notdir $(p))-protocol.o)
@@ -263,6 +263,17 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# Fractional scale and surface lifetime through a real Wayland socket.
+.PHONY: test-wl-fractional-scale
+test test-platform: test-wl-fractional-scale
+test-wl-fractional-scale: build/wl-fractional-scale-test
+	./$<
+build/wl-fractional-fixture.o: tests/wl_fractional_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+build/wl-fractional-scale-test: tests/wl_fractional_scale_test.rs build/wl-fractional-fixture.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-fractional-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
+
 # Cursor shape, client focus and protocol validation over Wayland sockets.
 .PHONY: test-wl-cursor-shape
 test test-platform: test-wl-cursor-shape

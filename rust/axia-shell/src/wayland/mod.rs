@@ -22,3 +22,4 @@ mod ptrlock;
 mod pointer_constraints;
 mod idle_inhibit;
 mod cursor_shape;
+mod fractional_scale;

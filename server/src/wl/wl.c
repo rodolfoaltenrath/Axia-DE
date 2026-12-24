@@ -44,7 +44,6 @@
 #include "xdg-decoration-unstable-v1-protocol.h"
 #include "linux-dmabuf-v1-protocol.h"
 #include "presentation-time-protocol.h"
-#include "fractional-scale-v1-protocol.h"
 #include "xdg-output-unstable-v1-protocol.h"
 #include "primary-selection-unstable-v1-protocol.h"
 #include "xwm.h"
@@ -93,6 +92,15 @@ int axia_tearing_current(const void *state);
 void axia_tearing_surface_gone(void *state);
 extern const struct wl_interface axia_tearing_manager_interface;
 void axia_wl_bind_tearing(struct wl_client *, void *, uint32_t, uint32_t);
+
+/* Rust owns the fractional-scale object and preferred percentage. */
+typedef struct { struct wl_resource *object; int preferred; } AxiaFractional;
+int axia_fractional_preferred(const AxiaFractional *state);
+int axia_fractional_has_object(const AxiaFractional *state);
+int axia_fractional_set_preferred(AxiaFractional *state, int pct);
+void axia_fractional_surface_gone(AxiaFractional *state);
+extern const struct wl_interface axia_fractional_manager_interface;
+void axia_wl_bind_fractional(struct wl_client *, void *, uint32_t, uint32_t);
 
 /* Surface storage is shared with Rust until wl_surface itself migrates. */
 typedef struct {
@@ -167,9 +175,8 @@ struct Surf {
      * enter/leave, bit = output slot) and the scale it should render at (fractional-scale-v1,
      * preferred_buffer_scale) */
     int bscale, p_bscale, p_transform;
-    struct wl_resource *frac;
+    AxiaFractional fractional;
     unsigned outmask;
-    int pref_scale;
     int logged_ratio;               /* buffer px per logical px ×100, last logged (docs/DISPLAYS.md) */
     /* an X11 window (Xwayland): its window manager record, and for a menu or tooltip its place */
     XWin *xw;
@@ -746,7 +753,7 @@ static void surface_gone(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, tmp, &s->sent_feedback) { wp_presentation_feedback_send_discarded(cb); wl_resource_destroy(cb); }
     axia_viewport_surface_gone(&s->viewport);
     axia_tearing_surface_gone(&s->tearing);
-    if (s->frac) wl_resource_set_user_data(s->frac, NULL);
+    axia_fractional_surface_gone(&s->fractional);
     if (s->kde) wl_resource_set_user_data(s->kde, NULL);
     if (s->deco) wl_resource_set_user_data(s->deco, NULL);
     if (s->node) damage_node(s);
@@ -915,33 +922,10 @@ static void bind_xdg_output_mgr(struct wl_client *c, void *data, uint32_t ver, u
     wl_resource_set_implementation(r, &xdg_output_mgr_impl, NULL, NULL);
 }
 
-/* fractional-scale-v1: the exact scale (×120) for each surface */
-static void fs1_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static const struct wp_fractional_scale_v1_interface frac_impl = { .destroy = fs1_destroy };
-static void frac_gone(struct wl_resource *r) {
-    Surf *s = wl_resource_get_user_data(r);
-    if (s) s->frac = NULL;
-}
 static int pointer_scale = 100;         /* the display under the pointer: where a new window opens */
-static void fsm_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void fsm_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface) {
-    Surf *s = wl_resource_get_user_data(surface);
-    if (s && s->frac) { wl_resource_post_error(r, WP_FRACTIONAL_SCALE_MANAGER_V1_ERROR_FRACTIONAL_SCALE_EXISTS, "already has one"); return; }
-    struct wl_resource *f = wl_resource_create(c, &wp_fractional_scale_v1_interface, wl_resource_get_version(r), id);
-    if (!f) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(f, &frac_impl, s, frac_gone);
-    if (!s) return;
-    s->frac = f;
-    int sc = s->pref_scale ? s->pref_scale : pointer_scale;
-    wp_fractional_scale_v1_send_preferred_scale(f, (uint32_t)(sc * 120 / 100));
-}
-static const struct wp_fractional_scale_manager_v1_interface frac_mgr_impl = { .destroy = fsm_destroy, .get_fractional_scale = fsm_get };
-static void bind_frac_mgr(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &wp_fractional_scale_manager_v1_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &frac_mgr_impl, NULL, NULL);
-}
+/* Access to the remaining C surface storage while wl_surface migrates. */
+AxiaFractional *axia_fractional_state(Surf *s) { return s ? &s->fractional : NULL; }
+int axia_fractional_pointer_scale(void) { return pointer_scale; }
 
 static void surface_leave_slot(int slot);
 static void fs_follow_outputs(void);
@@ -1017,9 +1001,7 @@ static void send_enter_leave(Surf *s, unsigned mask) {
 }
 
 static void set_pref_scale(Surf *s, int pct) {
-    if (s->pref_scale == pct) return;
-    s->pref_scale = pct;
-    if (s->frac) wp_fractional_scale_v1_send_preferred_scale(s->frac, (uint32_t)(pct * 120 / 100));
+    if (!axia_fractional_set_preferred(&s->fractional, pct)) return;
     if (wl_resource_get_version(s->res) >= 6) wl_surface_send_preferred_buffer_scale(s->res, int_scale(pct));
 }
 
@@ -1037,7 +1019,7 @@ static void surface_outputs(Surf *s, float x, float y, int depth) {
     }
     if (mask != s->outmask) send_enter_leave(s, mask);
     if (best) set_pref_scale(s, best);
-    else if (!s->pref_scale) set_pref_scale(s, pointer_scale);
+    else if (!axia_fractional_preferred(&s->fractional)) set_pref_scale(s, pointer_scale);
     for (int k = 0; k < s->nkids; k++) surface_outputs(s->kids[k], x + s->kids[k]->sx, y + s->kids[k]->sy, depth + 1);
 }
 
@@ -2023,7 +2005,7 @@ static void surface_commit_role(Surf *s) {
             s->logged_ratio = ratio;
             fprintf(stderr, "wayland: %s: buffer %dx%d for %dx%d logical (%.2fx; buffer_scale %d, viewport %s, fractional %s, preferred %d%%)\n",
                     s->app_id[0] ? s->app_id : "?", s->w, s->h, s->lw, s->lh, ratio / 100.0, s->bscale, axia_viewport_has_object(&s->viewport) ? "yes" : "no",
-                    s->frac ? "yes" : "no", s->pref_scale);
+                    axia_fractional_has_object(&s->fractional) ? "yes" : "no", axia_fractional_preferred(&s->fractional));
         }
     }
     if (s->role == R_TOPLEVEL) {
@@ -3586,7 +3568,7 @@ int wl_start(void) {
     wl_global_create(dpy, &wl_compositor_interface, 6, NULL, bind_compositor);
     wl_global_create(dpy, &wl_subcompositor_interface, 1, NULL, axia_wl_bind_subcompositor);
     wl_global_create(dpy, &zxdg_output_manager_v1_interface, 3, NULL, bind_xdg_output_mgr);
-    wl_global_create(dpy, &wp_fractional_scale_manager_v1_interface, 1, NULL, bind_frac_mgr);
+    wl_global_create(dpy, &axia_fractional_manager_interface, 1, NULL, axia_wl_bind_fractional);
     wl_global_create(dpy, &wl_seat_interface, 9, NULL, bind_seat);    /* 8: axis_value120, 9: relative_direction */
     wl_global_create(dpy, &wl_data_device_manager_interface, 3, NULL, bind_ddm);
     wl_list_init(&prim_devices);
