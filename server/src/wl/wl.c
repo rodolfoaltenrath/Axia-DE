@@ -44,7 +44,6 @@
 #include "xdg-decoration-unstable-v1-protocol.h"
 #include "linux-dmabuf-v1-protocol.h"
 #include "presentation-time-protocol.h"
-#include "relative-pointer-unstable-v1-protocol.h"
 #include "pointer-constraints-unstable-v1-protocol.h"
 #include "cursor-shape-v1-protocol.h"
 #include "fractional-scale-v1-protocol.h"
@@ -244,7 +243,6 @@ static int cursor_mode;
 static unsigned cursor_gen;
 
 /* zwp_pointer_constraints / zwp_relative_pointer */
-static struct wl_list rel_pointers;
 typedef struct { struct wl_resource *res; Surf *surf; int lock, active, oneshot, spent; } Constraint;
 static Constraint *constraint;      /* the only active (or pending) one */
 static void constraint_update(void);
@@ -3299,39 +3297,9 @@ void *axia_tearing_state(Surf *s) { return s ? &s->tearing : NULL; }
 
 /* ---- zwp_relative_pointer_v1 and zwp_pointer_constraints_v1 (games with a captured mouse) ---- */
 
-static void relp_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static const struct zwp_relative_pointer_v1_interface relp_impl = { .destroy = relp_destroy };
-static void relm_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void relm_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *pointer) {
-    (void)pointer;
-    struct wl_resource *rp = wl_resource_create(c, &zwp_relative_pointer_v1_interface, wl_resource_get_version(r), id);
-    if (!rp) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(rp, &relp_impl, NULL, link_gone);
-    wl_list_insert(&rel_pointers, wl_resource_get_link(rp));
-}
-static const struct zwp_relative_pointer_manager_v1_interface relm_impl = { .destroy = relm_destroy, .get_relative_pointer = relm_get };
-static void bind_relm(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &zwp_relative_pointer_manager_v1_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &relm_impl, NULL, NULL);
-}
-
-/* Relative motion (no acceleration or edges): main.c sends it with every motion. */
-void wl_pointer_relative(double dx, double dy) {
-    if (!dpy || !pointer_focus || (dx == 0 && dy == 0)) return;
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    uint64_t us = (uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000;
-    struct wl_resource *rp, *p;
-    int sent = 0;
-    FOR_CLIENT(&rel_pointers, pointer_focus->client, rp) {
-        zwp_relative_pointer_v1_send_relative_motion(rp, (uint32_t)(us >> 32), (uint32_t)us, wl_fixed_from_double(dx),
-                                                     wl_fixed_from_double(dy), wl_fixed_from_double(dx), wl_fixed_from_double(dy));
-        sent = 1;
-    }
-    if (sent) FOR_CLIENT(&pointers, pointer_focus->client, p) if (wl_resource_get_version(p) >= 5) wl_pointer_send_frame(p);
-}
+/* Relative pointer protocol and motion dispatch are implemented in Rust. */
+extern const struct wl_interface axia_relative_pointer_manager_interface;
+void axia_wl_bind_relative_pointer(struct wl_client *, void *, uint32_t, uint32_t);
 
 static void constraint_send(Constraint *k, int on) {
     if (!k->res) return;
@@ -3748,7 +3716,6 @@ int wl_start(void) {
     wl_global_create(dpy, &xdg_activation_v1_interface, 1, NULL, bind_activation);
     wl_global_create(dpy, &xdg_wm_base_interface, 6, NULL, bind_wm_base);
     wl_global_create(dpy, &zxdg_decoration_manager_v1_interface, 1, NULL, bind_decm);
-    wl_list_init(&rel_pointers);
     wl_list_init(&feedbacks);
     if (gpu_active()) ngpu_fmt = gpu_formats(gpu_fmt_cache, 256);
     gpu_set_hooks(wl_gpu_lost, wl_gpu_changed);
@@ -3756,7 +3723,7 @@ int wl_start(void) {
     wl_global_create(dpy, &wp_presentation_interface, 1, NULL, bind_presentation);
     wl_global_create(dpy, &axia_viewporter_interface, 1, NULL, axia_wl_bind_viewporter);
     wl_global_create(dpy, &axia_tearing_manager_interface, 1, NULL, axia_wl_bind_tearing);   /* games: no wait for the vblank */
-    wl_global_create(dpy, &zwp_relative_pointer_manager_v1_interface, 1, NULL, bind_relm);
+    wl_global_create(dpy, &axia_relative_pointer_manager_interface, 1, NULL, axia_wl_bind_relative_pointer);
     wl_global_create(dpy, &zwp_pointer_constraints_v1_interface, 1, NULL, bind_consm);
     wl_global_create(dpy, &wp_cursor_shape_manager_v1_interface, 1, NULL, bind_csm);   /* cursors by name */
     wl_global_create(dpy, &zwp_idle_inhibit_manager_v1_interface, 1, NULL, bind_iim);  /* video keeps the screen on */

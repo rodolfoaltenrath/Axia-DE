@@ -60,7 +60,7 @@ WL_GEN  := build/gen/xdg-shell-protocol.h build/gen/xdg-decoration-unstable-v1-p
 WL_OBJ  := build/gen/xdg-shell-protocol.o build/gen/xdg-decoration-unstable-v1-protocol.o
 # dmabuf, presentation, viewporter and mouse for games (M7/GPU): they also work on the CPU path
 WL_MORE := staging/xdg-activation/xdg-activation-v1 stable/linux-dmabuf/linux-dmabuf-v1 stable/presentation-time/presentation-time \
-           unstable/relative-pointer/relative-pointer-unstable-v1 unstable/pointer-constraints/pointer-constraints-unstable-v1 \
+           unstable/pointer-constraints/pointer-constraints-unstable-v1 \
            staging/cursor-shape/cursor-shape-v1 unstable/tablet/tablet-unstable-v2 \
            staging/fractional-scale/fractional-scale-v1 unstable/xdg-output/xdg-output-unstable-v1 \
            unstable/primary-selection/primary-selection-unstable-v1 unstable/idle-inhibit/idle-inhibit-unstable-v1
@@ -264,6 +264,14 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# Relative pointer protocol, focus and frame dispatch through real Wayland sockets.
+.PHONY: test-wl-relative-pointer
+test test-platform: test-wl-relative-pointer
+test-wl-relative-pointer: build/wl-relative-pointer-test
+	./$<
+build/wl-relative-pointer-test: tests/wl_relative_pointer_test.rs $(RUST_LIB)
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test $< -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 # Viewport protocol, state transitions and surface lifetime through a real socket.
 .PHONY: test-wl-viewport
 test test-platform: test-wl-viewport
@@ -654,7 +662,7 @@ build/sound-cli: tests/sound_cli.c src/sound/snd.h $(RUST_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/sound_cli.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 # Test Wayland app with dmabuf (udmabuf): see docs/GPU.md. Needs libwayland-client.
 CLIENT_PROTO := stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1 stable/linux-dmabuf/linux-dmabuf-v1 stable/presentation-time/presentation-time \
-                unstable/relative-pointer/relative-pointer-unstable-v1 unstable/pointer-constraints/pointer-constraints-unstable-v1 \
+                unstable/pointer-constraints/pointer-constraints-unstable-v1 \
                 unstable/pointer-gestures/pointer-gestures-unstable-v1 unstable/primary-selection/primary-selection-unstable-v1 \
                 stable/viewporter/viewporter staging/fractional-scale/fractional-scale-v1 unstable/xdg-output/xdg-output-unstable-v1 \
                 stable/tablet/tablet-v2 staging/cursor-shape/cursor-shape-v1 unstable/idle-inhibit/idle-inhibit-unstable-v1

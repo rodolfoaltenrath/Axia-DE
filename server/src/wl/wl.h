@@ -1,4 +1,4 @@
-/* wl.h — axia-server's Wayland compositor: GTK and Qt apps as LordOS windows (see wl.c). */
+/* wl.h — axia-server's Wayland compositor: GTK and Qt apps as Axia windows (see wl.c). */
 #ifndef LORD_WL_H
 #define LORD_WL_H
 
@@ -100,7 +100,7 @@ void wl_set_drm_device(dev_t dev);          /* DRM device for linux-dmabuf (CPU 
 void wl_pointer_relative(double dx, double dy);
 int  wl_pointer_locked(void);
 void wl_pointer_confine(int *x, int *y);
-/* Cursor requested by the app under the pointer: 0 = LordOS's, 1 = image (ARGB px), 2 = hidden.
+/* Cursor requested by the app under the pointer: 0 = Axia's, 1 = image (ARGB px), 2 = hidden.
  * gen changes when it must be redrawn. */
 int  wl_cursor(const uint32_t **px, int *w, int *h, int *hx, int *hy, unsigned *gen);
 
