@@ -161,6 +161,9 @@ most five minutes apart otherwise); no JavaScript timer drives it.
   tinted too. Without a LUT (virtio-gpu, some ARM boards) a 3×256 table is applied by software to
   each damaged rectangle while copying the frame, and the page says so; the cursor is not tinted
   then, and the GPU path is not tinted (pending: a multiply pass in `gpu.c`).
+  Rust selects the hardware or software path. If applying a hardware ramp fails after another
+  display has accepted it, it attempts to restore neutral ramps before enabling software tint;
+  a failed reset is logged because the backend may leave a display tinted twice.
 
 
   Schedule: off, **sunset to sunrise** or **custom hours**, with a 30-minute fade, plus "Turn on

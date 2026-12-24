@@ -217,40 +217,23 @@ int display_cpu_only(void) {
 
 /* ---- Night Light ---- */
 
+static int gamma_size(void *head) { return kms_gamma_size(head); }
+static int gamma_set(void *head, int n, const uint16_t *r, const uint16_t *g, const uint16_t *b) {
+    return kms_set_gamma(head, n, r, g, b);
+}
 static void apply_tint(void) { apply_tint_all(); }
 static void apply_tint_all(void) {
     Kms *hs[OUT_MAX];
     int nh = heads(hs, OUT_MAX);
-    double r, g, b;
-    night_temp_rgb(D.kelvin, &r, &g, &b);
     int was_soft = D.soft;
     D.soft = 0;
-    /* hardware gamma only if every display has a LUT; otherwise the software tint for all of them
-     * (and the LUTs that exist stay neutral, so nothing is tinted twice) */
-    int hw = nh > 0 && !getenv("LORD_SOFT_GAMMA");
-    for (int i = 0; i < nh && hw; i++) { int gs = kms_gamma_size(hs[i]); if (gs <= 1 || gs > 4096) hw = 0; }
-    int gs = 0;
-    for (int i = 0; i < nh; i++) {
-        int n = kms_gamma_size(hs[i]);
-        if (n <= 1 || n > 4096) continue;
-        uint16_t *ramp = malloc((size_t)n * 3 * sizeof *ramp);
-        if (!ramp) { hw = 0; continue; }
-        double rr = hw ? r : 1, gg = hw ? g : 1, bb = hw ? b : 1;
-        night_ramp(n, rr, gg, bb, 1, ramp, ramp + n, ramp + 2 * n);
-        if (kms_set_gamma(hs[i], n, ramp, ramp + n, ramp + 2 * n)) hw = 0;
-        free(ramp);
-    }
-    if (hw) gs = 1;
-    if (!gs && D.kelvin != NIGHT_K_MAX) {
-        uint16_t R[256], G[256], B[256];
-        night_ramp(256, r, g, b, 1, R, G, B);
-        for (int i = 0; i < 256; i++) {
-            D.lut[0][i] = (uint8_t)(R[i] >> 8);
-            D.lut[1][i] = (uint8_t)(G[i] >> 8);
-            D.lut[2][i] = (uint8_t)(B[i] >> 8);
-        }
-        D.soft = 1;
-    }
+    void *handles[OUT_MAX];
+    if (nh < 0 || nh > OUT_MAX) nh = 0;
+    for (int i = 0; i < nh; i++) handles[i] = hs[i];
+    int flags = axia_display_apply_gamma(D.kelvin, getenv("LORD_SOFT_GAMMA") != NULL,
+        handles, nh, &D.lut[0][0], gamma_size, gamma_set);
+    if (flags >= 0) D.soft = (flags & 1) != 0;
+    if (flags > 0 && (flags & 2)) fprintf(stderr, "displays: failed to restore neutral gamma on a display\n");
     if ((D.soft || was_soft) && D.host && D.host->redraw) D.host->redraw();
     if (D.soft != was_soft) {                   /* Settings shows when the tint is by software */
         char *j = display_list_json();

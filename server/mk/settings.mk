@@ -48,3 +48,9 @@ build/display-tint-test: tests/display_tint_test.rs src/hw/night.h $(CODEC_LIB)
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test $< -L native=$(abspath $(dir $(CODEC_LIB))) -o $@
 	./$@ || { rm -f $@; exit 1; }
+# Gamma selection and recovery with simulated display backends.
+test: build/display-gamma-test
+build/display-gamma-test: tests/display_gamma_test.rs src/hw/night.h $(CODEC_LIB)
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test $< -L native=$(abspath $(dir $(CODEC_LIB))) -o $@
+	./$@ || { rm -f $@; exit 1; }

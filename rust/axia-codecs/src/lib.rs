@@ -395,3 +395,6 @@ mod display_rotation;
 
 #[cfg(not(feature = "secure-memory"))]
 mod display_tint;
+
+#[cfg(not(feature = "secure-memory"))]
+mod display_gamma;
