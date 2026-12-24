@@ -263,6 +263,17 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# xdg_positioner requests and popup geometry through a real Wayland socket.
+.PHONY: test-wl-positioner
+test test-platform: test-wl-positioner
+test-wl-positioner: build/wl-positioner-test
+	./$<
+build/wl-positioner-fixture.o: tests/wl_positioner_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+build/wl-positioner-test: tests/wl_positioner_protocol_test.rs build/wl-positioner-fixture.o build/wl-decoration-xdg.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-positioner-fixture.o -C link-arg=build/wl-decoration-xdg.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
+
 # XDG/KDE decorations and surface lifetime through a real Wayland socket.
 .PHONY: test-wl-decoration
 test test-platform: test-wl-decoration

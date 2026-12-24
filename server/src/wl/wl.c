@@ -128,6 +128,11 @@ extern const struct wl_interface axia_kde_decoration_manager_interface;
 void axia_wl_bind_decoration(struct wl_client *, void *, uint32_t, uint32_t);
 void axia_wl_bind_kde_decoration(struct wl_client *, void *, uint32_t, uint32_t);
 
+/* Positioner requests and popup geometry are owned in Rust. */
+typedef struct { int x, y, width, height; } AxiaPosition;
+void axia_wl_positioner_create(struct wl_client *, struct wl_resource *, uint32_t);
+int axia_positioner_place(const void *, int bounded, float ox, float oy, float width, float height, AxiaPosition *out);
+
 /* Surface storage is shared with Rust until wl_surface itself migrates. */
 typedef struct {
     struct wl_resource *object;
@@ -1519,100 +1524,22 @@ static void bind_pdm(struct wl_client *c, void *data, uint32_t ver, uint32_t id)
 
 /* ---- xdg_positioner ---- */
 
-typedef struct {
-    int w, h, ax, ay, aw, ah, anchor, gravity, constraint, ox, oy;
-} Positioner;
-
-static void pos_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void pos_size(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h) {
-    (void)c; Positioner *p = wl_resource_get_user_data(r); p->w = w; p->h = h;
-}
-static void pos_rect(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
-    (void)c; Positioner *p = wl_resource_get_user_data(r); p->ax = x; p->ay = y; p->aw = w; p->ah = h;
-}
-static void pos_anchor(struct wl_client *c, struct wl_resource *r, uint32_t a) { (void)c; ((Positioner *)wl_resource_get_user_data(r))->anchor = (int)a; }
-static void pos_gravity(struct wl_client *c, struct wl_resource *r, uint32_t g) { (void)c; ((Positioner *)wl_resource_get_user_data(r))->gravity = (int)g; }
-static void pos_constraint(struct wl_client *c, struct wl_resource *r, uint32_t k) { (void)c; ((Positioner *)wl_resource_get_user_data(r))->constraint = (int)k; }
-static void pos_offset(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y) {
-    (void)c; Positioner *p = wl_resource_get_user_data(r); p->ox = x; p->oy = y;
-}
-static void pos_reactive(struct wl_client *c, struct wl_resource *r) { (void)c; (void)r; }
-static void pos_parent_size(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h) { (void)c; (void)r; (void)w; (void)h; }
-static void pos_parent_conf(struct wl_client *c, struct wl_resource *r, uint32_t s) { (void)c; (void)r; (void)s; }
-static const struct xdg_positioner_interface positioner_impl = {
-    .destroy = pos_destroy, .set_size = pos_size, .set_anchor_rect = pos_rect, .set_anchor = pos_anchor,
-    .set_gravity = pos_gravity, .set_constraint_adjustment = pos_constraint, .set_offset = pos_offset,
-    .set_reactive = pos_reactive, .set_parent_size = pos_parent_size, .set_parent_configure = pos_parent_conf,
-};
-static void pos_gone(struct wl_resource *r) { free(wl_resource_get_user_data(r)); }
-
-static int has_left(int e) { return e == XDG_POSITIONER_ANCHOR_LEFT || e == XDG_POSITIONER_ANCHOR_TOP_LEFT || e == XDG_POSITIONER_ANCHOR_BOTTOM_LEFT; }
-static int has_right(int e) { return e == XDG_POSITIONER_ANCHOR_RIGHT || e == XDG_POSITIONER_ANCHOR_TOP_RIGHT || e == XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT; }
-static int has_top(int e) { return e == XDG_POSITIONER_ANCHOR_TOP || e == XDG_POSITIONER_ANCHOR_TOP_LEFT || e == XDG_POSITIONER_ANCHOR_TOP_RIGHT; }
-static int has_bottom(int e) { return e == XDG_POSITIONER_ANCHOR_BOTTOM || e == XDG_POSITIONER_ANCHOR_BOTTOM_LEFT || e == XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT; }
-/* (anchor and gravity use the same values) */
-static int flip_v(int e) {
-    switch (e) {
-    case XDG_POSITIONER_ANCHOR_TOP: return XDG_POSITIONER_ANCHOR_BOTTOM;
-    case XDG_POSITIONER_ANCHOR_BOTTOM: return XDG_POSITIONER_ANCHOR_TOP;
-    case XDG_POSITIONER_ANCHOR_TOP_LEFT: return XDG_POSITIONER_ANCHOR_BOTTOM_LEFT;
-    case XDG_POSITIONER_ANCHOR_BOTTOM_LEFT: return XDG_POSITIONER_ANCHOR_TOP_LEFT;
-    case XDG_POSITIONER_ANCHOR_TOP_RIGHT: return XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT;
-    case XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT: return XDG_POSITIONER_ANCHOR_TOP_RIGHT;
-    default: return e;
-    }
-}
-static int flip_h(int e) {
-    switch (e) {
-    case XDG_POSITIONER_ANCHOR_LEFT: return XDG_POSITIONER_ANCHOR_RIGHT;
-    case XDG_POSITIONER_ANCHOR_RIGHT: return XDG_POSITIONER_ANCHOR_LEFT;
-    case XDG_POSITIONER_ANCHOR_TOP_LEFT: return XDG_POSITIONER_ANCHOR_TOP_RIGHT;
-    case XDG_POSITIONER_ANCHOR_TOP_RIGHT: return XDG_POSITIONER_ANCHOR_TOP_LEFT;
-    case XDG_POSITIONER_ANCHOR_BOTTOM_LEFT: return XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT;
-    case XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT: return XDG_POSITIONER_ANCHOR_BOTTOM_LEFT;
-    default: return e;
-    }
-}
-
-static void place(const Positioner *p, int anchor, int gravity, int *x, int *y) {
-    int ax = p->ax + (has_left(anchor) ? 0 : has_right(anchor) ? p->aw : p->aw / 2);
-    int ay = p->ay + (has_top(anchor) ? 0 : has_bottom(anchor) ? p->ah : p->ah / 2);
-    *x = ax - (has_left(gravity) ? p->w : has_right(gravity) ? 0 : p->w / 2) + p->ox;
-    *y = ay - (has_top(gravity) ? p->h : has_bottom(gravity) ? 0 : p->h / 2) + p->oy;
-}
-
-/* Menu position (relative to the parent's window geometry), within the screen. */
-static void position_popup(Surf *s, const Positioner *p) {
-    int x, y;
-    place(p, p->anchor, p->gravity, &x, &y);
-    float ox = 0, oy = 0;
-    if (s->parent && origin(s->parent, &ox, &oy)) {
+/* Popup geometry is calculated in Rust; display and surface placement remain here. */
+static void position_popup(Surf *s, const void *positioner) {
+    float ox = 0, oy = 0, W = 0, H = 0;
+    int bounded = s->parent && origin(s->parent, &ox, &oy);
+    if (bounded) {
         ox += s->parent->gx;
         oy += s->parent->gy;
-        /* within the display the parent is on (its rect, in the parent's terms) */
-        float bx = 0, by = 0, W = ui.width, H = ui.height;
+        float bx = 0, by = 0;
+        W = ui.width; H = ui.height;
         int pslot = slot_for_box(ox, oy, ox + 1, oy + 1);
         if (pslot >= 0) { float rw, rh; oslot_rect(pslot, &bx, &by, &rw, &rh); W = bx + rw; H = by + rh; }
         ox -= bx; oy -= by; W -= bx; H -= by;
-        if ((oy + y + p->h > H || oy + y < 0) && (p->constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y)) {
-            int fx, fy;
-            place(p, flip_v(p->anchor), flip_v(p->gravity), &fx, &fy);
-            if (oy + fy >= 0 && oy + fy + p->h <= H) y = fy;
-        }
-        if ((ox + x + p->w > W || ox + x < 0) && (p->constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X)) {
-            int fx, fy;
-            place(p, flip_h(p->anchor), flip_h(p->gravity), &fx, &fy);
-            if (ox + fx >= 0 && ox + fx + p->w <= W) x = fx;
-        }
-        if (ox + x + p->w > W) x = (int)(W - p->w - ox);       /* swipe */
-        if (oy + y + p->h > H) y = (int)(H - p->h - oy);
-        if (ox + x < 0) x = (int)-ox;
-        if (oy + y < 0) y = (int)-oy;
     }
-    s->pop_x = x;
-    s->pop_y = y;
-    s->conf_w = p->w;
-    s->conf_h = p->h;
+    AxiaPosition p;
+    if (!axia_positioner_place(positioner, bounded, ox, oy, W, H, &p)) return;
+    s->pop_x = p.x; s->pop_y = p.y; s->conf_w = p.width; s->conf_h = p.height;
 }
 
 /* ---- xdg_toplevel ---- */
@@ -1830,12 +1757,6 @@ static void xs_gone(struct wl_resource *r) {
 }
 
 static void wm_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void wm_positioner(struct wl_client *c, struct wl_resource *r, uint32_t id) {
-    Positioner *p = calloc(1, sizeof *p);
-    struct wl_resource *res = p ? wl_resource_create(c, &xdg_positioner_interface, wl_resource_get_version(r), id) : NULL;
-    if (!res) { free(p); wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(res, &positioner_impl, p, pos_gone);
-}
 static void wm_get_xdg_surface(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface) {
     Surf *s = wl_resource_get_user_data(surface);
     struct wl_resource *x = wl_resource_create(c, &xdg_surface_interface, wl_resource_get_version(r), id);
@@ -1845,7 +1766,7 @@ static void wm_get_xdg_surface(struct wl_client *c, struct wl_resource *r, uint3
 }
 static void wm_pong(struct wl_client *c, struct wl_resource *r, uint32_t serial) { (void)c; (void)r; (void)serial; }
 static const struct xdg_wm_base_interface wm_base_impl = {
-    .destroy = wm_destroy, .create_positioner = wm_positioner, .get_xdg_surface = wm_get_xdg_surface, .pong = wm_pong,
+    .destroy = wm_destroy, .create_positioner = axia_wl_positioner_create, .get_xdg_surface = wm_get_xdg_surface, .pong = wm_pong,
 };
 
 static void bind_wm_base(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
