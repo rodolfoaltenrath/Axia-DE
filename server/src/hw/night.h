@@ -6,6 +6,7 @@
 #define LORD_HW_NIGHT_H
 
 #include <stdint.h>
+#include "../canvas.h"
 
 #define NIGHT_K_MIN   1900
 #define NIGHT_K_MAX   6500             /* neutral: gains (1, 1, 1) */
@@ -15,6 +16,9 @@
 void night_temp_rgb(int kelvin, double *r, double *g, double *b);
 /* Gamma ramp of n entries per channel (0..65535) for these gains and brightness (0..1). */
 void night_ramp(int n, double r, double g, double b, double bright, uint16_t *red, uint16_t *green, uint16_t *blue);
+
+/* Apply three 256-entry lookup tables to a clipped canvas region. */
+void axia_display_apply_tint(uint32_t *pixels, int width, int height, int stride, Rect rect, const uint8_t *lut);
 
 /* Sunrise and sunset for a date (y, m 1-12, d) at lat/lon (degrees, east positive), in
  * minutes after midnight UTC (may be < 0 or ≥ 1440). Returns 0, or -1 for polar day/night. */

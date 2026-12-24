@@ -275,18 +275,7 @@ const uint8_t *display_soft_lut(void) { return D.soft ? &D.lut[0][0] : NULL; }
 
 void display_tint(Canvas *c, Rect r) {
     if (!D.soft) return;
-    if (r.x0 < 0) r.x0 = 0;
-    if (r.y0 < 0) r.y0 = 0;
-    if (r.x1 > c->w) r.x1 = c->w;
-    if (r.y1 > c->h) r.y1 = c->h;
-    const uint8_t *lr = D.lut[0], *lg = D.lut[1], *lb = D.lut[2];
-    for (int y = r.y0; y < r.y1; y++) {
-        uint32_t *p = c->px + (size_t)y * c->stride;
-        for (int x = r.x0; x < r.x1; x++) {
-            uint32_t v = p[x];
-            p[x] = (v & 0xff000000u) | (uint32_t)lr[v >> 16 & 255] << 16 | (uint32_t)lg[v >> 8 & 255] << 8 | lb[v & 255];
-        }
-    }
+    axia_display_apply_tint(c->px, c->w, c->h, c->stride, r, &D.lut[0][0]);
 }
 
 /* ---- outputs, modes ---- */

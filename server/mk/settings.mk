@@ -42,3 +42,9 @@ build/display-rotation-test: tests/display_rotation_test.rs src/hw/display.h $(C
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test $< -L native=$(abspath $(dir $(CODEC_LIB))) -o $@
 	./$@ || { rm -f $@; exit 1; }
+# Software Night Light tint uses the production Rust pixel loop.
+test: build/display-tint-test
+build/display-tint-test: tests/display_tint_test.rs src/hw/night.h $(CODEC_LIB)
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test $< -L native=$(abspath $(dir $(CODEC_LIB))) -o $@
+	./$@ || { rm -f $@; exit 1; }
