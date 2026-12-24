@@ -11,21 +11,8 @@
 
 enum { PTRLOCK_SAME, PTRLOCK_ON, PTRLOCK_OFF };
 
-/* What to tell the app now. Updates *active, and *spent when a oneshot ends. */
-static inline int ptrlock_step(int *active, int *spent, int oneshot, int pointer_on, int keyboard_on) {
-    int want = pointer_on && keyboard_on && !*spent;
-    if (want == *active) return PTRLOCK_SAME;
-    *active = want;
-    if (!want && oneshot) *spent = 1;
-    return want ? PTRLOCK_ON : PTRLOCK_OFF;
-}
-
-/* ❖Esc: released, and not again until the app asks for a new constraint. */
-static inline int ptrlock_escape(int *active, int *spent) {
-    int was = *active;
-    *active = 0;
-    *spent = 1;
-    return was ? PTRLOCK_OFF : PTRLOCK_SAME;
-}
+/* Rust owns the transition policy; pointers are non-null and stay on the UI thread. */
+int ptrlock_step(int *active, int *spent, int oneshot, int pointer_on, int keyboard_on);
+int ptrlock_escape(int *active, int *spent);
 
 #endif

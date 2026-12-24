@@ -7,6 +7,7 @@ mod conditions;
 mod core;
 mod frames;
 mod input;
+mod lockkey;
 mod protocol;
 mod video;
 mod work;

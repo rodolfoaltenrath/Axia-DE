@@ -428,11 +428,14 @@ build/axia-fand: $(wildcard ../rust/axia-fan/src/*.rs) ../rust/axia-fan/Cargo.to
 	@mkdir -p build
 	$(CARGO) build --manifest-path $(RUST_MANIFEST) -p axia-fan --bin axia-fand --release --locked --offline --target-dir $(FAN_TARGET)
 	cp $(FAN_TARGET)/release/axia-fand $@
-test: build/ptrlock-test
-build/ptrlock-test: tests/ptrlock_test.c src/wl/ptrlock.h src/testbench/lockkey.h
+# Rust tests the production lock policy and the separate testbench shortcut.
+.PHONY: test-ptrlock
+test test-platform: test-ptrlock
+test-ptrlock: build/ptrlock-test
+	./$<
+build/ptrlock-test: tests/ptrlock_test.rs src/wl/ptrlock.h src/testbench/lockkey.h $(RUST_LIB) $(BENCH_LIB)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -Isrc -o $@ tests/ptrlock_test.c
-	./$@ || { rm -f $@; exit 1; }
+	$(RUSTC) --edition=2021 --test $< -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=$(abspath $(BENCH_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 all: $(ALL)
 
 # Headless tests: terminal emulator (tests/vt_dump.c), OpenType shaping against
@@ -662,7 +665,7 @@ build/sound-cli: tests/sound_cli.c src/sound/snd.h $(RUST_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/sound_cli.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 # Test Wayland app with dmabuf (udmabuf): see docs/GPU.md. Needs libwayland-client.
 CLIENT_PROTO := stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1 stable/linux-dmabuf/linux-dmabuf-v1 stable/presentation-time/presentation-time \
-                unstable/pointer-constraints/pointer-constraints-unstable-v1 \
+                unstable/relative-pointer/relative-pointer-unstable-v1 unstable/pointer-constraints/pointer-constraints-unstable-v1 \
                 unstable/pointer-gestures/pointer-gestures-unstable-v1 unstable/primary-selection/primary-selection-unstable-v1 \
                 stable/viewporter/viewporter staging/fractional-scale/fractional-scale-v1 unstable/xdg-output/xdg-output-unstable-v1 \
                 stable/tablet/tablet-v2 staging/cursor-shape/cursor-shape-v1 unstable/idle-inhibit/idle-inhibit-unstable-v1

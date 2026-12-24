@@ -9,9 +9,8 @@
 
 #define TB_LOCK_MS 10000.0
 
-static inline int tb_lock_key(unsigned key, int pressed, int ctrl, int locked, int pointer_in) {
-    return pressed && key == KEY_L && ctrl && (locked || pointer_in);
-}
-static inline int tb_lock_over(int locked, double since_ms, double now_ms) { return locked && now_ms - since_ms >= TB_LOCK_MS; }
+/* The testbench's shortcut and timeout policy are implemented in Rust. */
+int tb_lock_key(unsigned key, int pressed, int ctrl, int locked, int pointer_in);
+int tb_lock_over(int locked, double since_ms, double now_ms);
 
 #endif
