@@ -1,6 +1,7 @@
 /* display.c — Settings → Displays, axia-server side (see display.h, docs/DISPLAYS.md). */
 #include "display.h"
 #include "display_config.h"
+#include "display_actions.h"
 #include "display_json.h"
 #include "display_plan.h"
 #include "display_idle.h"
@@ -182,11 +183,6 @@ void display_tint(Canvas *c, Rect r) {
 
 /* ---- outputs, modes ---- */
 
-static const DisplayOut *plan_out(uint32_t conn, int *index) {
-    for (int i = 0; i < D.cur.n; i++) if (D.cur.o[i].conn == conn) { if (index) *index = i; return &D.cur.o[i]; }
-    return NULL;
-}
-
 char *display_list_json(void) {
     Kms *k = kms();
     int gamma = k ? kms_gamma_size(k) : 0;
@@ -239,18 +235,7 @@ int display_set_main(uint32_t conn) {
     char id[ID_MAX];
     if (conn_identity(conn, id, sizeof id, outs, &n, &i)) return -1;
     kms_outputs_free(outs, n);
-    if (D.cur.n < 0 || D.cur.n > OUT_MAX) return -1;
-    DisplayPlacementSnapshot positions[OUT_MAX] = { 0 };
-    for (int j = 0; j < D.cur.n; j++) {
-        memcpy(positions[j].id, D.cur.o[j].id, sizeof positions[j].id);
-        positions[j].x = D.cur.o[j].v.x;
-        positions[j].y = D.cur.o[j].v.y;
-    }
-    int next = -1;
-    plan_out(conn, &next);
-    if (axia_display_config_set_main(&D.live, &D.undo, id, positions, D.cur.n, D.cur.main, next)) return -1;
-    axia_display_sync_mark(&D.sync);
-    return 0;
+    return axia_display_set_main(&D.cur, &D.live, &D.undo, &D.sync, conn, id);
 }
 
 int display_set_mirror(int on) {
@@ -268,29 +253,7 @@ void display_set_capture_all(int all) {
 int display_capture_all(void) { return D.capture_all; }
 
 int display_arrange(uint32_t conn, int x, int y, int apply, int *sx, int *sy) {
-    if (D.cur.mirror || D.cur.n < 2 || D.cur.n > OUT_MAX ||
-        D.cur.main < 0 || D.cur.main >= D.cur.n) return -1;
-    int mv = -1;
-    plan_out(conn, &mv);
-    if (mv < 0) return -1;
-    ORect r[OUT_MAX];
-    for (int j = 0; j < D.cur.n; j++) r[j] = (ORect){ D.cur.o[j].v.x, D.cur.o[j].v.y, D.cur.o[j].v.w, D.cur.o[j].v.h };
-    /* a position that already touches and doesn't overlap (Settings snaps it, rust/axia-shell/src/winmodel/displays.rs)
-     * is kept exactly; anything else is snapped next to a display */
-    int snap = out_fits(r, D.cur.n, mv, x, y) ? 0 : 24;
-    out_snap(r, D.cur.n, mv, x, y, snap, &r[mv].x, &r[mv].y);
-    *sx = r[mv].x;
-    *sy = r[mv].y;
-    if (!apply) return 0;
-    DisplayPlacementSnapshot positions[OUT_MAX] = { 0 };
-    for (int j = 0; j < D.cur.n; j++) {
-        memcpy(positions[j].id, D.cur.o[j].id, sizeof positions[j].id);
-        positions[j].x = r[j].x;
-        positions[j].y = r[j].y;
-    }
-    if (axia_display_config_set_positions(&D.live, &D.undo, positions, D.cur.n, D.cur.main)) return -1;
-    axia_display_sync_mark(&D.sync);
-    return 0;
+    return axia_display_arrange(&D.cur, &D.live, &D.undo, &D.sync, conn, x, y, apply, sx, sy);
 }
 
 int display_save(uint32_t conn) {
@@ -301,19 +264,7 @@ int display_save(uint32_t conn) {
 }
 
 static int save_now(void) {
-    if (D.cur.n < 0 || D.cur.n > OUT_MAX) return -1;
-    DisplayConfigSnapshot outputs[OUT_MAX] = { 0 };
-    for (int j = 0; j < D.cur.n; j++) {
-        const DisplayOut *d = &D.cur.o[j];
-        memcpy(outputs[j].id, d->id, sizeof outputs[j].id);
-        outputs[j].w = d->mode.hdisplay;
-        outputs[j].h = d->mode.vdisplay;
-        outputs[j].refresh = mode_refresh_mhz(&d->mode);
-        outputs[j].rot = d->rot;
-        outputs[j].scale = d->scale;
-    }
-    if (axia_display_config_keep(&D.saved, &D.live, outputs, D.cur.n, D.cur.main)) return -1;
-    D.undo = D.live;
+    if (axia_display_keep_plan(&D.cur, &D.saved, &D.live, &D.undo)) return -1;
     return store();
 }
 

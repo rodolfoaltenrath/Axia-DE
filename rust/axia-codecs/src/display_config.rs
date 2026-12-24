@@ -37,14 +37,14 @@ pub(crate) struct Conf {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct DisplaySync {
-    dirty: c_int,
-    retry: c_int,
-    save_pending: c_int,
+pub(crate) struct DisplaySync {
+    pub(crate) dirty: c_int,
+    pub(crate) retry: c_int,
+    pub(crate) save_pending: c_int,
 }
 
 #[no_mangle]
-unsafe extern "C" fn axia_display_sync_mark(s: *mut DisplaySync) {
+pub(crate) unsafe extern "C" fn axia_display_sync_mark(s: *mut DisplaySync) {
     if let Some(s) = s.as_mut() {
         s.dirty = 1;
     }
@@ -111,21 +111,21 @@ unsafe extern "C" fn axia_display_sync_take_save(s: *mut DisplaySync) -> c_int {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct MonitorSnapshot {
-    id: [c_char; ID_MAX],
-    w: c_int,
-    h: c_int,
-    refresh: c_int,
-    rot: c_int,
-    scale: c_int,
+pub(crate) struct MonitorSnapshot {
+    pub(crate) id: [c_char; ID_MAX],
+    pub(crate) w: c_int,
+    pub(crate) h: c_int,
+    pub(crate) refresh: c_int,
+    pub(crate) rot: c_int,
+    pub(crate) scale: c_int,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct PlacementSnapshot {
-    id: [c_char; ID_MAX],
-    x: c_int,
-    y: c_int,
+pub(crate) struct PlacementSnapshot {
+    pub(crate) id: [c_char; ID_MAX],
+    pub(crate) x: c_int,
+    pub(crate) y: c_int,
 }
 
 #[repr(C)]
@@ -338,7 +338,7 @@ unsafe extern "C" fn axia_display_config_set_mirror(
 
 /// Stage output positions relative to the main display, preserving undo atomically.
 #[no_mangle]
-unsafe extern "C" fn axia_display_config_set_positions(
+pub(crate) unsafe extern "C" fn axia_display_config_set_positions(
     live: *mut Conf,
     undo: *mut Conf,
     outputs: *const PlacementSnapshot,
@@ -382,7 +382,7 @@ unsafe extern "C" fn axia_display_config_set_positions(
 
 /// Stage a new main display and rebase existing positions, preserving undo.
 #[no_mangle]
-unsafe extern "C" fn axia_display_config_set_main(
+pub(crate) unsafe extern "C" fn axia_display_config_set_main(
     live: *mut Conf,
     undo: *mut Conf,
     id: *const c_char,
@@ -528,7 +528,7 @@ fn keep_snapshot(
 
 /// `saved` and `live` are distinct configurations; monitor records must be initialized.
 #[no_mangle]
-unsafe extern "C" fn axia_display_config_keep(
+pub(crate) unsafe extern "C" fn axia_display_config_keep(
     saved: *mut Conf,
     live: *mut Conf,
     monitors: *const MonitorSnapshot,

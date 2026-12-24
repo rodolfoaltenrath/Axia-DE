@@ -101,6 +101,13 @@ struct Conf {
     main: [c_char; 96],
 }
 #[repr(C)]
+#[derive(Default)]
+struct Sync {
+    dirty: i32,
+    retry: i32,
+    save_pending: i32,
+}
+#[repr(C)]
 struct Host {
     kms: Option<unsafe extern "C" fn() -> *mut c_void>,
     redraw: Option<unsafe extern "C" fn()>,
@@ -118,6 +125,34 @@ extern "C" {
         name: Option<unsafe extern "C" fn(u32) -> *const c_char>,
     ) -> c_int;
     fn display_resync_done(ok: c_int, applied: *const DisplayPlan);
+    fn display_arrange(conn: u32, x: i32, y: i32, apply: i32, sx: *mut i32, sy: *mut i32) -> i32;
+    fn display_set_main(conn: u32) -> i32;
+    fn axia_display_arrange(
+        plan: *const DisplayPlan,
+        live: *mut Conf,
+        undo: *mut Conf,
+        sync: *mut Sync,
+        conn: u32,
+        x: i32,
+        y: i32,
+        apply: i32,
+        sx: *mut i32,
+        sy: *mut i32,
+    ) -> i32;
+    fn axia_display_set_main(
+        plan: *const DisplayPlan,
+        live: *mut Conf,
+        undo: *mut Conf,
+        sync: *mut Sync,
+        conn: u32,
+        id: *const c_char,
+    ) -> i32;
+    fn axia_display_keep_plan(
+        plan: *const DisplayPlan,
+        saved: *mut Conf,
+        live: *mut Conf,
+        undo: *mut Conf,
+    ) -> i32;
     fn display_list_json() -> *mut c_char;
     fn axia_display_outputs_json(
         plan: *const DisplayPlan,
@@ -323,6 +358,37 @@ fn simulated_host_serializes_headless_inactive_and_active_outputs() {
         assert!(duplicate.contains("\"identity\":\"RHT-1234-QEMU_Monitor\""));
         assert!(duplicate.contains("\"identity\":\"RHT-1234-QEMU_Monitor@HDMI\\\"A-3\""));
         println!("DUPLICATE={duplicate}");
+        let mut outputs: [KmsOutput; 2] = std::mem::zeroed();
+        kms_outputs(0, outputs.as_mut_ptr(), 2);
+        let mut multi = MaybeUninit::<DisplayPlan>::uninit();
+        assert_eq!(display_plan(outputs.as_ptr(), 2, multi.as_mut_ptr()), 2);
+        let multi = multi.assume_init();
+        display_resync_done(1, &multi);
+        let (mut x, mut y) = (-1, -1);
+        assert_eq!(
+            display_arrange(
+                43,
+                multi.out[1].view.x + 8,
+                multi.out[1].view.y,
+                0,
+                &mut x,
+                &mut y
+            ),
+            0
+        );
+        assert_eq!((x, y), (multi.out[1].view.x, multi.out[1].view.y));
+        assert_eq!(
+            display_arrange(
+                43,
+                multi.out[1].view.x + 8,
+                multi.out[1].view.y,
+                1,
+                &mut x,
+                &mut y
+            ),
+            0
+        );
+        assert_eq!(display_set_main(43), 0);
     }
     std::fs::remove_dir_all(tmp).unwrap();
 }
@@ -697,4 +763,136 @@ fn serializer_builds_multi_output_snapshot_and_backlights() {
         assert!(!json.contains("\"id\":44"));
     }
     std::fs::remove_dir_all(tmp).unwrap();
+}
+
+#[test]
+fn actions_preview_apply_change_main_and_keep() {
+    unsafe {
+        let mut plan: DisplayPlan = std::mem::zeroed();
+        plan.n = 2;
+        plan.main = 0;
+        for i in 0..2 {
+            let out = &mut plan.out[i];
+            out.conn = i as u32 + 1;
+            let name = if i == 0 {
+                b"first".as_slice()
+            } else {
+                b"second".as_slice()
+            };
+            out.id[..name.len()].copy_from_slice(name);
+            out.mode = ptr::read(ptr::addr_of!(MODES).cast::<Mode>());
+            out.scale = 100;
+            out.view = View {
+                x: 1000 * i as i32,
+                y: 0,
+                w: 1000,
+                h: 800,
+                pw: 1920,
+                ph: 1080,
+                k: 1.0,
+                dx: 0,
+                dy: 0,
+            };
+        }
+        let mut live: Conf = std::mem::zeroed();
+        let mut undo: Conf = std::mem::zeroed();
+        let mut saved: Conf = std::mem::zeroed();
+        let mut sync = Sync::default();
+        let (mut x, mut y) = (-99, -99);
+        assert_eq!(
+            axia_display_arrange(
+                &plan, &mut live, &mut undo, &mut sync, 2, 1008, 0, 0, &mut x, &mut y
+            ),
+            0
+        );
+        assert_eq!((x, y, live.n, sync.dirty), (1000, 0, 0, 0));
+        assert_eq!(
+            axia_display_arrange(
+                &plan, &mut live, &mut undo, &mut sync, 2, 1008, 0, 1, &mut x, &mut y
+            ),
+            0
+        );
+        assert_eq!(
+            (live.n, live.entries[0].x, live.entries[1].x, sync.dirty),
+            (2, 0, 1000, 1)
+        );
+        assert_eq!(undo.n, 0);
+        sync.dirty = 0;
+        assert_eq!(
+            axia_display_set_main(
+                &plan,
+                &mut live,
+                &mut undo,
+                &mut sync,
+                2,
+                c"second".as_ptr()
+            ),
+            0
+        );
+        assert_eq!(CStr::from_ptr(live.main.as_ptr()).to_bytes(), b"second");
+        assert_eq!(
+            (live.entries[0].x, live.entries[1].x, sync.dirty),
+            (-1000, 0, 1)
+        );
+        assert_eq!((undo.entries[0].x, undo.entries[1].x), (0, 1000));
+        plan.main = 1;
+        assert_eq!(
+            axia_display_keep_plan(&plan, &mut saved, &mut live, &mut undo),
+            0
+        );
+        assert_eq!(CStr::from_ptr(saved.main.as_ptr()).to_bytes(), b"second");
+        assert_eq!(
+            (
+                saved.n,
+                saved.entries[0].w,
+                saved.entries[0].h,
+                saved.entries[0].refresh
+            ),
+            (2, 1920, 1080, 60000)
+        );
+        assert_eq!(CStr::from_ptr(undo.main.as_ptr()).to_bytes(), b"second");
+        let old_live = live.n;
+        let old_undo = undo.n;
+        let old_saved = saved.n;
+        sync.dirty = 0;
+        live.n = 17;
+        (x, y) = (-99, -99);
+        assert_eq!(
+            axia_display_arrange(
+                &plan, &mut live, &mut undo, &mut sync, 2, 1008, 0, 1, &mut x, &mut y
+            ),
+            -1
+        );
+        assert_eq!(
+            (x, y, live.n, undo.n, sync.dirty),
+            (1000, 0, 17, old_undo, 0)
+        );
+        live.n = old_live;
+        plan.mirror = 1;
+        (x, y) = (-99, -99);
+        assert_eq!(
+            axia_display_arrange(
+                &plan, &mut live, &mut undo, &mut sync, 2, 1008, 0, 1, &mut x, &mut y
+            ),
+            -1
+        );
+        assert_eq!((x, y, live.n, undo.n), (-99, -99, old_live, old_undo));
+        plan.n = 5;
+        assert_eq!(
+            axia_display_keep_plan(&plan, &mut saved, &mut live, &mut undo),
+            -1
+        );
+        assert_eq!((saved.n, live.n, undo.n), (old_saved, old_live, old_undo));
+        assert_eq!(
+            axia_display_set_main(
+                &plan,
+                &mut live,
+                &mut undo,
+                &mut sync,
+                2,
+                c"second".as_ptr()
+            ),
+            -1
+        );
+    }
 }

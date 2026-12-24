@@ -410,3 +410,6 @@ mod display_identity;
 
 #[cfg(not(feature = "secure-memory"))]
 mod display_plan;
+
+#[cfg(not(feature = "secure-memory"))]
+mod display_actions;

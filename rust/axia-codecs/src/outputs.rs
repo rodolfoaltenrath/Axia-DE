@@ -404,7 +404,7 @@ unsafe fn rects_mut<'a>(r: *mut ORect, n: i32) -> Option<&'a mut [ORect]> {
     }
 }
 #[no_mangle]
-unsafe extern "C" fn out_snap(
+pub(crate) unsafe extern "C" fn out_snap(
     r: *const ORect,
     n: i32,
     moving: i32,
@@ -430,7 +430,7 @@ unsafe extern "C" fn out_snap(
     }
 }
 #[no_mangle]
-unsafe extern "C" fn out_fits(r: *const ORect, n: i32, moving: i32, x: i32, y: i32) -> i32 {
+pub(crate) unsafe extern "C" fn out_fits(r: *const ORect, n: i32, moving: i32, x: i32, y: i32) -> i32 {
     if n < 2 {
         return 1;
     }
