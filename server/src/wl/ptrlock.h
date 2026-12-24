@@ -6,13 +6,15 @@
  * the app that could let it go. ❖Esc always lets go (wl_key).
  *
  * `spent`: the constraint must not hold again (a oneshot that was released, or ❖Esc). */
-#ifndef LORD_WL_PTRLOCK_H
-#define LORD_WL_PTRLOCK_H
+#ifndef AXIA_WL_PTRLOCK_H
+#define AXIA_WL_PTRLOCK_H
 
 enum { PTRLOCK_SAME, PTRLOCK_ON, PTRLOCK_OFF };
 
 /* Rust owns the transition policy; pointers are non-null and stay on the UI thread. */
 int ptrlock_step(int *active, int *spent, int oneshot, int pointer_on, int keyboard_on);
 int ptrlock_escape(int *active, int *spent);
+/* Clamp to a surface's half-open scaled bounds; invalid bounds leave coordinates unchanged. */
+void ptrlock_confine(int *x, int *y, float ox, float oy, int width, int height, float sx, float sy);
 
 #endif

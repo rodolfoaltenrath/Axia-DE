@@ -3392,13 +3392,7 @@ void wl_pointer_confine(int *x, int *y) {
         if (sx <= 0 || sy <= 0) return;
         ox += dx * sx; oy += dy * sy;
     } else if (!origin(s, &ox, &oy)) return;
-    int x0 = (int)ceilf(ox), y0 = (int)ceilf(oy);
-    int x1 = (int)ceilf(ox + s->lw * sx) - 1, y1 = (int)ceilf(oy + s->lh * sy) - 1;
-    if (x1 < x0 || y1 < y0) return;
-    if (*x < x0) *x = x0;
-    if (*y < y0) *y = y0;
-    if (*x > x1) *x = x1;
-    if (*y > y1) *y = y1;
+    ptrlock_confine(x, y, ox, oy, s->lw, s->lh, sx, sy);
 }
 
 /* Cursor requested by the app with the pointer: 0 = Axia arrow, 1 = image, 2 = hidden. */
