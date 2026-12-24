@@ -39,7 +39,7 @@ fn write_text<const N: usize>(dst: &mut [c_char; N], src: &[u8]) {
         *d = *s as c_char;
     }
 }
-unsafe fn mode_slice(o: &Output) -> Option<&[ModeInfo]> {
+pub(crate) unsafe fn mode_slice(o: &Output) -> Option<&[ModeInfo]> {
     if o.nmodes <= 0 || o.modes.is_null() {
         return None;
     }
@@ -50,7 +50,7 @@ unsafe fn mode_slice(o: &Output) -> Option<&[ModeInfo]> {
     Some(slice::from_raw_parts(o.modes.cast(), count))
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_plan(
+pub(crate) unsafe extern "C" fn axia_display_plan(
     conf: *const Conf,
     outputs: *const Output,
     n: c_int,
@@ -188,4 +188,31 @@ unsafe extern "C" fn axia_display_plan(
     }
     ptr::write(plan, result);
     selected
+}
+
+/// Select the first output of the computed plan for the KMS picker.
+#[no_mangle]
+unsafe extern "C" fn axia_display_pick(
+    conf: *const Conf,
+    outputs: *const Output,
+    n: c_int,
+    index: *mut c_int,
+    mode: *mut ModeInfo,
+    connector_name: Option<ConnectorName>,
+) -> c_int {
+    if index.is_null() || mode.is_null() {
+        return -1;
+    }
+    let mut plan: DisplayPlan = mem::zeroed();
+    if axia_display_plan(conf, outputs, n, &mut plan, connector_name) <= 0 {
+        return -1;
+    }
+    let count = n.clamp(0, 8) as usize;
+    let entries = slice::from_raw_parts(outputs, count);
+    let Some(i) = entries.iter().position(|o| o.id == plan.out[0].conn) else {
+        return -1;
+    };
+    *index = i as c_int;
+    *mode = plan.out[0].mode;
+    0
 }

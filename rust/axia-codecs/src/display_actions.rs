@@ -181,3 +181,135 @@ unsafe extern "C" fn axia_display_keep_plan(
     ptr::write(undo, *live);
     0
 }
+
+/// Validate these before the host enumerates KMS outputs.
+#[no_mangle]
+unsafe extern "C" fn axia_display_mode_args_valid(rotation: c_int, scale: c_int) -> c_int {
+    let scale = match scale {
+        1 => 100,
+        2 => 200,
+        n => n,
+    };
+    c_int::from((0..=3).contains(&rotation) && outputs::out_scale_valid(scale) != 0)
+}
+unsafe fn output_identity(
+    outputs: *const crate::display_identity::Output,
+    n: c_int,
+    conn: u32,
+    name: crate::display_identity::ConnectorName,
+) -> Option<(Vec<crate::display_identity::Output>, usize, [c_char; 96])> {
+    if !(0..=8).contains(&n) || (n > 0 && outputs.is_null()) {
+        return None;
+    }
+    let entries = if n == 0 {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(outputs, n as usize).to_vec()
+    };
+    let i = entries
+        .iter()
+        .position(|o| o.id == conn && o.connected != 0 && o.nmodes != 0)?;
+    let mut id = [0; 96];
+    if crate::display_identity::axia_display_unique_identity(
+        entries.as_ptr(),
+        i as c_int,
+        id.as_mut_ptr(),
+        id.len(),
+        ptr::null_mut(),
+        0,
+        Some(name),
+    ) != 0
+    {
+        return None;
+    }
+    Some((entries, i, id))
+}
+#[no_mangle]
+unsafe extern "C" fn axia_display_request_snapshot(
+    live: *mut Conf,
+    undo: *mut Conf,
+    sync: *mut DisplaySync,
+    outputs: *const crate::display_identity::Output,
+    n: c_int,
+    conn: u32,
+    w: c_int,
+    h: c_int,
+    refresh: c_int,
+    rotation: c_int,
+    scale: c_int,
+    name: Option<crate::display_identity::ConnectorName>,
+) -> c_int {
+    if live.is_null()
+        || undo.is_null()
+        || sync.is_null()
+        || live == undo
+        || axia_display_mode_args_valid(rotation, scale) == 0
+    {
+        return -1;
+    }
+    let Some(name) = name else {
+        return -1;
+    };
+    let Some((entries, i, id)) = output_identity(outputs, n, conn, name) else {
+        return -1;
+    };
+    let Some(modes) = crate::display_plan::mode_slice(&entries[i]) else {
+        return -1;
+    };
+    let selected = if w > 0 {
+        edid::pick(modes, w, h, refresh)
+    } else {
+        edid::preferred(modes)
+    };
+    if selected < 0 {
+        return -1;
+    }
+    let m = &modes[selected as usize];
+    if display_config::axia_display_config_set_mode(
+        live,
+        undo,
+        id.as_ptr(),
+        m.hdisplay as c_int,
+        m.vdisplay as c_int,
+        edid::refresh_mhz(m),
+        rotation,
+        scale,
+    ) != 0
+    {
+        return -1;
+    }
+    display_config::axia_display_sync_mark(sync);
+    0
+}
+#[no_mangle]
+unsafe extern "C" fn axia_display_main_snapshot(
+    plan: *const DisplayPlan,
+    live: *mut Conf,
+    undo: *mut Conf,
+    sync: *mut DisplaySync,
+    outputs: *const crate::display_identity::Output,
+    n: c_int,
+    conn: u32,
+    name: Option<crate::display_identity::ConnectorName>,
+) -> c_int {
+    let Some(name) = name else {
+        return -1;
+    };
+    let Some((_, _, id)) = output_identity(outputs, n, conn, name) else {
+        return -1;
+    };
+    axia_display_set_main(plan, live, undo, sync, conn, id.as_ptr())
+}
+#[no_mangle]
+unsafe extern "C" fn axia_display_set_mirror(
+    live: *mut Conf,
+    undo: *mut Conf,
+    sync: *mut DisplaySync,
+    on: c_int,
+) -> c_int {
+    if sync.is_null() || display_config::axia_display_config_set_mirror(live, undo, on) != 0 {
+        return -1;
+    }
+    display_config::axia_display_sync_mark(sync);
+    0
+}

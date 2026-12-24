@@ -5,8 +5,6 @@
 #include "display_json.h"
 #include "display_plan.h"
 #include "display_idle.h"
-#include "display_identity.h"
-#include "modes.h"
 #include "night.h"
 
 #include <limits.h>
@@ -57,16 +55,6 @@ static void notify_list(void) {
     if (j) { event("display", j); free(j); }
 }
 
-/* ---- identity ---- */
-
-/* Identity is computed before KMS frees its connector and EDID buffers. */
-static void unique_identity(const KmsOutput *o, int i, char *id, size_t len, char *name, size_t nn) {
-    if (axia_display_unique_identity(o, i, id, len, name, nn, kms_connector_type_name)) {
-        if (len) id[0] = 0;
-        if (name && nn) name[0] = 0;
-    }
-}
-
 /* ---- displays.json ---- */
 
 static void load(void) {
@@ -110,11 +98,7 @@ int display_plan(const KmsOutput *o, int n, DisplayPlan *p) {
 }
 
 int display_pick(const KmsOutput *o, int n, int *index, struct drm_mode_modeinfo *mode) {
-    DisplayPlan p;
-    if (!display_plan(o, n, &p)) return -1;
-    for (int i = 0; i < n; i++)
-        if (o[i].id == p.o[0].conn) { *index = i; *mode = p.o[0].mode; return 0; }
-    return -1;
+    return axia_display_pick(&D.live, o, n, index, mode, kms_connector_type_name);
 }
 
 int display_take_resync(void) {
@@ -194,55 +178,32 @@ char *display_list_json(void) {
     return json;
 }
 
-/* The identity (and the KMS output) of a connector, for the requests below. */
-static int conn_identity(uint32_t conn, char *id, size_t n, KmsOutput *outs, int *nouts, int *index) {
+int display_request(uint32_t conn, int w, int h, int refresh_mhz, int rotation, int scale) {
+    if (!axia_display_mode_args_valid(rotation, scale)) return -1;
     Kms *k = kms();
     if (!k) return -1;
-    *nouts = kms_outputs(k->fd, outs, KMS_MAX_OUTPUTS);
-    for (int i = 0; i < *nouts; i++)
-        if (outs[i].id == conn && outs[i].connected && outs[i].nmodes) {
-            unique_identity(outs, i, id, n, NULL, 0);
-            *index = i;
-            return 0;
-        }
-    kms_outputs_free(outs, *nouts);
-    return -1;
-}
-
-int display_request(uint32_t conn, int w, int h, int refresh_mhz, int rotation, int scale) {
-    if (scale == 1 || scale == 2) scale *= 100;
-    if (rotation < 0 || rotation > 3 || !out_scale_valid(scale)) return -1;
     KmsOutput outs[KMS_MAX_OUTPUTS];
-    int n = 0, i = -1, ret = -1;
-    char id[ID_MAX];
-    if (conn_identity(conn, id, sizeof id, outs, &n, &i)) return -1;
-    int m = w > 0 ? mode_pick(outs[i].modes, outs[i].nmodes, w, h, refresh_mhz) : mode_preferred(outs[i].modes, outs[i].nmodes);
-    if (m >= 0) {
-        if (!axia_display_config_set_mode(&D.live, &D.undo, id,
-                outs[i].modes[m].hdisplay, outs[i].modes[m].vdisplay,
-                mode_refresh_mhz(&outs[i].modes[m]), rotation, scale)) {
-            axia_display_sync_mark(&D.sync);
-            ret = 0;
-        }
-    }
+    int n = kms_outputs(k->fd, outs, KMS_MAX_OUTPUTS);
+    int ret = axia_display_request_snapshot(&D.live, &D.undo, &D.sync, outs, n, conn,
+        w, h, refresh_mhz, rotation, scale, kms_connector_type_name);
     kms_outputs_free(outs, n);
     return ret;
 }
 
 int display_set_main(uint32_t conn) {
+    Kms *k = kms();
+    if (!k) return -1;
     KmsOutput outs[KMS_MAX_OUTPUTS];
-    int n = 0, i = -1;
-    char id[ID_MAX];
-    if (conn_identity(conn, id, sizeof id, outs, &n, &i)) return -1;
+    int n = kms_outputs(k->fd, outs, KMS_MAX_OUTPUTS);
+    int ret = axia_display_main_snapshot(&D.cur, &D.live, &D.undo, &D.sync,
+        outs, n, conn, kms_connector_type_name);
     kms_outputs_free(outs, n);
-    return axia_display_set_main(&D.cur, &D.live, &D.undo, &D.sync, conn, id);
+    return ret;
 }
 
 int display_set_mirror(int on) {
     if (!kms()) return -1;
-    if (axia_display_config_set_mirror(&D.live, &D.undo, on)) return -1;
-    axia_display_sync_mark(&D.sync);
-    return 0;
+    return axia_display_set_mirror(&D.live, &D.undo, &D.sync, on);
 }
 
 void display_set_capture_all(int all) {

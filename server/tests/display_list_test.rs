@@ -127,6 +127,41 @@ extern "C" {
     fn display_resync_done(ok: c_int, applied: *const DisplayPlan);
     fn display_arrange(conn: u32, x: i32, y: i32, apply: i32, sx: *mut i32, sy: *mut i32) -> i32;
     fn display_set_main(conn: u32) -> i32;
+    fn display_request(conn: u32, w: i32, h: i32, refresh: i32, rotation: i32, scale: i32) -> i32;
+    fn axia_display_mode_args_valid(rotation: i32, scale: i32) -> i32;
+    fn axia_display_request_snapshot(
+        live: *mut Conf,
+        undo: *mut Conf,
+        sync: *mut Sync,
+        outputs: *const KmsOutput,
+        n: i32,
+        conn: u32,
+        w: i32,
+        h: i32,
+        refresh: i32,
+        rotation: i32,
+        scale: i32,
+        name: Option<unsafe extern "C" fn(u32) -> *const c_char>,
+    ) -> i32;
+    fn axia_display_main_snapshot(
+        plan: *const DisplayPlan,
+        live: *mut Conf,
+        undo: *mut Conf,
+        sync: *mut Sync,
+        outputs: *const KmsOutput,
+        n: i32,
+        conn: u32,
+        name: Option<unsafe extern "C" fn(u32) -> *const c_char>,
+    ) -> i32;
+    fn axia_display_set_mirror(live: *mut Conf, undo: *mut Conf, sync: *mut Sync, on: i32) -> i32;
+    fn axia_display_pick(
+        conf: *const Conf,
+        outputs: *const KmsOutput,
+        n: i32,
+        index: *mut i32,
+        mode: *mut Mode,
+        name: Option<unsafe extern "C" fn(u32) -> *const c_char>,
+    ) -> i32;
     fn axia_display_arrange(
         plan: *const DisplayPlan,
         live: *mut Conf,
@@ -389,6 +424,9 @@ fn simulated_host_serializes_headless_inactive_and_active_outputs() {
             0
         );
         assert_eq!(display_set_main(43), 0);
+        assert_eq!(display_request(42, 1920, 1080, 120000, 0, 125), 0);
+        assert_eq!(display_request(42, 1920, 1080, 120000, 0, 126), -1);
+        assert_eq!(display_request(999, 1920, 1080, 120000, 0, 125), -1);
     }
     std::fs::remove_dir_all(tmp).unwrap();
 }
@@ -894,5 +932,205 @@ fn actions_preview_apply_change_main_and_keep() {
             ),
             -1
         );
+    }
+}
+
+#[test]
+fn mode_requests_picker_and_mirror_preserve_undo() {
+    unsafe {
+        let mut outputs: [KmsOutput; 2] = std::mem::zeroed();
+        for (i, o) in outputs.iter_mut().enumerate() {
+            o.id = 42 + i as u32;
+            o.ty = 11;
+            o.type_id = 2 + i as u32;
+            o.connected = 1;
+            o.nmodes = 3;
+            o.modes = ptr::addr_of_mut!(MODES).cast();
+        }
+        let mut live: Conf = std::mem::zeroed();
+        let mut undo: Conf = std::mem::zeroed();
+        let mut sync = Sync::default();
+        let name = Some(kms_connector_type_name as unsafe extern "C" fn(u32) -> *const c_char);
+        assert_eq!(axia_display_mode_args_valid(1, 1), 1);
+        assert_eq!(axia_display_mode_args_valid(4, 125), 0);
+        assert_eq!(axia_display_mode_args_valid(0, 126), 0);
+        assert_eq!(
+            axia_display_request_snapshot(
+                &mut live,
+                &mut undo,
+                &mut sync,
+                outputs.as_ptr(),
+                2,
+                42,
+                1920,
+                1080,
+                120000,
+                1,
+                1,
+                name
+            ),
+            0
+        );
+        assert_eq!(
+            (
+                live.n,
+                live.entries[0].w,
+                live.entries[0].h,
+                live.entries[0].refresh,
+                live.entries[0].rotation,
+                live.entries[0].scale,
+                sync.dirty
+            ),
+            (1, 1920, 1080, 120000, 1, 100, 1)
+        );
+        assert_eq!(undo.n, 0);
+        sync.dirty = 0;
+        assert_eq!(
+            axia_display_request_snapshot(
+                &mut live,
+                &mut undo,
+                &mut sync,
+                outputs.as_ptr(),
+                2,
+                42,
+                800,
+                600,
+                60000,
+                0,
+                125,
+                name
+            ),
+            -1
+        );
+        assert_eq!(
+            (live.entries[0].refresh, undo.n, sync.dirty),
+            (120000, 0, 0)
+        );
+        assert_eq!(
+            axia_display_request_snapshot(
+                &mut live,
+                &mut undo,
+                &mut sync,
+                outputs.as_ptr(),
+                2,
+                42,
+                0,
+                0,
+                0,
+                0,
+                2,
+                name
+            ),
+            0
+        );
+        assert_eq!(
+            (
+                live.entries[0].refresh,
+                live.entries[0].scale,
+                undo.entries[0].refresh
+            ),
+            (60000, 200, 120000)
+        );
+        sync.dirty = 0;
+        assert_eq!(
+            axia_display_request_snapshot(
+                &mut live,
+                &mut undo,
+                &mut sync,
+                outputs.as_ptr(),
+                2,
+                999,
+                0,
+                0,
+                0,
+                0,
+                125,
+                name
+            ),
+            -1
+        );
+        assert_eq!(sync.dirty, 0);
+        let old_live_n = live.n;
+        let old_undo_n = undo.n;
+        outputs[0].modes = ptr::null_mut();
+        assert_eq!(
+            axia_display_request_snapshot(
+                &mut live,
+                &mut undo,
+                &mut sync,
+                outputs.as_ptr(),
+                2,
+                42,
+                0,
+                0,
+                0,
+                0,
+                125,
+                name
+            ),
+            -1
+        );
+        assert_eq!((live.n, undo.n, sync.dirty), (old_live_n, old_undo_n, 0));
+        outputs[0].modes = ptr::addr_of_mut!(MODES).cast();
+        let mut plan: DisplayPlan = std::mem::zeroed();
+        plan.n = 2;
+        plan.main = 0;
+        plan.out[0].conn = 42;
+        plan.out[1].conn = 43;
+        plan.out[0].id[..5].copy_from_slice(b"first");
+        plan.out[1].id[..6].copy_from_slice(b"second");
+        plan.out[1].view.x = 1920;
+        assert_eq!(
+            axia_display_main_snapshot(
+                &plan,
+                &mut live,
+                &mut undo,
+                &mut sync,
+                outputs.as_ptr(),
+                2,
+                43,
+                name
+            ),
+            0
+        );
+        assert_eq!(CStr::from_ptr(live.main.as_ptr()).to_bytes(), b"HDMI\"A-3");
+        assert_eq!(sync.dirty, 1);
+        sync.dirty = 0;
+        assert_eq!(
+            axia_display_set_mirror(&mut live, &mut undo, &mut sync, 1),
+            0
+        );
+        assert_eq!((live.mirror, undo.mirror, sync.dirty), (1, 0, 1));
+        let mut index = -9;
+        let mut mode = Mode::default();
+        assert_eq!(
+            axia_display_pick(&live, outputs.as_ptr(), 2, &mut index, &mut mode, name),
+            0
+        );
+        assert_eq!((index, mode.hdisplay, mode.vdisplay), (1, 1920, 1080));
+        assert_eq!(
+            axia_display_pick(&live, ptr::null(), 0, &mut index, &mut mode, name),
+            -1
+        );
+        assert_eq!(
+            axia_display_pick(&live, outputs.as_ptr(), 2, ptr::null_mut(), &mut mode, name),
+            -1
+        );
+        outputs[1].connected = 0;
+        sync.dirty = 0;
+        assert_eq!(
+            axia_display_main_snapshot(
+                &plan,
+                &mut live,
+                &mut undo,
+                &mut sync,
+                outputs.as_ptr(),
+                2,
+                43,
+                name
+            ),
+            -1
+        );
+        assert_eq!(sync.dirty, 0);
     }
 }

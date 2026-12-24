@@ -271,7 +271,7 @@ unsafe extern "C" fn axia_display_config_entry(
 
 /// Stage a mode change and preserve the previous configuration for undo.
 #[no_mangle]
-unsafe extern "C" fn axia_display_config_set_mode(
+pub(crate) unsafe extern "C" fn axia_display_config_set_mode(
     live: *mut Conf,
     undo: *mut Conf,
     id: *const c_char,
@@ -318,7 +318,7 @@ unsafe extern "C" fn axia_display_config_set_mode(
 
 /// Stage a mirror change and preserve the previous configuration for undo.
 #[no_mangle]
-unsafe extern "C" fn axia_display_config_set_mirror(
+pub(crate) unsafe extern "C" fn axia_display_config_set_mirror(
     live: *mut Conf,
     undo: *mut Conf,
     on: c_int,
