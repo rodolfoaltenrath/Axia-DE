@@ -60,6 +60,7 @@ extern "C" {
 static CONNECTED: AtomicBool = AtomicBool::new(true);
 static DPMS_OK: AtomicBool = AtomicBool::new(true);
 static REENTER: AtomicBool = AtomicBool::new(false);
+static REENTER_DPMS: AtomicBool = AtomicBool::new(false);
 static REENTER_KMS: AtomicBool = AtomicBool::new(false);
 static INNER_RESYNC: AtomicI32 = AtomicI32::new(-1);
 static MULTI: AtomicBool = AtomicBool::new(false);
@@ -102,6 +103,9 @@ unsafe extern "C" fn event(kind: *const c_char, json: *const c_char) {
 #[no_mangle]
 unsafe extern "C" fn kms_dpms(head: *mut c_void, on: c_int) -> c_int {
     DPMS.lock().unwrap().push(on);
+    if on == 0 && REENTER_DPMS.swap(false, Ordering::SeqCst) {
+        display_activity(22000.0);
+    }
     if DPMS_OK.load(Ordering::SeqCst) && !(FAIL_FIRST.load(Ordering::SeqCst) && head as usize == 1)
     {
         0
@@ -242,6 +246,14 @@ fn simulated_host_observes_idle_wake_failure_and_reentrancy() {
         display_tick(1000.0);
         assert_eq!(display_is_off(), 1);
         assert_eq!(*DPMS.lock().unwrap(), [0]);
+        display_wake();
+        DPMS.lock().unwrap().clear();
+        display_activity(20000.0);
+        REENTER_DPMS.store(true, Ordering::SeqCst);
+        display_tick(21000.0);
+        assert_eq!(display_is_off(), 1);
+        assert_eq!(*DPMS.lock().unwrap(), [0]);
+        assert_eq!(display_timeout(22000.0), 1000.0);
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

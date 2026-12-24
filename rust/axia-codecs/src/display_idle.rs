@@ -38,7 +38,7 @@ impl DisplayIdle {
     }
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_idle_configure(
+pub(crate) unsafe extern "C" fn axia_display_idle_configure(
     s: *mut DisplayIdle,
     off: c_int,
     lock: c_int,
@@ -66,7 +66,7 @@ unsafe extern "C" fn axia_display_idle_detached(s: *mut DisplayIdle) {
     }
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_idle_activity(s: *mut DisplayIdle, now: f64) -> c_int {
+pub(crate) unsafe extern "C" fn axia_display_idle_activity(s: *mut DisplayIdle, now: f64) -> c_int {
     if let Some(s) = s.as_mut() {
         s.reset(now);
         i32::from(s.off != 0)
@@ -85,11 +85,11 @@ unsafe extern "C" fn axia_display_idle_wake(s: *mut DisplayIdle) -> c_int {
     }
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_idle_is_off(s: *const DisplayIdle) -> c_int {
+pub(crate) unsafe extern "C" fn axia_display_idle_is_off(s: *const DisplayIdle) -> c_int {
     s.as_ref().map_or(0, |s| i32::from(s.off != 0))
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_idle_timeout(
+pub(crate) unsafe extern "C" fn axia_display_idle_timeout(
     s: *const DisplayIdle,
     now: f64,
     connected: c_int,
@@ -147,7 +147,7 @@ type Dpms = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
 type Redraw = unsafe extern "C" fn(*mut c_void);
 type Event = unsafe extern "C" fn(*mut c_void, c_int);
 #[no_mangle]
-unsafe extern "C" fn axia_display_dpms_all(
+pub(crate) unsafe extern "C" fn axia_display_dpms_all(
     heads: *const *mut c_void,
     n: c_int,
     on: c_int,
@@ -170,7 +170,7 @@ unsafe extern "C" fn axia_display_dpms_all(
     ok
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_idle_wake_host(
+pub(crate) unsafe extern "C" fn axia_display_idle_wake_host(
     s: *mut DisplayIdle,
     connected: c_int,
     ctx: *mut c_void,
@@ -191,7 +191,7 @@ unsafe extern "C" fn axia_display_idle_wake_host(
     event(ctx, WAKE);
 }
 #[no_mangle]
-unsafe extern "C" fn axia_display_idle_tick_host(
+pub(crate) unsafe extern "C" fn axia_display_idle_tick_host(
     s: *mut DisplayIdle,
     now: f64,
     connected: c_int,
