@@ -684,8 +684,14 @@ static void unmap_popup(Surf *s) {
         }
 }
 
+/* A subsurface resource may outlive its wl_surface. */
+static void subsurface_forget_surface(Surf *s) {
+    if (s->sub) { wl_resource_set_user_data(s->sub, NULL); s->sub = NULL; }
+}
+
 static void surface_gone(struct wl_resource *r) {
     Surf *s = wl_resource_get_user_data(r);
+    subsurface_forget_surface(s);
     if (s->xw) { xwm_surface_gone(s->xw); s->xw = NULL; }
     if (pointer_focus == s) { pointer_focus = NULL; buttons_held = 0; }
     if (key_focus == s) { key_focus = NULL; wl_textinput_gone(); }
@@ -768,51 +774,36 @@ static void bind_compositor(struct wl_client *c, void *data, uint32_t ver, uint3
 
 /* ---- wl_subcompositor ---- */
 
-static void sub_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void sub_position(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y) {
-    (void)c;
-    Surf *s = wl_resource_get_user_data(r);
+/* The surface tree remains in the host until wl_surface migrates. */
+void axia_subsurface_position(Surf *s, int32_t x, int32_t y) {
     if (s) { s->p_sx = x; s->p_sy = y; }
 }
-static void sub_place(struct wl_client *c, struct wl_resource *r, struct wl_resource *sibling) { (void)c; (void)r; (void)sibling; }
-static void sub_sync(struct wl_client *c, struct wl_resource *r) { (void)c; (void)r; }
-static const struct wl_subsurface_interface subsurface_impl = {
-    .destroy = sub_destroy, .set_position = sub_position, .place_above = sub_place, .place_below = sub_place,
-    .set_sync = sub_sync, .set_desync = sub_sync,
-};
-
-static void sub_gone(struct wl_resource *r) {
-    Surf *s = wl_resource_get_user_data(r);
+/* Return invalid surface, invalid parent, or capacity before installing a role. */
+int axia_subsurface_validate(Surf *s, Surf *p) {
+    if (!s || s->role != R_NONE || s->sub) return 1;
+    if (!p) return 2;
+    int depth = 0;
+    for (Surf *ancestor = p; ancestor; ancestor = ancestor->parent) {
+        if (ancestor == s || ++depth > MAX_SURF) return 2;
+    }
+    if (p->nkids >= 16) return 3;
+    return 0;
+}
+void axia_subsurface_attach(Surf *s, Surf *p, struct wl_resource *res) {
+    if (!s || !p) return;
+    s->role = R_SUB; s->sub = res; s->parent = p;
+    if (p->nkids < 16) p->kids[p->nkids++] = s;
+}
+void axia_subsurface_detach(Surf *s) {
     if (!s) return;
     if (s->parent) {
         Surf *p = s->parent;
         for (int i = 0; i < p->nkids; i++) if (p->kids[i] == s) { p->kids[i] = p->kids[--p->nkids]; break; }
         damage_node(p);
     }
-    s->parent = NULL;
-    s->sub = NULL;
-    s->role = R_NONE;
+    s->parent = NULL; s->sub = NULL; s->role = R_NONE;
 }
-
-static void subc_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void subc_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface, struct wl_resource *parent) {
-    Surf *s = wl_resource_get_user_data(surface), *p = wl_resource_get_user_data(parent);
-    struct wl_resource *res = wl_resource_create(c, &wl_subsurface_interface, wl_resource_get_version(r), id);
-    if (!res) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(res, &subsurface_impl, s, sub_gone);
-    s->role = R_SUB;
-    s->sub = res;
-    s->parent = p;
-    if (p->nkids < 16) p->kids[p->nkids++] = s;
-}
-static const struct wl_subcompositor_interface subcompositor_impl = { .destroy = subc_destroy, .get_subsurface = subc_get };
-
-static void bind_subcompositor(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &wl_subcompositor_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &subcompositor_impl, NULL, NULL);
-}
+void axia_wl_bind_subcompositor(struct wl_client *, void *, uint32_t, uint32_t);
 
 /* ---- wl_output: one per display (docs/DISPLAYS.md) ----
  * Each display is a slot with its own global. Resources keep the slot index + 1 as user data (0
@@ -3788,7 +3779,7 @@ int wl_start(void) {
     wl_list_init(&outputs);
     wl_display_init_shm(dpy);
     wl_global_create(dpy, &wl_compositor_interface, 6, NULL, bind_compositor);
-    wl_global_create(dpy, &wl_subcompositor_interface, 1, NULL, bind_subcompositor);
+    wl_global_create(dpy, &wl_subcompositor_interface, 1, NULL, axia_wl_bind_subcompositor);
     wl_global_create(dpy, &zxdg_output_manager_v1_interface, 3, NULL, bind_xdg_output_mgr);
     wl_global_create(dpy, &wp_fractional_scale_manager_v1_interface, 1, NULL, bind_frac_mgr);
     wl_global_create(dpy, &wl_seat_interface, 9, NULL, bind_seat);    /* 8: axis_value120, 9: relative_direction */

@@ -83,6 +83,8 @@ extern "C" {
     pub fn wl_client_add_destroy_listener(client: *mut Client, listener: *mut Listener);
     pub static wl_surface_interface: Interface;
     pub static wl_region_interface: Interface;
+    pub static wl_subcompositor_interface: Interface;
+    pub static wl_subsurface_interface: Interface;
     pub static wl_seat_interface: Interface;
     pub static wl_pointer_interface: Interface;
     pub static wl_touch_interface: Interface;

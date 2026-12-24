@@ -265,6 +265,16 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# Subsurface protocol and surface lifetime through a real Wayland socket.
+.PHONY: test-wl-subsurface
+test test-platform: test-wl-subsurface
+test-wl-subsurface: build/wl-subsurface-test
+	./$<
+build/wl-subsurface-fixture.o: tests/wl_subsurface_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Dui=axia_sub_fixture_ui -Dnode_get=axia_sub_fixture_node_get -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+build/wl-subsurface-test: tests/wl_subsurface_protocol_test.rs build/wl-subsurface-fixture.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-subsurface-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 # Rust drives actual Wayland requests and the remaining C surface fixture.
 .PHONY: test-wl-input-region
 test: test-wl-input-region
