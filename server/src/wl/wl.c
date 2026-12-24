@@ -44,7 +44,6 @@
 #include "xdg-decoration-unstable-v1-protocol.h"
 #include "linux-dmabuf-v1-protocol.h"
 #include "presentation-time-protocol.h"
-#include "pointer-constraints-unstable-v1-protocol.h"
 #include "cursor-shape-v1-protocol.h"
 #include "fractional-scale-v1-protocol.h"
 #include "idle-inhibit-unstable-v1-protocol.h"
@@ -242,11 +241,12 @@ static Surf *drag_icon;
 static int cursor_mode;
 static unsigned cursor_gen;
 
-/* zwp_pointer_constraints / zwp_relative_pointer */
-typedef struct { struct wl_resource *res; Surf *surf; int lock, active, oneshot, spent; } Constraint;
-static Constraint *constraint;      /* the only active (or pending) one */
-static void constraint_update(void);
-static void constraint_escape(void);
+/* Pointer constraint protocol and state live in Rust on the Wayland thread. */
+void axia_constraint_update(void);
+void axia_constraint_escape(void);
+void axia_constraint_surface_gone(Surf *s);
+Surf *axia_constraint_confined_surface(void);
+int wl_pointer_locked(void);
 static dev_t drm_dev;
 /* linux-dmabuf feedback objects (re-sent when the GPU comes or goes), the signature of the table
  * last sent, and the formats the last GPU context imported (accepted off the GPU, see dmabuf_usable) */
@@ -755,8 +755,8 @@ static void surface_gone(struct wl_resource *r) {
     if (drag_icon == s) { drag_icon = NULL; cursor_gen++; }
     dnd_surface_gone(s->res);
     if (cursor_surf == s) { cursor_surf = NULL; cursor_mode = 0; cursor_gen++; }
-    if (constraint && constraint->surf == s) { constraint->surf = NULL; constraint->active = 0; }
-    constraint_update();                /* s may have been the window with the keyboard */
+    axia_constraint_surface_gone(s);
+    axia_constraint_update();           /* s may have been the window with the keyboard */
     if (s->dmabuf) queue_release(s->dmabuf);
     gpu_tex_free(s->tex);
     input_region_state_clear(&s->input_state);
@@ -2712,7 +2712,7 @@ static void pointer_enter(Surf *s, float lx, float ly) {
             if (wl_resource_get_version(p) >= 5) wl_pointer_send_frame(p);
         }
     }
-    constraint_update();
+    axia_constraint_update();
 }
 
 static void dismiss_popups(void) {
@@ -2773,7 +2773,7 @@ int wl_pointer(float x, float y, Node *hit, int moved, int nbuttons, const int *
     unsigned t = now_ms();
     struct wl_resource *p;
     FOR_CLIENT(&pointers, target->client, p) {
-        if (moved && !(constraint && constraint->active && constraint->lock))
+        if (moved && !wl_pointer_locked())
             wl_pointer_send_motion(p, t, wl_fixed_from_double(lx), wl_fixed_from_double(ly));
         for (int i = 0; i < nbuttons; i++) {
             uint32_t b = wl_input_button_to_evdev(button[i]);
@@ -2935,7 +2935,7 @@ int wl_key(int code, int value, const KeyInfo *k) {
     }
     if (k->meta && code == KEY_ESC && !k->alt && (fs_surf || wl_pointer_locked())) {   /* ❖Esc exits; the shell learns ❖ was not alone */
         if (value != 1) return 1;
-        if (wl_pointer_locked()) constraint_escape();
+        if (wl_pointer_locked()) axia_constraint_escape();
         if (fs_surf) leave_fullscreen(fs_surf);
         return 2;
     }
@@ -3301,87 +3301,20 @@ void *axia_tearing_state(Surf *s) { return s ? &s->tearing : NULL; }
 extern const struct wl_interface axia_relative_pointer_manager_interface;
 void axia_wl_bind_relative_pointer(struct wl_client *, void *, uint32_t, uint32_t);
 
-static void constraint_send(Constraint *k, int on) {
-    if (!k->res) return;
-    if (k->lock) { if (on) zwp_locked_pointer_v1_send_locked(k->res); else zwp_locked_pointer_v1_send_unlocked(k->res); }
-    else { if (on) zwp_confined_pointer_v1_send_confined(k->res); else zwp_confined_pointer_v1_send_unconfined(k->res); }
+/* The Rust protocol asks the C surface tree for focus and cursor invalidation. */
+extern const struct wl_interface axia_pointer_constraints_interface;
+void axia_wl_bind_pointer_constraints(struct wl_client *, void *, uint32_t, uint32_t);
+void axia_constraint_focus(Surf *surface, int *on, int *kb) {
+    *on = pointer_focus && (pointer_focus == surface || pointer_focus->parent == surface);
+    *kb = key_focus && key_focus->client == surface->client;
 }
+void axia_constraint_cursor_changed(void) { cursor_gen++; }
 
-/* Holds while the pointer is on its surface and the keyboard on its app (ptrlock.h). */
-static void constraint_update(void) {
-    Constraint *k = constraint;
-    if (!k || !k->surf) return;
-    Surf *top = pointer_focus;
-    int on = top && (top == k->surf || top->parent == k->surf);
-    int kb = key_focus && key_focus->client == k->surf->client;
-    int what = ptrlock_step(&k->active, &k->spent, k->oneshot, on, kb);
-    if (what == PTRLOCK_SAME) return;
-    constraint_send(k, what == PTRLOCK_ON);
-    cursor_gen++;
-}
-
-/* ❖Esc: the way out that doesn't depend on the app. */
-static void constraint_escape(void) {
-    Constraint *k = constraint;
-    if (!k || ptrlock_escape(&k->active, &k->spent) == PTRLOCK_SAME) return;
-    constraint_send(k, 0);
-    cursor_gen++;
-}
-
-static void cons_gone(struct wl_resource *r) {
-    Constraint *k = wl_resource_get_user_data(r);
-    if (!k) return;
-    if (constraint == k) constraint = NULL;
-    cursor_gen++;
-    free(k);
-}
-static void cons_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void cons_hint(struct wl_client *c, struct wl_resource *r, wl_fixed_t x, wl_fixed_t y) { (void)c; (void)r; (void)x; (void)y; }
-static void cons_region(struct wl_client *c, struct wl_resource *r, struct wl_resource *region) { (void)c; (void)r; (void)region; }
-static const struct zwp_locked_pointer_v1_interface locked_impl = { .destroy = cons_destroy, .set_cursor_position_hint = cons_hint, .set_region = cons_region };
-static const struct zwp_confined_pointer_v1_interface confined_impl = { .destroy = cons_destroy, .set_region = cons_region };
-
-static void cons_new(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface, uint32_t lifetime, int lock) {
-    Surf *s = wl_resource_get_user_data(surface);
-    if (constraint && constraint->surf == s) { wl_resource_post_error(r, ZWP_POINTER_CONSTRAINTS_V1_ERROR_ALREADY_CONSTRAINED, "already constrained"); return; }
-    Constraint *k = calloc(1, sizeof *k);
-    struct wl_resource *res = k ? wl_resource_create(c, lock ? &zwp_locked_pointer_v1_interface : &zwp_confined_pointer_v1_interface, 1, id) : NULL;
-    if (!res) { free(k); wl_client_post_no_memory(c); return; }
-    k->res = res;
-    k->surf = s;
-    k->lock = lock;
-    k->oneshot = lifetime == ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT;
-    if (lock) wl_resource_set_implementation(res, &locked_impl, k, cons_gone);
-    else wl_resource_set_implementation(res, &confined_impl, k, cons_gone);
-    if (constraint) { if (constraint->active) constraint_send(constraint, 0); constraint->surf = NULL; }
-    constraint = k;
-    constraint_update();
-}
-static void cons_lock(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface, struct wl_resource *pointer,
-                      struct wl_resource *region, uint32_t lifetime) {
-    (void)pointer; (void)region;
-    cons_new(c, r, id, surface, lifetime, 1);
-}
-static void cons_confine(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface, struct wl_resource *pointer,
-                         struct wl_resource *region, uint32_t lifetime) {
-    (void)pointer; (void)region;
-    cons_new(c, r, id, surface, lifetime, 0);
-}
-static void consm_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static const struct zwp_pointer_constraints_v1_interface consm_impl = { .destroy = consm_destroy, .lock_pointer = cons_lock, .confine_pointer = cons_confine };
-static void bind_consm(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &zwp_pointer_constraints_v1_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &consm_impl, NULL, NULL);
-}
-
-/* For main.c: pointer locked (does not move) or confined to the surface (clipped). */
-int wl_pointer_locked(void) { return constraint && constraint->active && constraint->lock; }
+/* For main.c: a confined pointer is clipped to the surface. */
 void wl_pointer_confine(int *x, int *y) {
-    if (!constraint || !constraint->active || constraint->lock || !constraint->surf) return;
+    Surf *s = axia_constraint_confined_surface();
+    if (!s) return;
     float ox, oy, sx = 1, sy = 1;
-    Surf *s = constraint->surf;
     Surf *top = s;
     float dx = 0, dy = 0;
     while (top && top->role == R_SUB && top->parent) {
@@ -3525,7 +3458,7 @@ void wl_set_focus(int id) {
     }
     /* X11: the X focus follows (and with it whether X apps may read Axia's clipboard) */
     xwm_focus(s && s->xw ? s->xw : NULL);
-    constraint_update();                /* a pointer lock holds only with the keyboard (ptrlock.h) */
+    axia_constraint_update();           /* a pointer lock holds only with the keyboard */
     wl_display_flush_clients(dpy);
 }
 
@@ -3718,7 +3651,7 @@ int wl_start(void) {
     wl_global_create(dpy, &axia_viewporter_interface, 1, NULL, axia_wl_bind_viewporter);
     wl_global_create(dpy, &axia_tearing_manager_interface, 1, NULL, axia_wl_bind_tearing);   /* games: no wait for the vblank */
     wl_global_create(dpy, &axia_relative_pointer_manager_interface, 1, NULL, axia_wl_bind_relative_pointer);
-    wl_global_create(dpy, &zwp_pointer_constraints_v1_interface, 1, NULL, bind_consm);
+    wl_global_create(dpy, &axia_pointer_constraints_interface, 1, NULL, axia_wl_bind_pointer_constraints);
     wl_global_create(dpy, &wp_cursor_shape_manager_v1_interface, 1, NULL, bind_csm);   /* cursors by name */
     wl_global_create(dpy, &zwp_idle_inhibit_manager_v1_interface, 1, NULL, bind_iim);  /* video keeps the screen on */
     wl_global_create(dpy, &kde_mgr_interface, 1, NULL, bind_kde_deco);   /* theme frame for GTK 3 (Firefox) */

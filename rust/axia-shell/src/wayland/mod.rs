@@ -19,3 +19,4 @@ mod viewporter;
 mod relative_pointer;
 
 mod ptrlock;
+mod pointer_constraints;

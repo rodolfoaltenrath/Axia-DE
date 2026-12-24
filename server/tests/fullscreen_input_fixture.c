@@ -3,6 +3,8 @@
 
 Ui ui;
 Node *node_get(int id) { (void)id; return NULL; }
+static Surf *test_confined_surface;
+Surf *axia_constraint_confined_surface(void) { return test_confined_surface; }
 
 int fullscreen_input_probe(int child, float x, float y, float *lx, float *ly) {
     Surf root = { .content = 1, .lw = 1280, .lh = 720, .role = R_TOPLEVEL };
@@ -22,9 +24,8 @@ void fullscreen_confine_probe(int child, int *x, int *y) {
     Surf root = { .content = 1, .lw = 1280, .lh = 720, .role = R_TOPLEVEL };
     Surf sub = { .content = 1, .lw = 100, .lh = 80, .role = R_SUB,
                  .parent = &root, .sx = 100, .sy = 50 };
-    Constraint capture = { .active = 1, .surf = child ? &sub : &root };
     ui.width = 1920; ui.height = 1080;
-    fs_surf = &root; fs_slot = -1; constraint = &capture;
+    fs_surf = &root; fs_slot = -1; test_confined_surface = child ? &sub : &root;
     wl_pointer_confine(x, y);
-    constraint = NULL; fs_surf = NULL;
+    test_confined_surface = NULL; fs_surf = NULL;
 }
