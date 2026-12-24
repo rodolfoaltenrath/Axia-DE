@@ -55,9 +55,9 @@ endif
 
 # Wayland protocols: wayland-scanner generates the code from the wayland-protocols XML files.
 WLPROTO ?= $(shell pkg-config --variable=pkgdatadir wayland-protocols)
-WL_XML  := $(WLPROTO)/stable/xdg-shell/xdg-shell.xml $(WLPROTO)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
-WL_GEN  := build/gen/xdg-shell-protocol.h build/gen/xdg-decoration-unstable-v1-protocol.h
-WL_OBJ  := build/gen/xdg-shell-protocol.o build/gen/xdg-decoration-unstable-v1-protocol.o
+WL_XML  := $(WLPROTO)/stable/xdg-shell/xdg-shell.xml
+WL_GEN  := build/gen/xdg-shell-protocol.h
+WL_OBJ  := build/gen/xdg-shell-protocol.o
 # dmabuf, presentation, viewporter and mouse for games (M7/GPU): they also work on the CPU path
 WL_MORE := staging/xdg-activation/xdg-activation-v1 stable/linux-dmabuf/linux-dmabuf-v1 \
            unstable/tablet/tablet-unstable-v2 \
@@ -75,7 +75,7 @@ LDLIBS   += $(shell pkg-config --libs gbm egl glesv2)
 endif
 
 # Wayland client headers for app mode (see CLIENT_PROTO; the server defines the interfaces)
-APP_CLIENT_HDR := build/gen/client/xdg-shell-client-protocol.h build/gen/client/xdg-decoration-unstable-v1-client-protocol.h \
+APP_CLIENT_HDR := build/gen/client/xdg-shell-client-protocol.h \
                   build/gen/client/pointer-gestures-unstable-v1-client-protocol.h
 QJS_DIR := ../third_party/quickjs
 QJS_OBJ := $(patsubst %,build/qjs/%.o,quickjs libregexp libunicode cutils dtoa)
@@ -263,6 +263,20 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# XDG/KDE decorations and surface lifetime through a real Wayland socket.
+.PHONY: test-wl-decoration
+test test-platform: test-wl-decoration
+test-wl-decoration: build/wl-decoration-test
+	./$<
+build/wl-decoration-fixture.o: tests/wl_decoration_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+build/wl-decoration-xdg.o: build/gen/xdg-shell-protocol.c
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -c $< -o $@
+build/wl-decoration-test: tests/wl_decoration_protocol_test.rs build/wl-decoration-fixture.o build/wl-decoration-xdg.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-decoration-fixture.o -C link-arg=build/wl-decoration-xdg.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
+
 # wl_surface frame callbacks and commits through a real Wayland socket.
 .PHONY: test-wl-frame
 test test-platform: test-wl-frame
@@ -793,12 +807,6 @@ build/gen/%-protocol.h: $(WLPROTO)/stable/xdg-shell/%.xml
 	@mkdir -p build/gen
 	wayland-scanner server-header $< $@
 build/gen/%-protocol.c: $(WLPROTO)/stable/xdg-shell/%.xml
-	@mkdir -p build/gen
-	wayland-scanner private-code $< $@
-build/gen/xdg-decoration-unstable-v1-protocol.h: $(WLPROTO)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
-	@mkdir -p build/gen
-	wayland-scanner server-header $< $@
-build/gen/xdg-decoration-unstable-v1-protocol.c: $(WLPROTO)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
 	@mkdir -p build/gen
 	wayland-scanner private-code $< $@
 define wl_proto

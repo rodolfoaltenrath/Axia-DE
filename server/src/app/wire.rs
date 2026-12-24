@@ -1,6 +1,10 @@
 //! libwayland-client ABI and generated protocol requests. Opaque proxies are
 //! borrowed by the UI thread; every request matches the scanner-generated header.
 use super::*;
+pub(super) use crate::wayland::decoration::{
+    axia_decoration_interface as zxdg_toplevel_decoration_v1_interface,
+    axia_decoration_manager_interface as zxdg_decoration_manager_v1_interface,
+};
 pub(super) use crate::wayland::ffi::Interface;
 pub(super) type Proxy = *mut c_void;
 #[link(name = "wayland-client")]
@@ -44,8 +48,6 @@ extern "C" {
     pub static xdg_wm_base_interface: Interface;
     pub static xdg_surface_interface: Interface;
     pub static xdg_toplevel_interface: Interface;
-    pub static zxdg_decoration_manager_v1_interface: Interface;
-    pub static zxdg_toplevel_decoration_v1_interface: Interface;
     pub static zwp_pointer_gestures_v1_interface: Interface;
     pub static zwp_pointer_gesture_pinch_v1_interface: Interface;
     pub static zwp_pointer_gesture_swipe_v1_interface: Interface;

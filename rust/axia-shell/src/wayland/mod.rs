@@ -25,3 +25,4 @@ mod cursor_shape;
 mod fractional_scale;
 mod presentation;
 mod frames;
+pub(crate) mod decoration;

@@ -41,7 +41,6 @@
 #include <wayland-server-protocol.h>
 
 #include "xdg-shell-protocol.h"
-#include "xdg-decoration-unstable-v1-protocol.h"
 #include "linux-dmabuf-v1-protocol.h"
 #include "xdg-output-unstable-v1-protocol.h"
 #include "primary-selection-unstable-v1-protocol.h"
@@ -121,6 +120,14 @@ int axia_frames_done(AxiaFrames *state, uint32_t time);
 void axia_frames_clear(AxiaFrames *state);
 void axia_wl_surface_frame(struct wl_client *, struct wl_resource *, uint32_t);
 
+/* Rust owns the decoration protocol state embedded in the C surface. */
+typedef struct { struct wl_resource *xdg, *kde; int kde_ssd; } AxiaDecoration;
+int axia_decoration_kde_ssd(const AxiaDecoration *state);
+extern const struct wl_interface axia_decoration_manager_interface;
+extern const struct wl_interface axia_kde_decoration_manager_interface;
+void axia_wl_bind_decoration(struct wl_client *, void *, uint32_t, uint32_t);
+void axia_wl_bind_kde_decoration(struct wl_client *, void *, uint32_t, uint32_t);
+
 /* Surface storage is shared with Rust until wl_surface itself migrates. */
 typedef struct {
     struct wl_resource *object;
@@ -156,15 +163,14 @@ struct Surf {
     uint32_t *px;
     int w, h, opaque;
     int role;
-    struct wl_resource *xdg, *top, *popup, *deco, *sub;
+    struct wl_resource *xdg, *top, *popup, *sub;
     int sent_configure, mapped, conf_w, conf_h;
     int gx, gy, gw, gh, has_geom;
     char title[256], app_id[128];
     int maximized, fullscreen, activated, csd;
     int activation_pending;
     int dialog, min_w, min_h, max_w, max_h;     /* xdg_toplevel: a parent, and its size limits */
-    int kde_ssd;                    /* asked for a server frame via org_kde_kwin_server_decoration (GTK 3) */
-    struct wl_resource *kde;
+    AxiaDecoration decoration;
     /* popup menu */
     Surf *parent;
     int pop_x, pop_y, grab;
@@ -759,8 +765,8 @@ static void surface_gone(struct wl_resource *r) {
     axia_viewport_surface_gone(&s->viewport);
     axia_tearing_surface_gone(&s->tearing);
     axia_fractional_surface_gone(&s->fractional);
-    if (s->kde) wl_resource_set_user_data(s->kde, NULL);
-    if (s->deco) wl_resource_set_user_data(s->deco, NULL);
+    /* An xdg_toplevel may outlive its wl_surface after a malformed teardown. */
+    if (s->top) wl_resource_set_user_data(s->top, NULL);
     if (s->node) damage_node(s);
     if (fs_surf == s) { fs_surf = NULL; ui.dirty = 1; damage_add((Box){ 0, 0, ui.width, ui.height }); }
     if (drag_icon == s) { drag_icon = NULL; cursor_gen++; }
@@ -1782,7 +1788,7 @@ static void xs_toplevel(struct wl_client *c, struct wl_resource *r, uint32_t id)
     wl_resource_set_implementation(t, &toplevel_impl, s, top_gone);
     s->top = t;
     s->role = R_TOPLEVEL;
-    s->csd = !s->kde_ssd;                   /* until it asks for server decoration */
+    s->csd = !axia_decoration_kde_ssd(&s->decoration); /* until it asks for server decoration */
     if (wl_resource_get_version(t) >= 5) {
         struct wl_array caps;
         wl_array_init(&caps);
@@ -1863,103 +1869,13 @@ static void set_csd(Surf *s, int csd) {
     if (s->mapped && (s->top || s->xw)) emit(s, "deco", "{\"csd\":%s}", csd ? "true" : "false");
 }
 
-/* What the compositor answers to a requested xdg-decoration mode: what the app asked for. */
-static uint32_t deco_answer(uint32_t requested) {
-    return requested == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
-                                                                     : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
-}
-
-static void deco_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void deco_mode(struct wl_client *c, struct wl_resource *r, uint32_t mode) {
-    (void)c;
-    Surf *s = wl_resource_get_user_data(r);
-    uint32_t m = deco_answer(mode);
-    zxdg_toplevel_decoration_v1_send_configure(r, m);
-    if (!s) return;
-    set_csd(s, m == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
-    if (s->sent_configure) send_toplevel_configure(s);    /* the decoration configure needs an xdg_surface.configure */
-}
-static void deco_unset(struct wl_client *c, struct wl_resource *r) { deco_mode(c, r, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE); }
-static const struct zxdg_toplevel_decoration_v1_interface deco_impl = { .destroy = deco_destroy, .set_mode = deco_mode, .unset_mode = deco_unset };
-static void deco_gone(struct wl_resource *r) {
-    Surf *s = wl_resource_get_user_data(r);
-    if (!s || s->deco != r) return;
-    s->deco = NULL;
-    /* protocol: without the object the app draws its own frame again (unless GTK 3 asked us via KDE's) */
-    if (s->top) set_csd(s, !s->kde_ssd);
-}
-static void decm_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void decm_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *toplevel) {
-    Surf *s = wl_resource_get_user_data(toplevel);
-    struct wl_resource *d = wl_resource_create(c, &zxdg_toplevel_decoration_v1_interface, wl_resource_get_version(r), id);
-    if (!d) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(d, &deco_impl, s, deco_gone);
-    if (s) { s->deco = d; set_csd(s, 0); }
-    zxdg_toplevel_decoration_v1_send_configure(d, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
-}
-static const struct zxdg_decoration_manager_v1_interface decm_impl = { .destroy = decm_destroy, .get_toplevel_decoration = decm_get };
-static void bind_decm(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &zxdg_decoration_manager_v1_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &decm_impl, NULL, NULL);
-}
-
-/* ---- org_kde_kwin_server_decoration (KDE): the one GTK 3 uses ----
- * GTK 3 does not speak xdg-decoration: if the compositor announces this protocol with «server» mode by
- * default, windows without their own bar (Firefox with the system title bar, GTK 3 apps
- * without a headerbar) ask for the theme's frame. It is a small protocol: the interface tables are
- * written here by hand (the wayland-scanner ones, without the plasma-wayland-protocols XML). */
-enum { KDE_DECO_NONE = 0, KDE_DECO_CLIENT = 1, KDE_DECO_SERVER = 2 };
-static const struct wl_interface kde_deco_interface;
-static const struct wl_interface *kde_types[] = { NULL, &kde_deco_interface, &wl_surface_interface };
-static const struct wl_message kde_mgr_requests[] = { { "create", "no", kde_types + 1 } };
-static const struct wl_message kde_mgr_events[] = { { "default_mode", "u", kde_types } };
-static const struct wl_interface kde_mgr_interface = {
-    "org_kde_kwin_server_decoration_manager", 1, 1, kde_mgr_requests, 1, kde_mgr_events,
-};
-static const struct wl_message kde_deco_requests[] = { { "release", "", kde_types }, { "request_mode", "u", kde_types } };
-static const struct wl_message kde_deco_events[] = { { "mode", "u", kde_types } };
-static const struct wl_interface kde_deco_interface = {
-    "org_kde_kwin_server_decoration", 1, 2, kde_deco_requests, 1, kde_deco_events,
-};
-struct kde_deco_impl {
-    void (*release)(struct wl_client *, struct wl_resource *);
-    void (*request_mode)(struct wl_client *, struct wl_resource *, uint32_t);
-};
-struct kde_mgr_impl { void (*create)(struct wl_client *, struct wl_resource *, uint32_t, struct wl_resource *); };
-
-static void kde_release(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void kde_request_mode(struct wl_client *c, struct wl_resource *r, uint32_t mode) {
-    (void)c;
-    Surf *s = wl_resource_get_user_data(r);
-    int ssd = mode == KDE_DECO_SERVER;
-    wl_resource_post_event(r, 0, ssd ? KDE_DECO_SERVER : KDE_DECO_CLIENT);
-    if (!s) return;
-    s->kde_ssd = ssd;
-    if (s->role == R_TOPLEVEL && !s->deco) set_csd(s, !ssd);   /* live too: Firefox's «Title Bar» switch */
-}
-static const struct kde_deco_impl kde_deco_impl = { kde_release, kde_request_mode };
-static void kde_gone(struct wl_resource *r) {
-    Surf *s = wl_resource_get_user_data(r);
-    if (s && s->kde == r) s->kde = NULL;
-}
-static void kde_create(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface) {
-    Surf *s = wl_resource_get_user_data(surface);
-    struct wl_resource *d = wl_resource_create(c, &kde_deco_interface, wl_resource_get_version(r), id);
-    if (!d) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(d, &kde_deco_impl, s, kde_gone);
-    if (s) s->kde = d;
-    wl_resource_post_event(d, 0, KDE_DECO_SERVER);
-}
-static const struct kde_mgr_impl kde_mgr_impl = { kde_create };
-static void bind_kde_deco(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
-    (void)data;
-    struct wl_resource *r = wl_resource_create(c, &kde_mgr_interface, (int)ver, id);
-    if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &kde_mgr_impl, NULL, NULL);
-    wl_resource_post_event(r, 0, KDE_DECO_SERVER);
-}
+/* The protocols live in Rust; these bridges access the remaining C surface state. */
+AxiaDecoration *axia_decoration_state(Surf *s) { return s ? &s->decoration : NULL; }
+struct wl_resource *axia_decoration_surface_resource(Surf *s) { return s ? s->res : NULL; }
+void axia_decoration_set_csd(Surf *s, int csd) { if (s) set_csd(s, csd); }
+int axia_decoration_has_top(Surf *s) { return s && s->top; }
+int axia_decoration_is_toplevel(Surf *s) { return s && s->role == R_TOPLEVEL; }
+void axia_decoration_reconfigure(Surf *s) { if (s && s->sent_configure) send_toplevel_configure(s); }
 
 /* ---- commit by role ---- */
 
@@ -3551,7 +3467,7 @@ int wl_start(void) {
     memset(activation_inputs, 0, sizeof activation_inputs);
     wl_global_create(dpy, &xdg_activation_v1_interface, 1, NULL, bind_activation);
     wl_global_create(dpy, &xdg_wm_base_interface, 6, NULL, bind_wm_base);
-    wl_global_create(dpy, &zxdg_decoration_manager_v1_interface, 1, NULL, bind_decm);
+    wl_global_create(dpy, &axia_decoration_manager_interface, 1, NULL, axia_wl_bind_decoration);
     wl_list_init(&feedbacks);
     if (gpu_active()) ngpu_fmt = gpu_formats(gpu_fmt_cache, 256);
     gpu_set_hooks(wl_gpu_lost, wl_gpu_changed);
@@ -3563,7 +3479,7 @@ int wl_start(void) {
     wl_global_create(dpy, &axia_pointer_constraints_interface, 1, NULL, axia_wl_bind_pointer_constraints);
     wl_global_create(dpy, &axia_cursor_shape_manager_interface, 1, NULL, axia_wl_bind_cursor_shape);   /* cursors by name */
     wl_global_create(dpy, &axia_idle_inhibit_manager_interface, 1, NULL, axia_wl_bind_idle_inhibit);  /* video keeps the screen on */
-    wl_global_create(dpy, &kde_mgr_interface, 1, NULL, bind_kde_deco);   /* theme frame for GTK 3 (Firefox) */
+    wl_global_create(dpy, &axia_kde_decoration_manager_interface, 1, NULL, axia_wl_bind_kde_decoration);   /* GTK 3 */
     wl_input_globals(dpy);              /* zwp_pointer_gestures_v1 (Rust wayland/input.rs) */
     wl_textinput_globals(dpy, text_field_report);    /* Rust wayland/text_input.rs: zwp_text_input_v3 */
     /* inherited by every app the session starts */
