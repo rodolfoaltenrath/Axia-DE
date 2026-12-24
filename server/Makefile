@@ -63,8 +63,7 @@ WL_MORE := staging/xdg-activation/xdg-activation-v1 stable/linux-dmabuf/linux-dm
            unstable/relative-pointer/relative-pointer-unstable-v1 unstable/pointer-constraints/pointer-constraints-unstable-v1 \
            staging/cursor-shape/cursor-shape-v1 unstable/tablet/tablet-unstable-v2 \
            staging/fractional-scale/fractional-scale-v1 unstable/xdg-output/xdg-output-unstable-v1 \
-           unstable/primary-selection/primary-selection-unstable-v1 unstable/idle-inhibit/idle-inhibit-unstable-v1 \
-           staging/tearing-control/tearing-control-v1
+           unstable/primary-selection/primary-selection-unstable-v1 unstable/idle-inhibit/idle-inhibit-unstable-v1
 WL_GEN  += $(foreach p,$(WL_MORE),build/gen/$(notdir $(p))-protocol.h)
 WL_OBJ  += $(foreach p,$(WL_MORE),build/gen/$(notdir $(p))-protocol.o)
 
@@ -265,6 +264,16 @@ build/gpu-capture-test: tests/gpu_capture_test.c src/wl/wl.c src/gpu/gpu.c $(HDR
 # Optional surfaceless Mesa probe (mesa-dri-drivers), without opening a display.
 build/gpu-round-test: tests/gpu_round_test.c src/gpu/gpu.c $(HDR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(shell pkg-config --libs gbm egl glesv2) -lm
+# Tearing protocol, double-buffered hints and resource lifetime through a real socket.
+.PHONY: test-wl-tearing
+test test-platform: test-wl-tearing
+test-wl-tearing: build/wl-tearing-test
+	./$<
+build/wl-tearing-fixture.o: tests/wl_tearing_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+build/wl-tearing-test: tests/wl_tearing_protocol_test.rs build/wl-tearing-fixture.o $(RUST_LIB)
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-tearing-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 # Subsurface protocol and surface lifetime through a real Wayland socket.
 .PHONY: test-wl-subsurface
 test test-platform: test-wl-subsurface

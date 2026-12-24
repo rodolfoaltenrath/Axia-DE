@@ -11,3 +11,5 @@ pub(crate) mod dnd_protocol;
 mod region;
 
 mod subsurface;
+
+mod tearing;

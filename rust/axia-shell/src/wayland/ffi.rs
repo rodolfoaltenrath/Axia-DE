@@ -115,6 +115,7 @@ extern "C" {
     );
     pub fn wl_resource_get_version(resource: *mut Resource) -> c_int;
     pub fn wl_resource_get_user_data(resource: *mut Resource) -> *mut c_void;
+    pub fn wl_resource_set_user_data(resource: *mut Resource, data: *mut c_void);
     pub fn wl_resource_post_error(resource: *mut Resource, code: u32, message: *const c_char, ...);
     pub fn wl_resource_destroy(resource: *mut Resource);
     pub fn wl_resource_post_event(resource: *mut Resource, opcode: u32, ...);
