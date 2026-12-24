@@ -1,0 +1,131 @@
+//! Exercise display idle through the production Rust state and simulated C host.
+use std::{
+    ffi::{c_char, c_int, c_void, CStr},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+};
+
+#[repr(C)]
+struct DisplayHost {
+    kms: Option<unsafe extern "C" fn() -> *mut c_void>,
+    redraw: Option<unsafe extern "C" fn()>,
+    event: Option<unsafe extern "C" fn(*const c_char, *const c_char)>,
+    heads: Option<unsafe extern "C" fn(*mut *mut c_void, c_int) -> c_int>,
+}
+extern "C" {
+    fn display_init(host: *const DisplayHost);
+    fn display_set_idle(off: c_int, lock: c_int, sleep: c_int);
+    fn display_activity(now: f64);
+    fn display_tick(now: f64);
+    fn display_timeout(now: f64) -> f64;
+    fn display_is_off() -> c_int;
+    fn display_detached();
+}
+static CONNECTED: AtomicBool = AtomicBool::new(true);
+static DPMS_OK: AtomicBool = AtomicBool::new(true);
+static REENTER: AtomicBool = AtomicBool::new(false);
+static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static DPMS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static REDRAW: Mutex<usize> = Mutex::new(0);
+unsafe extern "C" fn kms() -> *mut c_void {
+    if CONNECTED.load(Ordering::SeqCst) {
+        1usize as *mut c_void
+    } else {
+        std::ptr::null_mut()
+    }
+}
+unsafe extern "C" fn redraw() {
+    *REDRAW.lock().unwrap() += 1;
+}
+unsafe extern "C" fn event(kind: *const c_char, json: *const c_char) {
+    assert_eq!(CStr::from_ptr(kind).to_bytes(), b"idle");
+    let json = CStr::from_ptr(json).to_str().unwrap().to_owned();
+    EVENTS.lock().unwrap().push(json.clone());
+    if json == "{\"stage\":\"off\"}" && REENTER.swap(false, Ordering::SeqCst) {
+        display_activity(3200.0);
+    }
+}
+#[no_mangle]
+unsafe extern "C" fn kms_dpms(_: *mut c_void, on: c_int) -> c_int {
+    DPMS.lock().unwrap().push(on);
+    if DPMS_OK.load(Ordering::SeqCst) {
+        0
+    } else {
+        -1
+    }
+}
+static HOST: DisplayHost = DisplayHost {
+    kms: Some(kms),
+    redraw: Some(redraw),
+    event: Some(event),
+    heads: None,
+};
+
+#[test]
+fn simulated_host_observes_idle_wake_failure_and_reentrancy() {
+    let dir = std::env::temp_dir().join(format!("axia-display-idle-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::env::set_var("HOME", &dir);
+    unsafe {
+        display_init(&HOST);
+        display_set_idle(1, 2, 3);
+        display_activity(0.0);
+        assert_eq!(display_timeout(0.0), 1000.0);
+        display_tick(3000.0);
+        assert_eq!(
+            *EVENTS.lock().unwrap(),
+            [
+                "{\"stage\":\"off\"}",
+                "{\"stage\":\"lock\"}",
+                "{\"stage\":\"sleep\"}"
+            ]
+        );
+        assert_eq!(*DPMS.lock().unwrap(), [0]);
+        assert_eq!(display_is_off(), 1);
+        display_activity(3100.0);
+        assert_eq!(display_is_off(), 0);
+        assert_eq!(*DPMS.lock().unwrap(), [0, 1]);
+        assert_eq!(*REDRAW.lock().unwrap(), 1);
+        assert_eq!(
+            EVENTS.lock().unwrap().last().unwrap(),
+            "{\"stage\":\"wake\"}"
+        );
+        EVENTS.lock().unwrap().clear();
+        DPMS.lock().unwrap().clear();
+        DPMS_OK.store(false, Ordering::SeqCst);
+        display_activity(0.0);
+        display_tick(1000.0);
+        assert_eq!(display_is_off(), 0);
+        assert_eq!(*DPMS.lock().unwrap(), [0]);
+        display_tick(1000.0);
+        assert_eq!(DPMS.lock().unwrap().len(), 1);
+        DPMS_OK.store(true, Ordering::SeqCst);
+        CONNECTED.store(false, Ordering::SeqCst);
+        display_activity(0.0);
+        assert_eq!(display_timeout(1000.0), -1.0);
+        display_tick(3000.0);
+        assert_eq!(DPMS.lock().unwrap().len(), 1);
+        CONNECTED.store(true, Ordering::SeqCst);
+        EVENTS.lock().unwrap().clear();
+        DPMS.lock().unwrap().clear();
+        display_activity(0.0);
+        REENTER.store(true, Ordering::SeqCst);
+        display_tick(3000.0);
+        assert_eq!(
+            *EVENTS.lock().unwrap(),
+            [
+                "{\"stage\":\"off\"}",
+                "{\"stage\":\"wake\"}",
+                "{\"stage\":\"lock\"}",
+                "{\"stage\":\"sleep\"}"
+            ]
+        );
+        assert_eq!(*DPMS.lock().unwrap(), [0, 1]);
+        assert_eq!(display_timeout(3200.0), 1000.0);
+        display_detached();
+        assert_eq!(display_is_off(), 0);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

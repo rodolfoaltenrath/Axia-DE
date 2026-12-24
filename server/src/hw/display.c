@@ -1,6 +1,7 @@
 /* display.c — Settings → Displays, axia-server side (see display.h, docs/DISPLAYS.md). */
 #include "display.h"
 #include "display_config.h"
+#include "display_idle.h"
 #include "edid.h"
 #include "jbuf.h"
 #include "modes.h"
@@ -31,9 +32,7 @@ static struct {
     int kelvin, soft;
     uint8_t lut[3][256];
     /* idle */
-    int off_s, lock_s, sleep_s;
-    double last;
-    int done_off, done_lock, done_sleep, off;
+    DisplayIdle idle;
 } D = { .kelvin = NIGHT_K_MAX };
 
 static void apply_tint_all(void);
@@ -139,7 +138,8 @@ int display_plan(const KmsOutput *o, int n, DisplayPlan *p) {
     for (int i = 0; i < count; i++) {
         if (!o[i].connected || !o[i].nmodes) continue;
         unique_identity(o, i, ids[i], ID_MAX, names[i], sizeof names[i]);
-        snprintf(available[i].id, sizeof available[i].id, "%s", ids[i]);
+        size_t id_len = strnlen(ids[i], ID_MAX - 1);
+        memcpy(available[i].id, ids[i], id_len);
         available[i].available = 1;
     }
     int m = axia_display_config_select_outputs(c, available, count, idx);
@@ -509,15 +509,13 @@ static int save_now(void) {
 }
 
 void display_attached(void) {
-    D.off = 0;
-    D.last = now_ms();
-    D.done_off = D.done_lock = D.done_sleep = 0;
+    axia_display_idle_attached(&D.idle, now_ms());
     D.dirty = 1;                        /* the other displays (and their saved modes) */
     apply_tint_all();
     notify_list();
 }
 
-void display_detached(void) { D.off = 0; D.soft = D.soft && D.kelvin != NIGHT_K_MAX; memset(&D.cur, 0, sizeof D.cur); }
+void display_detached(void) { axia_display_idle_detached(&D.idle); D.soft = D.soft && D.kelvin != NIGHT_K_MAX; memset(&D.cur, 0, sizeof D.cur); }
 
 static unsigned hotplug_seq;
 unsigned display_hotplug_seq(void) { return hotplug_seq; }
@@ -538,11 +536,7 @@ void display_hotplug(void) {
 /* ---- idle ---- */
 
 void display_set_idle(int off_s, int lock_s, int sleep_s) {
-    D.off_s = off_s > 0 ? off_s : 0;
-    D.lock_s = lock_s > 0 ? lock_s : 0;
-    D.sleep_s = sleep_s > 0 ? sleep_s : 0;
-    D.last = now_ms();
-    D.done_off = D.done_lock = D.done_sleep = 0;
+    axia_display_idle_configure(&D.idle, off_s, lock_s, sleep_s, now_ms());
 }
 
 static int dpms_all(int on) {
@@ -554,48 +548,40 @@ static int dpms_all(int on) {
 }
 
 void display_wake(void) {
-    if (!D.off) return;
+    if (!axia_display_idle_is_off(&D.idle)) return;
     Kms *k = kms();
-    D.off = 0;
+    axia_display_idle_wake(&D.idle);
     if (k) dpms_all(1);
     if (D.host && D.host->redraw) D.host->redraw();
     event("idle", "{\"stage\":\"wake\"}");
 }
 
 void display_activity(double now) {
-    D.last = now;
-    D.done_off = D.done_lock = D.done_sleep = 0;
-    if (D.off) display_wake();
+    if (axia_display_idle_activity(&D.idle, now)) display_wake();
 }
 
-static double deadline(int secs, int done) { return secs && !done ? D.last + secs * 1000.0 : -1; }
-
 double display_timeout(double now) {
-    if (!kms()) return -1;
-    double best = -1, ds[3] = { deadline(D.off_s, D.done_off), deadline(D.lock_s, D.done_lock), deadline(D.sleep_s, D.done_sleep) };
-    for (int i = 0; i < 3; i++) {
-        if (ds[i] < 0) continue;
-        double left = ds[i] - now;
-        if (left < 0) left = 0;
-        if (best < 0 || left < best) best = left;
-    }
-    return best;
+    return axia_display_idle_timeout(&D.idle, now, kms() != NULL);
 }
 
 void display_tick(double now) {
-    Kms *k = kms();
-    if (!k) return;
-    double off = deadline(D.off_s, D.done_off), lock = deadline(D.lock_s, D.done_lock), slp = deadline(D.sleep_s, D.done_sleep);
-    if (off >= 0 && now >= off) {
-        D.done_off = 1;
-        if (dpms_all(0)) D.off = 1;
+    int due = axia_display_idle_due(&D.idle, now, kms() != NULL);
+    if (due & DISPLAY_IDLE_OFF) {
+        axia_display_idle_mark(&D.idle, DISPLAY_IDLE_OFF);
+        axia_display_idle_off_result(&D.idle, dpms_all(0));
         event("idle", "{\"stage\":\"off\"}");
     }
-    if (lock >= 0 && now >= lock) { D.done_lock = 1; event("idle", "{\"stage\":\"lock\"}"); }
-    if (slp >= 0 && now >= slp) { D.done_sleep = 1; event("idle", "{\"stage\":\"sleep\"}"); }
+    if (due & DISPLAY_IDLE_LOCK) {
+        axia_display_idle_mark(&D.idle, DISPLAY_IDLE_LOCK);
+        event("idle", "{\"stage\":\"lock\"}");
+    }
+    if (due & DISPLAY_IDLE_SLEEP) {
+        axia_display_idle_mark(&D.idle, DISPLAY_IDLE_SLEEP);
+        event("idle", "{\"stage\":\"sleep\"}");
+    }
 }
 
-int display_is_off(void) { return D.off; }
+int display_is_off(void) { return axia_display_idle_is_off(&D.idle); }
 
 /* ---- software rotation ---- */
 

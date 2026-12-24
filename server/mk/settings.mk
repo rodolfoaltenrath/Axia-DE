@@ -29,3 +29,10 @@ build/bt-test: tests/bt_test.rs build/hardware-start-dbus.o $(HW_HDR) $(RUST_LIB
 	./$@ || { rm -f $@; exit 1; }
 # power_supply, uevents, the Store's hardware facts and the browsers' title bar switch live in
 # rust/axia-hw (src/hw/{power,uevent,hwscan,brframe}.h are their C ABI); their tests are cargo tests there
+# Rust idle-state integration with the C host and a simulated DPMS backend.
+test: build/display-idle-test
+build/display-idle-test: tests/display_idle_test.rs src/hw/display.c src/hw/display_idle.h $(HW_HDR) build/gen/profile.h $(CODEC_LIB)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -fPIC -ffunction-sections -fdata-sections -c src/hw/display.c -o build/display-idle-host.o
+	$(RUSTC) --edition=2021 --test $< -C link-arg=build/display-idle-host.o -C link-arg=$(abspath $(CODEC_LIB)) -C link-arg=-lm -o $@
+	./$@ || { rm -f $@; exit 1; }
