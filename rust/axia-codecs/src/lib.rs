@@ -398,3 +398,6 @@ mod display_tint;
 
 #[cfg(not(feature = "secure-memory"))]
 mod display_gamma;
+
+#[cfg(not(feature = "secure-memory"))]
+mod display_backlight;

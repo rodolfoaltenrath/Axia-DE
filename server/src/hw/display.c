@@ -1,15 +1,13 @@
 /* display.c — Settings → Displays, axia-server side (see display.h, docs/DISPLAYS.md). */
 #include "display.h"
 #include "display_config.h"
+#include "display_backlight.h"
 #include "display_idle.h"
 #include "edid.h"
 #include "jbuf.h"
 #include "modes.h"
 #include "night.h"
 
-#include <dirent.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -328,32 +326,13 @@ char *display_list_json(void) {
         }
         kms_outputs_free(outs, n);
     }
-    hb_printf(&b, "],\"backlight\":[");
-    /* backlight: readable by anyone; writing goes through the display-brightness admin action */
-    DIR *d = opendir("/sys/class/backlight");
-    int first = 1;
-    for (struct dirent *e; d && (e = readdir(d));) {
-        if (e->d_name[0] == '.' || strlen(e->d_name) > 64) continue;
-        char p[160], v[32] = "", mx[32] = "", ty[32] = "";
-        const char *names[3] = { "brightness", "max_brightness", "type" };
-        char *outs[3] = { v, mx, ty };
-        for (int i = 0; i < 3; i++) {
-            snprintf(p, sizeof p, "/sys/class/backlight/%s/%s", e->d_name, names[i]);
-            int fd = open(p, O_RDONLY | O_CLOEXEC);
-            if (fd < 0) continue;
-            ssize_t r = read(fd, outs[i], 31);
-            close(fd);
-            if (r > 0) { outs[i][r] = 0; outs[i][strcspn(outs[i], "\n")] = 0; }
-        }
-        hb_printf(&b, "%s{\"name\":", first ? "" : ",");
-        hb_str(&b, e->d_name);
-        hb_printf(&b, ",\"value\":%ld,\"max\":%ld,\"type\":", atol(v), atol(mx));
-        hb_str(&b, ty);
-        hb_printf(&b, "}");
-        first = 0;
+    char *backlights = axia_display_backlights_json("/sys/class/backlight");
+    if (backlights) {
+        hb_printf(&b, "],\"backlight\":%s}", backlights);
+        free(backlights);
+    } else {
+        b.oom = 1;
     }
-    if (d) closedir(d);
-    hb_printf(&b, "]}");
     return hb_take(&b);
 }
 

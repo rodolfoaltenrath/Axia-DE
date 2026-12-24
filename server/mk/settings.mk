@@ -16,6 +16,11 @@ build/display-edid-test: tests/display_edid_test.rs src/hw/edid.h src/hw/modes.h
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test $< -L native=$(abspath $(dir $(CODEC_LIB))) -o $@
 	./$@ || { rm -f $@; exit 1; }
+test test-platform: build/display-backlight-test
+build/display-backlight-test: tests/display_backlight_test.rs src/hw/display_backlight.h $(CODEC_LIB)
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test $< -L native=$(abspath $(dir $(CODEC_LIB))) -o $@
+	./$@ || { rm -f $@; exit 1; }
 test: build/display-config-test
 build/display-config-test: tests/display_config_test.rs src/hw/display_config.h $(CODEC_LIB)
 	@mkdir -p build

@@ -154,7 +154,8 @@ most five minutes apart otherwise); no JavaScript timer drives it.
 - **Brightness.** Read from `/sys/class/backlight` (anyone can), written through the closed admin
   action `display-brightness <name> <value>`: the name must be a real backlight under `/sys/devices`
   and the value within `0..max_brightness`. External monitors (DDC/CI) and virtual machines have
-  none; the row says so. Untested on hardware (the VM has no backlight).
+  none; the row says so. Enumeration and JSON serialization run in Rust; the write path is
+  unchanged. Untested on hardware (the VM has no backlight).
 - **Night Light.** A color temperature from 6500 K (off) down to 1900 K, from a blackbody fit
   (`night_temp_rgb`) normalized so that 6500 K is neutral. It goes into the CRTC's gamma LUT
   (`DRM_IOCTL_MODE_SETGAMMA`) when the card has one: free, and the cursor and direct scanout are
