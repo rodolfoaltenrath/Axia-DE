@@ -21,20 +21,23 @@ RegionSurfaceFixture *region_fixture_new(struct wl_client *client) {
 void region_fixture_set(RegionSurfaceFixture *f, struct wl_client *client, struct wl_resource *region) {
     srf_input_region(client, f->surface, region);
 }
-void region_fixture_commit(RegionSurfaceFixture *f) { commit_input_region(&f->child); }
+void region_fixture_commit(RegionSurfaceFixture *f) { input_region_state_commit(&f->child.input_state); }
 int region_fixture_hit(RegionSurfaceFixture *f, float x, float y) {
     float ox, oy;
     Surf *hit = surface_at(&f->parent, x, y, &ox, &oy);
     return hit == &f->child ? 2 : hit == &f->parent ? 1 : 0;
 }
 int region_fixture_empty_parent(RegionSurfaceFixture *f) {
-    f->parent.input = input_region_new();
-    return f->parent.input != NULL;
+    InputRegion *empty = input_region_new();
+    if (!empty) return 0;
+    int ok = input_region_state_set(&f->parent.input_state, empty, 1);
+    input_region_free(empty);
+    if (ok) input_region_state_commit(&f->parent.input_state);
+    return ok;
 }
 void region_fixture_free(RegionSurfaceFixture *f) {
     wl_resource_destroy(f->surface);
-    input_region_free(f->parent.input);
-    input_region_free(f->child.input);
-    input_region_free(f->child.p_input);
+    input_region_state_clear(&f->parent.input_state);
+    input_region_state_clear(&f->child.input_state);
     free(f);
 }

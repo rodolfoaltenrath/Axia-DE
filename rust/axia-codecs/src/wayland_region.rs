@@ -167,6 +167,78 @@ pub unsafe extern "C" fn input_region_subtract(region: *mut InputRegion, cut: In
     1
 }
 
+/// The zero-initialized state accepts input everywhere until committed otherwise.
+#[repr(C)]
+pub struct InputRegionState {
+    current: *mut InputRegion,
+    pending: *mut InputRegion,
+    pending_set: i32,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn input_region_state_set(
+    state: *mut InputRegionState,
+    region: *const InputRegion,
+    has_region: i32,
+) -> i32 {
+    if state.is_null() {
+        return 0;
+    }
+    // Copy first: an allocation failure must not disturb an earlier pending value.
+    let copy = if has_region != 0 {
+        let copy = input_region_copy(region);
+        if copy.is_null() {
+            return 0;
+        }
+        copy
+    } else {
+        ptr::null_mut()
+    };
+    let old = (*state).pending;
+    (*state).pending = copy;
+    (*state).pending_set = 1;
+    input_region_free(old);
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn input_region_state_commit(state: *mut InputRegionState) {
+    if state.is_null() || (*state).pending_set == 0 {
+        return;
+    }
+    let old = (*state).current;
+    (*state).current = (*state).pending;
+    (*state).pending = ptr::null_mut();
+    (*state).pending_set = 0;
+    input_region_free(old);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn input_region_state_contains(
+    state: *const InputRegionState,
+    x: f32,
+    y: f32,
+) -> i32 {
+    if state.is_null() {
+        return 1;
+    }
+    input_region_contains((*state).current, x, y)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn input_region_state_clear(state: *mut InputRegionState) {
+    if state.is_null() {
+        return;
+    }
+    let current = (*state).current;
+    let pending = (*state).pending;
+    (*state).current = ptr::null_mut();
+    (*state).pending = ptr::null_mut();
+    (*state).pending_set = 0;
+    input_region_free(current);
+    input_region_free(pending);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +332,47 @@ mod tests {
             assert_eq!(region.len, usize::MAX);
             assert_eq!(region.cap, usize::MAX);
             assert!(region.rects.is_null());
+        }
+    }
+    #[test]
+    fn surface_state_preserves_pending_and_current_on_copy_failure() {
+        unsafe {
+            let mut state = InputRegionState {
+                current: ptr::null_mut(),
+                pending: ptr::null_mut(),
+                pending_set: 0,
+            };
+            let region = input_region_new();
+            assert!(!region.is_null());
+            assert_eq!(input_region_append(region, rect(0, 0, 10, 10)), 1);
+            assert_eq!(input_region_state_set(&mut state, region, 1), 1);
+            assert_eq!(input_region_state_contains(&state, 20., 20.), 1);
+            input_region_state_commit(&mut state);
+            assert_eq!(input_region_state_contains(&state, 2., 2.), 1);
+            assert_eq!(input_region_state_contains(&state, 20., 20.), 0);
+            assert_eq!(input_region_state_set(&mut state, ptr::null(), 0), 1);
+            let bad = InputRegion {
+                rects: ptr::null_mut(),
+                len: usize::MAX,
+                cap: usize::MAX,
+            };
+            assert_eq!(input_region_state_set(&mut state, &bad, 1), 0);
+            assert_eq!(input_region_state_contains(&state, 20., 20.), 0);
+            assert_eq!(state.pending_set, 1);
+            input_region_state_commit(&mut state);
+            assert_eq!(input_region_state_contains(&state, 20., 20.), 1);
+            assert_eq!(input_region_state_set(&mut state, region, 1), 1);
+            assert_eq!(input_region_state_set(&mut state, ptr::null(), 0), 1);
+            input_region_state_commit(&mut state);
+            assert_eq!(input_region_state_contains(&state, 20., 20.), 1);
+            assert_eq!(input_region_state_set(&mut state, region, 1), 1);
+            input_region_free(region);
+            input_region_state_commit(&mut state);
+            assert_eq!(input_region_state_contains(&state, 2., 2.), 1);
+            assert_eq!(input_region_state_contains(&state, 20., 20.), 0);
+            input_region_state_clear(&mut state);
+            input_region_state_clear(&mut state);
+            assert_eq!(input_region_state_contains(&state, 20., 20.), 1);
         }
     }
 }

@@ -88,8 +88,11 @@ typedef struct InputRegion InputRegion;
 /* Geometry and ownership are implemented in Rust; NULL means infinite input. */
 InputRegion *input_region_new(void);
 void input_region_free(InputRegion *r);
-InputRegion *input_region_copy(const InputRegion *r);
-int input_region_contains(const InputRegion *r, float x, float y);
+typedef struct { InputRegion *current, *pending; int pending_set; } InputRegionState;
+int input_region_state_set(InputRegionState *state, const InputRegion *region, int has_region);
+void input_region_state_commit(InputRegionState *state);
+int input_region_state_contains(const InputRegionState *state, float x, float y);
+void input_region_state_clear(InputRegionState *state);
 
 struct Surf {
     struct wl_resource *res;
@@ -102,8 +105,7 @@ struct Surf {
     int p_attached, p_gx, p_gy, p_gw, p_gh, p_geom;
     AxiaSurfaceDamage p_damage, commit_damage;  /* what the app says it changed, pending and last commit */
     int commit_attached, commit_whole;          /* last commit: a new buffer; its geometry changed */
-    InputRegion *input, *p_input;     /* NULL infinite; allocated empty region rejects input */
-    int p_input_set;
+    InputRegionState input_state;     /* Rust owns current and pending region copies */
     struct wl_list p_frames, frames;
     /* current */
     uint32_t *px;
@@ -609,19 +611,8 @@ static void srf_region(struct wl_client *c, struct wl_resource *r, struct wl_res
 
 static void srf_input_region(struct wl_client *c, struct wl_resource *r, struct wl_resource *region) {
     Surf *s = wl_resource_get_user_data(r);
-    InputRegion *copy = region ? input_region_copy(wl_resource_get_user_data(region)) : NULL;
-    if (region && !copy) { wl_client_post_no_memory(c); return; }
-    input_region_free(s->p_input);
-    s->p_input = copy;
-    s->p_input_set = 1;
-}
-
-static void commit_input_region(Surf *s) {
-    if (!s->p_input_set) return;
-    input_region_free(s->input);
-    s->input = s->p_input;
-    s->p_input = NULL;
-    s->p_input_set = 0;
+    InputRegion *value = region ? wl_resource_get_user_data(region) : NULL;
+    if (!input_region_state_set(&s->input_state, value, region != NULL)) wl_client_post_no_memory(c);
 }
 
 static void srf_commit(struct wl_client *c, struct wl_resource *r) {
@@ -629,7 +620,7 @@ static void srf_commit(struct wl_client *c, struct wl_resource *r) {
     Surf *s = wl_resource_get_user_data(r);
     if (keylag_enabled() && key_focus && c == key_focus->client) keylag_commit();
     s->preview_gen++;
-    commit_input_region(s);
+    input_region_state_commit(&s->input_state);
     /* the glass over this window asks what changed (surface_commit_area): moving or resizing
      * shows pixels that no damage rectangle describes */
     const int was_w = s->w, was_h = s->h, was_lw = s->lw, was_lh = s->lh, was_content = s->content;
@@ -731,8 +722,7 @@ static void surface_gone(struct wl_resource *r) {
     constraint_update();                /* s may have been the window with the keyboard */
     if (s->dmabuf) queue_release(s->dmabuf);
     gpu_tex_free(s->tex);
-    input_region_free(s->input);
-    input_region_free(s->p_input);
+    input_region_state_clear(&s->input_state);
     free(s->px);
     free(s);
 }
@@ -2660,7 +2650,7 @@ static Surf *surface_at(Surf *s, float lx, float ly, float *ox, float *oy) {
         Surf *hit = surface_at(k, lx - k->sx, ly - k->sy, ox, oy);
         if (hit) return hit;
     }
-    if (s->content && lx >= 0 && ly >= 0 && lx < s->lw && ly < s->lh && input_region_contains(s->input, lx, ly)) {
+    if (s->content && lx >= 0 && ly >= 0 && lx < s->lw && ly < s->lh && input_region_state_contains(&s->input_state, lx, ly)) {
         *ox = lx; *oy = ly; return s;
     }
     return NULL;
