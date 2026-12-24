@@ -2,6 +2,7 @@
 #include "display.h"
 #include "display_config.h"
 #include "display_json.h"
+#include "display_plan.h"
 #include "display_idle.h"
 #include "display_identity.h"
 #include "edid.h"
@@ -109,60 +110,7 @@ static int connected_count(const KmsOutput *o, int n) {
 }
 
 int display_plan(const KmsOutput *o, int n, DisplayPlan *p) {
-    memset(p, 0, sizeof *p);
-    const Conf *c = &D.live;
-    int idx[OUT_MAX];
-    int count = n < 0 ? 0 : n < KMS_MAX_OUTPUTS ? n : KMS_MAX_OUTPUTS;
-    char ids[KMS_MAX_OUTPUTS][ID_MAX], names[KMS_MAX_OUTPUTS][64];
-    DisplayOutputIdentity available[KMS_MAX_OUTPUTS] = { 0 };
-    for (int i = 0; i < count; i++) {
-        if (!o[i].connected || !o[i].nmodes) continue;
-        unique_identity(o, i, ids[i], ID_MAX, names[i], sizeof names[i]);
-        size_t id_len = strnlen(ids[i], ID_MAX - 1);
-        memcpy(available[i].id, ids[i], id_len);
-        available[i].available = 1;
-    }
-    int m = axia_display_config_select_outputs(c, available, count, idx);
-    if (m <= 0) return 0;
-    ORect r[OUT_MAX];
-    int placed[OUT_MAX];
-    for (int j = 0; j < m; j++) {
-        const KmsOutput *k = &o[idx[j]];
-        DisplayOut *d = &p->o[j];
-        const Cfg *f = cfg_for((Conf *)c, ids[idx[j]]);
-        d->conn = k->id;
-        snprintf(d->id, sizeof d->id, "%s", ids[idx[j]]);
-        snprintf(d->name, sizeof d->name, "%s", names[idx[j]]);
-        snprintf(d->connector, sizeof d->connector, "%s-%u", kms_connector_type_name(k->type), k->type_id);
-        int mi = f && f->w ? mode_pick(k->modes, k->nmodes, f->w, f->h, f->refresh) : -1;
-        if (mi < 0) mi = mode_preferred(k->modes, k->nmodes);
-        if (mi < 0) mi = 0;
-        d->mode = k->modes[mi];
-        d->rot = f ? f->rot & 3 : 0;
-        int pw = d->rot & 1 ? d->mode.vdisplay : d->mode.hdisplay, ph = d->rot & 1 ? d->mode.hdisplay : d->mode.vdisplay;
-        d->mm_w = (int)(d->rot & 1 ? k->mm_h : k->mm_w);
-        d->mm_h = (int)(d->rot & 1 ? k->mm_w : k->mm_h);
-        d->recommended = out_scale_recommended(pw, ph, d->mm_w, d->mm_h);
-        d->scale = f && out_scale_valid(f->scale) ? f->scale : d->recommended;
-        d->v = out_view(0, 0, pw, ph, d->scale);
-        r[j] = (ORect){ f && f->placed ? f->x : 0, f && f->placed ? f->y : 0, d->v.w, d->v.h };
-        placed[j] = j == 0 || (f && f->placed);
-    }
-    p->n = m;
-    p->main = 0;
-    p->mirror = c->mirror && m > 1;
-    DisplayLayoutOutput layout[OUT_MAX] = { 0 };
-    for (int j = 0; j < m; j++) {
-        layout[j].view = p->o[j].v;
-        layout[j].rect = r[j];
-        layout[j].placed = placed[j];
-    }
-    if (axia_display_plan_layout(layout, m, p->mirror, &p->bw, &p->bh)) {
-        memset(p, 0, sizeof *p);
-        return 0;
-    }
-    for (int j = 0; j < m; j++) p->o[j].v = layout[j].view;
-    return m;
+    return axia_display_plan(&D.live, o, n, p, kms_connector_type_name);
 }
 
 int display_pick(const KmsOutput *o, int n, int *index, struct drm_mode_modeinfo *mode) {

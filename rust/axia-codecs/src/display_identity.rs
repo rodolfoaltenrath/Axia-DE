@@ -6,22 +6,22 @@ use std::{
 };
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Output {
-    id: u32,
-    connector_type: u32,
-    type_id: u32,
-    connected: c_int,
-    mm_w: u32,
-    mm_h: u32,
-    possible_crtcs: u32,
-    current_crtc: u32,
-    nmodes: c_int,
-    modes: *const c_void,
-    edid: *const u8,
-    edid_len: usize,
+pub(crate) struct Output {
+    pub(crate) id: u32,
+    pub(crate) connector_type: u32,
+    pub(crate) type_id: u32,
+    pub(crate) connected: c_int,
+    pub(crate) mm_w: u32,
+    pub(crate) mm_h: u32,
+    pub(crate) possible_crtcs: u32,
+    pub(crate) current_crtc: u32,
+    pub(crate) nmodes: c_int,
+    pub(crate) modes: *const c_void,
+    pub(crate) edid: *const u8,
+    pub(crate) edid_len: usize,
 }
-type ConnectorName = unsafe extern "C" fn(u32) -> *const c_char;
-unsafe fn connector(o: &Output, name: ConnectorName) -> Vec<u8> {
+pub(crate) type ConnectorName = unsafe extern "C" fn(u32) -> *const c_char;
+pub(crate) unsafe fn connector(o: &Output, name: ConnectorName) -> Vec<u8> {
     let p = name(o.connector_type);
     let mut v = if p.is_null() {
         b"Unknown".to_vec()
@@ -73,7 +73,7 @@ unsafe fn write_text(out: *mut c_char, cap: usize, text: &[u8]) {
 }
 /// `outputs` contains at least index+1 KMS entries; strings have their stated capacities.
 #[no_mangle]
-unsafe extern "C" fn axia_display_unique_identity(
+pub(crate) unsafe extern "C" fn axia_display_unique_identity(
     outputs: *const Output,
     index: c_int,
     id: *mut c_char,

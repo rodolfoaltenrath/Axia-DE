@@ -81,6 +81,26 @@ struct DisplayPlan {
     out: [DisplayOut; 4],
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
+struct Saved {
+    id: [c_char; 96],
+    w: i32,
+    h: i32,
+    refresh: i32,
+    rotation: i32,
+    scale: i32,
+    x: i32,
+    y: i32,
+    placed: i32,
+}
+#[repr(C)]
+struct Conf {
+    entries: [Saved; 16],
+    n: i32,
+    mirror: i32,
+    main: [c_char; 96],
+}
+#[repr(C)]
 struct Host {
     kms: Option<unsafe extern "C" fn() -> *mut c_void>,
     redraw: Option<unsafe extern "C" fn()>,
@@ -90,6 +110,13 @@ struct Host {
 extern "C" {
     fn display_init(host: *const Host);
     fn display_plan(outs: *const KmsOutput, n: c_int, plan: *mut DisplayPlan) -> c_int;
+    fn axia_display_plan(
+        conf: *const Conf,
+        outs: *const KmsOutput,
+        n: c_int,
+        plan: *mut DisplayPlan,
+        name: Option<unsafe extern "C" fn(u32) -> *const c_char>,
+    ) -> c_int;
     fn display_resync_done(ok: c_int, applied: *const DisplayPlan);
     fn display_list_json() -> *mut c_char;
     fn axia_display_list_json(
@@ -303,5 +330,164 @@ fn serializer_rejects_invalid_abi_arguments() {
         assert!(axia_display_list_json(s, ptr::null(), 1, c"/tmp".as_ptr()).is_null());
         assert!(axia_display_list_json(s, ptr::null(), -1, c"/tmp".as_ptr()).is_null());
         assert!(axia_display_list_json(s, ptr::null(), 9, c"/tmp".as_ptr()).is_null());
+    }
+}
+
+#[test]
+fn planning_handles_main_rotation_mirroring_and_invalid_buffers() {
+    unsafe {
+        let mut conf: Conf = std::mem::zeroed();
+        let put = |dst: &mut [c_char; 96], src: &[u8]| {
+            for (d, s) in dst.iter_mut().zip(src) {
+                *d = *s as c_char;
+            }
+        };
+        put(&mut conf.main, b"HDMI\"A-3");
+        put(&mut conf.entries[0].id, b"HDMI\"A-2");
+        conf.entries[0].w = 1920;
+        conf.entries[0].h = 1080;
+        conf.entries[0].refresh = 120000;
+        conf.entries[0].scale = 100;
+        conf.entries[0].x = 700;
+        conf.entries[0].placed = 1;
+        put(&mut conf.entries[1].id, b"HDMI\"A-3");
+        conf.entries[1].w = 1920;
+        conf.entries[1].h = 1080;
+        conf.entries[1].refresh = 60000;
+        conf.entries[1].rotation = 1;
+        conf.entries[1].scale = 125;
+        conf.n = 2;
+        let mut outs: [KmsOutput; 2] = std::mem::zeroed();
+        for (i, out) in outs.iter_mut().enumerate() {
+            out.id = 42 + i as u32;
+            out.ty = 11;
+            out.type_id = 2 + i as u32;
+            out.connected = 1;
+            out.mm_w = 520;
+            out.mm_h = 290;
+            out.nmodes = 3;
+            out.modes = ptr::addr_of_mut!(MODES).cast();
+        }
+        let mut plan = MaybeUninit::<DisplayPlan>::uninit();
+        assert_eq!(
+            axia_display_plan(
+                &conf,
+                outs.as_ptr(),
+                2,
+                plan.as_mut_ptr(),
+                Some(kms_connector_type_name)
+            ),
+            2
+        );
+        let mut plan = plan.assume_init();
+        assert_eq!((plan.n, plan.main, plan.mirror), (2, 0, 0));
+        assert_eq!((plan.out[0].conn, plan.out[1].conn), (43, 42));
+        assert_eq!(
+            (
+                plan.out[0].rot,
+                plan.out[0].scale,
+                plan.out[0].view.pw,
+                plan.out[0].view.ph
+            ),
+            (1, 125, 1080, 1920)
+        );
+        assert_eq!(plan.out[1].mode.clock, 297000);
+        conf.mirror = 1;
+        assert_eq!(
+            axia_display_plan(
+                &conf,
+                outs.as_ptr(),
+                2,
+                &mut plan,
+                Some(kms_connector_type_name)
+            ),
+            2
+        );
+        assert_eq!(plan.mirror, 1);
+        assert_eq!(
+            (plan.out[1].view.w, plan.out[1].view.h),
+            (plan.out[0].view.w, plan.out[0].view.h)
+        );
+        outs[0].modes = ptr::null_mut();
+        assert_eq!(
+            axia_display_plan(
+                &conf,
+                outs.as_ptr(),
+                2,
+                &mut plan,
+                Some(kms_connector_type_name)
+            ),
+            0
+        );
+        assert_eq!((plan.n, plan.bw, plan.bh), (0, 0, 0));
+        assert_eq!(
+            axia_display_plan(
+                &conf,
+                ptr::null(),
+                1,
+                &mut plan,
+                Some(kms_connector_type_name)
+            ),
+            0
+        );
+        assert_eq!(
+            axia_display_plan(&conf, outs.as_ptr(), 2, &mut plan, None),
+            0
+        );
+        assert_eq!(
+            axia_display_plan(
+                &conf,
+                outs.as_ptr(),
+                2,
+                ptr::null_mut(),
+                Some(kms_connector_type_name)
+            ),
+            0
+        );
+    }
+}
+#[test]
+fn planning_caps_outputs_and_handles_empty_inputs() {
+    unsafe {
+        let conf: Conf = std::mem::zeroed();
+        let mut outs: [KmsOutput; 8] = std::mem::zeroed();
+        for (i, out) in outs.iter_mut().enumerate() {
+            out.id = i as u32 + 1;
+            out.type_id = i as u32 + 1;
+            out.connected = 1;
+            out.nmodes = 3;
+            out.modes = ptr::addr_of_mut!(MODES).cast();
+        }
+        let mut plan: DisplayPlan = std::mem::zeroed();
+        assert_eq!(
+            axia_display_plan(
+                &conf,
+                outs.as_ptr(),
+                10,
+                &mut plan,
+                Some(kms_connector_type_name)
+            ),
+            4
+        );
+        assert_eq!(
+            [
+                plan.out[0].conn,
+                plan.out[1].conn,
+                plan.out[2].conn,
+                plan.out[3].conn
+            ],
+            [1, 2, 3, 4]
+        );
+        assert_eq!(
+            axia_display_plan(
+                &conf,
+                ptr::null(),
+                -1,
+                &mut plan,
+                Some(kms_connector_type_name)
+            ),
+            0
+        );
+        assert_eq!((plan.n, plan.bw, plan.bh), (0, 0, 0));
     }
 }

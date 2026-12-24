@@ -407,3 +407,6 @@ mod display_json;
 
 #[cfg(not(feature = "secure-memory"))]
 mod display_identity;
+
+#[cfg(not(feature = "secure-memory"))]
+mod display_plan;

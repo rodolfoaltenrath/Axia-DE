@@ -16,24 +16,24 @@ const MAX_MONITORS: usize = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Cfg {
-    id: [c_char; ID_MAX],
-    w: c_int,
-    h: c_int,
-    refresh: c_int,
-    rot: c_int,
-    scale: c_int,
-    x: c_int,
-    y: c_int,
-    placed: c_int,
+pub(crate) struct Cfg {
+    pub(crate) id: [c_char; ID_MAX],
+    pub(crate) w: c_int,
+    pub(crate) h: c_int,
+    pub(crate) refresh: c_int,
+    pub(crate) rot: c_int,
+    pub(crate) scale: c_int,
+    pub(crate) x: c_int,
+    pub(crate) y: c_int,
+    pub(crate) placed: c_int,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Conf {
-    c: [Cfg; MAX_SAVED],
-    n: c_int,
-    mirror: c_int,
-    main_id: [c_char; ID_MAX],
+pub(crate) struct Conf {
+    pub(crate) c: [Cfg; MAX_SAVED],
+    pub(crate) n: c_int,
+    pub(crate) mirror: c_int,
+    pub(crate) main_id: [c_char; ID_MAX],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,14 +130,14 @@ struct PlacementSnapshot {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct OutputIdentity {
-    id: [c_char; ID_MAX],
-    available: c_int,
+pub(crate) struct OutputIdentity {
+    pub(crate) id: [c_char; ID_MAX],
+    pub(crate) available: c_int,
 }
 
 /// Select the configured main output first, followed by the other connected outputs.
 #[no_mangle]
-unsafe extern "C" fn axia_display_config_select_outputs(
+pub(crate) unsafe extern "C" fn axia_display_config_select_outputs(
     conf: *const Conf,
     outputs: *const OutputIdentity,
     n: c_int,
@@ -217,7 +217,7 @@ fn boolean(obj: &Json, name: &[u8]) -> bool {
     matches!(obj.get(name), Some(Json::Bool(true)))
 }
 
-fn entry<'a>(
+pub(crate) fn entry<'a>(
     conf: &'a mut Conf,
     name: &[u8],
     truncated: bool,

@@ -6,11 +6,11 @@ use std::{
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ORect {
-    x: c_int,
-    y: c_int,
-    w: c_int,
-    h: c_int,
+pub(crate) struct ORect {
+    pub(crate) x: c_int,
+    pub(crate) y: c_int,
+    pub(crate) w: c_int,
+    pub(crate) h: c_int,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,30 +21,30 @@ struct Rect {
     y1: c_int,
 }
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
-struct OutView {
-    x: c_int,
-    y: c_int,
-    w: c_int,
-    h: c_int,
-    pw: c_int,
-    ph: c_int,
-    k: c_double,
-    dx: c_int,
-    dy: c_int,
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct OutView {
+    pub(crate) x: c_int,
+    pub(crate) y: c_int,
+    pub(crate) w: c_int,
+    pub(crate) h: c_int,
+    pub(crate) pw: c_int,
+    pub(crate) ph: c_int,
+    pub(crate) k: c_double,
+    pub(crate) dx: c_int,
+    pub(crate) dy: c_int,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
-struct LayoutOutput {
-    view: OutView,
-    rect: ORect,
-    placed: c_int,
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LayoutOutput {
+    pub(crate) view: OutView,
+    pub(crate) rect: ORect,
+    pub(crate) placed: c_int,
 }
 
 /// Finish a bounded display plan without exposing intermediate changes on failure.
 #[no_mangle]
-unsafe extern "C" fn axia_display_plan_layout(
+pub(crate) unsafe extern "C" fn axia_display_plan_layout(
     outputs: *mut LayoutOutput,
     n: c_int,
     mirror: c_int,
@@ -115,7 +115,7 @@ fn logical_size(pw: i32, ph: i32, scale: i32) -> (i32, i32) {
     )
 }
 #[no_mangle]
-extern "C" fn out_scale_valid(p: i32) -> i32 {
+pub(crate) extern "C" fn out_scale_valid(p: i32) -> i32 {
     i32::from(valid_scale(p))
 }
 #[no_mangle]
@@ -123,7 +123,7 @@ extern "C" fn out_scale_round(f: f64) -> i32 {
     scale_round(f)
 }
 #[no_mangle]
-extern "C" fn out_scale_recommended(pw: i32, ph: i32, mw: i32, mh: i32) -> i32 {
+pub(crate) extern "C" fn out_scale_recommended(pw: i32, ph: i32, mw: i32, mh: i32) -> i32 {
     if pw <= 0 || ph <= 0 || mw <= 0 || mh <= 0 {
         return 100;
     }
@@ -151,7 +151,7 @@ unsafe extern "C" fn out_logical_size(pw: i32, ph: i32, pct: i32, lw: *mut i32, 
     }
 }
 #[no_mangle]
-extern "C" fn out_view(x: i32, y: i32, pw: i32, ph: i32, pct: i32) -> OutView {
+pub(crate) extern "C" fn out_view(x: i32, y: i32, pw: i32, ph: i32, pct: i32) -> OutView {
     let pct = if valid_scale(pct) { pct } else { 100 };
     let (w, h) = logical_size(pw, ph, pct);
     OutView {
