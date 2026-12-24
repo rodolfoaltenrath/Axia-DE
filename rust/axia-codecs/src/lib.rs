@@ -389,3 +389,6 @@ mod outputs;
 
 #[cfg(not(feature = "secure-memory"))]
 mod display_idle;
+
+#[cfg(not(feature = "secure-memory"))]
+mod display_rotation;

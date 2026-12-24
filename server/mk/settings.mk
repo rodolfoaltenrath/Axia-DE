@@ -36,3 +36,9 @@ build/display-idle-test: tests/display_idle_test.rs src/hw/display.c src/hw/disp
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -fPIC -ffunction-sections -fdata-sections -c src/hw/display.c -o build/display-idle-host.o
 	$(RUSTC) --edition=2021 --test $< -C link-arg=build/display-idle-host.o -C link-arg=$(abspath $(CODEC_LIB)) -C link-arg=-lm -o $@
 	./$@ || { rm -f $@; exit 1; }
+# Pixel-accurate Rust display rotation and input-coordinate ABI.
+test: build/display-rotation-test
+build/display-rotation-test: tests/display_rotation_test.rs src/hw/display.h $(CODEC_LIB)
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test $< -L native=$(abspath $(dir $(CODEC_LIB))) -o $@
+	./$@ || { rm -f $@; exit 1; }
