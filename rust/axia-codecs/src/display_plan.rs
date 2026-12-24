@@ -11,27 +11,28 @@ use std::{
 };
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct DisplayOut {
-    conn: u32,
-    id: [c_char; 96],
-    name: [c_char; 64],
-    connector: [c_char; 32],
-    mode: ModeInfo,
-    rotation: c_int,
-    scale: c_int,
-    recommended: c_int,
-    mm_w: c_int,
-    mm_h: c_int,
-    view: OutView,
+pub(crate) struct DisplayOut {
+    pub(crate) conn: u32,
+    pub(crate) id: [c_char; 96],
+    pub(crate) name: [c_char; 64],
+    pub(crate) connector: [c_char; 32],
+    pub(crate) mode: ModeInfo,
+    pub(crate) rotation: c_int,
+    pub(crate) scale: c_int,
+    pub(crate) recommended: c_int,
+    pub(crate) mm_w: c_int,
+    pub(crate) mm_h: c_int,
+    pub(crate) view: OutView,
 }
 #[repr(C)]
-struct DisplayPlan {
-    n: c_int,
-    main: c_int,
-    mirror: c_int,
-    bw: c_int,
-    bh: c_int,
-    out: [DisplayOut; 4],
+#[derive(Clone, Copy)]
+pub(crate) struct DisplayPlan {
+    pub(crate) n: c_int,
+    pub(crate) main: c_int,
+    pub(crate) mirror: c_int,
+    pub(crate) bw: c_int,
+    pub(crate) bh: c_int,
+    pub(crate) out: [DisplayOut; 4],
 }
 fn write_text<const N: usize>(dst: &mut [c_char; N], src: &[u8]) {
     for (d, s) in dst.iter_mut().take(N - 1).zip(src) {

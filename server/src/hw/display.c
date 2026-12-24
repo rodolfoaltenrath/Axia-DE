@@ -5,7 +5,6 @@
 #include "display_plan.h"
 #include "display_idle.h"
 #include "display_identity.h"
-#include "edid.h"
 #include "modes.h"
 #include "night.h"
 
@@ -65,10 +64,6 @@ static void unique_identity(const KmsOutput *o, int i, char *id, size_t len, cha
         if (len) id[0] = 0;
         if (name && nn) name[0] = 0;
     }
-}
-
-static Cfg *cfg_for(Conf *c, const char *id) {
-    return axia_display_config_entry(c, id, 0);
 }
 
 /* ---- displays.json ---- */
@@ -192,47 +187,13 @@ static const DisplayOut *plan_out(uint32_t conn, int *index) {
     return NULL;
 }
 
-/* Collect backend data while KMS owns its mode buffers; Rust builds the response. */
-static void output_snapshot(DisplayJsonOutput *out, const KmsOutput *all, int i) {
-    const KmsOutput *o = &all[i];
-    unique_identity(all, i, out->identity, sizeof out->identity, out->name, sizeof out->name);
-    snprintf(out->connector, sizeof out->connector, "%s-%u", kms_connector_type_name(o->type), o->type_id);
-    Edid e;
-    int has_edid = o->edid && edid_parse(o->edid, o->edid_len, &e) == 0;
-    int pi = -1;
-    const DisplayOut *d = plan_out(o->id, &pi);
-    out->id = o->id; out->mm_w = o->mm_w; out->mm_h = o->mm_h;
-    out->builtin = o->type == DRM_MODE_CONNECTOR_eDP || o->type == DRM_MODE_CONNECTOR_LVDS || o->type == DRM_MODE_CONNECTOR_DSI;
-    out->connected = o->connected; out->current = pi == D.cur.main; out->active = d != NULL;
-    out->diagonal = has_edid ? edid_diagonal_tenths(&e) : 0;
-    if (has_edid) memcpy(out->vendor, e.vendor, sizeof out->vendor);
-    int pref = mode_preferred(o->modes, o->nmodes);
-    out->pref_w = pref >= 0 ? o->modes[pref].hdisplay : 0;
-    out->pref_h = pref >= 0 ? o->modes[pref].vdisplay : 0;
-    if (d) {
-        out->mode_w = d->mode.hdisplay; out->mode_h = d->mode.vdisplay; out->mode_rate = mode_refresh_mhz(&d->mode);
-        out->rotation = d->rot; out->scale = d->scale; out->recommended = d->recommended;
-        out->x = d->v.x; out->y = d->v.y; out->w = d->v.w; out->h = d->v.h; out->pw = d->v.pw; out->ph = d->v.ph;
-    } else out->recommended = out_scale_recommended(out->pref_w, out->pref_h, (int)o->mm_w, (int)o->mm_h);
-    const Cfg *saved = cfg_for(&D.saved, out->identity);
-    if (saved) {
-        out->has_saved = 1; out->saved_w = saved->w; out->saved_h = saved->h; out->saved_refresh = saved->refresh;
-        out->saved_rotation = saved->rot; out->saved_scale = saved->scale;
-    }
-    out->modes = o->modes; out->nmodes = o->nmodes;
-}
-
 char *display_list_json(void) {
     Kms *k = kms();
-    const DisplayOut *m = D.cur.n ? &D.cur.o[D.cur.main] : NULL;
-    DisplayJsonState state = { k != NULL, m ? m->scale : 100, m ? m->rot : 0, D.cur.mirror, D.capture_all,
-        D.cur.bw, D.cur.bh, D.kelvin, k ? kms_gamma_size(k) : 0, D.soft, OUT_MAX };
+    int gamma = k ? kms_gamma_size(k) : 0;
     KmsOutput outs[KMS_MAX_OUTPUTS];
-    DisplayJsonOutput snapshot[KMS_MAX_OUTPUTS] = { 0 };
     int n = k ? kms_outputs(k->fd, outs, KMS_MAX_OUTPUTS) : 0;
-    int count = 0;
-    for (int i = 0; i < n; i++) if (outs[i].connected) output_snapshot(&snapshot[count++], outs, i);
-    char *json = axia_display_list_json(&state, snapshot, count, "/sys/class/backlight");
+    char *json = axia_display_outputs_json(&D.cur, &D.saved, k != NULL, D.capture_all,
+        D.kelvin, gamma, D.soft, outs, n, "/sys/class/backlight", kms_connector_type_name);
     if (k) kms_outputs_free(outs, n);
     return json;
 }

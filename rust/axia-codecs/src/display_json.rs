@@ -1,13 +1,17 @@
 //! Display list serialization; input is a short-lived snapshot from the KMS host.
 use crate::{
     display_backlight,
+    display_config::{self, Conf},
+    display_identity::{self, ConnectorName, Output as KmsOutput},
+    display_plan::DisplayPlan,
     edid::{self, ModeInfo},
+    outputs,
 };
 use std::{
     ffi::{c_char, c_int, CStr, OsStr},
     io::Write,
     os::unix::ffi::OsStrExt,
-    path::Path,
+    path::{Path, PathBuf},
     ptr, slice,
 };
 #[repr(C)]
@@ -145,23 +149,152 @@ unsafe fn serialize(s: &State, outputs: &[Output], root: &Path) -> Option<Vec<u8
     b.push(b'}');
     Some(b)
 }
+/// Collect a consistent Rust snapshot while the host retains the KMS buffers.
 #[no_mangle]
-unsafe extern "C" fn axia_display_list_json(
-    s: *const State,
-    outputs: *const Output,
+unsafe extern "C" fn axia_display_outputs_json(
+    plan: *const DisplayPlan,
+    saved: *const Conf,
+    on_monitor: c_int,
+    capture_all: c_int,
+    temperature: c_int,
+    gamma_size: c_int,
+    soft_tint: c_int,
+    outputs: *const KmsOutput,
     n: c_int,
     root: *const c_char,
+    connector_name: Option<ConnectorName>,
 ) -> *mut c_char {
-    if s.is_null() || root.is_null() || !(0..=8).contains(&n) || (n > 0 && outputs.is_null()) {
+    if plan.is_null()
+        || saved.is_null()
+        || root.is_null()
+        || !(0..=8).contains(&n)
+        || (n > 0 && outputs.is_null())
+    {
         return ptr::null_mut();
     }
-    let outputs = if n == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(outputs, n as usize)
+    let Some(connector_name) = connector_name else {
+        return ptr::null_mut();
     };
-    let root = Path::new(OsStr::from_bytes(CStr::from_ptr(root).to_bytes()));
-    let Some(bytes) = serialize(&*s, outputs, root) else {
+    let plan = *plan;
+    if !(0..=4).contains(&plan.n) || (plan.n > 0 && !(0..plan.n).contains(&plan.main)) {
+        return ptr::null_mut();
+    }
+    let mut saved = *saved;
+    let entries = if n == 0 {
+        Vec::new()
+    } else {
+        slice::from_raw_parts(outputs, n as usize).to_vec()
+    };
+    let root = PathBuf::from(OsStr::from_bytes(CStr::from_ptr(root).to_bytes()));
+    let main = if plan.n > 0 {
+        Some(&plan.out[plan.main as usize])
+    } else {
+        None
+    };
+    let state = State {
+        on_monitor,
+        scale: main.map_or(100, |o| o.scale),
+        rotation: main.map_or(0, |o| o.rotation),
+        mirror: plan.mirror,
+        capture_all,
+        width: plan.bw,
+        height: plan.bh,
+        temperature,
+        gamma_size,
+        soft_tint,
+        max_outputs: 4,
+    };
+    let mut snapshots: Vec<Output> = Vec::new();
+    for (i, source) in entries.iter().enumerate() {
+        if source.connected == 0 {
+            continue;
+        }
+        let mut out: Output = std::mem::zeroed();
+        if display_identity::axia_display_unique_identity(
+            entries.as_ptr(),
+            i as c_int,
+            out.identity.as_mut_ptr().cast(),
+            out.identity.len(),
+            out.name.as_mut_ptr().cast(),
+            out.name.len(),
+            Some(connector_name),
+        ) != 0
+        {
+            return ptr::null_mut();
+        }
+        let connector = display_identity::connector(source, connector_name);
+        let len = connector.len().min(out.connector.len() - 1);
+        out.connector[..len].copy_from_slice(&connector[..len]);
+        out.id = source.id;
+        out.mm_w = source.mm_w;
+        out.mm_h = source.mm_h;
+        out.builtin = c_int::from(matches!(source.connector_type, 7 | 14 | 16));
+        out.connected = source.connected;
+        let index = plan.out[..plan.n as usize]
+            .iter()
+            .position(|o| o.conn == source.id);
+        out.current = c_int::from(index.map_or(-1, |i| i as c_int) == plan.main);
+        out.active = c_int::from(index.is_some());
+        let mut edid = edid::Edid::zeroed();
+        if !source.edid.is_null()
+            && source.edid_len >= 128
+            && edid::parse(slice::from_raw_parts(source.edid, 128), &mut edid)
+        {
+            out.diagonal = edid::diagonal_tenths(&edid);
+            out.vendor = edid.vendor;
+        }
+        out.modes = source.modes.cast();
+        out.nmodes = source.nmodes;
+        let (pref_w, pref_h) = {
+            let Some(modes) = modes(&out) else {
+                return ptr::null_mut();
+            };
+            let preferred = edid::preferred(modes);
+            if preferred >= 0 {
+                (
+                    modes[preferred as usize].hdisplay as c_int,
+                    modes[preferred as usize].vdisplay as c_int,
+                )
+            } else {
+                (0, 0)
+            }
+        };
+        out.pref_w = pref_w;
+        out.pref_h = pref_h;
+        if let Some(i) = index {
+            let d = &plan.out[i];
+            out.mode_w = d.mode.hdisplay as c_int;
+            out.mode_h = d.mode.vdisplay as c_int;
+            out.mode_rate = edid::refresh_mhz(&d.mode);
+            out.rotation = d.rotation;
+            out.scale = d.scale;
+            out.recommended = d.recommended;
+            out.x = d.view.x;
+            out.y = d.view.y;
+            out.w = d.view.w;
+            out.h = d.view.h;
+            out.pw = d.view.pw;
+            out.ph = d.view.ph;
+        } else {
+            out.recommended = outputs::out_scale_recommended(
+                out.pref_w,
+                out.pref_h,
+                source.mm_w as c_int,
+                source.mm_h as c_int,
+            );
+        }
+        let id = CStr::from_ptr(out.identity.as_ptr().cast()).to_bytes();
+        if let Some(cfg) = display_config::entry(&mut saved, id, false, false) {
+            out.has_saved = 1;
+            out.saved_w = cfg.w;
+            out.saved_h = cfg.h;
+            out.saved_refresh = cfg.refresh;
+            out.saved_rotation = cfg.rot;
+            out.saved_scale = cfg.scale;
+        }
+        snapshots.push(out);
+    }
+    let Some(bytes) = serialize(&state, &snapshots, &root) else {
         return ptr::null_mut();
     };
     let Some(len) = bytes.len().checked_add(1) else {

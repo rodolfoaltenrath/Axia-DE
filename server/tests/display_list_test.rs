@@ -119,11 +119,18 @@ extern "C" {
     ) -> c_int;
     fn display_resync_done(ok: c_int, applied: *const DisplayPlan);
     fn display_list_json() -> *mut c_char;
-    fn axia_display_list_json(
-        state: *const c_void,
-        outputs: *const c_void,
+    fn axia_display_outputs_json(
+        plan: *const DisplayPlan,
+        saved: *const Conf,
+        on: c_int,
+        capture: c_int,
+        temp: c_int,
+        gamma: c_int,
+        soft: c_int,
+        outputs: *const KmsOutput,
         n: c_int,
         root: *const c_char,
+        name: Option<unsafe extern "C" fn(u32) -> *const c_char>,
     ) -> *mut c_char;
     fn free(p: *mut c_void);
 }
@@ -322,14 +329,124 @@ fn simulated_host_serializes_headless_inactive_and_active_outputs() {
 
 #[test]
 fn serializer_rejects_invalid_abi_arguments() {
-    let state = [0i32; 11];
     unsafe {
-        let s = state.as_ptr().cast();
-        assert!(axia_display_list_json(ptr::null(), ptr::null(), 0, c"/tmp".as_ptr()).is_null());
-        assert!(axia_display_list_json(s, ptr::null(), 0, ptr::null()).is_null());
-        assert!(axia_display_list_json(s, ptr::null(), 1, c"/tmp".as_ptr()).is_null());
-        assert!(axia_display_list_json(s, ptr::null(), -1, c"/tmp".as_ptr()).is_null());
-        assert!(axia_display_list_json(s, ptr::null(), 9, c"/tmp".as_ptr()).is_null());
+        let mut plan: DisplayPlan = std::mem::zeroed();
+        let conf: Conf = std::mem::zeroed();
+        let cb = Some(kms_connector_type_name as unsafe extern "C" fn(u32) -> *const c_char);
+        assert!(axia_display_outputs_json(
+            ptr::null(),
+            &conf,
+            0,
+            0,
+            6500,
+            0,
+            0,
+            ptr::null(),
+            0,
+            c"/tmp".as_ptr(),
+            cb
+        )
+        .is_null());
+        assert!(axia_display_outputs_json(
+            &plan,
+            ptr::null(),
+            0,
+            0,
+            6500,
+            0,
+            0,
+            ptr::null(),
+            0,
+            c"/tmp".as_ptr(),
+            cb
+        )
+        .is_null());
+        assert!(axia_display_outputs_json(
+            &plan,
+            &conf,
+            0,
+            0,
+            6500,
+            0,
+            0,
+            ptr::null(),
+            0,
+            ptr::null(),
+            cb
+        )
+        .is_null());
+        assert!(axia_display_outputs_json(
+            &plan,
+            &conf,
+            0,
+            0,
+            6500,
+            0,
+            0,
+            ptr::null(),
+            1,
+            c"/tmp".as_ptr(),
+            cb
+        )
+        .is_null());
+        assert!(axia_display_outputs_json(
+            &plan,
+            &conf,
+            0,
+            0,
+            6500,
+            0,
+            0,
+            ptr::null(),
+            -1,
+            c"/tmp".as_ptr(),
+            cb
+        )
+        .is_null());
+        assert!(axia_display_outputs_json(
+            &plan,
+            &conf,
+            0,
+            0,
+            6500,
+            0,
+            0,
+            ptr::null(),
+            9,
+            c"/tmp".as_ptr(),
+            cb
+        )
+        .is_null());
+        assert!(axia_display_outputs_json(
+            &plan,
+            &conf,
+            0,
+            0,
+            6500,
+            0,
+            0,
+            ptr::null(),
+            0,
+            c"/tmp".as_ptr(),
+            None
+        )
+        .is_null());
+        plan.n = 1;
+        plan.main = 1;
+        assert!(axia_display_outputs_json(
+            &plan,
+            &conf,
+            0,
+            0,
+            6500,
+            0,
+            0,
+            ptr::null(),
+            0,
+            c"/tmp".as_ptr(),
+            cb
+        )
+        .is_null());
     }
 }
 
@@ -490,4 +607,94 @@ fn planning_caps_outputs_and_handles_empty_inputs() {
         );
         assert_eq!((plan.n, plan.bw, plan.bh), (0, 0, 0));
     }
+}
+#[test]
+fn serializer_builds_multi_output_snapshot_and_backlights() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = std::env::temp_dir().join(format!("axia-list-snapshot-{}", std::process::id()));
+    std::fs::create_dir(&tmp).unwrap();
+    std::fs::create_dir(tmp.join("panel")).unwrap();
+    std::fs::write(tmp.join("panel/brightness"), "71\n").unwrap();
+    std::fs::write(tmp.join("panel/max_brightness"), "100\n").unwrap();
+    std::fs::write(tmp.join("panel/type"), "raw\n").unwrap();
+    unsafe {
+        let mut conf: Conf = std::mem::zeroed();
+        for (d, s) in conf.entries[0].id.iter_mut().zip(b"HDMI\"A-3") {
+            *d = *s as c_char;
+        }
+        conf.entries[0].w = 1920;
+        conf.entries[0].h = 1080;
+        conf.entries[0].refresh = 60000;
+        conf.entries[0].rotation = 1;
+        conf.entries[0].scale = 150;
+        conf.n = 1;
+        let mut plan: DisplayPlan = std::mem::zeroed();
+        plan.n = 2;
+        plan.main = 1;
+        plan.mirror = 1;
+        plan.bw = 1920;
+        plan.bh = 1080;
+        for i in 0..2 {
+            let d = &mut plan.out[i];
+            d.conn = 42 + i as u32;
+            d.mode = ptr::read(ptr::addr_of!(MODES).cast::<Mode>());
+            d.scale = if i == 0 { 100 } else { 150 };
+            d.rot = i as i32;
+            d.recommended = 125;
+            d.view = View {
+                x: (i * 1920) as i32,
+                y: 0,
+                w: 1920,
+                h: 1080,
+                pw: 1920,
+                ph: 1080,
+                k: 1.0,
+                dx: 0,
+                dy: 0,
+            };
+        }
+        let mut outputs: [KmsOutput; 3] = std::mem::zeroed();
+        for (i, o) in outputs.iter_mut().enumerate() {
+            o.id = 42 + i as u32;
+            o.ty = if i == 0 { 14 } else { 11 };
+            o.type_id = 2 + i as u32;
+            o.connected = if i == 2 { 0 } else { 1 };
+            o.mm_w = 520;
+            o.mm_h = 290;
+            o.nmodes = 3;
+            o.modes = ptr::addr_of_mut!(MODES).cast();
+        }
+        let root = std::ffi::CString::new(tmp.as_os_str().as_bytes()).unwrap();
+        let p = axia_display_outputs_json(
+            &plan,
+            &conf,
+            1,
+            1,
+            3400,
+            256,
+            0,
+            outputs.as_ptr(),
+            3,
+            root.as_ptr(),
+            Some(kms_connector_type_name),
+        );
+        assert!(!p.is_null());
+        let json = CStr::from_ptr(p).to_str().unwrap().to_owned();
+        free(p.cast());
+        assert!(json.starts_with(
+            "{\"onMonitor\":true,\"scale\":150,\"rotation\":1,\"mirror\":true,\"captureAll\":true"
+        ));
+        assert!(json.contains(
+            "\"builtin\":true,\"connected\":true,\"current\":false,\"main\":false,\"active\":true"
+        ));
+        assert!(json.contains(
+            "\"builtin\":false,\"connected\":true,\"current\":true,\"main\":true,\"active\":true"
+        ));
+        assert!(json.contains(
+            "\"saved\":{\"w\":1920,\"h\":1080,\"refresh\":60000,\"rotation\":1,\"scale\":150}"
+        ));
+        assert!(json.contains("\"name\":\"panel\",\"value\":71,\"max\":100,\"type\":\"raw\""));
+        assert!(!json.contains("\"id\":44"));
+    }
+    std::fs::remove_dir_all(tmp).unwrap();
 }
