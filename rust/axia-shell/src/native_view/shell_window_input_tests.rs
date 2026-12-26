@@ -140,3 +140,25 @@ fn open_switcher_precedes_window_shortcuts() {
     assert!(minimized(&session,"calculator"));
     scene::destroy(root);
 }
+
+#[test]
+fn linux_close_targets_native_focus_once_and_keeps_releases_owned() {
+    let (home,mut session,_,root) = input_fixture("window-close","linux");
+    focus(&mut session,"notes");
+    let _ = session.take_service_effects();
+    assert_eq!(session.physical_key(62,1,"F4",4,true),1);
+    focus(&mut session,"files");
+    assert_eq!(session.physical_key(62,2,"F4",4,true),1);
+    assert_eq!(session.physical_key(56,0,"Alt",0,true),3);
+    assert_eq!(session.physical_key(62,0,"F4",0,true),1);
+    let effects = session.take_service_effects().unwrap();
+    let close: Vec<_> = effects.as_array().unwrap().iter().filter(|e|e["kind"]=="shellCloseWindow").collect();
+    assert_eq!(close.len(),1);
+    assert_eq!(close[0]["id"],"notes", "the target is selected at the press, not at delivery");
+    assert!(session.reader().read().window("notes").is_some(), "close guards run in the adapter");
+    assert_eq!(session.physical_key(62,1,"F4",5,true),0);
+    assert_eq!(session.physical_key(62,1,"F4",4,false),0);
+    crate::settings::with(&home.0,|settings|settings.command(&json!({"cmd":"patch","patch":{"shortcutProfile":"macos"}})));
+    assert_eq!(session.physical_key(62,1,"F4",4,true),0);
+    scene::destroy(root);
+}

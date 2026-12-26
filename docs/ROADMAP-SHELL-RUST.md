@@ -846,6 +846,13 @@ views nativas lerem direto, sem JSON.
   headless Rust da sessão e de um app isolado, incluindo a política de vidro.
   Validação: 1.026 testes da shell, integração headless dos perfis, nove testes
   de compatibilidade LPK e integração dos comandos de janela; build com GPU=0.
+- O Alt+F4 do perfil Linux também é reconhecido no controlador de entrada Rust,
+  que seleciona a janela pelo foco nativo e conserva posse da tecla até a
+  liberação. O efeito de fechar ainda passa pelo adaptador de janelas para
+  respeitar guardas de documentos e o fechamento de clientes externos. Os
+  atalhos de encaixe e os demais callbacks continuam no dispatcher JS.
+  A suíte da shell passou com 1.027 testes e a integração headless verificou
+  perfil defasado, repetição e guarda recusando e aceitando o fechamento.
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,
       outros adaptadores restantes): trocar por eventos empurrados do Rust.
       Impressão e scanner também entregam conclusões por `eventfd` do worker Rust;

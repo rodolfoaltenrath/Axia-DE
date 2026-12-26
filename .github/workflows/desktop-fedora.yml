@@ -502,7 +502,7 @@ jobs:
           name: axia-switcher
           path: ${{ runner.temp }}/axia-switcher/
           if-no-files-found: warn
-      - name: Rust physical app launch shortcuts
+      - name: Rust physical app launch and close shortcuts
         if: matrix.gpu == 1
         env:
           AXIA_SHELL_LAUNCH_OUTPUT: ${{ runner.temp }}/axia-shell-launch

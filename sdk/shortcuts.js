@@ -101,7 +101,6 @@ export const BASE = [
   { id: 'mediaStop', keys: ['MediaStop'], run: mediaStop, when: hasNowPlaying },
 ];
 
-const front = (fn) => () => { const id = wm.focused(); if (id) fn(id); };
 const SNAP_CODES = { 103: 'up', 105: 'left', 106: 'right', 108: 'down' };
 const COMMON = [
   { id: 'switchApps', native: true },
@@ -109,7 +108,7 @@ const COMMON = [
   { id: 'minimize', native: true },
   { id: 'hide', native: true },
   { id: 'hideOthers', native: true },
-  { id: 'closeWindow', run: front(wm.close) },
+  { id: 'closeWindow', native: true },
   { id: 'showDesktop', native: true },
   { id: 'files', native: true, group: 'apps' },
   { id: 'settings', native: true, group: 'apps' },

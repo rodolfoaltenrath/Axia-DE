@@ -445,6 +445,12 @@ impl Service {
             Claim::Launch(app) => {
                 owner.queue_service_effects(vec![json!({"kind":"shellLaunch","scene":self.generation(),"app":app})]);
             },
+            Claim::CloseWindow => {
+                let id = owner.reader().read().focused_window().map(str::to_owned);
+                if let Some(id) = id {
+                    owner.queue_service_effects(vec![json!({"kind":"shellCloseWindow","scene":self.generation(),"id":id})]);
+                }
+            },
             Claim::Desktop(command) => {
                 use super::shell_input::Desktop;
                 self.ensure_hud(owner);

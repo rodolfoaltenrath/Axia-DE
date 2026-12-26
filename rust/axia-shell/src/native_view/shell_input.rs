@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub(super) enum Desktop { Arrow(bool), Add, Close }
-pub(super) enum Claim { Pass, Consumed, Active, Open { hold: i32, back: bool }, Window(crate::winmodel::AppCommand), Desktop(Desktop), Launch(&'static str) }
+pub(super) enum Claim { Pass, Consumed, Active, Open { hold: i32, back: bool }, Window(crate::winmodel::AppCommand), CloseWindow, Desktop(Desktop), Launch(&'static str) }
 pub(super) struct Input {
     preferences: Reader<Value>,
     changes: Subscription,
@@ -91,6 +91,11 @@ impl Input {
             }
         }
         if enabled && value==1 {
+            if self.linux && code == 62 && mods == 4 {
+                self.taken.insert(code);
+                self.held_modifiers |= mods;
+                return Claim::CloseWindow;
+            }
             let launch = if self.linux && mods == 16 {
                 match crate::keygrab::letter(code,key.as_bytes()) {
                     b'e' => Some("files"), b'i' => Some("settings"), _ => None,

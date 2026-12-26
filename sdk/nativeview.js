@@ -91,6 +91,7 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'windowModel') applyNativeWindowState(effect.reply);
           else if (effect.kind === 'shellGesture') gestureBridge.perform?.(effect);
           else if (effect.kind === 'shellLaunch') executeNativeEffect({ kind: 'openApp', app: effect.app });
+          else if (effect.kind === 'shellCloseWindow') wm.close(effect.id);
           else notificationBridge.perform?.(effect);
         }
     } finally { drainingServices = false; }
