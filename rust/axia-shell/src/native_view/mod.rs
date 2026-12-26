@@ -32,7 +32,7 @@ mod network_panel;
 mod emoji_panel;
 mod overview;
 mod overview_backdrop;
-mod overview_placeholder;
+pub(crate) mod overview_placeholder;
 mod panel_nodes;
 mod tray_panel;
 mod notifications;
@@ -241,7 +241,7 @@ fn with_host<T>(handle: u32, f: impl FnOnce(&mut Host) -> T) -> Option<T> {
 pub(crate) fn reset_compositions() {
     for handle in handles() { with_host(handle, |host| host.reset_composition()); }
 }
-fn register_host(mut host: Host, owner: Option<crate::winmodel::WeakSession>) -> u32 {
+pub(crate) fn register_host(mut host: Host, owner: Option<crate::winmodel::WeakSession>) -> u32 {
     if owner.is_some() { host.bind_session_clipboard(); }
     let handle = with(|r| {
         r.next = r.next.checked_add(1).expect("native view handle exhausted");
@@ -400,6 +400,9 @@ pub extern "C" fn axia_view_unmount(handle: u32) {
     let host = with(|r| { r.owned.remove(&handle); r.hosts.remove(&handle) });
     // Dropped outside the registry: the app and its nodes go now.
     drop(host);
+}
+pub(crate) fn unmount_if_alive(handle: u32) {
+    if VIEWS.try_with(|_|()).is_ok() { axia_view_unmount(handle); }
 }
 /// Close native apps while their services, scene and media owners are alive.
 /// Leaving hosts in TLS until process exit can run app callbacks after the

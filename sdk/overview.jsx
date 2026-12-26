@@ -41,7 +41,7 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 export const overview = createStore(null);
 
 // What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
-const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true, nativeViewModel: r.nativeViewModel === true, nativeViewTheme: r.nativeViewTheme === true, nativeViewLive: r.nativeViewLive === true, nativeBackdrop: r.nativeBackdrop === true, nativePlaceholder: r.nativePlaceholder === true });
+const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true, nativeViewModel: r.nativeViewModel === true, nativeViewTheme: r.nativeViewTheme === true, nativeViewLive: r.nativeViewLive === true, nativeBackdrop: r.nativeBackdrop === true, nativePlaceholder: r.nativePlaceholder === true, nativePlaceholderResident: r.nativePlaceholderResident === true });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function startAssist(a) {
   if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
@@ -172,13 +172,13 @@ function drop(id, over) {
 
 // A minimized window's body when it has nothing else to show: its app icon and title. Inside the
 // window's scaled node, so the sizes are divided by the scale.
-export function OverviewPlaceholder({ win, scale }) {
+export function OverviewPlaceholder({ win, scale, resident = false }) {
   const shown = useStore(windowViews, (v) => v.sets.placeholder.has(win.id));
   if (!shown) return null;
-  return h(PlaceholderContent, { win, scale });
+  return h(PlaceholderContent, { win, scale, resident });
 }
 
-function PlaceholderContent({ win, scale }) {
+function PlaceholderContent({ win, scale, resident }) {
   const th = useTheme();
   const o = useStore(overview);
   const row = o?.nativeChrome?.find((w) => w.id === win.id);
@@ -189,7 +189,10 @@ function PlaceholderContent({ win, scale }) {
     || icon?.kind === 'image' && typeof icon.path === 'string' && icon.path.length > 0 && icon.path.length <= 1024 && !icon.path.includes('\0');
   if (o?.nativePlaceholder && lord.windowList && th[nativeWallpaperCatalog] === th.wallpapers && th.wallpapers
     && palette && palette.windowBg === th.windowBg && palette.textDim === th.textDim
-    && nativeIcon && typeof row.title === 'string' && scale >= 48 / 512) return h(NativePlaceholder, { id: win.id });
+    && nativeIcon && typeof row.title === 'string' && scale >= 48 / 512) {
+    if (resident && o.nativePlaceholderResident) return null;
+    return h(NativePlaceholder, { id: win.id });
+  }
   const Icon = windowIcon(win, getApp);
   return h(View, { style: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: Math.round(10 / scale),
     padding: Math.round(12 / scale), backgroundColor: th.windowBg, borderRadius: win.maximized ? 0 : 8, overflow: 'hidden', pointerEvents: 'none' } },

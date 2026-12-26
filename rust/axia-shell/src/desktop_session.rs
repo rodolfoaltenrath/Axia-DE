@@ -76,7 +76,7 @@ impl Service {
         let locale = crate::locale::reader(&home, &crate::native_view::resource_roots().0);
         let locale_changes = locale.subscribe();
         self.locale = Some((locale, locale_changes));
-        self.frames = Some(crate::window_frame::Frames::new(self.windows.clone(), &home));
+        self.frames = Some(crate::window_frame::Frames::new(self.windows.clone(), &home, self.chrome.reader()));
         self.settings = Some((home, reader, changes));
     }
     /// What the Overview shows now (overview_model.rs): the windows, the apps (`metadata`: the shell's
@@ -104,6 +104,7 @@ impl Service {
                 session.set_overview_places(facts,&state);
             }
             state["nativePlaces"] = json!(native);
+            state["nativePlaceholderResident"] = json!(self.frames.is_some());
         }
         self.overview_sent = Some(state.clone());
         self.publish_chrome();
@@ -131,6 +132,7 @@ impl Service {
         let mut state = crate::overview_model::compute_assist(&self.windows.read(),&facts,&id,&zone,&display,&layout);
         if state.is_null() { return json!({"state":null}); }
         crate::overview_model::add_native_chrome(&mut state,&self.windows.read(),None,&session.catalog_store().read());
+        state["nativePlaceholderResident"] = json!(self.frames.is_some());
         session.set_overview_places(&facts,&state);
         let Ok(window_reply) = session.call("setOverview",&[json!({}),json!(true)]) else {
             session.clear_assist_places();
@@ -182,6 +184,7 @@ impl Service {
             let mut next = crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout);
             if !next.is_null() {
                 crate::overview_model::add_native_chrome(&mut next,&self.windows.read(),None,&session.catalog_store().read());
+                next["nativePlaceholderResident"] = json!(self.frames.is_some());
                 session.set_overview_places(&assist.facts,&next);
                 assist.sent = next.clone();
                 self.assist_generation = (self.assist_generation % 9_007_199_254_740_991) + 1;
@@ -228,7 +231,10 @@ impl Service {
         let mut state = if normal_open || closed { Value::Null } else {
             crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout)
         };
-        if !state.is_null() { crate::overview_model::add_native_chrome(&mut state,&self.windows.read(),None,metadata); }
+        if !state.is_null() {
+            crate::overview_model::add_native_chrome(&mut state,&self.windows.read(),None,metadata);
+            state["nativePlaceholderResident"] = json!(self.frames.is_some());
+        }
         if state == assist.sent { return Vec::new(); }
         let token = assist.token;
         assist.sent = state.clone();

@@ -129,7 +129,7 @@ impl Controller {
             let scene = windows.shell_scene();
             return scene.borrow_mut().power_command(windows,input);
         }
-        if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellGestureOverview" | "shellRoot" | "shellLayer" | "shellKeyboard" | "shellBackdrop" | "shellBackdropStatus" | "shellOverview" | "shellOverviewStatus" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
+        if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellGestureOverview" | "shellRoot" | "shellLayer" | "shellKeyboard" | "shellBackdrop" | "shellBackdropStatus" | "shellOverview" | "shellOverviewStatus" | "shellPlaceholderStatus" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             match input["cmd"].as_str().unwrap() {
                 "shellSnapFacts" => {
@@ -147,6 +147,12 @@ impl Controller {
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),
                 "shellBackdropStatus" => return windows.shell_scene().borrow().backdrop_status(),
                 "shellOverviewStatus" => return windows.shell_scene().borrow().overview_status(),
+                "shellPlaceholderStatus" => {
+                    let service = windows.desktop_service();
+                    let service = service.borrow();
+                    return service.frames.as_ref().map_or_else(||json!({"handle":0,"node":0}),
+                        |frames|frames.placeholder_status(input["id"].as_str().unwrap_or_default()));
+                },
                 "shellOverview" => {
                     if !windows.resident() { return json!({"registered":false}); }
                     let scene = windows.shell_scene();

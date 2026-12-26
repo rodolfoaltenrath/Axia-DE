@@ -77,3 +77,46 @@ fn a_files_dialog_brings_its_own_frame_and_palette() {
     assert_eq!(style["border"], "1px solid rgba(255,255,255,0.1)");
     assert_eq!(style["boxShadow"], "0 10px 28px rgba(0,0,0,0.32)");
 }
+
+#[test]
+fn native_placeholder_is_owned_by_the_bound_frame_and_keeps_siblings() {
+    let root = scene::create(scene::VIEW);
+    scene::set_test_root(root);
+    let frame_node = scene::create(scene::VIEW);
+    let sibling = scene::create(scene::VIEW);
+    assert!(scene::insert(root,frame_node,0));
+    assert!(scene::insert(frame_node,sibling,0));
+    crate::native_view::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
+    let home = std::env::temp_dir().join(format!("axia-frame-placeholder-{}",std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut session = crate::winmodel::Session::default();
+    session.debug_load(&[json!({"id":"linux#7","app":"linux","title":"Example","x":0,"y":0,"w":400,"h":300,"desktop":1,"minimized":true,"args":{"surface":7,"appId":"org.example"}})]);
+    let service = session.desktop_service();
+    service.borrow_mut().bind_settings(home.to_str().unwrap());
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    let metadata = json!({"registry":[],"catalog":[]});
+    service.borrow_mut().theme_facts(&facts,true);
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",frame_node,Plan::default(),true));
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    let projection = service.borrow_mut().overview_now(&mut session,&metadata);
+    assert_eq!(projection["nativePlaceholderResident"],true);
+    service.borrow_mut().effects();
+    let status = service.borrow().frames.as_ref().unwrap().placeholder_status("linux#7");
+    let placeholder = status["node"].as_i64().unwrap() as i32;
+    assert_ne!(status["handle"],0);
+    assert_eq!(scene::parent(placeholder),frame_node);
+    assert_eq!(scene::first_child(frame_node),placeholder,"it must be behind the app's children");
+    assert_eq!(scene::parent(sibling),frame_node);
+    assert_eq!(unsafe { crate::winmodel::axia_windows_bind_fx(&session,c"linux#7".as_ptr(),frame_node,0) },1);
+    assert_eq!(service.borrow().frames.as_ref().unwrap().placeholder_status("linux#7")["handle"],0,"a compatibility frame releases the native child");
+    assert_eq!(scene::first_child(frame_node),sibling);
+    assert_eq!(unsafe { crate::winmodel::axia_windows_bind_fx(&session,c"linux#7".as_ptr(),frame_node,12) },1);
+    assert_ne!(service.borrow().frames.as_ref().unwrap().placeholder_status("linux#7")["handle"],0);
+    session.call("setArgs",&[json!({}),json!("linux#7"),json!({"surface":0})]).unwrap();
+    service.borrow_mut().effects();
+    assert_eq!(service.borrow().frames.as_ref().unwrap().placeholder_status("linux#7")["handle"],0);
+    assert_eq!(scene::first_child(frame_node),sibling);
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",0,Plan::default(),false));
+    scene::destroy(root);
+    let _ = std::fs::remove_dir_all(home);
+}

@@ -63,11 +63,13 @@ pub unsafe extern "C" fn axia_windows_bind_fx(s:*const super::Session,id:*const 
     let shared=session.desktop_service();
     let mut shared=shared.borrow_mut();
     let result=shared.animation.bind(id,node,crate::native_view::now_ms());
-    // bit 0: the theme frames it itself (ownFrame); bit 1: transparent; bit 2: the session paints its frame
+    // bit 0: own frame; bit 1: transparent; bit 2: session paints; bit 3: session mounts the Overview placeholder
     if plan & 4 != 0 || node == 0 {
         if let Some(frames)=shared.frames.as_mut() {
-            frames.bind(id,node,crate::window_frame::Plan { own: plan & 1 != 0, transparent: plan & 2 != 0 });
+            frames.bind(id,node,crate::window_frame::Plan { own: plan & 1 != 0, transparent: plan & 2 != 0 },plan & 8 != 0);
         }
+    } else if let Some(frames)=shared.frames.as_mut() {
+        frames.bind(id,0,crate::window_frame::Plan::default(),false);
     }
     result as i32
 }

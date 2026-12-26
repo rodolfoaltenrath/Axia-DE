@@ -10,7 +10,7 @@
 //!     frames itself (`ownFrame`) also gets the radius and the clipping;
 //!   - a maximized window that is not fullscreen has square top corners and a 12 px bottom ones.
 use crate::{native_view::style, runtime::native as scene, winmodel::WindowState};
-use axia_state::Reader;
+use axia_state::{Reader, Subscription};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -90,7 +90,17 @@ struct Binding {
 struct Frame {
     binding: Binding,
     plan: Plan,
+    native_placeholder: bool,
+    placeholder: Option<PlaceholderMount>,
     applied: style::Props,
+}
+
+struct PlaceholderMount { binding: Binding, handle: u32 }
+impl Drop for PlaceholderMount {
+    fn drop(&mut self) {
+        crate::native_view::unmount_if_alive(self.handle);
+        if scene::alive() && Frames::valid(self.binding) { scene::destroy(self.binding.node); }
+    }
 }
 
 /// The window nodes whose frame the session paints.
@@ -98,17 +108,22 @@ pub struct Frames {
     windows: Reader<WindowState>,
     shell: crate::native_style::appearance::Source,
     app: crate::native_style::appearance::Source,
+    home: String,
+    projection: Reader<Option<Value>>,
+    projection_changes: Subscription,
     frames: BTreeMap<String, Frame>,
     /// What changed since the frames were last painted: a window, the focus, the profile.
     dirty: bool,
 }
 
 impl Frames {
-    pub fn new(windows: Reader<WindowState>, home: &str) -> Self {
+    pub fn new(windows: Reader<WindowState>, home: &str, projection: Reader<Option<Value>>) -> Self {
+        let projection_changes = projection.subscribe();
         Self {
             windows,
             shell: crate::native_style::appearance::Source::new_shell(home),
             app: crate::native_style::appearance::Source::new(home),
+            home: home.to_owned(), projection, projection_changes,
             frames: BTreeMap::new(),
             dirty: true,
         }
@@ -117,7 +132,7 @@ impl Frames {
         scene::generation(binding.node) == Some(binding.generation)
     }
     /// Binds a window's node (0 unbinds it) and paints it.
-    pub fn bind(&mut self, id: &str, node: i32, plan: Plan) -> bool {
+    pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool) -> bool {
         self.frames.remove(id);
         if node == 0 {
             return true;
@@ -126,7 +141,7 @@ impl Frames {
         if !self.windows.read().windows().any(|w| w.id() == id) {
             return false;
         }
-        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, applied: style::Props::new() });
+        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, native_placeholder, placeholder: None, applied: style::Props::new() });
         self.dirty = true;
         self.paint();
         true
@@ -134,13 +149,15 @@ impl Frames {
     /// Paints again what changed since the last time.
     pub fn paint(&mut self) {
         let (shell_changed, app_changed) = (self.shell.pending(), self.app.pending());
-        self.dirty |= shell_changed || app_changed;
+        let projection_changed = self.projection_changes.take().is_some();
+        self.dirty |= shell_changed || app_changed || projection_changed;
         if !self.dirty || self.frames.is_empty() {
             return;
         }
         self.dirty = false;
         let (shell, app) = (self.shell.current(), self.app.current());
         let state = self.windows.read();
+        let projection = self.projection.read();
         let focused = state.focused_window().map(str::to_owned);
         self.frames.retain(|id, frame| Self::valid(frame.binding) && state.windows().any(|w| w.id() == id));
         for (id, frame) in &mut self.frames {
@@ -158,15 +175,47 @@ impl Frames {
             let changes = style::diff(&frame.applied, &next);
             scene::set_style(frame.binding.node, &changes);
             frame.applied = next;
+            let wanted = frame.native_placeholder && state.overview() && window.minimized() && window.surface()
+                && projection.as_ref().and_then(|state|crate::native_view::overview_placeholder::eligible(state,id)).is_some();
+            if frame.placeholder.as_ref().is_some_and(|mount|!wanted || !Self::valid(mount.binding) || scene::parent(mount.binding.node)!=frame.binding.node) {
+                frame.placeholder = None;
+            }
+            if wanted && frame.placeholder.is_none() {
+                let node = scene::create(scene::VIEW);
+                if let Some(generation) = scene::generation(node) {
+                    use scene::Prop::{Num,Str};
+                    let props = [("position",Str("absolute".into())),("left",Num(0.)),("top",Num(0.)),
+                        ("width",Str("100%".into())),("height",Str("100%".into())),("pointerEvents",Str("none".into()))];
+                    scene::set_style(node,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+                    if scene::insert(frame.binding.node,node,scene::first_child(frame.binding.node)) {
+                        let (assets,_) = crate::native_view::resource_roots();
+                        let view = crate::native_view::overview_placeholder::Placeholder::from_readers(self.windows.clone(),self.projection.clone());
+                        let mut host = crate::native_view::Host::new(node,Box::new(view),&assets,Some(&self.home));
+                        host.bind_locale(&self.home,&assets);
+                        host.facts(json!({"args":{"id":id}}));
+                        let handle = crate::native_view::register_host(host,None);
+                        frame.placeholder = Some(PlaceholderMount {binding:Binding {node,generation},handle});
+                    } else { scene::destroy(node); }
+                } else { scene::destroy(node); }
+            }
+            if let Some(mount) = &frame.placeholder {
+                let first = scene::first_child(frame.binding.node);
+                if first != mount.binding.node { scene::insert(frame.binding.node,mount.binding.node,first); }
+            }
         }
     }
     /// Whether the windows or the profile moved since the frames were painted.
     pub fn pending(&self) -> bool {
-        !self.frames.is_empty() && (self.dirty || self.shell.pending() || self.app.pending())
+        !self.frames.is_empty() && (self.dirty || self.projection_changes.pending() || self.shell.pending() || self.app.pending())
     }
     /// A window or the focus changed.
     pub fn touch(&mut self) {
         self.dirty = true;
+    }
+    pub(crate) fn placeholder_status(&self, id: &str) -> Value {
+        let mount = self.frames.get(id).and_then(|frame|frame.placeholder.as_ref())
+            .filter(|mount|Self::valid(mount.binding));
+        json!({"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.binding.node)})
     }
 }
 

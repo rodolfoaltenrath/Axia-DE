@@ -4,7 +4,7 @@ use axia_state::{Reader, Subscription};
 use serde_json::{json, Value};
 use std::rc::Rc;
 
-pub(super) struct Placeholder {
+pub(crate) struct Placeholder {
     windows: Reader<crate::winmodel::WindowState>,
     window_changes: Subscription,
     projection: Reader<Option<Value>>,
@@ -17,8 +17,12 @@ pub(super) struct Placeholder {
 impl Placeholder {
     pub(super) fn new(session: &crate::winmodel::Session) -> Self {
         let windows = session.reader();
-        let window_changes = windows.subscribe();
         let projection = session.desktop_service().borrow().chrome_reader();
+        Self::from_readers(windows,projection)
+    }
+
+    pub(crate) fn from_readers(windows: Reader<crate::winmodel::WindowState>, projection: Reader<Option<Value>>) -> Self {
+        let window_changes = windows.subscribe();
         let projection_changes = projection.subscribe();
         Self { windows, window_changes, projection, projection_changes, appearance: None, id: String::new(), tree: Value::Null }
     }
@@ -30,8 +34,7 @@ impl Placeholder {
         if !windows.overview() || !window.minimized() || !window.surface() { return empty(); }
         let projection = self.projection.read();
         let Some(state) = projection.as_ref() else { return empty(); };
-        let Some(scale) = state["places"][&self.id]["scale"].as_f64().filter(|scale|scale.is_finite() && *scale >= 48. / 512.) else { return empty(); };
-        let Some(row) = state["nativeChrome"].as_array().and_then(|rows|rows.iter().find(|row|row["id"]==self.id && row["title"].is_string() && row["icon"].is_object())) else { return empty(); };
+        let Some((row,scale)) = eligible(state,&self.id) else { return empty(); };
         let theme = self.appearance.as_deref().unwrap_or(&input["context"]["theme"]);
         let rounded = |size: f64| (size / scale).round();
         json!({"kind":"view","key":"overview-placeholder","style":{
@@ -44,6 +47,19 @@ impl Placeholder {
                     "color":theme["textDim"],"whiteSpace":"nowrap","textOverflow":"ellipsis"}}
             ]})
     }
+}
+
+/// The same conservative icon and scale constraints as the compatibility adapter.
+pub(crate) fn eligible<'a>(state: &'a Value, id: &str) -> Option<(&'a Value,f64)> {
+    let scale = state["places"][id]["scale"].as_f64().filter(|scale|scale.is_finite() && *scale >= 48. / 512.)?;
+    let row = state["nativeChrome"].as_array()?.iter().find(|row|row["id"]==id && row["title"].is_string())?;
+    let icon = &row["icon"];
+    match icon["kind"].as_str()? {
+        "letter" if icon["name"].is_string() => {},
+        "image" if icon["path"].as_str().is_some_and(|path|!path.is_empty() && !path.contains('\0') && path.encode_utf16().count()<=1024) => {},
+        _ => return None,
+    }
+    Some((row,scale))
 }
 
 impl NativeApp for Placeholder {
@@ -66,6 +82,21 @@ impl NativeApp for Placeholder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_eligibility_preserves_custom_icons_and_tiny_scales() {
+        let mut state = json!({"places":{"a":{"scale":0.5}},"nativeChrome":[{"id":"a","title":"A","icon":{"kind":"letter","name":"A"}}]});
+        assert!(eligible(&state,"a").is_some());
+        state["nativeChrome"][0]["icon"] = json!({"kind":"app","id":"custom"});
+        assert!(eligible(&state,"a").is_none());
+        state["nativeChrome"][0]["icon"] = json!({"kind":"image","path":"asset:icon.png"});
+        assert!(eligible(&state,"a").is_some());
+        state["nativeChrome"][0]["icon"]["path"] = json!("x".repeat(1025));
+        assert!(eligible(&state,"a").is_none());
+        state["nativeChrome"][0]["icon"]["path"] = json!("asset:icon.png");
+        state["places"]["a"]["scale"] = json!(0.01);
+        assert!(eligible(&state,"a").is_none());
+    }
 
     #[test]
     fn placeholder_tracks_the_session_and_ignores_non_surface_windows() {

@@ -74,6 +74,10 @@ pub fn create(kind: i32) -> i32 {
 pub fn exists(id: i32) -> bool {
     id > 0 && unsafe { with_scene(|s, _| s.node(id as usize).is_some()) }
 }
+pub(crate) fn first_child(id: i32) -> i32 {
+    if !exists(id) { return 0; }
+    unsafe { with_scene(|scene, _| scene.first(id as usize) as i32) }
+}
 /// Native content can protect its mount synchronously, without a React commit.
 pub(crate) fn set_capture_protected(id: i32, protected: bool) {
     unsafe { with_scene(|s, ui| {

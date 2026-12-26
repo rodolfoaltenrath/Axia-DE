@@ -11,11 +11,13 @@
 //
 // A window of a hidden desktop that is still mounted (a LordOS app, useWindows mounted) stays here with
 // display: none, so it keeps its state; in the overview the window takes its place in the grid.
-import { createElement as h, useRef } from 'react';
+import { createElement as h, useLayoutEffect, useRef } from 'react';
 import { View } from '@lordos/runtime';
 import { useStore } from './store.js';
 import { wm, fxNodes, windowViews } from './windows.js';
 import { OverviewPlaceholder, useOverviewPlace } from './overview.jsx';
+import { useTheme, nativeShellPalette } from './theme.js';
+import { nativeWallpaperCatalog } from './wallpapers.js';
 
 export const WINDOW_EDGE = 6;     // px of border outside the frame
 const INSIDE = 3;                 // and inside
@@ -47,25 +49,34 @@ const APP_HOST = typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__;
 const planOf = (frame) => 4 | (frame.own ? 1 : 0) | (frame.transparent ? 2 : 0);
 
 export function WindowShell({ win, style, frame = null, frameStyle = null, children, onMouseDown, resizable = true, leaving = false }) {
+  const th = useTheme(), palette = th[nativeShellPalette];
+  const nativePlaceholder = !!th.wallpapers && th[nativeWallpaperCatalog] === th.wallpapers
+    && !!palette && palette.windowBg === th.windowBg && palette.textDim === th.textDim;
   const geo = wm.frame(win);
   const tv = useOverviewPlace(win.id);
   const here = useStore(windowViews, (v) => !v.sets.parked.has(win.id));
   const m = resizable && !win.maximized && !tv ? WINDOW_EDGE : 0;
-  const inner = useRef(null);
+  const inner = useRef(null), binding = useRef({ node: 0, plan: 0 });
   const painted = frame && !APP_HOST;
   const plan = useRef(0);
-  plan.current = frame ? planOf(frame) : 0;
+  plan.current = frame ? planOf(frame) | (nativePlaceholder ? 8 : 0) : 0;
+  const currentPlan = plan.current;
   if (!inner.current) inner.current = (n) => {
+    binding.current.node = n?.id || 0;
     if (APP_HOST) {
       if (n && n.id) fxNodes.set(win.id, n.id); else fxNodes.delete(win.id);
-    } else lord.windowList.bindFx(win.id, n?.id || 0, plan.current);
+    } else { lord.windowList.bindFx(win.id, n?.id || 0, plan.current); binding.current.plan = plan.current; }
   };
+  useLayoutEffect(() => {
+    const b = binding.current;
+    if (!APP_HOST && b.node && b.plan !== currentPlan) { lord.windowList.bindFx(win.id, b.node, currentPlan); b.plan = currentPlan; }
+  }, [win.id, currentPlan]);
   const place = tv ? { transform: `translate(${tv.x - geo.x}px, ${tv.y - geo.y}px) scale(${tv.scale})`, transformOrigin: 'left top' } : null;
   return (
     <View ref={wm.frameRef(win.id, m)} onMouseDown={tv ? undefined : onMouseDown}
       style={{ position: 'absolute', left: geo.x - m, top: geo.y - m, width: geo.w + 2 * m, height: geo.h + 2 * m, display: here && (!win.minimized || tv || leaving) ? 'flex' : 'none', ...(tv ? { pointerEvents: 'box-none' } : null) }}>
       <View ref={inner.current} style={{ position: 'absolute', left: m, top: m, right: m, bottom: m, ...(painted ? null : frameStyle), ...style, ...(!painted && win.maximized && !win.fullscreen ? MAXIMIZED_CORNERS : null), ...(painted ? null : place) }}>
-        {tv ? h(OverviewPlaceholder, { win, scale: tv.scale }) : null}
+        {tv ? h(OverviewPlaceholder, { win, scale: tv.scale, resident: !!painted && nativePlaceholder }) : null}
         {children}
       </View>
       {m > 0 && GRIPS.map(([edges, cursor, at]) => (

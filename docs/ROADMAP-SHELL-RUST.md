@@ -1075,18 +1075,19 @@ Fatias de interface (cada uma completa, com seus chamadores):
       a sessão viva após seu encerramento. A troca de raiz, a destruição de nós e
       pedidos antigos de desvinculação são protegidos por geração. Hosts antigos
       conservam a montagem anterior e o fundo React de compatibilidade.
-      A prévia de uma superfície minimizada também pode ser desenhada em Rust,
-      usando título, ícone, escala e estado da sessão. Temas próprios, ícones
+      A prévia de uma superfície minimizada é montada e desenhada em Rust pelo
+      quadro da janela, usando título, ícone, escala e estado da sessão. Temas próprios, ícones
       React sem equivalente nativo, cores próprias e escalas fora do limite da
       view mantêm o componente anterior. A integração usa uma superfície
       simulada, compara as duas apresentações em claro e escuro e verifica a
-      atualização do título; o tema ainda monta a âncora. Falta teste físico.
+      atualização do título e a troca de tema. Hosts antigos conservam a
+      montagem anterior. Falta teste físico.
       Hosts antigos e temas sem dados completos continuam usando o formato anterior.
       A montagem e a negociação de compatibilidade são verificadas nos testes;
       a integração verifica troca de idioma com a view aberta, catálogo próprio e
       mudança de título sem novos fatos JS. Testes Rust cobrem seleção entre
       desktops vazios, alterações equivalentes e o encerramento da projeção.
-      Passaram 1.067 testes da shell (11 ignorados), incluindo o fechamento com
+      Passaram 1.069 testes da shell (11 ignorados), incluindo o fechamento com
       guarda, as integrações de Overview,
       atalhos e gestos e o build GPU=0. As novas capturas clara e escura também
       são idênticas byte a byte às da entrega anterior.
@@ -1688,3 +1689,4 @@ mostraram.
 | 2026-12-24 | Migração do compositor: callbacks de quadros de superfície | Commit desta linha | A criação de `wl_surface.frame`, as filas pendente e confirmada, a entrega de `wl_callback.done` e sua limpeza passaram de `wl.c` para Rust. Teste Rust por socket usa pedidos e commits reais de `wl_surface` e verifica múltiplos commits, ordem, timestamps, remoção antecipada e destruição silenciosa da superfície; a fixture que acessa a superfície ainda é C. Testes de apresentação e recorte e a build do servidor passaram com GPU=0/1; `test-platform` passou com `SKIP_RUST_TESTS=1` no Fedora 44. A estrutura da superfície e os laços de renderização permanecem em C; sem teste visual ou medição física de fluidez. |
 | 2026-12-24 | Migração do compositor: decorações xdg e KDE | Commit desta linha | Os protocolos de decoração xdg e KDE, descritores, modos e estado compartilhado passaram de `wl.c` para Rust; o aplicativo isolado usa os mesmos descritores Rust. Cada objeto acompanha a destruição da superfície por listener Wayland, inclusive objetos antigos substituídos; o toplevel ativo também deixa de apontar para a superfície liberada. A atualização visual e o configure xdg ainda usam pontes para a superfície em C. Teste Rust por socket cobre prioridade entre protocolos, trocas ao vivo, configure, múltiplos objetos e destruição; passou com GPU=0/1. Servidor compilou sem os cabeçalhos gerados de decoração, clientes os regeneraram, o teste do aplicativo isolado passou e `test-platform` passou com `SKIP_RUST_TESTS=1` no Fedora 44. Mantidos os comportamentos anteriores para modos inválidos e decorações duplicadas; sem teste visual na sessão física. |
 | 2026-12-24 | Migração do compositor: posicionamento de menus xdg | Commit desta linha | Os pedidos de `xdg_positioner`, seu estado e a geometria de âncora, gravidade, inversão e ajuste aos limites passaram de `wl.c` para Rust. A consulta da posição da superfície e da área do monitor permanece em C, assim como a descrição gerada do protocolo xdg-shell e a fixture temporária. Teste Rust por socket cobre posição, offsets, inversão, ajuste, múltiplos monitores e ciclo de vida; 100 mil combinações de dimensões positivas foram comparadas ao cálculo C anterior. Servidor e teste passaram com GPU=0/1, e `test-platform` passou com `SKIP_RUST_TESTS=1` no Fedora 44. Mantidos os comportamentos anteriores: ajuste às bordas independente das flags, pedidos reativos sem efeito e validação incompleta dos parâmetros; sem teste visual na sessão física. |
+| 2026-12-26 | Overview: montagem residente da prévia minimizada | Commit desta linha | O quadro da janela monta e remove em Rust a prévia de superfícies minimizadas elegíveis, acompanhando a projeção da sessão e preservando a ordem das camadas. Temas, ícones e escalas incompatíveis mantêm o componente anterior; hosts antigos conservam a montagem anterior. Testes cobrem elegibilidade, mudança de plano e limpeza sem afetar elementos vizinhos. Passaram 1.069 testes da shell (11 ignorados), a integração da prévia em claro e escuro, Overview, inicialização e gestos; as capturas nativas coincidem byte a byte com as anteriores. Servidor compilado com GPU=1. Evidências em `build/validation/overview-resident-placeholder`. Falta teste físico; nenhuma alegação de ganho de desempenho. |

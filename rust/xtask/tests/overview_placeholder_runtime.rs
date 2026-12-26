@@ -16,7 +16,7 @@ fn minimized_surface_placeholder_matches_the_compatibility_view() {
                 }
                 captures.push(image::open(path).unwrap().into_rgb8());
             });
-            for flag in ["opened","placeholder","correctPath","titleUpdate","closed","saved"] {
+            for flag in ["opened","placeholder","correctPath","titleUpdate","dynamicTheme","closed","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
         }
@@ -35,6 +35,7 @@ import {settings,useSettings} from '@ROOT@/sdk/settings.js';
 import {ThemeProvider} from '@ROOT@/sdk/theme.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
 import {media} from '@ROOT@/sdk/media.js';
+import {nativeCatalogFacts} from '@ROOT@/sdk/nativecatalog.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 settings.set({language:'en',nativeAppearance:'axia',effects:false,titleBarNativeView:false,reduceMotion:true,mode:'@MODE@'});
@@ -45,10 +46,6 @@ const Body=()=>null;
 configureWindows({apps:[{id:'linux',name:'Linux',Component:Body}],workArea:{x:10,y:28,w:980,h:650},chrome:{w:2,h:43},snap:true,nativeSnap:true});
 const id=wm.open('linux',{instance:'7',args:{surface:7,appId:'org.example'},frame:{x:60,y:120,w:340,h:230}});
 wm.setTitle(id,'Example Linux');wm.minimize(id);
-if('@VARIANT@'==='fallback-icon')overview.subscribe(o=>{
- const row=o?.nativeChrome?.find(w=>w.id===id);
- if(row&&row.icon?.kind!=='app')overview.set({...o,nativeChrome:o.nativeChrome.map(w=>w.id===id?{...w,icon:{kind:'app',id:'custom',name:'Custom'}}:w)});
-});
 let handle=0,mounts=0;
 const mount=lord.nativeViews.mount.bind(lord.nativeViews),unmount=lord.nativeViews.unmount.bind(lord.nativeViews);
 lord.nativeViews.mount=(node,name,...args)=>{const result=mount(node,name,...args);if(name==='shell:overview-placeholder'&&result){handle=result;mounts++;}return result;};
@@ -60,13 +57,27 @@ async function run(){
  await sleep(400);openOverview();
  const opened=await until(()=>!!overview.get()?.places.has(id));
  const placeholder=await until(()=>windowViews.get().sets.placeholder.has(id));
+ if('@VARIANT@'==='fallback-icon'){
+  const metadata=nativeCatalogFacts(true).get();
+  const app={id:'org.example',name:'org.example',package:true,icon:true,nativeIcon:false,iconData:{kind:'app',id:'org.example',name:'org.example'}};
+  lord.nativeApps.request(JSON.stringify({cmd:'metadata',...metadata,registry:[...metadata.registry,app]}));
+  await until(()=>overview.get()?.nativeChrome?.find(w=>w.id===id)?.icon?.kind==='app');
+ }
+ const resident=()=>lord.nativeApps.request(JSON.stringify({cmd:'shellPlaceholderStatus',id})).handle;
  await sleep(350);
- const correctPath='@VARIANT@'==='native'?await until(()=>handle&&lord.nativeViews.findText(handle,'Example Linux')):!handle&&mounts===0&&!!overview.get()?.nativePlaceholder;
+ const correctPath='@VARIANT@'==='native'?await until(()=>resident()&&lord.nativeViews.findText(resident(),'Example Linux'))&&!handle&&mounts===0:!resident()&&!handle&&mounts===0&&!!overview.get()?.nativePlaceholder;
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
  wm.setTitle(id,'Updated Linux');
- const titleUpdate='@VARIANT@'==='native'?await until(()=>handle&&lord.nativeViews.findText(handle,'Updated Linux')):await until(()=>wm.get(id)?.title==='Updated Linux');
- closeOverview();const closed=await until(()=>!overview.get()&&!handle)&&!!wm.get(id)?.minimized;
- console.log('overview_placeholder-observation '+JSON.stringify({opened,placeholder,correctPath,titleUpdate,closed,mounts,saved:!!saved?.ok}));
+ const titleUpdate='@VARIANT@'==='native'?await until(()=>resident()&&lord.nativeViews.findText(resident(),'Updated Linux')):await until(()=>wm.get(id)?.title==='Updated Linux');
+ let dynamicTheme=true;
+ if('@VARIANT@'==='native'){
+  const prior=theme.windowBg;theme.windowBg='#123456';settings.set({reduceMotion:false});
+  const removed=await until(()=>!resident());
+  theme.windowBg=prior;settings.set({reduceMotion:true});
+  dynamicTheme=removed&&await until(()=>resident()&&lord.nativeViews.findText(resident(),'Updated Linux'));
+ }
+ closeOverview();const closed=await until(()=>!overview.get()&&!handle&&!resident())&&!!wm.get(id)?.minimized;
+ console.log('overview_placeholder-observation '+JSON.stringify({opened,placeholder,correctPath,titleUpdate,dynamicTheme,closed,mounts,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview placeholder driver: '+(error.stack||error))),200);
 "#;

@@ -7,6 +7,8 @@
 pub(crate) mod desktops;
 mod displays;
 mod ffi;
+#[cfg(test)]
+pub(crate) use ffi::axia_windows_bind_fx;
 mod layout;
 mod place;
 pub(crate) use place::{restore_frame, MAX_PLACES};
