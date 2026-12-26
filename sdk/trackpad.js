@@ -56,9 +56,18 @@ export const setTrackpad = (patch) => settings.set((s) => ({ ...s, trackpad: { .
 // ---- desktop swipe ----
 
 const actions = { up: null, down: null, left: null, right: null };
-export function registerGestureActions(map) {
+let nativeOverviewOwner = null;
+function syncNativeGesturePolicy() {
+  if (typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__) return;
+  try { lord.nativeApps?.request(JSON.stringify({ cmd: 'shellGestureOverview', enabled: !!nativeOverviewOwner })); } catch (e) { /* older hosts keep the JS actions */ }
+}
+export function registerGestureActions(map, options = {}) {
+  if ('up' in map || 'down' in map) { nativeOverviewOwner = options.nativeOverview && typeof map.up === 'function' && typeof map.down === 'function' ? map : null; syncNativeGesturePolicy(); }
   Object.assign(actions, map);
-  return () => { for (const k of Object.keys(map)) if (actions[k] === map[k]) actions[k] = null; };
+  return () => {
+    for (const k of Object.keys(map)) if (actions[k] === map[k]) actions[k] = null;
+    if (nativeOverviewOwner === map) { nativeOverviewOwner = null; syncNativeGesturePolicy(); }
+  };
 }
 
 // Switch windows: left brings the rearmost one; right sends the front one behind all the others.
@@ -72,7 +81,7 @@ export const lastSwipe = createStore(null);
 gestureBridge.perform = (effect) => {
   const dir = effect.direction, fingers = effect.fingers;
   lastSwipe.set({ dir, fingers, at: effect.at });
-  if (dir === 'up' || dir === 'down') actions[dir]?.({ dir, fingers });
+  if (dir === 'up' || dir === 'down') actions[dir]?.({ dir, fingers, ...(effect.nativeOverview ? { nativeOverview: true } : {}) });
 };
 
 let acc = null;

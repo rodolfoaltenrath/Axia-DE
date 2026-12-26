@@ -117,7 +117,7 @@ impl Controller {
             let scene = windows.shell_scene();
             return scene.borrow_mut().power_command(windows,input);
         }
-        if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
+        if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellGestureOverview" | "shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             match input["cmd"].as_str().unwrap() {
                 "shellSnapFacts" => {
@@ -125,6 +125,11 @@ impl Controller {
                     windows.update_theme_facts(&input["facts"],input["enabled"] != false);
                     let facts = if input["enabled"] == false { &Value::Null } else { &input["facts"] };
                     return json!({"ok":windows.shell_scene().borrow_mut().set_snap_facts(facts,input["nativeAssist"] == true,input["nativeOverview"] == true)});
+                },
+                "shellGestureOverview" => {
+                    if !windows.resident() { return json!({"ok":false}); }
+                    windows.shell_scene().borrow_mut().set_gesture_overview(input["enabled"] == true);
+                    return json!({"ok":true});
                 },
                 "switcherStatus" => return windows.switcher_status(),
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),

@@ -1054,6 +1054,11 @@ Fatias de interface (cada uma completa, com seus chamadores):
       A preferência `desktopArrows`, tela cheia, Snap Assist e temas sem a view
       nativa continuam respeitados; o adaptador de teclas permanece para hosts
       antigos e temas que não habilitam essa integração.
+      O tema padrão também delega à sessão a abertura por gesto de quatro dedos
+      para cima e o fechamento pelo gesto para baixo. O JavaScript ainda recebe o
+      gesto para controlar o lançador; registros personalizados de gestos e hosts
+      antigos preservam suas próprias ações. O encerramento do registro desativa
+      a delegação nativa.
       **Teclas feitas:** a view nativa do Overview recebe as teclas (setas e Tab movem o contorno, Enter
       escolhe a janela contornada, Escape fecha); o `overview.jsx` deixou de ouvir `keydown` e de guardar o
       `hoverStore`, e o efeito `hover` deixou de existir.

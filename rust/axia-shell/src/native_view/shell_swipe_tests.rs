@@ -7,6 +7,11 @@ fn gesture(session: &mut Session, x: f64, y: f64) {
     assert!(session.physical_swipe(2,3,x,y));
     assert!(session.physical_swipe(3,3,0.,0.));
 }
+fn four(session: &mut Session, y: f64) {
+    assert!(session.physical_swipe(1,4,0.,0.));
+    assert!(session.physical_swipe(2,4,0.,y));
+    assert!(session.physical_swipe(3,4,0.,0.));
+}
 #[test]
 fn recognition_preserves_threshold_dominant_axis_cancel_and_one_completion() {
     let mut swipe = swipe::Swipe::default();
@@ -27,6 +32,51 @@ fn recognition_preserves_threshold_dominant_axis_cancel_and_one_completion() {
     swipe.event(1,3,0.,0.); swipe.event(2,3,100.,0.); swipe.event(1,4,0.,0.);
     assert!(swipe.event(3,4,0.,0.).is_none(),"a new begin replaces old accumulation");
 }
+#[test]
+fn opted_in_vertical_swipes_open_and_close_overview_without_changing_custom_gestures() {
+    let (_home,mut session,mut control,root) = input_fixture("swipe-overview","macos");
+    control.request(&json!({"cmd":"shellSnapFacts","enabled":false,"nativeOverview":true}));
+    let _ = session.take_service_effects();
+    four(&mut session,-100.);
+    assert!(!session.reader().read().overview(),"a theme must opt in");
+    assert_eq!(control.request(&json!({"cmd":"shellGestureOverview","enabled":true}))["ok"],true);
+    let _ = session.take_service_effects();
+    gesture(&mut session,0.,-100.);
+    assert!(!session.reader().read().overview(),"three fingers remain the launcher's gesture");
+    four(&mut session,-100.);
+    assert_eq!(session.reader().read().overview_owned(),Some(None));
+    let effects = session.take_service_effects().unwrap();
+    assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="overviewState" && e["state"].is_object()));
+    assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="shellGesture" && e["direction"]=="up" && e["nativeOverview"]==true));
+    four(&mut session,-100.);
+    assert!(session.reader().read().overview(),"opening twice does not toggle it closed");
+    gesture(&mut session,0.,100.);
+    assert!(!session.reader().read().overview());
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":640,"h":700,"main":true,"work":{"x":0,"y":0,"w":640,"h":700}}],"apps":{},"snap":true});
+    session.call("snap",&[facts.clone(),json!("notes"),json!("left")]).unwrap();
+    let service = session.desktop_service();
+    let token = service.borrow_mut().open_assist(&mut session,&json!({"id":"notes","zone":"left","display":1,"facts":facts}))["token"].as_u64().unwrap();
+    let _ = session.take_service_effects();
+    four(&mut session,-100.);
+    assert_eq!(session.reader().read().overview_owned(),Some(None),"the normal Overview replaces Snap Assist");
+    let effects = session.take_service_effects().unwrap();
+    assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="snapAssistState" && e["token"]==token && e["nativeClosed"]==true));
+    gesture(&mut session,0.,100.);
+    control.request(&json!({"cmd":"shellGestureOverview","enabled":false}));
+    let _ = session.take_service_effects();
+    four(&mut session,-100.);
+    assert!(!session.reader().read().overview());
+    let effects = session.take_service_effects().unwrap();
+    assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="shellGesture" && e["nativeOverview"]==false));
+    control.request(&json!({"cmd":"shellGestureOverview","enabled":true}));
+    {
+        let _fullscreen = crate::app_control::switcher_source::set(true,42);
+        four(&mut session,-100.);
+        assert!(!session.reader().read().overview());
+    }
+    scene::destroy(root);
+}
+
 #[test]
 fn horizontal_swipes_revalidate_at_completion_and_cycle_with_one_desktop() {
     let (home,mut session,mut control,root) = input_fixture("swipe-model","macos");

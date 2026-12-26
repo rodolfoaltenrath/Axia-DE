@@ -60,6 +60,7 @@ pub(crate) struct Service {
     snap_facts_value: Value,
     native_assist: bool,
     native_overview: bool,
+    gesture_overview: bool,
     commands: crate::forcequit::App,
 }
 impl Service {
@@ -71,8 +72,9 @@ impl Service {
         let display_changes = displays.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
             opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
-            snap_facts: None, snap_facts_value: Value::Null, native_assist: false, native_overview: false, commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
+            snap_facts: None, snap_facts_value: Value::Null, native_assist: false, native_overview: false, gesture_overview: false, commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
+    pub(crate) fn set_gesture_overview(&mut self, enabled: bool) { self.gesture_overview = enabled; }
     pub(crate) fn set_snap_facts(&mut self, facts: &Value, native_assist: bool, native_overview: bool) -> bool {
         self.native_overview = native_overview;
         if !facts["displays"].as_array().is_some_and(|v| !v.is_empty() && v.len() <= 16)
@@ -392,12 +394,18 @@ impl Service {
         let Some(generation) = self.generation() else { self.swipe.reset(); return false; };
         if owner.display_confirm_open() || self.opening.read().is_some() || self.power.opened() || self.powerbox_opened() { self.swipe.reset(); return true; }
         if let Some(gesture) = self.swipe.event(phase,fingers,dx,dy) {
+            let native_overview = self.gesture_overview && self.native_overview &&
+                (gesture.direction == "down" || gesture.direction == "up" && gesture.fingers >= 4);
             if matches!(gesture.direction,"left"|"right") {
                 let reply = owner.desktop_service().borrow().swipe(owner,gesture.direction=="left");
                 if reply["result"]["boundary"]==true { self.show_desktop_hud(owner); }
                 if reply["state"].is_object() { owner.queue_service_effects(vec![json!({"kind":"windowModel","reply":reply})]); }
             }
-            owner.queue_service_effects(vec![json!({"kind":"shellGesture","scene":generation,"direction":gesture.direction,"fingers":gesture.fingers,"at":super::now_ms()})]);
+            if native_overview {
+                if gesture.direction == "up" { owner.open_native_overview(false); }
+                else { owner.close_native_overview(); }
+            }
+            owner.queue_service_effects(vec![json!({"kind":"shellGesture","scene":generation,"direction":gesture.direction,"fingers":gesture.fingers,"at":super::now_ms(),"nativeOverview":native_overview})]);
         }
         true
     }

@@ -119,9 +119,9 @@ function App() {
   // Trackpad: a 3-finger swipe up opens the app launcher (4 fingers: the overview) and down closes
   // them; left/right switch desktops, or windows with only one desktop. See docs/TRACKPAD.md.
   useEffect(() => registerGestureActions({
-    up: (g) => { if (g.fingers >= 4) { setLaunchpad(false); openOverview(); } else setLaunchpad(true); },
-    down: () => { setLaunchpad(false); closeOverview(); },
-  }), []);
+    up: (g) => { if (g.fingers >= 4) { setLaunchpad(false); if (!g.nativeOverview) openOverview(); } else setLaunchpad(true); },
+    down: (g) => { setLaunchpad(false); if (!g.nativeOverview) closeOverview(); },
+  }, { nativeOverview: true }), []);
 
   const wallpaper = findWallpaper(t.wallpapers, s.wallpaper, s.wallpaperUser);
   // Pinned and open apps; windows of the same app (Linux too) share a single icon. The app launcher

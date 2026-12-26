@@ -14,7 +14,7 @@ fn system_swipes_use_native_recognition_and_current_session_targets() {
                 assert!(image.pixels().filter(|p|p.0==ink).count()>10,"native desktop indicator caption");
             });
             for flag in ["stale","horizontal","threshold","cancelled","vertical","rtl","currentLocale",
-                "singleDesktop","appGestures","threeDrag","priority","noRawSystemEvents","noRequests","mirrored","saved"] {
+                "singleDesktop","appGestures","threeDrag","priority","noRawSystemEvents","noRequests","mirrored","nativeOverview","nativeOverviewClose","gestureCleanup","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{width}/{flag}: {report}");
             }
         }
@@ -29,6 +29,7 @@ import {settings} from '@ROOT@/sdk/settings.js';
 import {locale,direction} from '@ROOT@/sdk/i18n.js';
 import {localeBridge} from '@ROOT@/sdk/nativelocale.js';
 import {openSwitcher,cancelSwitcher,switcherOpen} from '@ROOT@/sdk/appswitcher.jsx';
+import {openOverview,closeOverview,overview} from '@ROOT@/sdk/overview.jsx';
 import {ThemeProvider} from '@ROOT@/sdk/theme.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
 import {media} from '@ROOT@/sdk/media.js';
@@ -74,8 +75,16 @@ async function run(){
  swipe(100);swipe(0,-100);const priority=opened&&switcherOpen()&&state().active===20&&up===1&&lastSwipe.get()===beforePriority;cancelSwitcher();
  raw('setDesktops',[10,20,30],10);swipe(-100);await sleep(100);
  const mirrored=activeDesktop.get()===20&&wm.focused()===state().views.front;
+ const oldCall=lord.windowList.call.bind(lord.windowList);let overviewCalls=0,handled=0;
+ lord.windowList.call=(op,...args)=>{if(op==='overviewOpen'||op==='overviewClose')overviewCalls++;return oldCall(op,...args);};
+ const unregister=registerGestureActions({up:g=>{handled++;if(!g.nativeOverview)openOverview();},down:g=>{handled++;if(!g.nativeOverview)closeOverview();}},{nativeOverview:true});
+ swipe(0,-100,4);await sleep(100);const nativeOverview=!!overview.get()&&overviewCalls===0;
+ swipe(0,100,3);await sleep(100);const nativeOverviewClose=!overview.get()&&handled===2&&overviewCalls===0;
+ unregister();swipe(0,-100,4);await sleep(100);const gestureCleanup=!overview.get()&&overviewCalls===0;
+ lord.windowList.call=oldCall;
+ swipe(-100);await sleep(100);
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
- console.log('system_swipes-observation '+JSON.stringify({stale,horizontal,threshold,cancelled,vertical,rtl,currentLocale,singleDesktop,appGestures,threeDrag,priority,noRawSystemEvents:rawSystem===0,noRequests:requests===0,mirrored,saved:!!saved?.ok,rawSystem,rawApp,requests}));
+ console.log('system_swipes-observation '+JSON.stringify({stale,horizontal,threshold,cancelled,vertical,rtl,currentLocale,singleDesktop,appGestures,threeDrag,priority,noRawSystemEvents:rawSystem===0,noRequests:requests===0,mirrored,nativeOverview,nativeOverviewClose,gestureCleanup,saved:!!saved?.ok,rawSystem,rawApp,requests}));
 }
 setTimeout(()=>run().catch(error=>console.error('system_swipes driver: '+(error.stack||error))),200);
 "#;

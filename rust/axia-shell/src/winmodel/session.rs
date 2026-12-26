@@ -1400,22 +1400,27 @@ impl Session {
 
     /// Physical Overview shortcuts operate on the session, then publish only the view state.
     pub(crate) fn toggle_native_overview(&mut self, app_only: bool) {
-        let open = self.reader().read().overview();
+        if self.reader().read().overview() { self.close_native_overview(); }
+        else { self.open_native_overview(app_only); }
+    }
+    pub(crate) fn close_native_overview(&mut self) {
+        if !self.reader().read().overview() { return; }
         let service = self.desktop_service();
-        if open {
-            let token = service.borrow().assist_token();
-            if let Some(token) = token {
-                let reply = service.borrow_mut().close_assist(self,token).unwrap_or(Value::Null);
-                self.queue_service_effects(vec![json!({"kind":"snapAssistState","token":token,"state":null,"nativeClosed":true,"windowReply":reply})]);
-            }
-            if self.reader().read().overview() {
-                if let Ok(reply) = self.call("overviewClose",&[json!({})]) {
-                    self.queue_service_effects(vec![json!({"kind":"windowModel","reply":reply}),json!({"kind":"overviewState","state":null})]);
-                }
-            }
-            return;
+        let token = service.borrow().assist_token();
+        if let Some(token) = token {
+            let reply = service.borrow_mut().close_assist(self,token).unwrap_or(Value::Null);
+            self.queue_service_effects(vec![json!({"kind":"snapAssistState","token":token,"state":null,"nativeClosed":true,"windowReply":reply})]);
         }
+        if self.reader().read().overview() {
+            if let Ok(reply) = self.call("overviewClose",&[json!({})]) {
+                self.queue_service_effects(vec![json!({"kind":"windowModel","reply":reply}),json!({"kind":"overviewState","state":null})]);
+            }
+        }
+    }
+    pub(crate) fn open_native_overview(&mut self, app_only: bool) {
         if crate::app_control::switcher_source::current().0 { return; }
+        let service = self.desktop_service();
+        if self.reader().read().overview() && service.borrow().assist_active() { self.close_native_overview(); }
         let metadata = self.catalog_store().read().clone();
         let app = if app_only {
             let reader = self.reader(); let windows = reader.read();
