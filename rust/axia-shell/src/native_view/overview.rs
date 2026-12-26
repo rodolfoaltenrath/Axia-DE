@@ -62,6 +62,26 @@ impl Overview {
         Self { session: Some(session), ..Self::default() }
     }
 
+    /// JS provides only theme-specific wallpaper and translated labels; the session owns the geometry.
+    fn session_args(&self, input: &Value) -> Option<Value> {
+        let session = self.session.as_ref()?;
+        let service = session.desktop_service();
+        let state = service.borrow().overview_chrome()?;
+        let windows = state["nativeChrome"].as_array()?.clone();
+        let strip = if let Some(strip) = state["strip"].as_object() {
+            let cards = strip.get("cards")?.as_array()?;
+            let names = input["names"].as_array()?;
+            let active = session.reader().read().active_desktop();
+            let mut result = Vec::with_capacity(cards.len());
+            for (index,card) in cards.iter().enumerate() {
+                result.push(json!({"id":card["id"],"x":card["x"],"y":card["y"],"w":card["w"],"h":card["h"],
+                    "name":names.get(index).and_then(Value::as_str).unwrap_or(""),"active":card["id"].as_i64()==Some(active),"windows":card["windows"]}));
+            }
+            json!({"canRemove":cards.len()>1,"add":strip.get("add"),"wallpaper":input["wallpaper"],"cards":result})
+        } else { Value::Null };
+        Some(json!({"windows":windows,"strip":strip,"assistToken":state["assistToken"]}))
+    }
+
     /// Returns None for an unbound compatibility view.
     fn native_action(&mut self, op: &str, id: &Value, over: &Value) -> Option<Value> {
         let session = self.session.as_mut()?;
@@ -275,7 +295,9 @@ impl NativeApp for Overview {
         match input["cmd"].as_str() {
             Some("sync") => {
                 if input["args"].is_object() {
-                    self.args = input["args"].clone();
+                    self.args = if input["args"]["nativeModel"] == true {
+                        self.session_args(&input["args"]).unwrap_or(Value::Null)
+                    } else { input["args"].clone() };
                 }
                 let tree = self.render(&theme);
                 if tree == self.tree {

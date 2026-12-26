@@ -150,6 +150,16 @@ impl Service {
     }
     pub(crate) fn assist_active(&self) -> bool { self.assist.is_some() }
     pub(crate) fn assist_token(&self) -> Option<u64> { self.assist.as_ref().map(|assist|assist.token) }
+    /// The latest view projection, owned by the session rather than the JS mirror.
+    pub(crate) fn overview_chrome(&self) -> Option<Value> {
+        let state = self.windows.read();
+        if !state.overview() { return None; }
+        if state.overview_owned().is_some() { return self.overview_sent.clone().filter(Value::is_object); }
+        let assist = self.assist.as_ref()?;
+        let mut projection = assist.sent.clone();
+        projection["assistToken"] = json!(assist.token);
+        Some(projection)
+    }
     /// Handles a view action against the active generation, keeping the sequence in Rust.
     pub(crate) fn assist_action(&mut self, session: &mut Session, token: u64, op: &str, id: &str) -> Value {
         let Some(assist) = self.assist.as_ref().filter(|assist|assist.token == token) else { return json!({}); };

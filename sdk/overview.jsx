@@ -41,7 +41,7 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 export const overview = createStore(null);
 
 // What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
-const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true });
+const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true, nativeViewModel: r.nativeViewModel === true });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function startAssist(a) {
   if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
@@ -226,8 +226,18 @@ function chromeArgs(o, all, active, th) {
 // (drawn smaller by WindowShell) need no handlers of their own.
 function NativeOverview({ o, th }) {
   const ref = useRef(null), state = useRef({ handle: 0, sent: '' });
+  const version = useRef({ value: null, revision: 0 });
   const all = useStore(windows), active = useStore(activeDesktop);
-  const json = JSON.stringify({ focused: true, args: chromeArgs(o, all, active, th) });
+  if (version.current.value !== o) { version.current.value = o; version.current.revision++; }
+  const nativeModel = !!lord.windowList && o.nativeViewModel && (o.nativePlaces || !!o.assist) && Array.isArray(o.nativeChrome)
+    && o.nativeChrome.every((row) => typeof row.title === 'string' && !!row.icon)
+    && (!o.strip || o.strip.cards.every((card) => Array.isArray(card.windows) && card.windows.every((w) => !!w.icon)));
+  const s = settings.get();
+  const args = nativeModel ? { nativeModel: true, revision: version.current.revision, active,
+    names: o.strip ? o.strip.cards.map((_, i) => t('shell.desktops.name', { n: i + 1 })) : [],
+    wallpaper: o.strip ? wallpaperThumb(findWallpaper(th.wallpapers, s.wallpaper, s.wallpaperUser)) : null }
+    : chromeArgs(o, all, active, th);
+  const json = JSON.stringify({ focused: true, args });
   useLayoutEffect(() => {
     const s = state.current;
     s.handle = ref.current ? (lord.windowList

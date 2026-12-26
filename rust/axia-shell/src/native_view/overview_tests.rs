@@ -197,6 +197,41 @@ fn a_lit_window_title_row_has_a_close_button_that_asks_to_close_the_window() {
 }
 
 #[test]
+fn session_view_builds_chrome_from_current_native_projection() {
+    super::super::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
+    let mut session = crate::winmodel::Session::default();
+    for app in ["a","b"] { session.call("open",&[json!({}),json!({"app":app,"frame":{"x":40,"y":50,"w":300,"h":200}})]).unwrap(); }
+    let metadata = json!({"registry":[{"id":"a","name":"Alpha"},{"id":"b","name":"Beta"}],"catalog":[]});
+    session.catalog_store().set(metadata.clone());
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    let service = session.desktop_service();
+    service.borrow_mut().theme_facts(&facts,true);
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    service.borrow_mut().overview_now(&mut session,&metadata);
+    let mut view = Overview::with_session(session.clone());
+    let input = json!({"cmd":"sync","args":{"nativeModel":true,"names":["Desktop 1"],"wallpaper":"asset:test","windows":[{"id":"spoof"}]}});
+    view.request(&input);
+    assert_eq!(view.args["windows"][0]["id"],"a");
+    assert_eq!(view.args["windows"][0]["title"],"Alpha");
+    assert_eq!(view.args["strip"]["cards"][0]["name"],"Desktop 1");
+    assert_eq!(view.args["strip"]["cards"][0]["active"],true);
+    assert_eq!(view.args["strip"]["wallpaper"],"asset:test");
+    assert!(find(&view.tree,"label:spoof").is_none());
+    session.call("patch",&[json!({}),json!("a"),json!({"title":"Updated"})]).unwrap();
+    service.borrow_mut().effects();
+    service.borrow_mut().overview_effects(&mut session,&metadata);
+    view.request(&input);
+    assert_eq!(view.args["windows"][0]["title"],"Updated");
+    session.call("overviewClose",&[json!({})]).unwrap();
+    session.call("snap",&[facts.clone(),json!("a"),json!("left")]).unwrap();
+    let opened = service.borrow_mut().open_assist(&mut session,&json!({"id":"a","zone":"left","display":1,"facts":facts}));
+    view.request(&input);
+    assert_eq!(view.args["assistToken"],opened["token"]);
+    assert!(view.args["strip"].is_null());
+    assert_eq!(view.args["windows"][0]["id"],"b");
+}
+
+#[test]
 fn session_overview_selects_windows_in_one_native_transaction_and_rejects_stale_rows() {
     let mut session = crate::winmodel::Session::default();
     for app in ["a","b"] { session.call("open",&[json!({}),json!({"app":app})]).unwrap(); }

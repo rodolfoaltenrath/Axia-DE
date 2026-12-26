@@ -21,7 +21,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
             full = Some(image::open(path).unwrap().into_rgb8());
         });
         for flag in [
-            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeRows", "nativeMiniatures", "nativeMiniIcons", "nativeMiniCatalog", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
+            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeRows", "nativeMiniatures", "nativeMiniIcons", "nativeMiniCatalog", "nativeViewInput", "nativeFallbackInput", "nativeOldHostFallback", "nativeSnapViewInput", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
             "dragMoves", "newDesktop", "snapChoice", "snapNativeRows", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativeOpen", "snapNativePick", "snapNativeModel", "nativeChromeOnly", "snapNextZone", "snapStaleIgnored", "snapEventuallyCloses", "snapSdkKey", "snapNativeCleanup", "snapExplicitCleanup", "snapAutoCleanup", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
@@ -88,6 +88,9 @@ async function run(){
   console.log("overview-observation "+JSON.stringify({drawn,saved:!!saved?.ok}));
   return;
  }
+ const priorMount=lord.nativeViews.mount.bind(lord.nativeViews),priorFacts=lord.nativeViews.facts.bind(lord.nativeViews),chromeHandles=new Set(),chromePackets=[];
+ lord.nativeViews.mount=(node,id,text,...rest)=>{const handle=priorMount(node,id,text,...rest);if(id==='shell:overview'){chromeHandles.add(handle);chromePackets.push(JSON.parse(text).args);}return handle;};
+ lord.nativeViews.facts=(handle,text)=>{if(chromeHandles.has(handle))chromePackets.push(JSON.parse(text).args);return priorFacts(handle,text);};
  const initialWindowCall=lord.windowList.call.bind(lord.windowList);let normalCalls=0;
  lord.windowList.call=(op,...args)=>{if(op==='setPlaces')normalCalls++;return initialWindowCall(op,...args);};
  const priorFocus=wm.focus,priorMove=wm.moveToDesktop;let normalFocusCalls=0,normalMoveCalls=0;
@@ -110,6 +113,10 @@ async function run(){
  const nativeMiniCatalog=await until(()=>overview.get()?.strip?.cards[0]?.windows?.every(w=>w.icon?.name==='Native')&&overview.get()?.nativeChrome?.every(w=>w.icon?.name==='Native'));
  lord.nativeApps.request(JSON.stringify({cmd:'metadata',...metadata}));
  await until(()=>overview.get()?.strip?.cards[0]?.windows?.every(w=>w.icon?.name===w.id));
+ const currentOverview=overview.get(),packetCount=chromePackets.length;
+ overview.set({...currentOverview,nativeViewModel:false});await sleep(100);
+ const nativeOldHostFallback=chromePackets.slice(packetCount).some(p=>!p.nativeModel&&Array.isArray(p.windows));
+ overview.set(currentOverview);await sleep(100);
  // a click on the second window goes to it and closes the Overview
  let[x,y]=centre(o.places.get(ids[1]),ids[1]);await click(x,y);
  const clickFocuses=wm.focused()===ids[1];const clickCloses=!overview.get();
@@ -183,7 +190,11 @@ async function run(){
  trackPlaces=false;
  lord.nativeApps.request=nativeRequest;
  lord.windowList.call=oldWindowCall;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeRows,nativeMiniatures,nativeMiniIcons,nativeMiniCatalog,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapNativeRows,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,nativeChromeOnly,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
+ const nativeViewInput=chromePackets.some(p=>p.nativeModel===true&&p.names?.length>0&&!('windows' in p)&&!('strip' in p));
+ const nativeFallbackInput=chromePackets.some(p=>!p.nativeModel&&Array.isArray(p.windows));
+ const nativeSnapViewInput=chromePackets.some(p=>p.nativeModel===true&&p.names?.length===0&&!('windows' in p));
+ lord.nativeViews.mount=priorMount;lord.nativeViews.facts=priorFacts;
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeRows,nativeMiniatures,nativeMiniIcons,nativeMiniCatalog,nativeViewInput,nativeFallbackInput,nativeOldHostFallback,nativeSnapViewInput,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapNativeRows,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,nativeChromeOnly,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

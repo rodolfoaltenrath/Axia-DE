@@ -1052,7 +1052,15 @@ Fatias de interface (cada uma completa, com seus chamadores):
       no Overview comum quanto no Snap Assist; o JavaScript mantém o fallback
       para metadados ausentes e hosts antigos. Testes cobrem atualização de título
       e ícone, janelas inicialmente ausentes do espelho JS e compatibilidade de
-      metadados. As capturas headless antes e
+      metadados. Quando o host anuncia suporte e os dados estão completos, a view
+      vinculada à sessão monta as janelas e a faixa diretamente da projeção Rust;
+      o JavaScript envia os nomes traduzidos, o wallpaper e uma revisão. Hosts
+      antigos e temas sem dados completos continuam usando o formato anterior.
+      A montagem e a negociação de compatibilidade são verificadas nos testes;
+      passaram 1.054 testes da shell (11 ignorados), as integrações de Overview,
+      atalhos e gestos e o build GPU=0. As novas capturas clara e escura também
+      são idênticas byte a byte às da entrega anterior.
+      As capturas headless antes e
       depois ficaram idênticas byte a byte nos temas claro e escuro; testes também
       cobrem alterações de área útil e da classificação dos aplicativos do tema.
       A view vinculada à sessão executa as ações comuns sem wrappers JS; a escolha
