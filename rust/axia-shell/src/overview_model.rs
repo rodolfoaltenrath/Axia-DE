@@ -8,6 +8,7 @@
 use crate::winmodel::{OVERVIEW_GRID, Rect, WindowState};
 use axia_native::windows::{launcher_identity, WindowRef};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 
 /// What the model reads besides the windows, all of it the session's.
 pub struct Inputs<'a> {
@@ -102,10 +103,45 @@ pub fn compute(state: &WindowState, i: &Inputs, app: Option<&str>) -> Value {
     json!({"app": app, "list": list, "places": places, "strip": strip, "area": area.to_value()})
 }
 
+struct IconCatalog<'a> {
+    registry: HashMap<&'a str, &'a Value>,
+    catalog: &'a [Value],
+}
+impl<'a> IconCatalog<'a> {
+    fn new(metadata: &'a Value) -> Option<Self> {
+        let registry = metadata["registry"].as_array()?.iter().filter_map(|app|app["id"].as_str().map(|id|(id,app))).collect();
+        Some(Self { registry, catalog: metadata["catalog"].as_array()? })
+    }
+}
+
+/// The descriptor follows windowIconFacts: packages take precedence over matching Linux desktop files.
+fn thumbnail_icon(w: &crate::winmodel::Window<'_>, metadata: &IconCatalog<'_>) -> Option<Value> {
+    let lookup = |id: &str| metadata.registry.get(id.split('#').next().unwrap_or_default()).copied();
+    let app_id = w.args()["appId"].as_str().unwrap_or("");
+    let app = lookup(w.id());
+    let selected = if w.id().starts_with("linux#") {
+        lookup(app_id).filter(|app| (app["package"] == true || app["isolated"] == true) && app["icon"] == true)
+            .or_else(||metadata.catalog.iter().find(|app| app["kind"] == "linux" &&
+                axia_native::windows::matches_desktop(app_id,app["desktopId"].as_str().unwrap_or(""),app["wmClass"].as_str().unwrap_or(""))))
+    } else { app.filter(|app|app["icon"] == true) };
+    if let Some(selected) = selected {
+        let descriptor = selected.get("iconData").filter(|value|value.is_object())?;
+        if descriptor["kind"] == "app" && selected["nativeIcon"] != true {
+            let app = lookup(app_id).or(app).unwrap_or(selected);
+            return Some(json!({"kind":"app","id":app["id"],"name":app["name"]}));
+        }
+        return Some(descriptor.clone());
+    }
+    let name = if !w.id().starts_with("linux#") { w.id() } else if !app_id.is_empty() { app_id }
+        else if !w.title().is_empty() { w.title() } else { "Linux" };
+    Some(json!({"kind":"letter","name":name}))
+}
+
 /// Desktop thumbnails use the same authoritative windows and theme work areas as the window frames.
-pub(crate) fn add_strip_miniatures(layout: &mut Value, state: &WindowState, facts: &crate::winmodel::Facts) {
+pub(crate) fn add_strip_miniatures(layout: &mut Value, state: &WindowState, facts: &crate::winmodel::Facts, metadata: &Value) {
     let Some(main) = facts.main_bounds() else { return; };
     let Some(cards) = layout.get_mut("strip").and_then(|strip|strip.get_mut("cards")).and_then(Value::as_array_mut) else { return; };
+    let icons = IconCatalog::new(metadata);
     for card in cards {
         let Some(desktop) = card["id"].as_i64() else { continue; };
         let scale = card["w"].as_f64().unwrap_or(0.) / main.w.max(1.);
@@ -115,8 +151,10 @@ pub(crate) fn add_strip_miniatures(layout: &mut Value, state: &WindowState, fact
         }).map(|w| {
             let frame = w.frame();
             let frame = if w.maximized() { facts.work(facts.display_for(frame)).unwrap_or(frame) } else { frame };
-            json!({"id":w.id(),"x":(frame.x-main.x)*scale,"y":(frame.y-main.y)*scale,
-                "w":(frame.w*scale).max(10.),"h":(frame.h*scale).max(8.)})
+            let mut out = json!({"id":w.id(),"x":(frame.x-main.x)*scale,"y":(frame.y-main.y)*scale,
+                "w":(frame.w*scale).max(10.),"h":(frame.h*scale).max(8.)});
+            if let Some(icon) = icons.as_ref().and_then(|icons|thumbnail_icon(&w,icons)) { out["icon"] = icon; }
+            out
         }).collect();
         card["windows"] = json!(windows);
     }

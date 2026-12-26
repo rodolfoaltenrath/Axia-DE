@@ -10,14 +10,14 @@ export const appFacts = app => ({ id: app.id, name: app.name, kind: app.kind, ve
   builtin: !!app.builtin, hidden: !!app.hidden, live: !!app.live, shortName: app.kind === 'linux' ? shortAppName(app) : undefined,
   comment: app.comment, description: app.description, genericName: app.genericName,
   iconPath: typeof app.icon === 'string' ? app.icon : '',
-  package: !!app.package, system: !!app.system, isolated: !!app.isolated, icon: !!app.Icon,
+  package: !!app.package, system: !!app.system, isolated: !!app.isolated, icon: !!app.Icon, nativeIcon: !!app.Icon?.nativeIcon,
   iconData: appIconFacts(app),
   category: typeof app.category === 'string' ? app.category : undefined });
 
 // Only the metadata actually read by app control crosses its bounded bridge.
 function controlFacts(app) {
-  const { id, name, kind, desktopId, wmClass, builtin, hidden, live, shortName, package: packaged, isolated, icon, iconData } = appFacts(app);
-  return { id, name, kind, desktopId, wmClass, builtin, hidden, live, shortName, package: packaged, isolated, icon, iconData };
+  const { id, name, kind, desktopId, wmClass, builtin, hidden, live, shortName, package: packaged, isolated, icon, nativeIcon, iconData } = appFacts(app);
+  return { id, name, kind, desktopId, wmClass, builtin, hidden, live, shortName, package: packaged, isolated, icon, nativeIcon, iconData };
 }
 let visible, control;
 export function nativeCatalogFacts(appControl = false) {

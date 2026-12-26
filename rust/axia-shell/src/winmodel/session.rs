@@ -1344,7 +1344,7 @@ impl Session {
     }
     pub(crate) fn capture_service(&self) -> std::rc::Rc<std::cell::RefCell<crate::capture::Service>> { self.core.capture.clone() }
     pub(crate) fn desktop_service(&self) -> std::rc::Rc<std::cell::RefCell<crate::desktop_session::Service>> {
-        self.core.desktops.borrow_mut().get_or_insert_with(|| std::rc::Rc::new(std::cell::RefCell::new(crate::desktop_session::Service::new(self.reader())))).clone()
+        self.core.desktops.borrow_mut().get_or_insert_with(|| std::rc::Rc::new(std::cell::RefCell::new(crate::desktop_session::Service::new(self.reader(),self.core.catalog.reader())))).clone()
     }
     pub(crate) fn power_checkpoint(&self) -> bool {
         let (acquired,effects) = self.restore_service().borrow_mut().power_checkpoint(std::time::Instant::now());

@@ -21,7 +21,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
             full = Some(image::open(path).unwrap().into_rgb8());
         });
         for flag in [
-            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeMiniatures", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
+            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeMiniatures", "nativeMiniIcons", "nativeMiniCatalog", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
             "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativeOpen", "snapNativePick", "snapNativeModel", "snapNextZone", "snapStaleIgnored", "snapEventuallyCloses", "snapSdkKey", "snapNativeCleanup", "snapExplicitCleanup", "snapAutoCleanup", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
@@ -58,6 +58,7 @@ import {Window} from '@ROOT@/themes/default/components/Window.jsx';
 import {configureWindows,wm,useWindows,getApp,desktopList,activeDesktop,onActiveDesktop,windowModelFacts} from '@ROOT@/sdk/windows.js';
 import {openOverview,closeOverview,overview,OverviewBackdrop,OverviewChrome} from '@ROOT@/sdk/overview.jsx';
 import {overviewBridge} from '@ROOT@/sdk/nativeoverview.js';
+import {nativeCatalogFacts} from '@ROOT@/sdk/nativecatalog.js';
 import {settings,useSettings} from '@ROOT@/sdk/settings.js';
 import {ThemeProvider} from '@ROOT@/sdk/theme.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
@@ -100,7 +101,14 @@ async function run(){
  const inside=ids.every(id=>{const p=o.places.get(id),f=wm.frame(wm.get(id));return p.x>=o.area.x-1&&p.y>=o.area.y&&p.x+f.w*p.scale<=o.area.x+o.area.w+1&&p.y+f.h*p.scale<=o.area.y+o.area.h+1;});
  const strip=!!o.strip&&o.strip.cards.length===1&&!!o.strip.add;
  const nativeMiniatures=Array.isArray(o.strip?.cards[0]?.windows)&&ids.every(id=>o.strip.cards[0].windows.some(w=>w.id===id));
+ const nativeMiniIcons=nativeMiniatures&&o.strip.cards[0].windows.every(w=>w.icon?.kind==='letter'&&w.icon.name===w.id);
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
+ const metadata=nativeCatalogFacts(true).get();
+ const changed={...metadata,registry:metadata.registry.map(a=>a.id==='probe'?{...a,icon:true,nativeIcon:true,iconData:{kind:'letter',name:'Native'}}:a)};
+ lord.nativeApps.request(JSON.stringify({cmd:'metadata',...changed}));
+ const nativeMiniCatalog=await until(()=>overview.get()?.strip?.cards[0]?.windows?.every(w=>w.icon?.name==='Native'));
+ lord.nativeApps.request(JSON.stringify({cmd:'metadata',...metadata}));
+ await until(()=>overview.get()?.strip?.cards[0]?.windows?.every(w=>w.icon?.name===w.id));
  // a click on the second window goes to it and closes the Overview
  let[x,y]=centre(o.places.get(ids[1]),ids[1]);await click(x,y);
  const clickFocuses=wm.focused()===ids[1];const clickCloses=!overview.get();
@@ -172,7 +180,7 @@ async function run(){
  trackPlaces=false;
  lord.nativeApps.request=nativeRequest;
  lord.windowList.call=oldWindowCall;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeMiniatures,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeMiniatures,nativeMiniIcons,nativeMiniCatalog,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

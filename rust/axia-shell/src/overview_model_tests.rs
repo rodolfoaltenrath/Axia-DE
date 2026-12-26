@@ -84,13 +84,43 @@ fn desktop_miniatures_use_current_windows_and_each_display_work_area() {
         {"id":2,"x":1000,"y":0,"w":800,"h":600,"work":{"x":1020,"y":30,"w":760,"h":540}}
     ],"apps":{"panel":{"builtin":true}}}));
     let mut layout = json!({"strip":{"cards":[{"id":1,"w":200},{"id":2,"w":200}]}});
-    add_strip_miniatures(&mut layout,&s.reader().read(),&facts);
+    add_strip_miniatures(&mut layout,&s.reader().read(),&facts,&Value::Null);
     assert_eq!(layout["strip"]["cards"][0]["windows"],json!([{"id":visible,"x":20.0,"y":30.0,"w":80.0,"h":60.0}]));
     assert_eq!(layout["strip"]["cards"][1]["windows"],json!([{"id":other,"x":204.0,"y":6.0,"w":152.0,"h":108.0}]));
     assert!(!layout.to_string().contains(&panel));
     let mut no_strip = json!({"strip":null});
-    add_strip_miniatures(&mut no_strip,&s.reader().read(),&facts);
+    add_strip_miniatures(&mut no_strip,&s.reader().read(),&facts,&Value::Null);
     assert!(no_strip["strip"].is_null(),"app-specific Overview keeps no strip");
+}
+
+#[test]
+fn thumbnail_icons_match_native_packages_linux_apps_and_fallbacks() {
+    let mut s = Session::default();
+    s.debug_load(&[
+        json!({"id":"files#1","app":"files","args":{}}),
+        json!({"id":"notes#1","app":"notes","args":{"appId":"alias"}}),
+        json!({"id":"special#1","app":"special","args":{"appId":"alias"}}),
+        json!({"id":"linux#pkg","app":"linux","args":{"appId":"pkg"}}),
+        json!({"id":"linux#desktop","app":"linux","args":{"appId":"EDITOR"}}),
+        json!({"id":"linux#unknown","app":"linux","args":{"appId":"org.Unknown"}}),
+    ]);
+    let metadata = json!({"registry":[
+        {"id":"files","name":"Files","icon":true,"iconData":{"kind":"image","path":"/files.png","name":"Files"}},
+        {"id":"notes","name":"Notes","icon":true,"iconData":{"kind":"app","id":"notes","name":"Notes"}},
+        {"id":"special","name":"Special","icon":true,"nativeIcon":true,"iconData":{"kind":"app","id":"custom","name":"Custom"}},
+        {"id":"alias","name":"Alias"},
+        {"id":"pkg","name":"Package","package":true,"icon":true,"iconData":{"kind":"image","path":"/pkg.png","name":"Package"}}
+    ],"catalog":[{"kind":"linux","desktopId":"org.Editor","wmClass":"Editor","iconData":{"kind":"image","path":"/editor.png","name":"Editor"}}]});
+    let catalog = IconCatalog::new(&metadata).unwrap();
+    let reader = s.reader(); let state = reader.read();
+    let icon = |id|thumbnail_icon(&state.window(id).unwrap(),&catalog).unwrap();
+    assert_eq!(icon("files#1")["path"],"/files.png");
+    assert_eq!(icon("notes#1"),json!({"kind":"app","id":"alias","name":"Alias"}));
+    assert_eq!(icon("special#1"),json!({"kind":"app","id":"custom","name":"Custom"}));
+    assert_eq!(icon("linux#pkg")["path"],"/pkg.png");
+    assert_eq!(icon("linux#desktop")["path"],"/editor.png");
+    assert_eq!(icon("linux#unknown"),json!({"kind":"letter","name":"org.Unknown"}));
+    assert!(IconCatalog::new(&Value::Null).is_none());
 }
 
 #[test]

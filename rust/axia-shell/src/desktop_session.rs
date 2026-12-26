@@ -12,6 +12,7 @@ pub struct Service {
     locale: Option<(Reader<crate::locale::State>, Subscription)>,
     windows: Reader<WindowState>,
     changes: Subscription,
+    catalog_changes: Subscription,
     started: bool,
     saved_count: Option<usize>,
     rtl: bool,
@@ -44,11 +45,12 @@ fn surface(value: &Value) -> Option<i64> {
 }
 
 impl Service {
-    pub fn new(windows: Reader<WindowState>) -> Self {
+    pub fn new(windows: Reader<WindowState>, catalog: Reader<Value>) -> Self {
         Self {
             animation: crate::desktop_animation::Animation::new(windows.clone()),
             frames: None,
             changes: windows.subscribe(),
+            catalog_changes: catalog.subscribe(),
             settings: None,
             locale: None,
             windows,
@@ -96,7 +98,7 @@ impl Service {
         if state.is_object() {
             let native = self.theme_facts.is_some();
             if let Some((_, facts)) = &self.theme_facts {
-                crate::overview_model::add_strip_miniatures(&mut state,&self.windows.read(),facts);
+                crate::overview_model::add_strip_miniatures(&mut state,&self.windows.read(),facts,metadata);
                 session.set_overview_places(facts,&state);
             }
             state["nativePlaces"] = json!(native);
@@ -228,7 +230,7 @@ impl Service {
         } else { vec![json!({"kind":"settings","patch":{key:value}})] }
     }
     pub fn invalidated(&self) -> bool {
-        self.theme_dirty || self.assist_dirty || self.changes.pending() || self.frames.as_ref().is_some_and(|frames| frames.pending()) || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
+        self.theme_dirty || self.assist_dirty || self.changes.pending() || self.catalog_changes.pending() || self.frames.as_ref().is_some_and(|frames| frames.pending()) || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
             || self.locale.as_ref().is_some_and(|(_, changes)| changes.pending())
     }
     fn index(&self, id: Option<i64>) -> usize {
@@ -240,6 +242,7 @@ impl Service {
             .unwrap_or(0)
     }
     pub fn effects(&mut self) -> Vec<Value> {
+        self.catalog_changes.take();
         if self.changes.take().is_some() {
             if let Some(frames) = &mut self.frames { frames.touch(); }
         }

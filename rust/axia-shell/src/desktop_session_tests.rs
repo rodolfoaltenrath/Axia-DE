@@ -477,6 +477,33 @@ fn native_overview_updates_thumbnails_of_windows_on_other_desktops() {
 }
 
 #[test]
+fn overview_republishes_thumbnail_icons_when_catalog_changes_and_then_idles() {
+    crate::native_view::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
+    let mut session = Session::default();
+    call(&mut session,"open",&[json!({"app":"files","frame":{"x":50,"y":60,"w":300,"h":200}})]);
+    let catalog = session.catalog_store();
+    let mut metadata = json!({"registry":[{"id":"files","name":"Files","icon":true,"iconData":{"kind":"image","path":"/old.png"}}],"catalog":[]});
+    catalog.set(metadata.clone());
+    let service = session.desktop_service();
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{}});
+    service.borrow_mut().theme_facts(&facts,true);
+    call(&mut session,"overviewOpen",&[Value::Null]);
+    let initial = service.borrow_mut().overview_now(&mut session,&metadata);
+    assert_eq!(initial["strip"]["cards"][0]["windows"][0]["icon"]["path"],"/old.png");
+    service.borrow_mut().effects();
+    metadata["registry"][0]["iconData"]["path"] = json!("/new.png");
+    assert!(catalog.set(metadata.clone()));
+    assert!(service.borrow().invalidated());
+    service.borrow_mut().effects();
+    let effects = service.borrow_mut().overview_effects(&mut session,&metadata);
+    assert_eq!(effects[0]["state"]["strip"]["cards"][0]["windows"][0]["icon"]["path"],"/new.png");
+    service.borrow_mut().effects();
+    assert!(!service.borrow().invalidated());
+    assert!(!catalog.set(metadata));
+    assert!(!service.borrow().invalidated());
+}
+
+#[test]
 fn an_overview_js_draws_is_not_the_sessions_and_closing_it_the_old_way_clears_both() {
     let mut session = Session::default();
     call(&mut session, "setOverview", &[json!(true)]);

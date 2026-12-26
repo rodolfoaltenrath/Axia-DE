@@ -1044,8 +1044,11 @@ Fatias de interface (cada uma completa, com seus chamadores):
       As miniaturas da faixa de desktops são calculadas na sessão a partir das
       janelas atuais e das áreas úteis de cada monitor, inclusive para janelas em
       outros desktops e maximizadas. Mudanças nessas janelas atualizam a faixa;
-      temas sem fatos nativos mantêm o cálculo de compatibilidade no JavaScript,
-      que ainda fornece os ícones e nomes à view. As capturas headless antes e
+      temas sem fatos nativos mantêm o cálculo de compatibilidade no JavaScript.
+      A sessão também resolve os ícones das miniaturas a partir do catálogo,
+      observando suas mudanças sem polling, inclusive para pacotes e aplicativos
+      Linux; uma integração verifica a troca com o Overview aberto. O JavaScript ainda fornece os nomes
+      e os ícones das janelas principais à view. As capturas headless antes e
       depois ficaram idênticas byte a byte nos temas claro e escuro; testes também
       cobrem alterações de área útil e da classificação dos aplicativos do tema.
       A view vinculada à sessão executa as ações comuns sem wrappers JS; a escolha
