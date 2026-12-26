@@ -95,7 +95,10 @@ impl Service {
         };
         if state.is_object() {
             let native = self.theme_facts.is_some();
-            if let Some((_, facts)) = &self.theme_facts { session.set_overview_places(facts,&state); }
+            if let Some((_, facts)) = &self.theme_facts {
+                crate::overview_model::add_strip_miniatures(&mut state,&self.windows.read(),facts);
+                session.set_overview_places(facts,&state);
+            }
             state["nativePlaces"] = json!(native);
         }
         self.overview_sent = Some(state.clone());

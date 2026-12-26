@@ -69,6 +69,31 @@ fn panels_fullscreen_pip_and_other_desktops_stay_out() {
 }
 
 #[test]
+fn desktop_miniatures_use_current_windows_and_each_display_work_area() {
+    let mut s = Session::default();
+    call(&mut s,"setDesktops",&[json!([1,2]),json!(1)]);
+    let visible = open(&mut s,"files",json!({"x":100,"y":150,"w":400,"h":300}));
+    let panel = open(&mut s,"panel",json!({"x":0,"y":0,"w":100,"h":50}));
+    let min = open(&mut s,"notes",json!({"x":20,"y":20,"w":200,"h":100}));
+    call(&mut s,"minimize",&[json!(min)]);
+    let other = open(&mut s,"notes",json!({"x":1100,"y":100,"w":300,"h":200}));
+    call(&mut s,"moveToDesktop",&[json!(other),json!(2)]);
+    call(&mut s,"toggleMaximize",&[json!(other)]);
+    let facts = crate::winmodel::Facts::from_value(&json!({"displays":[
+        {"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}},
+        {"id":2,"x":1000,"y":0,"w":800,"h":600,"work":{"x":1020,"y":30,"w":760,"h":540}}
+    ],"apps":{"panel":{"builtin":true}}}));
+    let mut layout = json!({"strip":{"cards":[{"id":1,"w":200},{"id":2,"w":200}]}});
+    add_strip_miniatures(&mut layout,&s.reader().read(),&facts);
+    assert_eq!(layout["strip"]["cards"][0]["windows"],json!([{"id":visible,"x":20.0,"y":30.0,"w":80.0,"h":60.0}]));
+    assert_eq!(layout["strip"]["cards"][1]["windows"],json!([{"id":other,"x":204.0,"y":6.0,"w":152.0,"h":108.0}]));
+    assert!(!layout.to_string().contains(&panel));
+    let mut no_strip = json!({"strip":null});
+    add_strip_miniatures(&mut no_strip,&s.reader().read(),&facts);
+    assert!(no_strip["strip"].is_null(),"app-specific Overview keeps no strip");
+}
+
+#[test]
 fn one_app_gets_no_strip_and_only_its_windows() {
     let mut s = Session::default();
     let one = open(&mut s, "notes", json!({"x":10,"y":10,"w":300,"h":200}));

@@ -147,6 +147,7 @@ impl Facts {
     pub(crate) fn work(&self, i: Option<usize>) -> Option<Rect> {
         i.and_then(|i| self.displays.get(i)).map(|d| d.work)
     }
+    pub(crate) fn main_bounds(&self) -> Option<Rect> { self.main().map(|i|self.displays[i].b) }
 
     pub(crate) fn display_index(&self, id: &Value) -> Option<usize> {
         self.displays.iter().position(|display| &display.id == id)

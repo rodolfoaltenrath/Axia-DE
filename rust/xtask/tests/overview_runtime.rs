@@ -21,7 +21,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
             full = Some(image::open(path).unwrap().into_rgb8());
         });
         for flag in [
-            "drawn", "opened", "placed", "smaller", "inside", "strip", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
+            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeMiniatures", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
             "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativeOpen", "snapNativePick", "snapNativeModel", "snapNextZone", "snapStaleIgnored", "snapEventuallyCloses", "snapSdkKey", "snapNativeCleanup", "snapExplicitCleanup", "snapAutoCleanup", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
@@ -99,6 +99,7 @@ async function run(){
  const smaller=ids.every(id=>{const p=o.places.get(id);return p.scale>0&&p.scale<1;});
  const inside=ids.every(id=>{const p=o.places.get(id),f=wm.frame(wm.get(id));return p.x>=o.area.x-1&&p.y>=o.area.y&&p.x+f.w*p.scale<=o.area.x+o.area.w+1&&p.y+f.h*p.scale<=o.area.y+o.area.h+1;});
  const strip=!!o.strip&&o.strip.cards.length===1&&!!o.strip.add;
+ const nativeMiniatures=Array.isArray(o.strip?.cards[0]?.windows)&&ids.every(id=>o.strip.cards[0].windows.some(w=>w.id===id));
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
  // a click on the second window goes to it and closes the Overview
  let[x,y]=centre(o.places.get(ids[1]),ids[1]);await click(x,y);
@@ -120,7 +121,7 @@ async function run(){
  const normalNativePlaces=nativeFlag&&normalCalls===0;
  const apps=[{id:'probe',name:'Probe',Component:Body,minSize:[180,120]}];
  configureWindows({apps,nativeSnap:false});openOverview();await until(()=>!!overview.get());await sleep(200);
- const normalFallback=overview.get()?.nativePlaces===false&&normalCalls>0;closeOverview();
+ const normalFallback=overview.get()?.nativePlaces===false&&normalCalls>0&&!('windows' in overview.get().strip.cards[0]);closeOverview();
  configureWindows({apps,nativeSnap:true});lord.windowList.call=initialWindowCall;
  const requests=[],picks=[],nativeRequest=lord.nativeApps.request.bind(lord.nativeApps);
  lord.nativeApps.request=text=>{const request=JSON.parse(text);if(request.cmd==='snapAssistOpen'||request.cmd==='snapAssistCompute')requests.push(request);if(request.cmd==='snapAssistPick')picks.push(request);return nativeRequest(text);};
@@ -171,7 +172,7 @@ async function run(){
  trackPlaces=false;
  lord.nativeApps.request=nativeRequest;
  lord.windowList.call=oldWindowCall;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeMiniatures,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

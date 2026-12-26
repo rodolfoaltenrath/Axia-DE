@@ -102,6 +102,26 @@ pub fn compute(state: &WindowState, i: &Inputs, app: Option<&str>) -> Value {
     json!({"app": app, "list": list, "places": places, "strip": strip, "area": area.to_value()})
 }
 
+/// Desktop thumbnails use the same authoritative windows and theme work areas as the window frames.
+pub(crate) fn add_strip_miniatures(layout: &mut Value, state: &WindowState, facts: &crate::winmodel::Facts) {
+    let Some(main) = facts.main_bounds() else { return; };
+    let Some(cards) = layout.get_mut("strip").and_then(|strip|strip.get_mut("cards")).and_then(Value::as_array_mut) else { return; };
+    for card in cards {
+        let Some(desktop) = card["id"].as_i64() else { continue; };
+        let scale = card["w"].as_f64().unwrap_or(0.) / main.w.max(1.);
+        let windows: Vec<Value> = state.windows().filter(|w| {
+            !w.minimized() && !w.pip() && !w.fullscreen() && w.desktop() == desktop &&
+                (w.id().starts_with("linux#") || !facts.builtin(w.id().split('#').next().unwrap_or_default()))
+        }).map(|w| {
+            let frame = w.frame();
+            let frame = if w.maximized() { facts.work(facts.display_for(frame)).unwrap_or(frame) } else { frame };
+            json!({"id":w.id(),"x":(frame.x-main.x)*scale,"y":(frame.y-main.y)*scale,
+                "w":(frame.w*scale).max(10.),"h":(frame.h*scale).max(8.)})
+        }).collect();
+        card["windows"] = json!(windows);
+    }
+}
+
 /// Snap Assist borrows the authoritative windows and uses the theme's current display facts.
 pub(crate) fn compute_assist(state: &WindowState, facts: &crate::winmodel::Facts, id: &str,
     zone: &str, display_id: &Value, layout: &[Value]) -> Value {

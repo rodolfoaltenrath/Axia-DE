@@ -208,9 +208,11 @@ function chromeArgs(o, all, active, th) {
       wallpaper: wallpaperThumb(findWallpaper(th.wallpapers, s.wallpaper, s.wallpaperUser)),
       cards: o.strip.cards.map((c, index) => {
         const k = c.w / Math.max(1, d.w);
-        const mine = all.filter((w) => !w.minimized && !w.pip && !w.fullscreen && own(w) && onDesktopOf(w, c.id));
+        const mine = Array.isArray(c.windows) ? c.windows.map((p) => ({ p, w: wm.get(p.id) })).filter(({ w }) => !!w)
+          : all.filter((w) => !w.minimized && !w.pip && !w.fullscreen && own(w) && onDesktopOf(w, c.id)).map((w) => ({ w, p: null }));
         return { id: c.id, x: c.x, y: c.y, w: c.w, h: c.h, name: t('shell.desktops.name', { n: index + 1 }), active: c.id === active,
-          windows: mine.map((w) => { const r = wm.frame(w); return { x: (r.x - d.x) * k, y: (r.y - d.y) * k, w: Math.max(10, r.w * k), h: Math.max(8, r.h * k), icon: windowIconFacts(w) }; }) };
+          windows: mine.map(({ w, p }) => { if (p) return { x: p.x, y: p.y, w: p.w, h: p.h, icon: windowIconFacts(w) };
+            const r = wm.frame(w); return { x: (r.x - d.x) * k, y: (r.y - d.y) * k, w: Math.max(10, r.w * k), h: Math.max(8, r.h * k), icon: windowIconFacts(w) }; }) };
       }),
     };
   }

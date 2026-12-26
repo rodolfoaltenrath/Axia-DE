@@ -431,7 +431,9 @@ fn native_overview_places_follow_theme_geometry_and_fall_back_when_disabled() {
     service.borrow_mut().theme_facts(&facts,true);
     assert!(service.borrow().invalidated());
     service.borrow_mut().effects();
-    assert!(service.borrow_mut().overview_effects(&mut session,&metadata).is_empty(),"the visible grid is unchanged");
+    let update = service.borrow_mut().overview_effects(&mut session,&metadata);
+    assert_eq!(update.len(),1,"the maximized thumbnail follows the changed work area");
+    assert_ne!(update[0]["state"]["strip"]["cards"][0]["windows"],state["strip"]["cards"][0]["windows"]);
     let moved = session.reader().read().overview_place("files").unwrap();
     assert_eq!(moved.dx,place.dx-40.,"the native transform follows the changed theme area");
     service.borrow_mut().effects();
@@ -442,6 +444,36 @@ fn native_overview_places_follow_theme_geometry_and_fall_back_when_disabled() {
     assert_eq!(service.borrow_mut().overview_effects(&mut session,&metadata)[0]["state"]["nativePlaces"],false);
     call(&mut session,"overviewClose",&[]);
     assert!(session.reader().read().overview_place("files").is_none());
+}
+
+#[test]
+fn native_overview_updates_thumbnails_of_windows_on_other_desktops() {
+    crate::native_view::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
+    let mut session = Session::default();
+    call(&mut session,"setDesktops",&[json!([1,2]),json!(1)]);
+    call(&mut session,"open",&[json!({"app":"files","frame":{"x":50,"y":60,"w":300,"h":200}})]);
+    call(&mut session,"moveToDesktop",&[json!("files"),json!(2)]);
+    let service = session.desktop_service();
+    let mut facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{}});
+    let metadata = json!({"registry":[{"id":"files"}],"catalog":[]});
+    service.borrow_mut().theme_facts(&facts,true);
+    call(&mut session,"overviewOpen",&[Value::Null]);
+    let initial = service.borrow_mut().overview_now(&mut session,&metadata);
+    let initial_x = initial["strip"]["cards"][1]["windows"][0]["x"].as_f64().unwrap();
+    service.borrow_mut().effects();
+    call(&mut session,"setFrame",&[json!("files"),json!({"x":150,"y":60,"w":300,"h":200})]);
+    service.borrow_mut().effects();
+    let effects = service.borrow_mut().overview_effects(&mut session,&metadata);
+    assert_eq!(effects.len(),1);
+    assert!(effects[0]["state"]["list"].as_array().unwrap().is_empty());
+    assert!(effects[0]["state"]["strip"]["cards"][1]["windows"][0]["x"].as_f64().unwrap() > initial_x);
+    service.borrow_mut().effects();
+    assert!(service.borrow_mut().overview_effects(&mut session,&metadata).is_empty());
+    facts["apps"]["files"] = json!({"builtin":true});
+    service.borrow_mut().theme_facts(&facts,true);
+    service.borrow_mut().effects();
+    let effects = service.borrow_mut().overview_effects(&mut session,&metadata);
+    assert_eq!(effects[0]["state"]["strip"]["cards"][1]["windows"],json!([]),"theme app changes invalidate the thumbnails");
 }
 
 #[test]

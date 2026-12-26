@@ -1041,6 +1041,13 @@ Fatias de interface (cada uma completa, com seus chamadores):
       A integração também cobre o Overview comum sem `setPlaces`, o fallback de
       temas externos e o retorno visual após fechar; teste Rust cobre mudança da
       área útil durante o Overview e verifica que o serviço volta a ficar ocioso.
+      As miniaturas da faixa de desktops são calculadas na sessão a partir das
+      janelas atuais e das áreas úteis de cada monitor, inclusive para janelas em
+      outros desktops e maximizadas. Mudanças nessas janelas atualizam a faixa;
+      temas sem fatos nativos mantêm o cálculo de compatibilidade no JavaScript,
+      que ainda fornece os ícones e nomes à view. As capturas headless antes e
+      depois ficaram idênticas byte a byte nos temas claro e escuro; testes também
+      cobrem alterações de área útil e da classificação dos aplicativos do tema.
       A view vinculada à sessão executa as ações comuns sem wrappers JS; a escolha
       fecha o Overview e foca em uma revisão, e ignora janelas desatualizadas.
       Passaram 1.038 testes da shell e as integrações headless verificaram clique,
