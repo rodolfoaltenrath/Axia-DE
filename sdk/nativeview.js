@@ -94,6 +94,7 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'shellGesture') gestureBridge.perform?.(effect);
           else if (effect.kind === 'shellLaunch') executeNativeEffect({ kind: 'openApp', app: effect.app });
           else if (effect.kind === 'shellCloseWindow') wm.close(effect.id);
+          else if (effect.kind === 'shellResize') { wm.focus(effect.id); wm.beginResize(effect.id, effect.edges); }
           else if (effect.kind === 'shellSnapAssist') offerNativeSnapAssist(effect.id, effect.zone);
           else notificationBridge.perform?.(effect);
         }

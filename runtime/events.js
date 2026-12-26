@@ -81,6 +81,10 @@ function run(p, fn) {
 }
 
 globalThis.__lordEvent = (type, id, x, y, button) => {
+  // The session's resize zone queued its press and stopped down propagation.
+  // Keep its parent in the chain for listeners and the later click/release.
+  const nativeGrip = id < 0;
+  if (nativeGrip) { run(DiscreteEventPriority, () => globalThis.__lordNativeView?.()); id = -id; }
   const chain = chainOf(id);
   const target = chain[0] || null;
   const fire = (set, ev) => { for (const fn of listeners[set]) fn(ev); };
@@ -97,7 +101,7 @@ globalThis.__lordEvent = (type, id, x, y, button) => {
   });
   else if (type === 'down') run(DiscreteEventPriority, () => {
     down = chain;
-    dispatch(chain, 'onMouseDown', makeEvent('mousedown', target, x, y, button));
+    if (!nativeGrip) dispatch(chain, 'onMouseDown', makeEvent('mousedown', target, x, y, button));
     if (chain.some((n) => n.props.keepFocus)) return;
     fire('pointerdown', makeEvent('pointerdown', target, x, y, button));
   });

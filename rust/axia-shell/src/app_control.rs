@@ -37,7 +37,11 @@ impl Controller {
         let home = crate::settings::profile(home);
         self.preferences = Some(crate::settings::with(&home, |s| s.reader()));
         if let Some(windows) = &self.windows {
-            windows.desktop_service().borrow_mut().bind_settings(&home);
+            let service = windows.desktop_service();
+            let mut desktop = service.borrow_mut();
+            desktop.bind_settings(&home);
+            if let Some(frames) = desktop.frames.as_mut() { frames.set_grip_owner(windows.downgrade()); }
+            drop(desktop);
             windows.memory_service().borrow_mut().bind_settings(&home);
             windows.capture_service().borrow_mut().bind_settings(&home);
         }

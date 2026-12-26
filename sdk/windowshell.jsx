@@ -56,11 +56,12 @@ export function WindowShell({ win, style, frame = null, frameStyle = null, child
   const tv = useOverviewPlace(win.id);
   const painted = frame && !APP_HOST;
   const nativeVisibility = !!painted && !!lord.windowList?.frameVisibility?.();
+  const nativeGrips = !!painted && !!lord.windowList?.frameGrips?.();
   const here = useStore(windowViews, (v) => nativeVisibility || !v.sets.parked.has(win.id));
   const m = resizable && !win.maximized && !tv ? WINDOW_EDGE : 0;
   const inner = useRef(null), binding = useRef({ node: 0, plan: 0 });
   const plan = useRef(0);
-  plan.current = frame ? planOf(frame) | (nativePlaceholder ? 8 : 0) | (nativeVisibility ? 16 : 0) | (leaving ? 32 : 0) : 0;
+  plan.current = frame ? planOf(frame) | (nativePlaceholder ? 8 : 0) | (nativeVisibility ? 16 : 0) | (leaving ? 32 : 0) | (nativeGrips && resizable ? 64 : 0) : 0;
   const currentPlan = plan.current;
   if (!inner.current) inner.current = (n) => {
     binding.current.node = n?.id || 0;
@@ -80,7 +81,7 @@ export function WindowShell({ win, style, frame = null, frameStyle = null, child
         {tv ? h(OverviewPlaceholder, { win, scale: tv.scale, resident: !!painted && nativePlaceholder }) : null}
         {children}
       </View>
-      {m > 0 && GRIPS.map(([edges, cursor, at]) => (
+      {!nativeGrips && m > 0 && GRIPS.map(([edges, cursor, at]) => (
         <View key={edges} style={{ position: 'absolute', cursor, ...at(m + INSIDE) }}
           onMouseDown={(e) => { e.stopPropagation(); wm.focus(win.id); wm.beginResize(win.id, edges); }} />
       ))}

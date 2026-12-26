@@ -13,6 +13,65 @@ use crate::{native_view::style, runtime::native as scene, winmodel::WindowState}
 use axia_state::{Reader, Subscription};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::cell::RefCell;
+
+#[derive(Clone)]
+struct GripTarget { generation:u64, id:String, edges:i32, owner:crate::winmodel::WeakSession }
+thread_local! { static GRIPS:RefCell<BTreeMap<i32,GripTarget>> = RefCell::new(BTreeMap::new()); }
+
+/// Handle a press on a session-owned resize zone before it reaches React. The
+/// existing grab adapter remains responsible for limits and linked windows.
+pub(crate) fn grip_pointer(kind:&str, target:i32) -> bool {
+    let grip = GRIPS.with(|grips|grips.borrow().get(&target).cloned());
+    let Some(grip) = grip.filter(|g|scene::generation(target)==Some(g.generation)) else { return false; };
+    if kind == "down" {
+        if let Some(owner) = grip.owner.upgrade() {
+            let reader = owner.reader();
+            let state = reader.read();
+            let valid = state.window(&grip.id).is_some_and(|w|!w.maximized()) && state.overview_place(&grip.id).is_none();
+            drop(state);
+            if valid { owner.queue_service_effects(vec![json!({"kind":"shellResize","id":grip.id,"edges":grip.edges})]); }
+        }
+    }
+    true
+}
+
+struct Grips { nodes:Vec<Binding> }
+impl Drop for Grips {
+    fn drop(&mut self) {
+        for binding in self.nodes.drain(..) {
+            let _ = GRIPS.try_with(|grips| { let mut grips=grips.borrow_mut();
+                if grips.get(&binding.node).is_some_and(|g|g.generation==binding.generation) { grips.remove(&binding.node); }
+            });
+            if scene::alive() && Frames::valid(binding) { scene::destroy(binding.node); }
+        }
+    }
+}
+fn create_grips(parent:i32, id:&str, owner:crate::winmodel::WeakSession) -> Option<Grips> {
+    let definitions = [
+        (1,"ns-resize",json!({"left":16,"right":16,"top":0,"height":9})),
+        (2,"ns-resize",json!({"left":16,"right":16,"bottom":0,"height":9})),
+        (4,"ew-resize",json!({"top":16,"bottom":16,"left":0,"width":9})),
+        (8,"ew-resize",json!({"top":16,"bottom":16,"right":0,"width":9})),
+        (5,"nwse-resize",json!({"left":0,"top":0,"width":16,"height":16})),
+        (10,"nwse-resize",json!({"right":0,"bottom":0,"width":16,"height":16})),
+        (9,"nesw-resize",json!({"right":0,"top":0,"width":16,"height":16})),
+        (6,"nesw-resize",json!({"left":0,"bottom":0,"width":16,"height":16})),
+    ];
+    let mut grips = Grips {nodes:Vec::new()};
+    for (edges,cursor,mut look) in definitions {
+        let node = scene::create(scene::VIEW);
+        let Some(generation) = scene::generation(node) else { if node>0 {scene::destroy(node);} return None; };
+        let binding = Binding {node,generation};
+        grips.nodes.push(binding);
+        look["position"] = json!("absolute"); look["cursor"] = json!(cursor);
+        let props=style::normalize(&look);
+        scene::set_style(node,&style::diff(&style::Props::new(),&props));
+        if !scene::insert(parent,node,0) {return None;}
+        GRIPS.with(|grips|grips.borrow_mut().insert(node,GripTarget {generation,id:id.to_owned(),edges,owner:owner.clone()}));
+    }
+    Some(grips)
+}
 
 /// How the theme frames this window, told once when its node is bound.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -93,6 +152,8 @@ struct Frame {
     native_placeholder: bool,
     native_visibility: bool,
     leaving: bool,
+    native_grips: bool,
+    grips: Option<Grips>,
     outer: Option<Binding>,
     visible: Option<bool>,
     placeholder: Option<PlaceholderMount>,
@@ -113,6 +174,7 @@ pub struct Frames {
     shell: crate::native_style::appearance::Source,
     app: crate::native_style::appearance::Source,
     home: String,
+    grip_owner: Option<crate::winmodel::WeakSession>,
     projection: Reader<Option<Value>>,
     projection_changes: Subscription,
     frames: BTreeMap<String, Frame>,
@@ -127,7 +189,7 @@ impl Frames {
             windows,
             shell: crate::native_style::appearance::Source::new_shell(home),
             app: crate::native_style::appearance::Source::new(home),
-            home: home.to_owned(), projection, projection_changes,
+            home: home.to_owned(), grip_owner:None, projection, projection_changes,
             frames: BTreeMap::new(),
             dirty: true,
         }
@@ -135,8 +197,10 @@ impl Frames {
     fn valid(binding: Binding) -> bool {
         scene::generation(binding.node) == Some(binding.generation)
     }
+    pub(crate) fn set_grip_owner(&mut self, owner:crate::winmodel::WeakSession) { self.grip_owner=Some(owner); }
+    pub(crate) fn owns_grips(&self) -> bool { self.grip_owner.as_ref().and_then(|owner|owner.upgrade()).is_some() }
     /// Binds a window's node (0 unbinds it) and paints it.
-    pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool, native_visibility: bool, leaving: bool) -> bool {
+    pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool, native_visibility: bool, leaving: bool, native_grips: bool) -> bool {
         self.frames.remove(id);
         if node == 0 {
             return true;
@@ -147,7 +211,7 @@ impl Frames {
         }
         let parent = scene::parent(node);
         let outer = scene::generation(parent).map(|generation|Binding {node:parent,generation});
-        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, native_placeholder, native_visibility, leaving, outer, visible: None, placeholder: None, applied: style::Props::new() });
+        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, native_placeholder, native_visibility, leaving, native_grips, grips:None, outer, visible: None, placeholder: None, applied: style::Props::new() });
         self.dirty = true;
         self.paint();
         true
@@ -168,6 +232,12 @@ impl Frames {
         self.frames.retain(|id, frame| Self::valid(frame.binding) && state.windows().any(|w| w.id() == id));
         for (id, frame) in &mut self.frames {
             let Some(window) = state.window(id) else { continue };
+            let outer_node = scene::parent(frame.binding.node);
+            let wants_grips = frame.native_grips && !window.maximized() && state.overview_place(id).is_none() && self.grip_owner.is_some() && scene::exists(outer_node);
+            if frame.grips.as_ref().is_some_and(|grips|!wants_grips || grips.nodes.iter().any(|binding|!Self::valid(*binding) || scene::parent(binding.node)!=outer_node)) { frame.grips=None; }
+            if wants_grips && frame.grips.is_none() {
+                frame.grips = create_grips(outer_node,id,self.grip_owner.as_ref().unwrap().clone());
+            }
             if frame.native_visibility {
                 let parent = scene::parent(frame.binding.node);
                 let outer = scene::generation(parent).map(|generation|Binding {node:parent,generation});

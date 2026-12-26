@@ -498,13 +498,17 @@ pub unsafe extern "C" fn axia_view_pointer(
     button: i32,
 ) -> i32 {
     let kind = text(kind).to_owned();
+    let grip = crate::window_frame::grip_pointer(&kind,target);
     let mut out = target;
     for handle in handles() {
         if let Some(Some(js)) = with_host(handle, |h| h.pointer(&kind, target, x, y, button)) {
             out = js;
         }
     }
-    out
+    // A negative parent tells the event adapter to deliver the queued resize
+    // first and suppress the parent's down handler. Other events bubble from
+    // the parent, as they did through the former React grip.
+    if grip { let parent=crate::runtime::native::parent(target); if kind == "down" { -parent } else { parent } } else { out }
 }
 /// Touchpad gestures: a native scroll view takes `scroll`; JS gets the mount node.
 #[no_mangle]
