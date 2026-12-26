@@ -133,12 +133,14 @@ impl Service {
         self.assist_dirty = false;
         json!({"state":state,"token":token,"windowReply":window_reply})
     }
-    pub(crate) fn close_assist(&mut self, session: &mut Session, token: u64) {
-        if self.assist.as_ref().is_some_and(|assist|assist.token == token) {
-            self.assist = None;
-            self.assist_dirty = false;
-            session.clear_assist_places();
-        }
+    pub(crate) fn close_assist(&mut self, session: &mut Session, token: u64) -> Option<Value> {
+        if !self.assist.as_ref().is_some_and(|assist|assist.token == token) { return None; }
+        self.assist = None;
+        self.assist_dirty = false;
+        // A normal Overview can have taken ownership before the assist's close arrives.
+        if self.windows.read().overview_owned().is_some() { return Some(Value::Null); }
+        // overviewClose clears the transforms and flag in the same model revision.
+        Some(session.call("overviewClose",&[json!({})]).unwrap_or(Value::Null))
     }
     pub(crate) fn assist_active(&self) -> bool { self.assist.is_some() }
     /// Handles a view action against the active generation, keeping the sequence in Rust.
@@ -162,8 +164,7 @@ impl Service {
                 return json!({"effects":effects});
             }
         } else if op != "backdrop" { return json!({}); }
-        self.close_assist(session,token);
-        if let Ok(reply) = session.call("overviewClose",&[json!({})]) {
+        if let Some(reply) = self.close_assist(session,token) {
             if reply["state"].is_object() { effects.push(json!({"kind":"windowModel","reply":reply})); }
         }
         effects.push(json!({"kind":"snapAssistState","token":token,"state":null,"nativeClosed":true}));
@@ -206,7 +207,6 @@ impl Service {
         if !state.is_null() { session.set_overview_places(&assist.facts,&state); }
         if !state.is_null() { return vec![json!({"kind":"snapAssistState","token":token,"state":state})]; }
         self.assist = None;
-        session.clear_assist_places();
         if normal_open {
             let normal = self.overview_now(session,metadata);
             return vec![json!({"kind":"snapAssistState","token":token,"state":null,"nativeClosed":true}),

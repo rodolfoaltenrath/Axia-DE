@@ -108,8 +108,10 @@ export function openOverview({ app = null } = {}) {
 export function closeOverview() {
   const current = overview.get();
   if (!current) return;
-  if (current.assist) nativeAppRequest(lord.nativeApps, { cmd: 'snapAssistClose', token: current.assist.token });
-  sessionOverview('overviewClose');
+  if (current.assist) {
+    const reply = nativeAppRequest(lord.nativeApps, { cmd: 'snapAssistClose', token: current.assist.token });
+    if (reply.windowReply?.state) applyNativeWindowState(reply.windowReply);
+  } else sessionOverview('overviewClose');
   overview.set(null);
 }
 export function toggleOverview() { if (overview.get()) closeOverview(); else openOverview(); }

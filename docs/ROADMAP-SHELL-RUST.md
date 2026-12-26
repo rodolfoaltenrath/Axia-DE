@@ -1025,6 +1025,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       A integração verifica abertura e encerramento automático sem chamadas JS
       `setOverview` ou `overviewClose`; testes Rust cobrem fechamento externo e
       transferência para um Overview comum sem perder sua disposição.
+      O cancelamento explícito também encerra o assistente e o estado de Overview
+      em uma única solicitação à sessão, sem `overviewClose` no JS; tokens antigos
+      e um Overview comum mais recente não são afetados.
       A integração também cobre o Overview comum sem `setPlaces`, o fallback de
       temas externos e o retorno visual após fechar; teste Rust cobre mudança da
       área útil durante o Overview e verifica que o serviço volta a ficar ocioso.

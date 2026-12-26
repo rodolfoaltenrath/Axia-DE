@@ -56,8 +56,8 @@ impl Controller {
             let Some(windows) = &mut self.windows else { return json!({"ok":false}); };
             if !windows.resident() { return json!({"ok":false}); }
             let service = windows.desktop_service();
-            service.borrow_mut().close_assist(windows,input["token"].as_u64().unwrap_or(0));
-            return json!({"ok":true});
+            let reply = service.borrow_mut().close_assist(windows,input["token"].as_u64().unwrap_or(0));
+            return json!({"ok":reply.is_some(),"windowReply":reply});
         }
         if input["cmd"] == "snapAssistPick" {
             let Some(windows) = &mut self.windows else { return json!({"result":null}); };
