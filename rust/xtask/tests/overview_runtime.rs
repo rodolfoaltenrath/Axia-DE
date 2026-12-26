@@ -22,7 +22,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
         });
         for flag in [
             "drawn", "opened", "placed", "smaller", "inside", "strip", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
-            "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativePick", "snapNativeModel", "snapNextZone", "snapEventuallyCloses", "snapNativeCleanup", "snapAutoCleanup", "saved",
+            "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativePick", "snapNativeModel", "snapNextZone", "snapStaleIgnored", "snapEventuallyCloses", "snapNativeCleanup", "snapAutoCleanup", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
         }
@@ -57,6 +57,7 @@ import {render,View,Text,mainDisplay} from '@lordos/runtime';
 import {Window} from '@ROOT@/themes/default/components/Window.jsx';
 import {configureWindows,wm,useWindows,getApp,desktopList,activeDesktop,onActiveDesktop,windowModelFacts} from '@ROOT@/sdk/windows.js';
 import {openOverview,closeOverview,overview,OverviewBackdrop,OverviewChrome} from '@ROOT@/sdk/overview.jsx';
+import {overviewBridge} from '@ROOT@/sdk/nativeoverview.js';
 import {settings,useSettings} from '@ROOT@/sdk/settings.js';
 import {ThemeProvider} from '@ROOT@/sdk/theme.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
@@ -123,8 +124,8 @@ async function run(){
  configureWindows({apps,nativeSnap:true});lord.windowList.call=initialWindowCall;
  const requests=[],picks=[],nativeRequest=lord.nativeApps.request.bind(lord.nativeApps);
  lord.nativeApps.request=text=>{const request=JSON.parse(text);if(request.cmd==='snapAssistOpen'||request.cmd==='snapAssistCompute')requests.push(request);if(request.cmd==='snapAssistPick')picks.push(request);return nativeRequest(text);};
- const oldWindowCall=lord.windowList.call.bind(lord.windowList);let trackPlaces=true,jsPlaces=0;
- lord.windowList.call=(op,...args)=>{if(trackPlaces&&op==='setPlaces')jsPlaces++;return oldWindowCall(op,...args);};
+ const oldWindowCall=lord.windowList.call.bind(lord.windowList);let trackPlaces=true,jsPlaces=0,jsSnapCloses=0;
+ lord.windowList.call=(op,...args)=>{if(trackPlaces&&op==='setPlaces')jsPlaces++;if(trackPlaces&&op==='overviewClose')jsSnapCloses++;return oldWindowCall(op,...args);};
  wm.snap(ids[1],'left',{assist:true});await until(()=>!!overview.get()?.assist);await sleep(300);
  let assist=overview.get();const snapChoice=assist?.assist?.target==='right'&&assist.list.some(w=>w.id===ids[2]);
  const snapNative=requests.length>0&&requests.every(r=>!('windows' in r)&&!('windows' in r.facts));
@@ -135,7 +136,7 @@ async function run(){
  const oldSnap=wm.snap,oldFocus=wm.focus;let sdkSnap=0,sdkFocus=0;
  wm.snap=(...args)=>{sdkSnap++;return oldSnap(...args);};wm.focus=(...args)=>{sdkFocus++;return oldFocus(...args);};
  if(snapChoice){[x,y]=centre(assist.places.get(ids[2]),ids[2]);await click(x,y);}
- const snapNativePick=picks.length===1&&!('windows' in picks[0])&&sdkSnap===0&&sdkFocus===0;
+ const snapNativePick=picks.length===0&&sdkSnap===0&&sdkFocus===0&&jsSnapCloses===0;
  wm.snap=oldSnap;wm.focus=oldFocus;
  const snapApplied=wm.get(ids[2])?.snapped==='right'&&!overview.get();
  const snapNativePlaces=jsPlaces===0;trackPlaces=false;
@@ -148,21 +149,24 @@ async function run(){
  const extra=wm.open('probe',{new:true,frame:{x:100,y:120,w:320,h:220}});
  wm.snap(ids[1],'top-left',{assist:true});await until(()=>overview.get()?.assist?.target==='top-right');await sleep(200);
  let quarter=overview.get();
+ const priorToken=quarter?.assist?.token;
  if(quarter?.places.has(ids[2])){[x,y]=centre(quarter.places.get(ids[2]),ids[2]);await click(x,y);}
  const snapNextZone=await until(()=>overview.get()?.assist?.target==='bottom-left')&&wm.get(ids[2])?.snapped==='top-right';
+ overviewBridge.assist({token:priorToken,state:null});
+ const snapStaleIgnored=!!overview.get()?.assist&&overview.get().assist.token!==priorToken;
  quarter=overview.get();
  if(quarter?.places.has(extra)){[x,y]=centre(quarter.places.get(extra),extra);await click(x,y);}
  const snapEventuallyCloses=await until(()=>!overview.get())&&wm.get(extra)?.snapped==='bottom-left';
  wm.snap(ids[1],'restore');wm.snap(ids[2],'restore');wm.snap(extra,'restore');
- jsPlaces=0;trackPlaces=true;
+ jsPlaces=0;jsSnapCloses=0;trackPlaces=true;
  wm.snap(ids[1],'left',{assist:true});const escapeAssistOpened=await until(()=>!!overview.get()?.assist);await sleep(200);await key('Escape');
- const snapNativeCleanup=escapeAssistOpened&&!overview.get()&&jsPlaces===0;
+ const snapNativeCleanup=escapeAssistOpened&&!overview.get()&&jsPlaces===0&&jsSnapCloses===0;
  wm.snap(ids[1],'left',{assist:true});const autoAssistOpened=await until(()=>!!overview.get()?.assist);wm.close(ids[1]);
  const snapAutoCleanup=autoAssistOpened&&await until(()=>!overview.get())&&jsPlaces===0;
  trackPlaces=false;
  lord.nativeApps.request=nativeRequest;
  lord.windowList.call=oldWindowCall;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativePick,snapNativeModel,snapNextZone,snapEventuallyCloses,snapNativeCleanup,snapAutoCleanup,saved:!!saved?.ok}));
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativePick,snapNativeModel,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapNativeCleanup,snapAutoCleanup,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

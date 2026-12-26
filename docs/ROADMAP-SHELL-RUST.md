@@ -966,7 +966,8 @@ Fatias de interface (cada uma completa, com seus chamadores):
       ponteiro ou as teclas e o que é arrastado são a view nativa `native_view/overview.rs`
       (`shell:overview`), sobre a tela inteira; ela recebe o ponteiro e executa no proprietário Rust
       seleção de janela, arraste para desktop, troca, criação e remoção de desktops e fechamento do
-      Overview comum. O Snap Assist e o fechamento de janelas com guardas ainda usam efeitos para o JS.
+      Overview comum. No Snap Assist, a escolha, o avanço para a próxima região e o cancelamento
+      também são executados pelo serviço Rust. O fechamento de janelas com guardas ainda usa efeitos para o JS.
       Saíram do `overview.jsx`
       `Labels`, `Card`, `Strip`, `Ghost`, a cobertura de cada janela e os ouvintes de ponteiro. 14 testes da
       view e `overview_runtime.rs` (que já travava o comportamento antes). Restam a apresentação,
@@ -997,8 +998,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       recebe IDs e posições e monta os componentes. O serviço residente Rust
       acompanha a abertura, as revisões das janelas e mudanças de área útil,
       enviando atualizações somente quando o resultado muda; o JS ainda solicita
-      abertura e fechamento e mantém um espelho para a apresentação. Um token
-      impede que eventos antigos alterem uma abertura nova. A confirmação
+      a abertura, trata o fechamento automático e mantém um espelho para a apresentação.
+      Cada escolha recebe um novo token, impedindo que eventos de uma região anterior
+      alterem a seguinte. A confirmação
       revalida a zona e a janela no modelo Rust e
       executa encaixe, desminimização e foco em uma transação; opções desatualizadas
       não alteram janelas. As áreas úteis e os metadados do tema continuam
@@ -1006,7 +1008,7 @@ Fatias de interface (cada uma completa, com seus chamadores):
       Testes Rust cobrem até 12 candidatos, zonas ocupadas, várias telas e
       layouts escolhidos. A integração headless escolhe uma janela e consulta
       outra que ainda não existe no espelho JS; roda no CI GPU=1. Passaram
-      1.036 testes da shell, nove contratos LPK e as integrações de Overview,
+      1.040 testes da shell, nove contratos LPK e as integrações de Overview,
       atalhos e comandos de janela; build GPU=0. O caminho anterior do Overview
       comum já produziu capturas idênticas. A integração verifica que a escolha
       não chama os wrappers JS de encaixe e foco; teste de modelo cobre uma
@@ -1025,6 +1027,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       fecha o Overview e foca em uma revisão, e ignora janelas desatualizadas.
       Passaram 1.038 testes da shell e as integrações headless verificaram clique,
       teclado e arraste sem os wrappers de foco ou movimentação; build GPU=0.
+      A seleção e o Escape no Snap Assist também passam diretamente pela view e
+      pelo serviço nativos. Testes verificam avanço, conclusão e rejeição de
+      token antigo; a integração injeta um evento atrasado entre duas regiões e
+      verifica que não há pedido JS de escolha ou de fechamento nesses caminhos.
       **Teclas feitas:** a view nativa do Overview recebe as teclas (setas e Tab movem o contorno, Enter
       escolhe a janela contornada, Escape fecha); o `overview.jsx` deixou de ouvir `keydown` e de guardar o
       `hoverStore`, e o efeito `hover` deixou de existir.

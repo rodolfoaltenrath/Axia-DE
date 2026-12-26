@@ -241,3 +241,27 @@ fn session_overview_handles_desktops_and_preserves_snap_assist_fallback() {
     session.call("setOverview",&[json!({}),json!(true)]).unwrap();
     assert_eq!(effects(&call(&mut view,"backdrop",Value::Null,json!({})))[0]["kind"],"overview","Snap Assist retains its own lifecycle");
 }
+
+#[test]
+fn stale_assist_view_cannot_close_a_newer_normal_overview() {
+    let mut session = crate::winmodel::Session::default();
+    for app in ["a","b"] { session.call("open",&[json!({}),json!({"app":app})]).unwrap(); }
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,
+        "work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    session.call("snap",&[facts.clone(),json!("a"),json!("left")]).unwrap();
+    let shared = session.desktop_service();
+    let token = shared.borrow_mut().open_assist(&mut session,&json!({"id":"a","zone":"left","display":1,"layout":[],"facts":facts}))["token"].as_u64().unwrap();
+    session.call("setOverview",&[json!({}),json!(true)]).unwrap();
+    let mut view = Overview::with_session(session.clone());
+    view.request(&json!({"cmd":"sync","args":args()}));
+    let before = session.reader().revision();
+    assert!(effects(&call(&mut view,"backdrop",Value::Null,json!({}))).is_empty(),"a view without the active assist token cannot use the fallback");
+    assert_eq!(session.reader().revision(),before);
+    let mut view_args = args(); view_args["assistToken"] = json!(token);
+    view.request(&json!({"cmd":"sync","args":view_args}));
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    let reader = session.reader(); let before = reader.revision();
+    assert!(effects(&call(&mut view,"backdrop",Value::Null,json!({}))).is_empty());
+    assert_eq!(reader.revision(),before);
+    assert!(reader.read().overview_owned().is_some());
+}

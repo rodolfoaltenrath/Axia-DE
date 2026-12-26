@@ -85,8 +85,11 @@ overviewBridge.perform = (effect) => {
 overviewBridge.assist = (effect) => {
   const current = overview.get();
   if (!current?.assist || current.assist.token !== effect.token) return;
-  if (!effect.state) { closeOverview(); return; }
-  overview.set({ ...hydrate(effect.state), assist: { ...current.assist, target: effect.state.target } });
+  if (!effect.state) {
+    if (effect.nativeClosed) overview.set(null); else closeOverview();
+    return;
+  }
+  overview.set({ ...hydrate(effect.state), assist: { ...current.assist, token: effect.nextToken ?? current.assist.token, target: effect.state.target } });
 };
 
 // A fullscreen Linux app is presented above every layer: the overview wouldn't be seen.
@@ -196,7 +199,7 @@ function chromeArgs(o, all, active, th) {
       }),
     };
   }
-  return { windows: windowsOf, strip };
+  return { windows: windowsOf, strip, assistToken: o.assist?.token };
 }
 
 // The chrome is a native view over the whole screen: it takes the pointer, so the windows under it
@@ -215,6 +218,7 @@ function NativeOverview({ o, th }) {
     const off = addRunner(s.handle, (effect) => {
       if (effect.kind === 'windowModel') applyNativeWindowState(effect.reply);
       else if (effect.kind === 'overviewState') overviewBridge.perform?.(effect);
+      else if (effect.kind === 'snapAssistState') overviewBridge.assist?.(effect);
       else if (effect.kind === 'overview') { try { choose(effect); } catch (e) { console.error('overview:', e); } }
     });
     globalThis.__lordNativeView();

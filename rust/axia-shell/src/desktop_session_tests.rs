@@ -533,6 +533,47 @@ fn assist_close_clears_only_its_own_transforms() {
 }
 
 #[test]
+fn assist_actions_advance_and_close_natively_with_generation_checks() {
+    let mut session = Session::default();
+    for app in ["notes","files","calculator"] {
+        call(&mut session,"open",&[json!({"app":app,"frame":{"x":50,"y":60,"w":300,"h":200}})]);
+    }
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,
+        "work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    session.call("snap",&[facts.clone(),json!("notes"),json!("top-left")]).unwrap();
+    let shared = session.desktop_service();
+    let args = json!({"id":"notes","zone":"top-left","display":1,"layout":[],"facts":facts});
+    let token = shared.borrow_mut().open_assist(&mut session,&args)["token"].as_u64().unwrap();
+    call(&mut session,"setOverview",&[json!(true)]);
+    let first = shared.borrow_mut().assist_action(&mut session,token,"pick","files");
+    let effects = first["effects"].as_array().unwrap();
+    assert!(effects.iter().any(|effect|effect["kind"]=="windowModel"));
+    let next = effects.iter().find(|effect|effect["kind"]=="snapAssistState").unwrap();
+    assert_eq!(next["token"],token);
+    let next_token = next["nextToken"].as_u64().unwrap();
+    assert!(next_token > token);
+    assert_eq!(next["state"]["target"],"bottom-left");
+    assert_eq!(session.reader().read().window("files").unwrap().snapped(),Some("top-right"));
+    assert!(session.reader().read().overview());
+    let revision = session.reader().revision();
+    assert!(shared.borrow_mut().assist_action(&mut session,token,"backdrop","")["effects"].is_null());
+    assert!(shared.borrow_mut().assist_action(&mut session,next_token,"pick","missing")["effects"].is_null());
+    assert_eq!(session.reader().revision(),revision,"stale generations and invalid candidates do nothing");
+    let last = shared.borrow_mut().assist_action(&mut session,next_token,"pick","calculator");
+    let effects = last["effects"].as_array().unwrap();
+    assert!(effects.iter().any(|effect|effect["kind"]=="snapAssistState" && effect["state"].is_null() && effect["nativeClosed"]==true));
+    assert_eq!(session.reader().read().window("calculator").unwrap().snapped(),Some("bottom-left"));
+    assert!(!session.reader().read().overview());
+    assert!(session.reader().read().overview_place("files").is_none());
+    session.call("snap",&[facts.clone(),json!("calculator"),json!("restore")]).unwrap();
+    let token = shared.borrow_mut().open_assist(&mut session,&args)["token"].as_u64().unwrap();
+    call(&mut session,"setOverview",&[json!(true)]);
+    let closed = shared.borrow_mut().assist_action(&mut session,token,"backdrop","");
+    assert!(closed["effects"].as_array().unwrap().iter().any(|e|e["nativeClosed"]==true));
+    assert!(!session.reader().read().overview());
+}
+
+#[test]
 fn native_assist_transforms_are_relative_to_a_maximized_windows_work_area() {
     let mut session = Session::default();
     call(&mut session,"open",&[json!({"app":"files","frame":{"x":100,"y":100,"w":400,"h":300}})]);

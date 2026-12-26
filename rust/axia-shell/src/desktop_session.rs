@@ -135,6 +135,35 @@ impl Service {
             session.clear_assist_places();
         }
     }
+    pub(crate) fn assist_active(&self) -> bool { self.assist.is_some() }
+    /// Handles a view action against the active generation, keeping the sequence in Rust.
+    pub(crate) fn assist_action(&mut self, session: &mut Session, token: u64, op: &str, id: &str) -> Value {
+        let Some(assist) = self.assist.as_ref().filter(|assist|assist.token == token) else { return json!({}); };
+        let mut effects = Vec::new();
+        if op == "pick" {
+            let args = [assist.facts_value.clone(),json!(id),json!(assist.id),json!(assist.zone),
+                assist.sent["target"].clone(),assist.display.clone(),json!(assist.layout)];
+            let Ok(reply) = session.call("snapAssistPick",&args) else { return json!({}); };
+            if reply["result"] != true { return json!({}); }
+            if reply["state"].is_object() { effects.push(json!({"kind":"windowModel","reply":reply})); }
+            let assist = self.assist.as_mut().unwrap();
+            let next = crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout);
+            if !next.is_null() {
+                session.set_overview_places(&assist.facts,&next);
+                assist.sent = next.clone();
+                self.assist_generation = (self.assist_generation % 9_007_199_254_740_991) + 1;
+                assist.token = self.assist_generation;
+                effects.push(json!({"kind":"snapAssistState","token":token,"nextToken":assist.token,"state":next}));
+                return json!({"effects":effects});
+            }
+        } else if op != "backdrop" { return json!({}); }
+        self.close_assist(session,token);
+        if let Ok(reply) = session.call("overviewClose",&[json!({})]) {
+            if reply["state"].is_object() { effects.push(json!({"kind":"windowModel","reply":reply})); }
+        }
+        effects.push(json!({"kind":"snapAssistState","token":token,"state":null,"nativeClosed":true}));
+        json!({"effects":effects})
+    }
     pub(crate) fn assist_facts(&mut self, facts: &Value) {
         if let Some(assist) = self.assist.as_mut() {
             if assist.facts_value != *facts {

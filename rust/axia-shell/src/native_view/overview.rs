@@ -2,8 +2,8 @@
 //! of the window under the pointer or the keys, and what is dragged. The shell mounts it (`shell:overview`,
 //! sdk/overview.jsx) over a full-screen node above the windows, which the Overview has drawn smaller:
 //! JS says where each one goes (`args`), and this draws that and answers the pointer. In the session,
-//! window selection and desktop commands mutate the native owner; Snap Assist and guarded window closes
-//! still use `{"kind":"overview","op":…}` effects. It takes the keys too: the arrows and Tab
+//! window selection, desktop commands and Snap Assist actions mutate the native owner; guarded window
+//! closes and unbound views still use `{"kind":"overview","op":…}` effects. The arrows and Tab
 //! move the outline, Enter goes to the outlined window and Escape closes the Overview.
 //!
 //! `args`: `windows: [{id, title, icon, x, y, w, h, ly, lh, maximized}]` (the places, in view
@@ -62,12 +62,26 @@ impl Overview {
         Self { session: Some(session), ..Self::default() }
     }
 
-    /// Returns None for the compatibility/Snap Assist view, which still dispatches through JS.
+    /// Returns None for an unbound compatibility view.
     fn native_action(&mut self, op: &str, id: &Value, over: &Value) -> Option<Value> {
         let session = self.session.as_mut()?;
         let reader = session.reader();
         let state = reader.read();
-        if state.overview_owned().is_none() { return None; }
+        if let Some(token) = self.args["assistToken"].as_u64() {
+            if !matches!(op,"pick" | "backdrop") { return None; }
+            if !state.overview() || state.overview_owned().is_some() { return Some(json!({})); }
+            let id = id.as_str().unwrap_or_default().to_owned();
+            drop(state);
+            let service = session.desktop_service();
+            let reply = service.borrow_mut().assist_action(session,token,op,&id);
+            return Some(reply);
+        }
+        if state.overview_owned().is_none() {
+            let open = state.overview();
+            drop(state);
+            let service = session.desktop_service();
+            return if open && service.borrow().assist_active() { Some(json!({})) } else { None };
+        }
         let shown = |id: &str| self.args["windows"].as_array().is_some_and(|list|list.iter().any(|w|w["id"]==id))
             && state.window(id).is_some_and(|w|w.desktop()==state.active_desktop() && !w.fullscreen() && !w.pip());
         let mut close = false;
