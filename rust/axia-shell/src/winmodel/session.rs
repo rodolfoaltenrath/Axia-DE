@@ -154,6 +154,7 @@ impl Facts {
     pub(crate) fn display_id_for(&self, frame: Rect) -> Option<Value> {
         self.display_for(frame).map(|index| self.displays[index].id.clone())
     }
+    fn display_id_at(&self, index: usize) -> Option<Value> { self.displays.get(index).map(|d|d.id.clone()) }
     pub(crate) fn builtin(&self, id: &str) -> bool {
         self.apps.get(id).is_some_and(|app| app["builtin"] == true)
     }
@@ -1359,10 +1360,42 @@ impl Session {
     pub fn reader(&self) -> Reader<WindowState> { self.core.state.reader() }
 
     pub fn call(&mut self, op: &str, args: &[Value]) -> Result<Value, String> {
-        self.core.state.update(|state| match state.call(op, args, None) {
+        let mut reply = self.core.state.update(|state| match state.call(op, args, None) {
             Ok((reply, changed)) => (Ok(reply), changed),
             Err(error) => (Err(error), false),
-        })
+        })?;
+        let options = match op { "snap" => args.get(4), "snapKey" => args.get(3), "grabEnd" => args.get(2), _ => None };
+        if self.resident() && options.is_some_and(|o| o["nativeAssist"] == true) {
+            let facts_value = args.first().cloned().unwrap_or(Value::Null);
+            let facts = Facts::from_value(&facts_value);
+            let (id,zone,index) = match op {
+                "snap" => (args.get(1).and_then(Value::as_str),args.get(2).and_then(Value::as_str),args.get(3).and_then(Value::as_u64)),
+                "snapKey" => (args.get(1).and_then(Value::as_str),reply["result"].as_str(),None),
+                "grabEnd" => (args.get(1).and_then(|g|g["id"].as_str()),reply["result"]["assist"].as_str(),reply["result"]["display"].as_u64()),
+                _ => (None,None,None),
+            };
+            if let (true,Some(id),Some(zone)) = (facts.snap,id,zone) {
+                let display = index.and_then(|i|usize::try_from(i).ok()).and_then(|i|facts.display_id_at(i)).or_else(|| {
+                    self.reader().read().window(id).and_then(|w|facts.display_id_for(w.frame()))
+                });
+                if let Some(display) = display {
+                    self.offer_native_assist(id,zone,&display,&options.unwrap()["layout"],&facts_value);
+                }
+            }
+            reply["nativeAssist"] = json!(true);
+        }
+        Ok(reply)
+    }
+
+    pub(crate) fn offer_native_assist(&mut self, id: &str, zone: &str, display: &Value, layout: &Value, facts: &Value) {
+        if zone == "max" || self.reader().read().overview() || crate::app_control::switcher_source::current().0 { return; }
+        let layout = layout.as_array().cloned().unwrap_or_default();
+        let service = self.desktop_service();
+        let opened = service.borrow_mut().open_assist(self,&json!({"id":id,"zone":zone,"display":display,"layout":layout,"facts":facts}));
+        if opened["state"].is_object() {
+            self.queue_service_effects(vec![json!({"kind":"snapAssistOpened","id":id,"zone":zone,"display":display,"layout":layout,
+                "token":opened["token"],"state":opened["state"],"windowReply":opened["windowReply"]})]);
+        }
     }
 
     /// Execute the physical shortcut using the already parsed theme facts.

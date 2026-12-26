@@ -101,7 +101,7 @@ overviewBridge.openAssist = (effect) => {
   }
   if (effect.windowReply?.state) applyNativeWindowState(effect.windowReply);
   clearTextFocus();
-  overview.set({ ...hydrate(effect.state), assist: { id: effect.id, zone: effect.zone, display, layout: [], token: effect.token, target: effect.state.target } });
+  overview.set({ ...hydrate(effect.state), assist: { id: effect.id, zone: effect.zone, display, layout: effect.layout || [], token: effect.token, target: effect.state.target } });
 };
 
 // A fullscreen Linux app is presented above every layer: the overview wouldn't be seen.

@@ -999,8 +999,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       acompanha a abertura, as revisões das janelas e mudanças de área útil,
       enviando atualizações somente quando o resultado muda; o JS mantém um espelho
       para a apresentação. O atalho físico de encaixe abre o assistente diretamente
-      na sessão, respeitando tela cheia e a opção do tema; temas com gancho próprio
-      conservam o adaptador. Encaixes solicitados pelo SDK ainda usam esse adaptador.
+      na sessão, respeitando tela cheia e a opção do tema. Encaixes solicitados pelo
+      SDK, o atalho de compatibilidade e o fim do arraste também pedem à sessão que
+      abra o assistente, preservando o monitor e o layout escolhido. Hosts antigos,
+      apps isolados e temas com gancho próprio conservam o adaptador.
       A sessão ativa o estado
       de Overview ao abrir o assistente e o encerra automaticamente quando a origem
       ou os candidatos desaparecem, ou quando outro comando fecha o Overview.
@@ -1034,6 +1036,8 @@ Fatias de interface (cada uma completa, com seus chamadores):
       O teste do atalho físico confere abertura sem pedido JS `snapAssistOpen` e a
       opção de desativar o assistente; testes Rust cobrem seleção do monitor,
       tela cheia e descarte da abertura quando sua geração já foi encerrada.
+      Testes Rust cobrem os três comandos do SDK e o retorno para hosts isolados;
+      a integração confere abertura e atalho do SDK sem pedido `snapAssistOpen`.
       A integração também cobre o Overview comum sem `setPlaces`, o fallback de
       temas externos e o retorno visual após fechar; teste Rust cobre mudança da
       área útil durante o Overview e verifica que o serviço volta a ficar ocioso.

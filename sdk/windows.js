@@ -176,7 +176,7 @@ function apply(st) {
   if (!same(windowsStore.get(), next)) windowsStore.set(next);
 }
 // Runs a rule on the window list; its result. Without lord.windowList (a test, a tool) nothing happens.
-function run(op, ...args) {
+function runReply(op, ...args) {
   if (typeof lord === 'undefined' || !lord.windowList) return null;
   let r;
   try {
@@ -186,8 +186,10 @@ function run(op, ...args) {
     return null;
   }
   if (r.state) apply(r.state);
-  return r.result;
+  if (r.nativeAssist) globalThis.__lordNativeView?.();
+  return r;
 }
+function run(op, ...args) { const r = runReply(op, ...args); return r ? r.result : null; }
 // The session's own Overview (overview_model.rs): 'overviewOpen' (an app id or null) and 'overviewClose' also
 // answer with what it shows now, null when it is closed.
 export function sessionOverview(op, app = null) {
@@ -328,9 +330,9 @@ export function snapZoneAt(x, y, thirds = false) {
 }
 // Snaps window `id` to `zone` in the work area of its display (or of `display`); 'restore' goes back.
 const displayIndex = (d) => (d ? screen.displays.indexOf(d) : -1);
-function snapTo(id, zone, display) {
+function snapTo(id, zone, display, options) {
   const i = displayIndex(display);
-  run('snap', id, zone, i >= 0 ? i : null);
+  return runReply('snap', id, zone, i >= 0 ? i : null, options);
 }
 // The windows snapped on display `d` on this desktop, other than `except`, in stacking order.
 export function snappedOn(d, except) {
@@ -342,6 +344,7 @@ export function snappedOn(d, except) {
 // snap (layout: the zones of the layout picked in the theme's flyout, if that's where it came from).
 let assistHook = null;
 let assistHookNative = false;
+const nativeAssistOffer = () => nativeSnap && snapOn && assistOn && assistHookNative && !!assistHook;
 export function setSnapAssistHook(fn, native = false) { assistHook = fn; assistHookNative = !!native; syncNativeSnapFacts(); }
 function offerAssist(id, zone, display, layout) {
   if (!snapOn || !assistOn || !assistHook || !zone || zone === 'max') return;
@@ -396,9 +399,10 @@ globalThis.__lordWm = (type, d) => {
   if (snapPreview.get()) snapPreview.set(null);
   const pointer = typeof lord !== 'undefined' && lord.wm && typeof lord.wm.pointer === 'function' ? lord.wm.pointer() : null;
   const moved = (Array.isArray(d.links) ? d.links : []).filter((l) => links.has(l.node)).map((l) => ({ id: links.get(l.node), dx: l.dx, dy: l.dy, dw: l.dw, dh: l.dh }));
-  const r = run('grabEnd', { id, f, edges, dx: d.dx, dy: d.dy, dw: d.dw, dh: d.dh, zone: d.zone || null, detached: !!d.detached, links: moved,
-    pointer: pointer ? { x: pointer.x, y: pointer.y } : null });
-  if (r && r.assist) offerAssist(id, r.assist, screen.displays[r.display]);
+  const reply = runReply('grabEnd', { id, f, edges, dx: d.dx, dy: d.dy, dw: d.dw, dh: d.dh, zone: d.zone || null, detached: !!d.detached, links: moved,
+    pointer: pointer ? { x: pointer.x, y: pointer.y } : null }, nativeAssistOffer() ? { nativeAssist: true } : null);
+  const r = reply?.result;
+  if (r && r.assist && !reply.nativeAssist) offerAssist(id, r.assist, screen.displays[r.display]);
 };
 
 // when each window was opened (lord.now()), for the developer timing log (settings "debugTiming")
@@ -462,8 +466,9 @@ export const wm = {
   // Assist), { layout: [zones] } the layout the zone was picked from; { display } snaps on that
   // display instead of the window's own.
   snap: (id, zone, opts) => {
-    snapTo(id, zone, opts && opts.display);           // Rust leaves an unknown zone alone
-    if (opts && opts.assist) offerAssist(id, zone, opts.display, opts.layout);
+    const native = opts?.assist && nativeAssistOffer();
+    const reply = snapTo(id, zone, opts && opts.display, native ? { nativeAssist: true, layout: opts.layout } : null);
+    if (opts && opts.assist && !reply?.nativeAssist) offerAssist(id, zone, opts.display, opts.layout);
   },
   // The Window menu (sdk/windowmenu.js, 0.8.5): centered in its display's work area at its own size.
   center: (id) => { run('center', id); },
@@ -476,8 +481,8 @@ export const wm = {
   // Super+arrow (dir: 'left' | 'right' | 'up' | 'down'), the moves in Rust (snap_next). From a free
   // window, Snap Assist follows.
   snapKey(id, dir) {
-    const zone = run('snapKey', id, dir);
-    if (zone) offerAssist(id, zone);
+    const reply = runReply('snapKey', id, dir, nativeAssistOffer() ? { nativeAssist: true } : null);
+    if (reply?.result && !reply.nativeAssist) offerAssist(id, reply.result);
   },
   move: (id, x, y) => { run('move', id, x, y); },
   resize: (id, w, h) => { run('resize', id, w, h); },

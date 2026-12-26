@@ -475,19 +475,9 @@ impl Service {
                         if reply["state"].is_object() { owner.queue_service_effects(vec![json!({"kind":"windowModel","reply":reply})]); }
                         if let Some(zone) = zone {
                             if self.native_assist {
-                                let display = {
-                                    let reader = owner.reader();
-                                    let windows = reader.read();
-                                    if windows.overview() || crate::app_control::switcher_source::current().0 { None }
-                                    else { windows.window(&id).and_then(|w|facts.display_id_for(w.frame())) }
-                                };
+                                let display = owner.reader().read().window(&id).and_then(|w|facts.display_id_for(w.frame()));
                                 if let Some(display) = display {
-                                    let service = owner.desktop_service();
-                                    let opened = service.borrow_mut().open_assist(owner,&json!({"id":id,"zone":zone,"display":display,"facts":self.snap_facts_value}));
-                                    if opened["state"].is_object() {
-                                        owner.queue_service_effects(vec![json!({"kind":"snapAssistOpened","id":id,"zone":zone,"display":display,
-                                            "token":opened["token"],"state":opened["state"],"windowReply":opened["windowReply"]})]);
-                                    }
+                                    owner.offer_native_assist(&id,&zone,&display,&Value::Null,&self.snap_facts_value);
                                 }
                             } else {
                                 owner.queue_service_effects(vec![json!({"kind":"shellSnapAssist","scene":self.generation(),"id":id,"zone":zone})]);

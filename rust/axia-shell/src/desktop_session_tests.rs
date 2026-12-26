@@ -513,6 +513,44 @@ fn snap_assist_tracks_native_revisions_facts_and_generation_without_polling() {
 }
 
 #[test]
+fn native_assist_opens_for_sdk_snap_key_and_drag_with_layout_and_isolated_fallback() {
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,
+        "work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    let mut isolated = Session::default();
+    let no_owner = isolated.call("snap",&[facts.clone(),json!("missing"),json!("left"),Value::Null,json!({"nativeAssist":true})]).unwrap();
+    assert!(no_owner.get("nativeAssist").is_none(),"an isolated host retains the compatibility path");
+    let mut session = Session::default();
+    session.activate_services();
+    for app in ["notes","files"] { call(&mut session,"open",&[json!({"app":app,"frame":{"x":30,"y":40,"w":300,"h":200}})]); }
+    let layout = json!(["left","right"]);
+    let reply = session.call("snap",&[facts.clone(),json!("notes"),json!("left"),json!(0),json!({"nativeAssist":true,"layout":layout})]).unwrap();
+    assert_eq!(reply["nativeAssist"],true);
+    assert!(session.reader().read().overview());
+    let effects = session.take_service_effects().unwrap();
+    let opening = effects.as_array().unwrap().iter().find(|e|e["kind"]=="snapAssistOpened").unwrap();
+    assert_eq!(opening["display"],1);
+    assert_eq!(opening["layout"],layout);
+    let token = opening["token"].as_u64().unwrap();
+    let service = session.desktop_service();
+    service.borrow_mut().close_assist(&mut session,token);
+    session.call("snap",&[facts.clone(),json!("notes"),json!("restore"),Value::Null]).unwrap();
+    let reply = session.call("snapKey",&[facts.clone(),json!("notes"),json!("left"),json!({"nativeAssist":true})]).unwrap();
+    assert_eq!(reply["nativeAssist"],true);
+    let effects = session.take_service_effects().unwrap();
+    let opening = effects.as_array().unwrap().iter().find(|e|e["kind"]=="snapAssistOpened").unwrap();
+    assert_eq!(opening["zone"],"left");
+    let token = opening["token"].as_u64().unwrap();
+    service.borrow_mut().close_assist(&mut session,token);
+    session.call("snap",&[facts.clone(),json!("notes"),json!("restore"),Value::Null]).unwrap();
+    let grab = json!({"id":"notes","f":{"x":30,"y":40,"w":300,"h":200},"dx":5,"dy":0,"edges":0,
+        "zone":"left","pointer":{"x":1,"y":50}});
+    let reply = session.call("grabEnd",&[facts,grab,json!({"nativeAssist":true})]).unwrap();
+    assert_eq!(reply["nativeAssist"],true);
+    let effects = session.take_service_effects().unwrap();
+    assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="snapAssistOpened" && e["id"]=="notes"));
+}
+
+#[test]
 fn assist_close_clears_only_its_own_transforms() {
     let mut session = Session::default();
     call(&mut session,"open",&[json!({"app":"notes","frame":{"x":20,"y":40,"w":300,"h":200}})]);
