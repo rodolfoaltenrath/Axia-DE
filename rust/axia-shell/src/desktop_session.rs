@@ -102,7 +102,7 @@ impl Service {
         }
         vec![json!({"kind":"overviewState","state":state})]
     }
-    pub(crate) fn open_assist(&mut self, input: &Value) -> Value {
+    pub(crate) fn open_assist(&mut self, session: &mut Session, input: &Value) -> Value {
         let facts_value = input["facts"].clone();
         let facts = crate::winmodel::Facts::from_value(&facts_value);
         let id = input["id"].as_str().unwrap_or_default().to_owned();
@@ -111,6 +111,7 @@ impl Service {
         let layout = input["layout"].as_array().cloned().unwrap_or_default();
         let state = crate::overview_model::compute_assist(&self.windows.read(),&facts,&id,&zone,&display,&layout);
         if state.is_null() { self.assist = None; self.assist_dirty = false; return json!({"state":null}); }
+        session.set_assist_places(&facts,&state);
         self.assist_generation = (self.assist_generation % 9_007_199_254_740_991) + 1;
         let token = self.assist_generation;
         self.assist = Some(Assist { token,id,zone,display,layout,facts_value,facts,sent:state.clone() });
@@ -132,13 +133,14 @@ impl Service {
             }
         }
     }
-    pub(crate) fn assist_effects(&mut self) -> Vec<Value> {
+    pub(crate) fn assist_effects(&mut self, session: &mut Session) -> Vec<Value> {
         self.assist_dirty = false;
         let Some(assist) = self.assist.as_mut() else { return Vec::new() };
         let state = crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout);
         if state == assist.sent { return Vec::new(); }
         let token = assist.token;
         assist.sent = state.clone();
+        if !state.is_null() { session.set_assist_places(&assist.facts,&state); }
         if state.is_null() { self.assist = None; }
         vec![json!({"kind":"snapAssistState","token":token,"state":state})]
     }

@@ -432,34 +432,55 @@ fn snap_assist_tracks_native_revisions_facts_and_generation_without_polling() {
     session.call("snap",&[facts.clone(),json!("notes"),json!("left")]).unwrap();
     let shared = session.desktop_service();
     let args = json!({"id":"notes","zone":"left","display":1,"layout":[],"facts":facts});
-    let opened = shared.borrow_mut().open_assist(&args);
+    let opened = shared.borrow_mut().open_assist(&mut session,&args);
     let token = opened["token"].as_u64().unwrap();
     assert_eq!(opened["state"]["list"],json!(["files"]));
     shared.borrow_mut().effects();
-    assert!(shared.borrow_mut().assist_effects().is_empty());
+    assert!(shared.borrow_mut().assist_effects(&mut session).is_empty());
+    {
+        let reader = session.reader(); let state = reader.read(); let place = state.overview_place("files").unwrap();
+        assert_eq!(place.dx,opened["state"]["places"]["files"]["x"].as_f64().unwrap()-80.);
+        assert_eq!(place.dy,opened["state"]["places"]["files"]["y"].as_f64().unwrap()-90.);
+    }
     call(&mut session,"setFrame",&[json!("files"),json!({"x":80,"y":90,"w":700,"h":500})]);
     assert!(shared.borrow().invalidated());
     shared.borrow_mut().effects();
-    let effects = shared.borrow_mut().assist_effects();
+    let effects = shared.borrow_mut().assist_effects(&mut session);
     assert_eq!(effects.len(),1);
     assert_eq!(effects[0]["token"],token);
     assert_ne!(effects[0]["state"]["places"]["files"],opened["state"]["places"]["files"]);
-    assert!(shared.borrow_mut().assist_effects().is_empty(),"unchanged state is not republished");
+    shared.borrow_mut().effects();
+    assert!(shared.borrow_mut().assist_effects(&mut session).is_empty(),"unchanged state is not republished");
     assert!(!shared.borrow().invalidated(),"the service becomes idle after handling the revision");
     let mut new_facts = facts.clone();
     new_facts["displays"][0]["work"]["w"] = json!(800);
     shared.borrow_mut().assist_facts(&new_facts);
     assert!(shared.borrow().invalidated(),"theme geometry schedules a native update");
     shared.borrow_mut().effects();
-    assert_eq!(shared.borrow_mut().assist_effects()[0]["state"]["area"]["w"],400);
+    assert_eq!(shared.borrow_mut().assist_effects(&mut session)[0]["state"]["area"]["w"],400);
     shared.borrow_mut().close_assist(token + 1);
-    assert!(shared.borrow_mut().open_assist(&args)["token"].as_u64().unwrap() > token);
+    assert!(shared.borrow_mut().open_assist(&mut session,&args)["token"].as_u64().unwrap() > token);
     shared.borrow_mut().close_assist(token);
     call(&mut session,"close",&[json!("notes")]);
     shared.borrow_mut().effects();
-    let closed = shared.borrow_mut().assist_effects();
+    let closed = shared.borrow_mut().assist_effects(&mut session);
     assert_eq!(closed.len(),1);
     assert_ne!(closed[0]["token"],token);
     assert!(closed[0]["state"].is_null());
-    assert!(shared.borrow_mut().assist_effects().is_empty());
+    assert!(shared.borrow_mut().assist_effects(&mut session).is_empty());
+}
+
+#[test]
+fn native_assist_transforms_are_relative_to_a_maximized_windows_work_area() {
+    let mut session = Session::default();
+    call(&mut session,"open",&[json!({"app":"files","frame":{"x":100,"y":100,"w":400,"h":300}})]);
+    call(&mut session,"toggleMaximize",&[json!("files")]);
+    let facts = crate::winmodel::Facts::from_value(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,
+        "work":{"x":50,"y":28,"w":900,"h":600},"main":true}],"apps":{}}));
+    let layout = json!({"places":{"files":{"x":310,"y":150,"scale":0.4},"missing":{"x":1,"y":2,"scale":0.5}}});
+    session.set_assist_places(&facts,&layout);
+    let reader = session.reader(); let state = reader.read();
+    let place = state.overview_place("files").unwrap();
+    assert_eq!((place.dx,place.dy,place.scale),(260.,122.,0.4));
+    assert!(state.overview_place("missing").is_none());
 }

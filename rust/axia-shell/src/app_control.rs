@@ -47,9 +47,10 @@ impl Controller {
     }
     pub fn request(&mut self, input: &Value) -> Value {
         if input["cmd"] == "snapAssistOpen" {
-            let Some(windows) = &self.windows else { return json!({"state":null}); };
+            let Some(windows) = &mut self.windows else { return json!({"state":null}); };
             if !windows.resident() { return json!({"state":null}); }
-            return windows.desktop_service().borrow_mut().open_assist(input);
+            let service = windows.desktop_service();
+            return service.borrow_mut().open_assist(windows,input);
         }
         if input["cmd"] == "snapAssistClose" {
             let Some(windows) = &self.windows else { return json!({"ok":false}); };

@@ -1194,7 +1194,8 @@ impl Session {
                 self.queue_service_effects(service.effects());
                 let metadata = self.catalog_store().read().clone();
                 self.queue_service_effects(service.overview_effects(&metadata));
-                self.queue_service_effects(service.assist_effects());
+                let assist = service.assist_effects(self);
+                self.queue_service_effects(assist);
             }
         }
         let restore = self.core.restore.borrow().clone();
@@ -1350,6 +1351,22 @@ impl Session {
             Ok((reply, changed)) => (Ok(reply), changed),
             Err(error) => (Err(error), false),
         })
+    }
+
+    pub(crate) fn set_assist_places(&mut self, facts: &Facts, layout: &Value) {
+        self.core.state.update(|state| {
+            let next = layout["places"].as_object().into_iter().flatten().filter_map(|(id,p)| {
+                let window = state.find(id).map(|index| &state.wins[index])?;
+                let original = window.rect();
+                let drawn = if window.on("maximized") { facts.work(facts.display_for(original)).unwrap_or(original) } else { original };
+                let (x,y,scale) = (p["x"].as_f64()?,p["y"].as_f64()?,p["scale"].as_f64()?);
+                let (dx,dy) = (x-drawn.x,y-drawn.y);
+                (dx.is_finite() && dy.is_finite() && scale.is_finite() && scale > 0.).then(||(id.clone(),Place { dx,dy,scale }))
+            }).collect();
+            let changed = state.places != next;
+            if changed { state.places = next; }
+            ((),changed)
+        });
     }
 
     /// Typed native mutation. The response only updates the transitional SDK mirror;
