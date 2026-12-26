@@ -411,6 +411,33 @@ fn the_overview_the_session_owns_is_told_again_only_when_it_changes() {
 }
 
 #[test]
+fn native_overview_projection_publishes_changes_and_goes_idle_after_close() {
+    crate::native_view::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
+    let mut session = Session::default();
+    call(&mut session,"setDesktops",&[json!([1,2]),json!(1)]);
+    let service = session.desktop_service();
+    let reader = service.borrow().chrome_reader();
+    let changes = reader.subscribe();
+    let metadata = json!({"registry":[],"catalog":[]});
+    call(&mut session,"overviewOpen",&[Value::Null]);
+    service.borrow_mut().overview_now(&mut session,&metadata);
+    assert!(changes.take().is_some());
+    assert_eq!(reader.read().as_ref().unwrap()["activeDesktop"],1);
+    service.borrow_mut().overview_now(&mut session,&metadata);
+    assert!(!changes.pending());
+    call(&mut session,"setActiveDesktop",&[json!(2)]);
+    service.borrow_mut().overview_now(&mut session,&metadata);
+    assert!(changes.take().is_some(),"even empty desktops must update the selection");
+    assert_eq!(reader.read().as_ref().unwrap()["activeDesktop"],2);
+    call(&mut session,"overviewClose",&[]);
+    service.borrow_mut().overview_now(&mut session,&metadata);
+    assert!(changes.take().is_some());
+    assert!(reader.read().is_none());
+    service.borrow_mut().overview_now(&mut session,&metadata);
+    assert!(!changes.pending());
+}
+
+#[test]
 fn native_overview_places_follow_theme_geometry_and_fall_back_when_disabled() {
     crate::native_view::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
     let mut session = Session::default();

@@ -1,6 +1,6 @@
 //! Desktop persistence and theme hand-off belong to the context's window owner.
 use crate::winmodel::{AppCommand, Session, WindowState};
-use axia_state::{Reader, Subscription};
+use axia_state::{Reader, Store, Subscription};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -19,6 +19,7 @@ pub struct Service {
     surfaces: BTreeMap<i64, usize>,
     /// The Overview as JS was last told, so only a change is said again.
     overview_sent: Option<Value>,
+    chrome: Store<Option<Value>>,
     assist: Option<Assist>,
     assist_generation: u64,
     assist_dirty: bool,
@@ -59,6 +60,7 @@ impl Service {
             rtl: false,
             surfaces: BTreeMap::new(),
             overview_sent: None,
+            chrome: Store::default(),
             assist: None,
             assist_generation: 0,
             assist_dirty: false,
@@ -104,6 +106,7 @@ impl Service {
             state["nativePlaces"] = json!(native);
         }
         self.overview_sent = Some(state.clone());
+        self.publish_chrome();
         state
     }
     /// The Overview changed since JS was told (the windows moved, a desktop came or went): the effect
@@ -136,6 +139,7 @@ impl Service {
         self.assist_generation = (self.assist_generation % 9_007_199_254_740_991) + 1;
         let token = self.assist_generation;
         self.assist = Some(Assist { token,id,zone,display,layout,facts_value,facts,sent:state.clone() });
+        self.publish_chrome();
         self.assist_dirty = false;
         json!({"state":state,"token":token,"windowReply":window_reply})
     }
@@ -144,9 +148,11 @@ impl Service {
         self.assist = None;
         self.assist_dirty = false;
         // A normal Overview can have taken ownership before the assist's close arrives.
-        if self.windows.read().overview_owned().is_some() { return Some(Value::Null); }
+        if self.windows.read().overview_owned().is_some() { self.publish_chrome(); return Some(Value::Null); }
         // overviewClose clears the transforms and flag in the same model revision.
-        Some(session.call("overviewClose",&[json!({})]).unwrap_or(Value::Null))
+        let reply = session.call("overviewClose",&[json!({})]).unwrap_or(Value::Null);
+        self.publish_chrome();
+        Some(reply)
     }
     pub(crate) fn assist_active(&self) -> bool { self.assist.is_some() }
     pub(crate) fn assist_token(&self) -> Option<u64> { self.assist.as_ref().map(|assist|assist.token) }
@@ -154,12 +160,14 @@ impl Service {
     pub(crate) fn overview_chrome(&self) -> Option<Value> {
         let state = self.windows.read();
         if !state.overview() { return None; }
-        if state.overview_owned().is_some() { return self.overview_sent.clone().filter(Value::is_object); }
-        let assist = self.assist.as_ref()?;
-        let mut projection = assist.sent.clone();
-        projection["assistToken"] = json!(assist.token);
+        let mut projection = if state.overview_owned().is_some() { self.overview_sent.clone().filter(Value::is_object)? }
+            else { let assist = self.assist.as_ref()?; let mut projection = assist.sent.clone();
+                projection["assistToken"] = json!(assist.token); projection };
+        projection["activeDesktop"] = json!(state.active_desktop());
         Some(projection)
     }
+    fn publish_chrome(&self) { self.chrome.set(self.overview_chrome()); }
+    pub(crate) fn chrome_reader(&self) -> Reader<Option<Value>> { self.chrome.reader() }
     /// Handles a view action against the active generation, keeping the sequence in Rust.
     pub(crate) fn assist_action(&mut self, session: &mut Session, token: u64, op: &str, id: &str) -> Value {
         let Some(assist) = self.assist.as_ref().filter(|assist|assist.token == token) else { return json!({}); };
@@ -179,6 +187,7 @@ impl Service {
                 self.assist_generation = (self.assist_generation % 9_007_199_254_740_991) + 1;
                 assist.token = self.assist_generation;
                 effects.push(json!({"kind":"snapAssistState","token":token,"nextToken":assist.token,"state":next}));
+                self.publish_chrome();
                 return json!({"effects":effects});
             }
         } else if op != "backdrop" { return json!({}); }
@@ -224,7 +233,7 @@ impl Service {
         let token = assist.token;
         assist.sent = state.clone();
         if !state.is_null() { session.set_overview_places(&assist.facts,&state); }
-        if !state.is_null() { return vec![json!({"kind":"snapAssistState","token":token,"state":state})]; }
+        if !state.is_null() { self.publish_chrome(); return vec![json!({"kind":"snapAssistState","token":token,"state":state})]; }
         self.assist = None;
         if normal_open {
             let normal = self.overview_now(session,metadata);
@@ -232,6 +241,7 @@ impl Service {
                 json!({"kind":"overviewState","state":normal})];
         }
         let reply = session.call("overviewClose",&[json!({})]).unwrap_or(Value::Null);
+        self.publish_chrome();
         vec![json!({"kind":"snapAssistState","token":token,"state":null,"nativeClosed":true,"windowReply":reply})]
     }
     fn persist(&self, key: &str, value: &Value) -> Vec<Value> {

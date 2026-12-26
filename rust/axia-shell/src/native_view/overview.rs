@@ -33,6 +33,8 @@ struct Drag {
 pub(super) struct Overview {
     session: Option<crate::winmodel::Session>,
     appearance: Option<Rc<Value>>,
+    projection: Option<(axia_state::Reader<Option<Value>>, axia_state::Subscription)>,
+    native_model: bool,
     args: Value,
     /// The window under the pointer, and the card whose remove button shows.
     hover: Option<String>,
@@ -78,19 +80,21 @@ fn wallpaper(preferences: &Value) -> Value {
 
 impl Overview {
     pub(super) fn with_session(session: crate::winmodel::Session) -> Self {
-        Self { session: Some(session), ..Self::default() }
+        let reader = session.desktop_service().borrow().chrome_reader();
+        let changes = reader.subscribe();
+        Self { session: Some(session), projection: Some((reader,changes)), ..Self::default() }
     }
 
     /// Theme-specific wallpaper remains a fact; the session owns the geometry and labels.
     fn session_args(&self, input: &Value) -> Option<Value> {
         let session = self.session.as_ref()?;
-        let service = session.desktop_service();
-        let state = service.borrow().overview_chrome()?;
+        let state = self.projection.as_ref()?.0.read();
+        let state = state.as_ref()?;
         let windows = state["nativeChrome"].as_array()?.clone();
         let strip = if let Some(strip) = state["strip"].as_object() {
             let cards = strip.get("cards")?.as_array()?;
             let names = input["names"].as_array();
-            let active = session.reader().read().active_desktop();
+            let active = state["activeDesktop"].as_i64().unwrap_or_else(||session.reader().read().active_desktop());
             let mut result = Vec::with_capacity(cards.len());
             for (index,card) in cards.iter().enumerate() {
                 result.push(json!({"id":card["id"],"x":card["x"],"y":card["y"],"w":card["w"],"h":card["h"],
@@ -306,6 +310,9 @@ impl NativeApp for Overview {
     fn uses_shell_appearance(&self) -> bool {
         true
     }
+    fn invalidated(&self) -> bool {
+        self.native_model && self.projection.as_ref().is_some_and(|(_,changes)|changes.pending())
+    }
     fn uses_preferences(&self) -> bool { self.session.is_some() }
     fn sync_with_preferences(&mut self, input: &Value, preferences: &Value) -> Value {
         if input["args"]["nativeModel"] == true && input["args"]["nativeWallpaper"] == true {
@@ -321,8 +328,10 @@ impl NativeApp for Overview {
         let theme = self.theme(input);
         match input["cmd"].as_str() {
             Some("sync") => {
+                if let Some((_,changes)) = &self.projection { changes.take(); }
                 if input["args"].is_object() {
-                    self.args = if input["args"]["nativeModel"] == true {
+                    self.native_model = input["args"]["nativeModel"] == true;
+                    self.args = if self.native_model {
                         self.session_args(&input["args"]).unwrap_or(Value::Null)
                     } else { input["args"].clone() };
                 }

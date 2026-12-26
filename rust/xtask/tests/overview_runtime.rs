@@ -21,7 +21,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
             full = Some(image::open(path).unwrap().into_rgb8());
         });
         for flag in [
-            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeRows", "nativeMiniatures", "nativeMiniIcons", "nativeMiniCatalog", "nativeViewInput", "nativeLabels", "nativeLocaleChange", "nativeThemeFallback", "customThemeFallback", "nativeFallbackInput", "nativeOldHostFallback", "nativeSnapViewInput", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
+            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeRows", "nativeMiniatures", "nativeMiniIcons", "nativeMiniCatalog", "nativeViewInput", "nativeLiveUpdate", "nativeLiveFallback", "nativeLabels", "nativeLocaleChange", "nativeThemeFallback", "customThemeFallback", "nativeFallbackInput", "nativeOldHostFallback", "nativeSnapViewInput", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
             "dragMoves", "newDesktop", "snapChoice", "snapNativeRows", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativeOpen", "snapNativePick", "snapNativeModel", "nativeChromeOnly", "snapNextZone", "snapStaleIgnored", "snapEventuallyCloses", "snapSdkKey", "snapNativeCleanup", "snapExplicitCleanup", "snapAutoCleanup", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
@@ -108,6 +108,10 @@ async function run(){
  const nativeMiniatures=Array.isArray(o.strip?.cards[0]?.windows)&&ids.every(id=>o.strip.cards[0].windows.some(w=>w.id===id));
  const nativeMiniIcons=nativeMiniatures&&o.strip.cards[0].windows.every(w=>w.icon?.kind==='letter'&&w.icon.name===w.id);
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
+ const livePacketCount=chromePackets.length;
+ wm.setTitle(ids[0],'Live title');
+ const nativeLiveUpdate=await until(()=>[...chromeHandles].some(handle=>!!lord.nativeViews.findText(handle,'Live title')))&&chromePackets.length===livePacketCount;
+ wm.setTitle(ids[0],'One');await until(()=>[...chromeHandles].some(handle=>!!lord.nativeViews.findText(handle,'One')));
  settings.set({language:'pt'});
  const nativeLocaleChange=await until(()=>[...chromeHandles].some(handle=>!!lord.nativeViews.findText(handle,'Área de trabalho 1')));
  settings.set({language:'en'});await until(()=>[...chromeHandles].some(handle=>!!lord.nativeViews.findText(handle,'Desktop 1')));
@@ -120,6 +124,10 @@ async function run(){
  const currentOverview=overview.get(),packetCount=chromePackets.length;
  overview.set({...currentOverview,nativeViewModel:false});await sleep(100);
  const nativeOldHostFallback=chromePackets.slice(packetCount).some(p=>!p.nativeModel&&Array.isArray(p.windows));
+ overview.set(currentOverview);await sleep(100);
+ const liveFallbackCount=chromePackets.length;
+ overview.set({...currentOverview,nativeViewLive:false});await sleep(100);
+ const nativeLiveFallback=chromePackets.slice(liveFallbackCount).some(p=>p.nativeModel&&typeof p.revision==='number'&&'active' in p);
  overview.set(currentOverview);await sleep(100);
  const themePacketCount=chromePackets.length;
  overview.set({...currentOverview,nativeViewTheme:false});await sleep(100);
@@ -203,11 +211,11 @@ async function run(){
  trackPlaces=false;
  lord.nativeApps.request=nativeRequest;
  lord.windowList.call=oldWindowCall;
- const nativeViewInput=chromePackets.some(p=>p.nativeModel===true&&p.nativeWallpaper===true&&!('names' in p)&&!('wallpaper' in p)&&!('windows' in p)&&!('strip' in p));
+ const nativeViewInput=chromePackets.some(p=>p.nativeModel===true&&p.nativeWallpaper===true&&!('revision' in p)&&!('active' in p)&&!('names' in p)&&!('wallpaper' in p)&&!('windows' in p)&&!('strip' in p));
  const nativeFallbackInput=chromePackets.some(p=>!p.nativeModel&&Array.isArray(p.windows));
  const nativeSnapViewInput=chromePackets.some(p=>p.nativeModel===true&&!('names' in p)&&!('windows' in p));
  lord.nativeViews.mount=priorMount;lord.nativeViews.facts=priorFacts;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeRows,nativeMiniatures,nativeMiniIcons,nativeMiniCatalog,nativeViewInput,nativeLabels,nativeLocaleChange,nativeThemeFallback,customThemeFallback,nativeFallbackInput,nativeOldHostFallback,nativeSnapViewInput,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapNativeRows,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,nativeChromeOnly,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeRows,nativeMiniatures,nativeMiniIcons,nativeMiniCatalog,nativeViewInput,nativeLiveUpdate,nativeLiveFallback,nativeLabels,nativeLocaleChange,nativeThemeFallback,customThemeFallback,nativeFallbackInput,nativeOldHostFallback,nativeSnapViewInput,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapNativeRows,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,nativeChromeOnly,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

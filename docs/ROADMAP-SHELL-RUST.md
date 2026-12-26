@@ -1056,11 +1056,16 @@ Fatias de interface (cada uma completa, com seus chamadores):
       vinculada à sessão monta as janelas e a faixa diretamente da projeção Rust;
       a view também monta os rótulos traduzidos e escolhe o wallpaper do tema
       padrão diretamente das preferências e do catálogo nativos. O JavaScript
-      envia uma revisão; temas com catálogo próprio ainda fornecem seu wallpaper.
+      informa os dados específicos do tema; temas com catálogo próprio ainda
+      fornecem seu wallpaper. A view assina diretamente a projeção da sessão e
+      atualiza títulos, ícones, seleção e geometria sem uma revisão enviada pelo
+      React; o caminho anterior permanece disponível para hosts sem assinatura.
       Hosts antigos e temas sem dados completos continuam usando o formato anterior.
       A montagem e a negociação de compatibilidade são verificadas nos testes;
-      a integração verifica troca de idioma com a view aberta e catálogo próprio.
-      Passaram 1.056 testes da shell (11 ignorados), as integrações de Overview,
+      a integração verifica troca de idioma com a view aberta, catálogo próprio e
+      mudança de título sem novos fatos JS. Testes Rust cobrem seleção entre
+      desktops vazios, alterações equivalentes e o encerramento da projeção.
+      Passaram 1.057 testes da shell (11 ignorados), as integrações de Overview,
       atalhos e gestos e o build GPU=0. As novas capturas clara e escura também
       são idênticas byte a byte às da entrega anterior.
       As capturas headless antes e
