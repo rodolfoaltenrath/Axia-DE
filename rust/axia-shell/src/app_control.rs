@@ -124,7 +124,7 @@ impl Controller {
                     if !windows.resident() { return json!({"ok":false}); }
                     windows.update_theme_facts(&input["facts"],input["enabled"] != false);
                     let facts = if input["enabled"] == false { &Value::Null } else { &input["facts"] };
-                    return json!({"ok":windows.shell_scene().borrow_mut().set_snap_facts(facts,input["nativeAssist"] == true)});
+                    return json!({"ok":windows.shell_scene().borrow_mut().set_snap_facts(facts,input["nativeAssist"] == true,input["nativeOverview"] == true)});
                 },
                 "switcherStatus" => return windows.switcher_status(),
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),

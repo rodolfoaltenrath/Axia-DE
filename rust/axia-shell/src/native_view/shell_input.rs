@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub(super) enum Desktop { Arrow(bool), Add, Close }
-pub(super) enum Claim { Pass, Consumed, Active, Open { hold: i32, back: bool }, Window(crate::winmodel::AppCommand), CloseWindow, Snap(&'static str), Desktop(Desktop), Launch(&'static str) }
+pub(super) enum Claim { Pass, Consumed, Active, Open { hold: i32, back: bool }, Window(crate::winmodel::AppCommand), CloseWindow, Snap(&'static str), Overview(bool), Desktop(Desktop), Launch(&'static str) }
 pub(super) struct Input {
     preferences: Reader<Value>,
     changes: Subscription,
@@ -58,7 +58,7 @@ impl Input {
         if code==41 && letter==0 && flags & !1==modifier { return Some(Command::Cycle(flags & 1!=0)); }
         None
     }
-    pub(super) fn claim(&mut self, active: bool, code: i32, value: i32, key: &str, flags: i32, enabled: bool, snap_ready: bool) -> Claim {
+    pub(super) fn claim(&mut self, active: bool, code: i32, value: i32, key: &str, flags: i32, enabled: bool, snap_ready: bool, overview_ready: bool) -> Claim {
         let mask = Self::modifier_mask(code);
         let owned_key = self.taken.contains(&code);
         let owned_modifier = self.held_modifiers & mask != 0;
@@ -97,6 +97,11 @@ impl Input {
             }
         }
         if enabled && value==1 {
+            if overview_ready && !self.linux && mods == 2 && matches!(code,103|108) && self.preferences.read()["desktopArrows"] != false {
+                self.taken.insert(code);
+                self.held_modifiers |= mods;
+                return Claim::Overview(code==108);
+            }
             if self.linux && snap_ready && mods == 16 {
                 if let Some(dir) = Self::snap_direction(code) {
                     self.taken.insert(code);

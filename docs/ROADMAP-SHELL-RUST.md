@@ -1049,6 +1049,11 @@ Fatias de interface (cada uma completa, com seus chamadores):
       pelo serviço nativos. Testes verificam avanço, conclusão e rejeição de
       token antigo; a integração injeta um evento atrasado entre duas regiões e
       verifica que não há pedido JS de escolha ou de fechamento nesses caminhos.
+      No perfil tipo macOS, os atalhos físicos Ctrl+↑ e Ctrl+↓ abrem ou fecham
+      o Overview diretamente na sessão, inclusive a visão do aplicativo em foco.
+      A preferência `desktopArrows`, tela cheia, Snap Assist e temas sem a view
+      nativa continuam respeitados; o adaptador de teclas permanece para hosts
+      antigos e temas que não habilitam essa integração.
       **Teclas feitas:** a view nativa do Overview recebe as teclas (setas e Tab movem o contorno, Enter
       escolhe a janela contornada, Escape fecha); o `overview.jsx` deixou de ouvir `keydown` e de guardar o
       `hoverStore`, e o efeito `hover` deixou de existir.

@@ -1398,6 +1398,42 @@ impl Session {
         }
     }
 
+    /// Physical Overview shortcuts operate on the session, then publish only the view state.
+    pub(crate) fn toggle_native_overview(&mut self, app_only: bool) {
+        let open = self.reader().read().overview();
+        let service = self.desktop_service();
+        if open {
+            let token = service.borrow().assist_token();
+            if let Some(token) = token {
+                let reply = service.borrow_mut().close_assist(self,token).unwrap_or(Value::Null);
+                self.queue_service_effects(vec![json!({"kind":"snapAssistState","token":token,"state":null,"nativeClosed":true,"windowReply":reply})]);
+            }
+            if self.reader().read().overview() {
+                if let Ok(reply) = self.call("overviewClose",&[json!({})]) {
+                    self.queue_service_effects(vec![json!({"kind":"windowModel","reply":reply}),json!({"kind":"overviewState","state":null})]);
+                }
+            }
+            return;
+        }
+        if crate::app_control::switcher_source::current().0 { return; }
+        let metadata = self.catalog_store().read().clone();
+        let app = if app_only {
+            let reader = self.reader(); let windows = reader.read();
+            let Some(window) = windows.focused_window().and_then(|id|windows.window(id)) else { return; };
+            let at = axia_native::windows::WindowRef { id: window.id(), app: window.app(), title: window.title(), args: window.args() };
+            let registry = metadata["registry"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let catalog = metadata["catalog"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            json!(axia_native::windows::launcher_identity(&at,registry,catalog))
+        } else { Value::Null };
+        let Ok(reply) = self.call("overviewOpen",&[json!({}),app]) else { return; };
+        let state = service.borrow_mut().overview_now(self,&metadata);
+        if state.is_null() {
+            if let Ok(reply) = self.call("overviewClose",&[json!({})]) { self.queue_service_effects(vec![json!({"kind":"windowModel","reply":reply})]); }
+        } else {
+            self.queue_service_effects(vec![json!({"kind":"windowModel","reply":reply}),json!({"kind":"overviewState","state":state,"focus":true})]);
+        }
+    }
+
     /// Execute the physical shortcut using the already parsed theme facts.
     pub(crate) fn snap_key(&mut self, facts: &Facts, id: &str, direction: &str) -> Result<Value, String> {
         let args = [Value::Null, json!(id), json!(direction)];

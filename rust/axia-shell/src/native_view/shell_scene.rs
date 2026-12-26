@@ -59,6 +59,7 @@ pub(crate) struct Service {
     snap_facts: Option<crate::winmodel::Facts>,
     snap_facts_value: Value,
     native_assist: bool,
+    native_overview: bool,
     commands: crate::forcequit::App,
 }
 impl Service {
@@ -70,9 +71,10 @@ impl Service {
         let display_changes = displays.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
             opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
-            snap_facts: None, snap_facts_value: Value::Null, native_assist: false, commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
+            snap_facts: None, snap_facts_value: Value::Null, native_assist: false, native_overview: false, commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
-    pub(crate) fn set_snap_facts(&mut self, facts: &Value, native_assist: bool) -> bool {
+    pub(crate) fn set_snap_facts(&mut self, facts: &Value, native_assist: bool, native_overview: bool) -> bool {
+        self.native_overview = native_overview;
         if !facts["displays"].as_array().is_some_and(|v| !v.is_empty() && v.len() <= 16)
             || !facts["apps"].as_object().is_some_and(|v| v.len() <= 4096) {
             self.snap_facts = None;
@@ -455,7 +457,7 @@ impl Service {
         self.sync_input(owner);
         let nonce = self.opening.read().as_ref().map(|opening|opening.nonce);
         use super::shell_input::{Claim,Input};
-        match self.input.claim(nonce.is_some(),code,value,key,flags,enabled,self.snap_facts.is_some()) {
+        match self.input.claim(nonce.is_some(),code,value,key,flags,enabled,self.snap_facts.is_some(),self.native_overview) {
             Claim::Pass => return 0,
             Claim::Consumed => {},
             Claim::Launch(app) => {
@@ -467,6 +469,7 @@ impl Service {
                     owner.queue_service_effects(vec![json!({"kind":"shellCloseWindow","scene":self.generation(),"id":id})]);
                 }
             },
+            Claim::Overview(app_only) => owner.toggle_native_overview(app_only),
             Claim::Snap(dir) => {
                 let id = owner.reader().read().focused_window().map(str::to_owned);
                 if let (Some(id), Some(facts)) = (id,self.snap_facts.as_ref()) {

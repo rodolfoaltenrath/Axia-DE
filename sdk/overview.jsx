@@ -80,6 +80,7 @@ overviewBridge.perform = (effect) => {
     if (now) overview.set(null);
     return;
   }
+  if (effect.focus) clearTextFocus();
   overview.set(hydrate(effect.state));
 };
 overviewBridge.assist = (effect) => {

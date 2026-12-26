@@ -11,7 +11,7 @@ fn physical_shortcuts_ignore_the_stale_js_profile_and_respect_close_guards() {
     for mode in ["light", "dark"] {
         for width in [640, 1000] {
             let report = ui::run_ui(repo,"shell_launch",DRIVER,mode,width,"shell-launch.png");
-            for flag in ["staleProfile","files","settings","monitor","noRepeat","closeGuard","closeAllowed","snapGeometry","snapAssist","nativeSnap","nativeAssistOpen","nativeAssistDisabled","fallbackSnap",
+            for flag in ["staleProfile","files","settings","monitor","noRepeat","closeGuard","closeAllowed","snapGeometry","snapAssist","nativeSnap","nativeAssistOpen","nativeAssistDisabled","nativeOverviewKeys","nativeAppOverview","nativeOverviewPref","fallbackSnap",
                 "nativeOwnership","macosPasses","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{width}/{flag}: {report}");
             }
@@ -81,6 +81,15 @@ async function run(){
  lord.settings.state({cmd:'patch',patch:{shortcutProfile:'macos'}});
  const count=opened.length;await chord([125],18);await chord([125],23);await chord([29,42],1);
  const macosPasses=opened.length===count&&jsKeys.some(([code,value])=>code===18&&value===1);
+ setSnapAssistHook(()=>{},true);wm.focus('files');
+ const oldCall=lord.windowList.call.bind(lord.windowList);let overviewCalls=0;
+ lord.windowList.call=(op,...args)=>{if(op==='overviewOpen'||op==='overviewClose')overviewCalls++;return oldCall(op,...args);};
+ const keysBefore=jsKeys.length;await chord([29],103);const openedNative=await until(()=>!!overview.get());
+ await chord([29],103);const closedNative=await until(()=>!overview.get());
+ const nativeOverviewKeys=openedNative&&closedNative&&overviewCalls===0&&!jsKeys.slice(keysBefore).some(([code])=>code===103);
+ await chord([29],108);const nativeAppOverview=await until(()=>overview.get()?.app==='files');await chord([29],108);
+ lord.settings.state({cmd:'patch',patch:{desktopArrows:false}});await chord([29],103);const nativeOverviewPref=!overview.get();
+ lord.settings.state({cmd:'patch',patch:{desktopArrows:true}});lord.windowList.call=oldCall;setSnapAssistHook(value=>{assist=value;});
  settings.set({shortcutProfile:'linux'});await until(()=>shortcutTaken('Meta+ArrowRight'));
  configureWindows({apps:['files','settings','monitor'].map(id=>({id,name:id,Component:()=>null,Icon:()=>null})),nativeSnap:false});
  wm.snapKey=(...args)=>{snapCalls++;return oldSnapKey(...args);};
@@ -88,7 +97,7 @@ async function run(){
  wm.snapKey=oldSnapKey;
  probing=false;settingsBridge.perform=perform;
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
- console.log('shell_launch-observation '+JSON.stringify({staleProfile,files,settings:preferences,monitor,noRepeat,closeGuard,closeAllowed,snapGeometry,snapAssist,nativeSnap,nativeAssistOpen,nativeAssistDisabled,fallbackSnap,nativeOwnership,macosPasses,saved:!!saved?.ok,jsKeys,requests,opened}));
+ console.log('shell_launch-observation '+JSON.stringify({staleProfile,files,settings:preferences,monitor,noRepeat,closeGuard,closeAllowed,snapGeometry,snapAssist,nativeSnap,nativeAssistOpen,nativeAssistDisabled,nativeOverviewKeys,nativeAppOverview,nativeOverviewPref,fallbackSnap,nativeOwnership,macosPasses,saved:!!saved?.ok,jsKeys,requests,opened}));
 }
 setTimeout(()=>run().catch(error=>console.error('shell_launch driver: '+(error.stack||error))),200);
 "#;
