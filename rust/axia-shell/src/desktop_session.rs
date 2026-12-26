@@ -18,6 +18,20 @@ pub struct Service {
     surfaces: BTreeMap<i64, usize>,
     /// The Overview as JS was last told, so only a change is said again.
     overview_sent: Option<Value>,
+    assist: Option<Assist>,
+    assist_generation: u64,
+    assist_dirty: bool,
+}
+
+struct Assist {
+    token: u64,
+    id: String,
+    zone: String,
+    display: Value,
+    layout: Vec<Value>,
+    facts_value: Value,
+    facts: crate::winmodel::Facts,
+    sent: Value,
 }
 
 fn surface(value: &Value) -> Option<i64> {
@@ -41,6 +55,9 @@ impl Service {
             rtl: false,
             surfaces: BTreeMap::new(),
             overview_sent: None,
+            assist: None,
+            assist_generation: 0,
+            assist_dirty: false,
         }
     }
     pub(crate) fn bind_settings(&mut self, home: &str) {
@@ -85,6 +102,46 @@ impl Service {
         }
         vec![json!({"kind":"overviewState","state":state})]
     }
+    pub(crate) fn open_assist(&mut self, input: &Value) -> Value {
+        let facts_value = input["facts"].clone();
+        let facts = crate::winmodel::Facts::from_value(&facts_value);
+        let id = input["id"].as_str().unwrap_or_default().to_owned();
+        let zone = input["zone"].as_str().unwrap_or_default().to_owned();
+        let display = input["display"].clone();
+        let layout = input["layout"].as_array().cloned().unwrap_or_default();
+        let state = crate::overview_model::compute_assist(&self.windows.read(),&facts,&id,&zone,&display,&layout);
+        if state.is_null() { self.assist = None; self.assist_dirty = false; return json!({"state":null}); }
+        self.assist_generation = (self.assist_generation % 9_007_199_254_740_991) + 1;
+        let token = self.assist_generation;
+        self.assist = Some(Assist { token,id,zone,display,layout,facts_value,facts,sent:state.clone() });
+        self.assist_dirty = false;
+        json!({"state":state,"token":token})
+    }
+    pub(crate) fn close_assist(&mut self, token: u64) {
+        if self.assist.as_ref().is_some_and(|assist|assist.token == token) {
+            self.assist = None;
+            self.assist_dirty = false;
+        }
+    }
+    pub(crate) fn assist_facts(&mut self, facts: &Value) {
+        if let Some(assist) = self.assist.as_mut() {
+            if assist.facts_value != *facts {
+                assist.facts_value = facts.clone();
+                assist.facts = crate::winmodel::Facts::from_value(facts);
+                self.assist_dirty = true;
+            }
+        }
+    }
+    pub(crate) fn assist_effects(&mut self) -> Vec<Value> {
+        self.assist_dirty = false;
+        let Some(assist) = self.assist.as_mut() else { return Vec::new() };
+        let state = crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout);
+        if state == assist.sent { return Vec::new(); }
+        let token = assist.token;
+        assist.sent = state.clone();
+        if state.is_null() { self.assist = None; }
+        vec![json!({"kind":"snapAssistState","token":token,"state":state})]
+    }
     fn persist(&self, key: &str, value: &Value) -> Vec<Value> {
         if let Some((home, _, _)) = &self.settings {
             crate::settings::with(home, |s| {
@@ -94,7 +151,7 @@ impl Service {
         } else { vec![json!({"kind":"settings","patch":{key:value}})] }
     }
     pub fn invalidated(&self) -> bool {
-        self.changes.pending() || self.frames.as_ref().is_some_and(|frames| frames.pending()) || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
+        self.assist_dirty || self.changes.pending() || self.frames.as_ref().is_some_and(|frames| frames.pending()) || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
             || self.locale.as_ref().is_some_and(|(_, changes)| changes.pending())
     }
     fn index(&self, id: Option<i64>) -> usize {

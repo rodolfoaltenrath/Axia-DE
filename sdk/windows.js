@@ -120,7 +120,7 @@ function facts() {
 // keyboard events. The native input owner can reuse them between updates.
 export function syncNativeSnapFacts() {
   if (typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__) return;
-  try { lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', facts: nativeSnap ? facts() : null })); } catch (e) { /* old hosts keep the JS path */ }
+  try { lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, facts: facts() })); } catch (e) { /* old hosts keep the JS path */ }
 }
 // A changed window comes as a new object, but its parts that didn't change (args, restore, pip…) keep
 // the objects they had: an app's AppHost and effects see a new `args` only when its content changed.

@@ -189,8 +189,8 @@ pub struct WindowState {
     desktops: Vec<i64>,
     active: i64,
     overview: bool,
-    /// The Overview the session works out itself (overview_model.rs), and for which app: the Snap
-    /// Assist one, which JS draws, has `overview` alone.
+    /// The normal Overview and its app filter. Snap Assist's lifecycle is held by the desktop
+    /// service, while `overview` still provides its compatibility presentation flag.
     overview_owned: Option<Option<String>>,
     /// Where the Overview draws each window smaller: the translation from its frame and the scale.
     places: std::collections::BTreeMap<String, Place>,
@@ -1194,6 +1194,7 @@ impl Session {
                 self.queue_service_effects(service.effects());
                 let metadata = self.catalog_store().read().clone();
                 self.queue_service_effects(service.overview_effects(&metadata));
+                self.queue_service_effects(service.assist_effects());
             }
         }
         let restore = self.core.restore.borrow().clone();
@@ -1293,6 +1294,9 @@ impl Session {
             .into_iter().flatten().reduce(f64::min)
     }
     pub(crate) fn service_pending(&self) -> bool { !self.core.effects.borrow().is_empty() }
+    pub(crate) fn update_assist_facts(&self, facts: &Value) {
+        if let Some(service) = self.core.desktops.borrow().as_ref() { service.borrow_mut().assist_facts(facts); }
+    }
     pub(crate) fn take_service_effects(&self) -> Option<Value> {
         let mut effects = self.core.effects.borrow_mut();
         effects.retain(|effect|effect["kind"]!="powerSend" || self.core.shell_scene.borrow().as_ref().is_some_and(|scene|scene.borrow().power_allows(effect)));

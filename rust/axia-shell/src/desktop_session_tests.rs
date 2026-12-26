@@ -415,9 +415,51 @@ fn an_overview_js_draws_is_not_the_sessions_and_closing_it_the_old_way_clears_bo
     let mut session = Session::default();
     call(&mut session, "setOverview", &[json!(true)]);
     assert!(session.reader().read().overview());
-    assert!(session.reader().read().overview_owned().is_none(), "Snap Assist's Overview stays JS's");
+    assert!(session.reader().read().overview_owned().is_none(), "setOverview does not create a normal Overview");
     call(&mut session, "overviewOpen", &[json!("notes")]);
     assert_eq!(session.reader().read().overview_owned(), Some(Some("notes")));
     call(&mut session, "setOverview", &[json!(false)]);
     assert!(session.reader().read().overview_owned().is_none());
+}
+
+#[test]
+fn snap_assist_tracks_native_revisions_facts_and_generation_without_polling() {
+    let mut session = Session::default();
+    call(&mut session,"open",&[json!({"app":"notes","frame":{"x":20,"y":40,"w":300,"h":200}})]);
+    call(&mut session,"open",&[json!({"app":"files","frame":{"x":80,"y":90,"w":300,"h":200}})]);
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,
+        "work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    session.call("snap",&[facts.clone(),json!("notes"),json!("left")]).unwrap();
+    let shared = session.desktop_service();
+    let args = json!({"id":"notes","zone":"left","display":1,"layout":[],"facts":facts});
+    let opened = shared.borrow_mut().open_assist(&args);
+    let token = opened["token"].as_u64().unwrap();
+    assert_eq!(opened["state"]["list"],json!(["files"]));
+    shared.borrow_mut().effects();
+    assert!(shared.borrow_mut().assist_effects().is_empty());
+    call(&mut session,"setFrame",&[json!("files"),json!({"x":80,"y":90,"w":700,"h":500})]);
+    assert!(shared.borrow().invalidated());
+    shared.borrow_mut().effects();
+    let effects = shared.borrow_mut().assist_effects();
+    assert_eq!(effects.len(),1);
+    assert_eq!(effects[0]["token"],token);
+    assert_ne!(effects[0]["state"]["places"]["files"],opened["state"]["places"]["files"]);
+    assert!(shared.borrow_mut().assist_effects().is_empty(),"unchanged state is not republished");
+    assert!(!shared.borrow().invalidated(),"the service becomes idle after handling the revision");
+    let mut new_facts = facts.clone();
+    new_facts["displays"][0]["work"]["w"] = json!(800);
+    shared.borrow_mut().assist_facts(&new_facts);
+    assert!(shared.borrow().invalidated(),"theme geometry schedules a native update");
+    shared.borrow_mut().effects();
+    assert_eq!(shared.borrow_mut().assist_effects()[0]["state"]["area"]["w"],400);
+    shared.borrow_mut().close_assist(token + 1);
+    assert!(shared.borrow_mut().open_assist(&args)["token"].as_u64().unwrap() > token);
+    shared.borrow_mut().close_assist(token);
+    call(&mut session,"close",&[json!("notes")]);
+    shared.borrow_mut().effects();
+    let closed = shared.borrow_mut().assist_effects();
+    assert_eq!(closed.len(),1);
+    assert_ne!(closed[0]["token"],token);
+    assert!(closed[0]["state"].is_null());
+    assert!(shared.borrow_mut().assist_effects().is_empty());
 }

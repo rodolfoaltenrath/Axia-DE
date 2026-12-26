@@ -43,27 +43,21 @@ export const overview = createStore(null);
 // What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
 const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)) });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
-function assistState(a) {
+function startAssist(a) {
   if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
-  const result = nativeAppRequest(lord.nativeApps, { cmd: 'snapAssistCompute', id: a.id, zone: a.zone,
-    display: a.display.id, layout: a.layout || [], facts: windowModelFacts() }).result;
-  return result ? { ...hydrate(result), assist: { ...a, target: result.target } } : null;
+  const reply = nativeAppRequest(lord.nativeApps, { cmd: 'snapAssistOpen', id: a.id, zone: a.zone,
+    display: a.display.id, layout: a.layout || [], facts: windowModelFacts() });
+  return reply.state ? { ...hydrate(reply.state), assist: { ...a, token: reply.token, target: reply.state.target } } : null;
 }
 function openSnapAssist(a) {
   if (blocked() || overview.get()) return;
-  const o = assistState(a);
+  const o = startAssist(a);
   if (!o) return;
   clearTextFocus();
   overviewShowing.set(true);
   overview.set(o);
 }
-// The session keeps its own Overview up to date and says so (overviewBridge); only Snap Assist's is JS's.
-const refresh = () => {
-  const o = overview.get();
-  if (!o?.assist) return;
-  const next = assistState(o.assist);
-  if (next) overview.set(next); else closeOverview();
-};
+// Both the normal Overview and Snap Assist receive changes from the session.
 // the session draws the windows smaller: it only needs where
 overview.subscribe((o) => {
   const places = {};
@@ -84,9 +78,12 @@ overviewBridge.perform = (effect) => {
   }
   overview.set(hydrate(effect.state));
 };
-windows.subscribe(refresh);
-activeDesktop.subscribe(refresh);
-desktopList.subscribe(refresh);
+overviewBridge.assist = (effect) => {
+  const current = overview.get();
+  if (!current?.assist || current.assist.token !== effect.token) return;
+  if (!effect.state) { closeOverview(); return; }
+  overview.set({ ...hydrate(effect.state), assist: { ...current.assist, target: effect.state.target } });
+};
 
 // A fullscreen Linux app is presented above every layer: the overview wouldn't be seen.
 const blocked = () => typeof lord !== 'undefined' && !!lord.wayland?.fullscreen?.();
@@ -101,7 +98,9 @@ export function openOverview({ app = null } = {}) {
   overview.set(hydrate(r));
 }
 export function closeOverview() {
-  if (!overview.get()) return;
+  const current = overview.get();
+  if (!current) return;
+  if (current.assist) nativeAppRequest(lord.nativeApps, { cmd: 'snapAssistClose', token: current.assist.token });
   sessionOverview('overviewClose');
   overview.set(null);
 }

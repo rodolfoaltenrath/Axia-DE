@@ -46,6 +46,17 @@ impl Controller {
         self.windows.as_ref().and_then(Session::take_service_effects)
     }
     pub fn request(&mut self, input: &Value) -> Value {
+        if input["cmd"] == "snapAssistOpen" {
+            let Some(windows) = &self.windows else { return json!({"state":null}); };
+            if !windows.resident() { return json!({"state":null}); }
+            return windows.desktop_service().borrow_mut().open_assist(input);
+        }
+        if input["cmd"] == "snapAssistClose" {
+            let Some(windows) = &self.windows else { return json!({"ok":false}); };
+            if !windows.resident() { return json!({"ok":false}); }
+            windows.desktop_service().borrow_mut().close_assist(input["token"].as_u64().unwrap_or(0));
+            return json!({"ok":true});
+        }
         if input["cmd"] == "snapAssistPick" {
             let Some(windows) = &mut self.windows else { return json!({"result":null}); };
             if !windows.resident() { return json!({"result":null}); }
@@ -109,7 +120,9 @@ impl Controller {
             match input["cmd"].as_str().unwrap() {
                 "shellSnapFacts" => {
                     if !windows.resident() { return json!({"ok":false}); }
-                    return json!({"ok":windows.shell_scene().borrow_mut().set_snap_facts(&input["facts"])});
+                    windows.update_assist_facts(&input["facts"]);
+                    let facts = if input["enabled"] == false { &Value::Null } else { &input["facts"] };
+                    return json!({"ok":windows.shell_scene().borrow_mut().set_snap_facts(facts)});
                 },
                 "switcherStatus" => return windows.switcher_status(),
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),
