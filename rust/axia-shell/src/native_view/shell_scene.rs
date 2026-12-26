@@ -66,6 +66,9 @@ pub(crate) struct Service {
     backdrop: Option<Mount>,
     backdrop_source: Reader<Option<Value>>,
     backdrop_changes: Subscription,
+    overview_registration: Option<u64>,
+    overview_generation: u64,
+    overview_mount: Option<Mount>,
     commands: crate::forcequit::App,
 }
 impl Service {
@@ -81,6 +84,7 @@ impl Service {
             opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
             snap_facts: None, snap_facts_value: Value::Null, native_assist: false, native_overview: false, gesture_overview: false,
             backdrop_anchor: None, backdrop_generation: 0, backdrop: None, backdrop_source, backdrop_changes,
+            overview_registration: None, overview_generation: 0, overview_mount: None,
             commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
     pub(crate) fn set_gesture_overview(&mut self, enabled: bool) { self.gesture_overview = enabled; }
@@ -110,6 +114,8 @@ impl Service {
         self.hud = None;
         self.backdrop = None;
         self.backdrop_anchor = None;
+        self.overview_registration = None;
+        self.overview_mount = None;
         self.identify = None;
         self.display_confirm = None;
         self.close_control(owner);
@@ -195,6 +201,50 @@ impl Service {
             self.backdrop = Some(Mount {nonce:token,handle,node});
         }
         if let Some(mount) = &self.backdrop { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
+    }
+    pub(crate) fn overview_register(&mut self) -> Option<u64> {
+        if !self.root_live() { return None; }
+        self.overview_mount = None;
+        self.overview_generation = (self.overview_generation % 9_007_199_254_740_991) + 1;
+        let token = self.overview_generation;
+        self.overview_registration = Some(token);
+        Some(token)
+    }
+    pub(crate) fn overview_unregister(&mut self, token: u64) -> bool {
+        if self.overview_registration != Some(token) { return false; }
+        self.overview_mount = None;
+        self.overview_registration = None;
+        true
+    }
+    fn overview_wanted(&self) -> bool {
+        self.overview_registration.is_some() && self.backdrop_source.read().as_ref().is_some_and(super::overview::resident_ready)
+    }
+    pub(crate) fn overview_status(&self) -> Value {
+        let mount = self.overview_mount.as_ref().filter(|mount|mount.node.live());
+        json!({"registered":self.root_live() && self.overview_registration.is_some(),
+            "handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0)})
+    }
+    fn sync_overview(&mut self, owner: &Session) {
+        let wanted = self.overview_wanted();
+        if self.overview_mount.as_ref().is_some_and(|mount| !wanted || Some(mount.nonce)!=self.overview_registration
+            || !mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle))) { self.overview_mount = None; }
+        if wanted && self.overview_mount.is_none() {
+            let Some(layer) = self.layer(40) else { return; };
+            let id = scene::create(scene::VIEW);
+            let Some(node) = Node::bind(id) else { scene::destroy(id); return; };
+            use scene::Prop::{Num,Str};
+            let props = [("position",Str("absolute".into())),("left",Num(0.)),("top",Num(0.)),
+                ("width",Str("100%".into())),("height",Str("100%".into())),("pointerEvents",Str("box-none".into()))];
+            scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+            if !scene::insert(layer,id,0) { scene::destroy(id); return; }
+            let (assets,home) = super::resource_roots();
+            let mut host = Host::new(id,Box::new(super::overview::Overview::with_session(owner.clone())),&assets,home.as_deref());
+            host.bind_locale(home.as_deref().unwrap_or(""),&assets);
+            host.facts(json!({"focused":true,"args":{"nativeModel":true,"nativeWallpaper":true}}));
+            let handle = super::register_host(host,Some(self.owner.clone()));
+            self.overview_mount = Some(Mount {nonce:self.overview_registration.unwrap(),handle,node});
+        }
+        if let Some(mount) = &self.overview_mount { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
     }
     pub(crate) fn power_opened(&self) -> bool { self.root_live() && self.power.opened() }
     pub(crate) fn powerbox_opened(&self) -> bool { self.root_live() && crate::launcher::powerbox::native_key().is_some() }
@@ -605,6 +655,8 @@ impl Service {
             self.hud = None;
             self.backdrop = None;
             self.backdrop_anchor = None;
+            self.overview_registration = None;
+            self.overview_mount = None;
             self.identify = None;
             self.display_confirm = None;
             self.close_control(owner);
@@ -618,6 +670,7 @@ impl Service {
         }
         self.sync_display_confirm(owner);
         self.sync_backdrop(owner);
+        self.sync_overview(owner);
         self.sync_control(owner);
         self.sync_powerbox(owner);
         let power_layer = if self.power.opened() { self.layer(60) } else { None };
@@ -670,6 +723,8 @@ impl Service {
         let backdrop_pending = self.backdrop_changes.pending() || self.backdrop_anchor.is_some_and(|(node,_)|!self.backdrop_anchor_live(node))
             || self.backdrop_anchor.is_some() && (self.backdrop_source.read().is_some() != self.backdrop.is_some()
                 || self.backdrop.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle))));
-        self.root.is_some() && (backdrop_pending || control_pending || powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
+        let overview_pending = self.overview_wanted() != self.overview_mount.is_some()
+            || self.overview_mount.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
+        self.root.is_some() && (overview_pending || backdrop_pending || control_pending || powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
     }
 }

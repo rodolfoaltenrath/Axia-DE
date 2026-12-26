@@ -1060,6 +1060,11 @@ Fatias de interface (cada uma completa, com seus chamadores):
       fornecem seu wallpaper. A view assina diretamente a projeção da sessão e
       atualiza títulos, ícones, seleção e geometria sem uma revisão enviada pelo
       React; o caminho anterior permanece disponível para hosts sem assinatura.
+      Com dados nativos completos e o catálogo padrão, a sessão também monta e
+      remove o chrome na camada de overlay; o componente do tema só registra a
+      integração e continua apresentando o fallback para metadados incompletos,
+      catálogos próprios e hosts antigos. A view usa proprietário fraco e os
+      pedidos de fechar janela continuam atravessando as guardas existentes.
       O fundo sob as janelas, incluindo área, escurecimento, mensagem de desktop
       vazio e fechamento normal ou do Snap Assist, é uma view Rust que assina a
       mesma projeção. O tema registra uma âncora para preservar a ordem de camadas;
@@ -1072,7 +1077,8 @@ Fatias de interface (cada uma completa, com seus chamadores):
       a integração verifica troca de idioma com a view aberta, catálogo próprio e
       mudança de título sem novos fatos JS. Testes Rust cobrem seleção entre
       desktops vazios, alterações equivalentes e o encerramento da projeção.
-      Passaram 1.061 testes da shell (11 ignorados), as integrações de Overview,
+      Passaram 1.065 testes da shell (11 ignorados), incluindo o fechamento com
+      guarda, as integrações de Overview,
       atalhos e gestos e o build GPU=0. As novas capturas clara e escura também
       são idênticas byte a byte às da entrega anterior.
       As capturas headless antes e

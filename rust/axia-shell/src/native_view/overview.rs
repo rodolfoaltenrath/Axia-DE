@@ -1,9 +1,9 @@
 //! The Overview's chrome: the strip of desktops along the top, the title above each window, the outline
-//! of the window under the pointer or the keys, and what is dragged. The shell mounts it (`shell:overview`,
-//! sdk/overview.jsx) over a full-screen node above the windows, which the Overview has drawn smaller:
-//! JS says where each one goes (`args`), and this draws that and answers the pointer. In the session,
-//! window selection, desktop commands and Snap Assist actions mutate the native owner; guarded window
-//! closes and unbound views still use `{"kind":"overview","op":…}` effects. The arrows and Tab
+//! of the window under the pointer or the keys, and what is dragged. The session mounts it above the
+//! windows when the native projection is complete; compatibility hosts mount it through sdk/overview.jsx
+//! and may provide the places in `args`. Window selection, desktop commands and Snap Assist actions
+//! mutate the native owner; guarded closes use the shell's close effect and unbound views retain their
+//! `{"kind":"overview","op":…}` effects. The arrows and Tab
 //! move the outline, Enter goes to the outlined window and Escape closes the Overview.
 //!
 //! `args`: `windows: [{id, title, icon, x, y, w, h, ly, lh, maximized}]` (the places, in view
@@ -31,7 +31,7 @@ struct Drag {
 
 #[derive(Default)]
 pub(super) struct Overview {
-    session: Option<crate::winmodel::Session>,
+    session: Option<crate::winmodel::WeakSession>,
     appearance: Option<Rc<Value>>,
     projection: Option<(axia_state::Reader<Option<Value>>, axia_state::Subscription)>,
     native_model: bool,
@@ -50,6 +50,15 @@ pub(super) struct Overview {
 fn hit(r: &Value, x: f64, y: f64) -> bool {
     let (rx, ry, rw, rh) = (r["x"].as_f64().unwrap_or(0.), r["y"].as_f64().unwrap_or(0.), r["w"].as_f64().unwrap_or(0.), r["h"].as_f64().unwrap_or(0.));
     x >= rx && x < rx + rw && y >= ry && y < ry + rh
+}
+
+/// A resident view cannot fill gaps from the JavaScript window or theme mirrors.
+pub(super) fn resident_ready(state: &Value) -> bool {
+    if state["nativePlaces"] != true && !state["assistToken"].is_u64() { return false; }
+    if !state["nativeChrome"].as_array().is_some_and(|rows|rows.iter().all(|row|row["title"].is_string() && row["icon"].is_object())) { return false; }
+    if state["strip"].is_null() { return true; }
+    state["strip"]["cards"].as_array().is_some_and(|cards|cards.iter().all(|card|
+        card["windows"].as_array().is_some_and(|windows|windows.iter().all(|window|window["icon"].is_object()))))
 }
 
 fn effect(op: &str, extra: Value) -> Value {
@@ -82,12 +91,12 @@ impl Overview {
     pub(super) fn with_session(session: crate::winmodel::Session) -> Self {
         let reader = session.desktop_service().borrow().chrome_reader();
         let changes = reader.subscribe();
-        Self { session: Some(session), projection: Some((reader,changes)), ..Self::default() }
+        Self { session: Some(session.downgrade()), projection: Some((reader,changes)), ..Self::default() }
     }
 
     /// Theme-specific wallpaper remains a fact; the session owns the geometry and labels.
     fn session_args(&self, input: &Value) -> Option<Value> {
-        let session = self.session.as_ref()?;
+        let session = self.session.as_ref()?.upgrade()?;
         let state = self.projection.as_ref()?.0.read();
         let state = state.as_ref()?;
         let windows = state["nativeChrome"].as_array()?.clone();
@@ -107,16 +116,23 @@ impl Overview {
 
     /// Returns None for an unbound compatibility view.
     fn native_action(&mut self, op: &str, id: &Value, over: &Value) -> Option<Value> {
-        let session = self.session.as_mut()?;
+        let mut session = self.session.as_ref()?.upgrade()?;
         let reader = session.reader();
         let state = reader.read();
+        let shown = |id: &str| self.args["windows"].as_array().is_some_and(|list|list.iter().any(|w|w["id"]==id))
+            && state.window(id).is_some_and(|w|w.desktop()==state.active_desktop() && !w.fullscreen() && !w.pip());
+        if op == "close" {
+            if !state.overview() { return Some(json!({})); }
+            let Some(id) = id.as_str().filter(|id|shown(id)) else { return Some(json!({})); };
+            return Some(json!({"effects":[{"kind":"shellCloseWindow","id":id}]}));
+        }
         if let Some(token) = self.args["assistToken"].as_u64() {
             if !matches!(op,"pick" | "backdrop") { return None; }
             if !state.overview() || state.overview_owned().is_some() { return Some(json!({})); }
             let id = id.as_str().unwrap_or_default().to_owned();
             drop(state);
             let service = session.desktop_service();
-            let reply = service.borrow_mut().assist_action(session,token,op,&id);
+            let reply = service.borrow_mut().assist_action(&mut session,token,op,&id);
             return Some(reply);
         }
         if state.overview_owned().is_none() {
@@ -125,8 +141,6 @@ impl Overview {
             let service = session.desktop_service();
             return if open && service.borrow().assist_active() { Some(json!({})) } else { None };
         }
-        let shown = |id: &str| self.args["windows"].as_array().is_some_and(|list|list.iter().any(|w|w["id"]==id))
-            && state.window(id).is_some_and(|w|w.desktop()==state.active_desktop() && !w.fullscreen() && !w.pip());
         let mut close = false;
         let action = match op {
             "pick" => {
@@ -390,7 +404,7 @@ impl NativeApp for Overview {
                 result
             }
             Some("card") => self.choose("card",json!({"id":input["key"]})),
-            Some("close") => json!({"effects":[effect("close", json!({"id":input["key"]}))]}),
+            Some("close") => self.choose("close",json!({"id":input["key"]})),
             Some("remove") => self.choose("remove",json!({"id":input["key"]})),
             Some("add") => self.choose("add",json!({})),
             Some("backdrop") => self.choose("backdrop",json!({})),

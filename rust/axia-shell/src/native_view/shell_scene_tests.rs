@@ -143,6 +143,46 @@ fn overview_backdrop_mount_belongs_to_session_and_checks_anchor_generation() {
 }
 
 #[test]
+fn overview_chrome_mounts_only_with_complete_native_facts() {
+    let (mut session,mut control,root) = fixture();
+    let first = control.request(&json!({"cmd":"shellOverview"}))["token"].as_u64().unwrap();
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":640,"h":700,"main":true,"work":{"x":0,"y":28,"w":640,"h":600}}],"apps":{},"snap":true});
+    let metadata = json!({"registry":[{"id":"files","name":"Files"},{"id":"notes","name":"Notes"},{"id":"calculator","name":"Calculator"}],"catalog":[]});
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    let service = session.desktop_service();
+    service.borrow_mut().theme_facts(&facts,false);
+    service.borrow_mut().overview_now(&mut session,&metadata);
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"shellOverviewStatus"}))["handle"],0);
+    service.borrow_mut().theme_facts(&facts,true);
+    let state = service.borrow_mut().overview_now(&mut session,&metadata);
+    assert!(super::super::overview::resident_ready(&state));
+    tick(&mut session);
+    let status = control.request(&json!({"cmd":"shellOverviewStatus"}));
+    assert_ne!(status["handle"],0);
+    assert_eq!(scene::parent(status["node"].as_i64().unwrap() as i32),control.request(&json!({"cmd":"shellLayer","z":40}))["node"].as_i64().unwrap() as i32);
+    let second = control.request(&json!({"cmd":"shellOverview"}))["token"].as_u64().unwrap();
+    assert_eq!(control.request(&json!({"cmd":"shellOverview","unregister":first}))["unregistered"],false);
+    tick(&mut session);
+    assert_ne!(control.request(&json!({"cmd":"shellOverviewStatus"}))["handle"],0);
+    session.call("overviewClose",&[json!({})]).unwrap();
+    service.borrow_mut().overview_now(&mut session,&metadata);
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"shellOverviewStatus"}))["handle"],0);
+    assert_eq!(control.request(&json!({"cmd":"shellOverview","unregister":second}))["unregistered"],true);
+    let stale = control.request(&json!({"cmd":"shellOverview"}))["token"].as_u64().unwrap();
+    let next_root = scene::create(scene::VIEW);
+    scene::set_test_root(next_root);
+    assert_eq!(control.request(&json!({"cmd":"shellRoot","node":next_root}))["bound"],true);
+    assert_eq!(control.request(&json!({"cmd":"shellOverviewStatus"}))["registered"],false);
+    let fresh = control.request(&json!({"cmd":"shellOverview"}))["token"].as_u64().unwrap();
+    assert_ne!(stale,fresh);
+    assert_eq!(control.request(&json!({"cmd":"shellOverview","unregister":stale}))["unregistered"],false);
+    assert_eq!(control.request(&json!({"cmd":"shellOverview","unregister":fresh}))["unregistered"],true);
+    scene::destroy(root); scene::destroy(next_root);
+}
+
+#[test]
 fn powerbox_mount_is_owned_by_the_session_and_survives_root_replacement() {
     use crate::launcher::powerbox;
     powerbox::reset();

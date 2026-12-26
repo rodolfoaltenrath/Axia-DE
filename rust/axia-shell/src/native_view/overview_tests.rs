@@ -35,6 +35,33 @@ fn effects(reply: &Value) -> Vec<Value> {
 fn pointer(x: f64, y: f64) -> Value {
     json!({"x":x,"y":y})
 }
+
+#[test]
+fn resident_requires_complete_native_window_and_thumbnail_facts() {
+    let mut state = json!({"nativePlaces":true,"nativeChrome":[{"title":"A","icon":{"kind":"letter","name":"A"}}],
+        "strip":{"cards":[{"windows":[{"icon":{"kind":"letter","name":"A"}}]}]}});
+    assert!(resident_ready(&state));
+    state["nativeChrome"][0]["icon"] = Value::Null;
+    assert!(!resident_ready(&state));
+    state["nativeChrome"][0]["icon"] = json!({"kind":"letter"});
+    state["strip"]["cards"][0]["windows"][0]["icon"] = Value::Null;
+    assert!(!resident_ready(&state));
+    state["strip"] = Value::Null;
+    state["nativePlaces"] = json!(false);
+    assert!(!resident_ready(&state));
+    state["assistToken"] = json!(42);
+    assert!(resident_ready(&state));
+}
+
+#[test]
+fn session_view_uses_a_weak_owner() {
+    let session = crate::winmodel::Session::default();
+    let weak = session.downgrade();
+    let view = Overview::with_session(session.clone());
+    drop(session);
+    assert!(weak.upgrade().is_none());
+    assert!(view.session_args(&json!({})).is_none());
+}
 fn call(view: &mut Overview, cmd: &str, key: Value, at: Value) -> Value {
     let mut input = json!({"cmd":cmd,"key":key});
     for (k, v) in at.as_object().into_iter().flatten() {
@@ -258,7 +285,7 @@ fn native_labels_and_preferences_are_used_without_theme_facts() {
     service.borrow_mut().theme_facts(&facts,true);
     session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
     service.borrow_mut().overview_now(&mut session,&metadata);
-    let mut view = Overview::with_session(session);
+    let mut view = Overview::with_session(session.clone());
     let input = json!({"cmd":"sync","args":{"nativeModel":true,"nativeWallpaper":true}});
     view.sync_with_preferences(&input,&json!({"wallpaper":"aurora"}));
     assert_eq!(view.args["strip"]["cards"][0]["name"],json!({"key":"shell.desktops.name","params":{"n":1}}));
@@ -290,6 +317,19 @@ fn session_overview_selects_windows_in_one_native_transaction_and_rejects_stale_
     call(&mut view,"press",json!("a"),pointer(150.,250.));
     assert!(effects(&call(&mut view,"dragEnd",Value::Null,pointer(150.,250.))).is_empty());
     assert_eq!(reader.revision(),before,"a stale row cannot focus or close the Overview");
+}
+
+#[test]
+fn session_view_requests_guarded_close_only_for_visible_windows() {
+    let mut session = crate::winmodel::Session::default();
+    session.call("open",&[json!({}),json!({"app":"a"})]).unwrap();
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    let mut view = Overview::with_session(session.clone());
+    view.request(&json!({"cmd":"sync","args":args()}));
+    assert_eq!(effects(&call(&mut view,"close",json!("a"),json!({}))),vec![json!({"kind":"shellCloseWindow","id":"a"})]);
+    assert!(effects(&call(&mut view,"close",json!("b"),json!({}))).is_empty());
+    session.call("overviewClose",&[json!({})]).unwrap();
+    assert!(effects(&call(&mut view,"close",json!("a"),json!({}))).is_empty());
 }
 
 #[test]

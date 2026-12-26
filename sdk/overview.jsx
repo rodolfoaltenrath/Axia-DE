@@ -16,7 +16,7 @@
 // overview.rs) over the whole screen; it takes the pointer and sends back what was chosen (choose() below).
 //
 // A theme mounts <OverviewBackdrop /> below its windows and <OverviewChrome /> above them, inside its
-// ThemeProvider. Nothing here runs unless it is open.
+// ThemeProvider. The session manages native mounts; compatibility hosts use these components directly.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { View, Text, mainDisplay, screen } from '@lordos/runtime';
 import { createStore, useStore } from './store.js';
@@ -256,14 +256,16 @@ function chromeArgs(o, all, active, th) {
 
 // The chrome is a native view over the whole screen: it takes the pointer, so the windows under it
 // (drawn smaller by WindowShell) need no handlers of their own.
+const nativeOverviewReady = (o) => !!lord.windowList && o.nativeViewModel && (o.nativePlaces || !!o.assist) && Array.isArray(o.nativeChrome)
+  && o.nativeChrome.every((row) => typeof row.title === 'string' && !!row.icon)
+  && (!o.strip || o.strip.cards.every((card) => Array.isArray(card.windows) && card.windows.every((w) => !!w.icon)));
+
 function NativeOverview({ o, th }) {
   const ref = useRef(null), state = useRef({ handle: 0, sent: '' });
   const version = useRef({ value: null, revision: 0 });
   const all = useStore(windows), active = useStore(activeDesktop);
   if (version.current.value !== o) { version.current.value = o; version.current.revision++; }
-  const nativeModel = !!lord.windowList && o.nativeViewModel && (o.nativePlaces || !!o.assist) && Array.isArray(o.nativeChrome)
-    && o.nativeChrome.every((row) => typeof row.title === 'string' && !!row.icon)
-    && (!o.strip || o.strip.cards.every((card) => Array.isArray(card.windows) && card.windows.every((w) => !!w.icon)));
+  const nativeModel = nativeOverviewReady(o);
   const s = settings.get();
   const nativeWallpaper = o.nativeViewTheme && !!th[nativeWallpaperCatalog] && th[nativeWallpaperCatalog] === th.wallpapers;
   const args = nativeModel ? { nativeModel: true, ...(!o.nativeViewLive ? { revision: version.current.revision, active } : null),
@@ -282,6 +284,7 @@ function NativeOverview({ o, th }) {
       if (effect.kind === 'windowModel') applyNativeWindowState(effect.reply);
       else if (effect.kind === 'overviewState') overviewBridge.perform?.(effect);
       else if (effect.kind === 'snapAssistState') overviewBridge.assist?.(effect);
+      else if (effect.kind === 'shellCloseWindow') wm.close(effect.id);
       else if (effect.kind === 'overview') { try { choose(effect); } catch (e) { console.error('overview:', e); } }
     });
     globalThis.__lordNativeView();
@@ -300,7 +303,18 @@ function NativeOverview({ o, th }) {
 export function OverviewChrome() {
   const o = useStore(overview);
   const th = useTheme();
+  const [resident, setResident] = useState(false);
+  const nativeCatalog = !!th[nativeWallpaperCatalog] && th[nativeWallpaperCatalog] === th.wallpapers;
+  useLayoutEffect(() => {
+    if (!nativeCatalog || !lord.windowList || !lord.nativeApps) { setResident(false); return undefined; }
+    let token;
+    try { const reply = nativeAppRequest(lord.nativeApps, { cmd: 'shellOverview' }); if (reply?.registered) token = reply.token; } catch (_) { /* old host */ }
+    setResident(!!token);
+    if (!token) return undefined;
+    return () => { try { nativeAppRequest(lord.nativeApps, { cmd: 'shellOverview', unregister: token }); } catch (_) {} };
+  }, [nativeCatalog]);
   if (!o) return null;
+  if (resident && nativeCatalog && o.nativeViewTheme && o.nativeViewLive && nativeOverviewReady(o)) return null;
   return h(Layer, { name: 'overlay' }, h(NativeOverview, { o, th }));
 }
 

@@ -117,7 +117,7 @@ impl Controller {
             let scene = windows.shell_scene();
             return scene.borrow_mut().power_command(windows,input);
         }
-        if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellGestureOverview" | "shellRoot" | "shellLayer" | "shellKeyboard" | "shellBackdrop" | "shellBackdropStatus" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
+        if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellGestureOverview" | "shellRoot" | "shellLayer" | "shellKeyboard" | "shellBackdrop" | "shellBackdropStatus" | "shellOverview" | "shellOverviewStatus" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             match input["cmd"].as_str().unwrap() {
                 "shellSnapFacts" => {
@@ -134,6 +134,17 @@ impl Controller {
                 "switcherStatus" => return windows.switcher_status(),
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),
                 "shellBackdropStatus" => return windows.shell_scene().borrow().backdrop_status(),
+                "shellOverviewStatus" => return windows.shell_scene().borrow().overview_status(),
+                "shellOverview" => {
+                    if !windows.resident() { return json!({"registered":false}); }
+                    let scene = windows.shell_scene();
+                    let mut scene = scene.borrow_mut();
+                    if let Some(token) = input["unregister"].as_u64() {
+                        return json!({"unregistered":scene.overview_unregister(token)});
+                    }
+                    let token = scene.overview_register();
+                    return json!({"registered":token.is_some(),"token":token});
+                },
                 "shellBackdrop" => {
                     if !windows.resident() { return json!({"bound":false}); }
                     let scene = windows.shell_scene();
