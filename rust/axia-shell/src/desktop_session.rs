@@ -220,6 +220,11 @@ impl Service {
         }
         self.assist_facts(facts);
     }
+    pub(crate) fn resize_plan(&self, id:&str) -> Option<Value> {
+        let (source,facts)=self.theme_facts.as_ref()?;
+        if source["displays"].as_array()?.len()!=facts.grab_areas().len() { return None; }
+        self.frames.as_ref()?.resize_plan(id,facts)
+    }
     pub(crate) fn assist_effects(&mut self, session: &mut Session, metadata: &Value) -> Vec<Value> {
         self.assist_dirty = false;
         let Some(assist) = self.assist.as_mut() else { return Vec::new() };

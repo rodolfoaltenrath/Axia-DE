@@ -179,6 +179,51 @@ fn resize_zones_belong_to_the_frame_and_revalidate_the_window() {
 }
 
 #[test]
+fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
+    let root=scene::create(scene::VIEW);
+    let mut session=crate::winmodel::Session::default();
+    session.debug_load(&[
+        json!({"id":"left","app":"notes","x":0,"y":30,"w":500,"h":700,"desktop":1,"snapped":"left"}),
+        json!({"id":"right","app":"files","x":500,"y":30,"w":500,"h":700,"desktop":1,"snapped":"right"}),
+        json!({"id":"offscreen","app":"notes","x":-900,"y":30,"w":300,"h":400,"desktop":1,"snapped":"left"}),
+    ]);
+    let service=session.desktop_service();
+    let home=std::env::temp_dir().join(format!("axia-resize-plan-{}",std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let facts=json!({"displays":[
+        {"id":2,"x":-1000,"y":0,"w":1000,"h":800,"work":{"x":-1000,"y":20,"w":1000,"h":780}},
+        {"id":1,"x":0,"y":0,"w":1000,"h":800,"main":true,"work":{"x":0,"y":30,"w":1000,"h":700}}],
+        "apps":{"notes":{"minSize":[200,140]},"files":{"minSize":[350,200]}},"snap":true});
+    service.borrow_mut().bind_settings(home.to_str().unwrap());
+    service.borrow_mut().theme_facts(&facts,true);
+    let make_node=|| {let outer=scene::create(scene::VIEW);let inner=scene::create(scene::VIEW);
+        assert!(scene::insert(root,outer,0));assert!(scene::insert(outer,inner,0));(outer,inner)};
+    let (left,left_inner)=make_node();let (right,right_inner)=make_node();
+    {
+        let mut service=service.borrow_mut();let frames=service.frames.as_mut().unwrap();
+        assert!(frames.bind("left",left_inner,Plan::default(),false,false,false,true));
+        assert!(frames.resize_plan("left",&crate::winmodel::Facts::from_value(&facts)).is_none(),"missing linked binding falls back");
+        assert!(frames.bind("right",right_inner,Plan::default(),false,false,false,true));
+    }
+    let plan=service.borrow().resize_plan("left").unwrap();
+    assert_eq!(plan["node"],left);
+    assert_eq!(plan["frame"],json!({"x":0,"y":30,"w":500,"h":700}));
+    assert_eq!(plan["opts"],json!({"inset":6,"minW":200.,"minH":140.,"minTop":30.,
+        "areas":[{"x":-1000.,"w":1000.,"y":20.},{"x":0.,"w":1000.,"y":30.}],
+        "links":[{"id":"right","node":right,"inset":6,"minW":350.,"minH":200.}],
+        "area":{"x":0,"y":30,"w":1000,"h":700}}));
+    session.call("minimize",&[json!({}),json!("right")]).unwrap();
+    assert!(service.borrow().resize_plan("left").unwrap()["opts"].get("links").is_none());
+    session.call("setPlaces",&[json!({}),json!({"left":{"dx":0,"dy":0,"scale":0.5}})]).unwrap();
+    assert!(service.borrow().resize_plan("left").is_none(),"Overview cannot begin a resize");
+    session.call("setPlaces",&[json!({}),json!({})]).unwrap();
+    service.borrow_mut().theme_facts(&facts,false);
+    assert!(service.borrow().resize_plan("left").is_none(),"unsynchronized theme data falls back");
+    scene::destroy(root);
+    let _=std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn native_placeholder_is_owned_by_the_bound_frame_and_keeps_siblings() {
     let root = scene::create(scene::VIEW);
     scene::set_test_root(root);

@@ -380,6 +380,20 @@ function beginGrab(id, edges) {
   grab = { id, node: f.node, edges, f: { x: on.x, y: on.y, w: on.w, h: on.h }, links: new Map(links.map((l) => [l.node, l.id])) };
   return true;
 }
+// A native grip prepares its bounds from the session's synchronized displays,
+// apps and window bindings. Check the live compatibility bindings before use:
+// a theme can have replaced a node since the session produced this plan.
+export function beginNativeResize(id, edges, plan) {
+  const w = mirror.get(id), f = frameNodes.get(id), opts = plan?.opts, start = plan?.frame;
+  const links = Array.isArray(opts?.links) ? opts.links : [];
+  if (!w || !f || w.maximized || w.fullscreen || !lord.wm || !opts || !start || f.node !== plan.node || f.inset !== opts.inset
+    || ['x', 'y', 'w', 'h'].some((key) => w[key] !== start[key])
+    || links.some((link) => { const binding = frameNodes.get(link.id); return !binding || binding.node !== link.node || binding.inset !== link.inset; }))
+    return wm.beginResize(id, edges);
+  if (!lord.wm.grab(f.node, edges, opts)) return false;
+  grab = { id, node: f.node, edges, f: { ...start }, links: new Map(links.map((link) => [link.node, link.id])) };
+  return true;
+}
 function showZone(d) {
   const cur = snapPreview.get();
   if (!grab || grab.edges || !d.zone) { if (cur) snapPreview.set(null); return; }

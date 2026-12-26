@@ -149,6 +149,27 @@ impl Facts {
     }
     pub(crate) fn main_bounds(&self) -> Option<Rect> { self.main().map(|i|self.displays[i].b) }
 
+    /// Data already synchronized by the theme for a resize. Refuse unusual
+    /// minimum-size values rather than guessing how the JS adapter treats them.
+    pub(crate) fn grab_min_size(&self, app:&str) -> Option<(f64,f64)> {
+        match self.apps.get(app).and_then(|app|app.get("minSize")) {
+            None => Some((160.,100.)),
+            Some(value) if !truthy(value) => Some((160.,100.)),
+            Some(Value::Array(values)) => {
+                let (w,h)=(values.first()?.as_f64()?,values.get(1)?.as_f64()?);
+                (w.is_finite() && h.is_finite()).then_some((w,h))
+            }
+            _ => None,
+        }
+    }
+    pub(crate) fn grab_areas(&self) -> Vec<Value> {
+        self.displays.iter().map(|d|json!({"x":d.b.x,"w":d.b.w,"y":d.work.y})).collect()
+    }
+    pub(crate) fn grab_snap(&self) -> bool { self.snap }
+    pub(crate) fn same_display(&self, a:Rect, b:Rect) -> bool {
+        self.display_for(a).zip(self.display_for(b)).is_some_and(|(a,b)|self.displays[a].id==self.displays[b].id)
+    }
+
     pub(crate) fn display_index(&self, id: &Value) -> Option<usize> {
         self.displays.iter().position(|display| &display.id == id)
     }
@@ -1668,6 +1689,14 @@ impl Window<'_> {
     pub fn maximized(&self) -> bool { self.0.on("maximized") }
     pub fn fullscreen(&self) -> bool { self.0.on("fullscreen") }
     pub fn snapped(&self) -> Option<&str> { self.0.data.get("snapped").and_then(Value::as_str) }
+    pub(crate) fn grab_snapped(&self) -> Option<bool> {
+        match self.0.data.get("snapped") {
+            None => Some(false),
+            Some(value) if !truthy(value) => Some(false),
+            Some(Value::String(_)) => Some(true),
+            _ => None,
+        }
+    }
     pub fn revision(&self) -> u64 { self.0.rev }
     pub fn args(&self) -> &Value { self.0.data.get("args").unwrap_or(&Value::Null) }
     pub fn session_geometry(&self) -> Option<(Rect, bool, Option<&str>)> {

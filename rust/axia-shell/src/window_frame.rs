@@ -20,7 +20,7 @@ struct GripTarget { generation:u64, id:String, edges:i32, owner:crate::winmodel:
 thread_local! { static GRIPS:RefCell<BTreeMap<i32,GripTarget>> = RefCell::new(BTreeMap::new()); }
 
 /// Handle a press on a session-owned resize zone before it reaches React. The
-/// existing grab adapter remains responsible for limits and linked windows.
+/// adapter starts the grab using these limits or its compatibility fallback.
 pub(crate) fn grip_pointer(kind:&str, target:i32) -> bool {
     let grip = GRIPS.with(|grips|grips.borrow().get(&target).cloned());
     let Some(grip) = grip.filter(|g|scene::generation(target)==Some(g.generation)) else { return false; };
@@ -34,7 +34,10 @@ pub(crate) fn grip_pointer(kind:&str, target:i32) -> bool {
                 if let Ok(reply) = owner.call("focus",&[json!({}),json!(grip.id)]) {
                     let mut effects=Vec::new();
                     if reply["state"].is_object() { effects.push(json!({"kind":"windowModel","reply":reply})); }
-                    effects.push(json!({"kind":"shellResize","id":grip.id,"edges":grip.edges}));
+                    let plan=owner.desktop_service().borrow().resize_plan(&grip.id);
+                    let mut effect=json!({"kind":"shellResize","id":grip.id,"edges":grip.edges});
+                    if let Some(plan)=plan { effect["plan"]=plan; }
+                    effects.push(effect);
                     owner.queue_service_effects(effects);
                 }
             }
@@ -206,6 +209,42 @@ impl Frames {
     }
     pub(crate) fn set_grip_owner(&mut self, owner:crate::winmodel::WeakSession) { self.grip_owner=Some(owner); }
     pub(crate) fn owns_grips(&self) -> bool { self.grip_owner.as_ref().and_then(|owner|owner.upgrade()).is_some() }
+    /// Prepare the same limits as the SDK, only when every linked frame is
+    /// bound here. The adapter can fall back for external or stale bindings.
+    pub(crate) fn resize_plan(&self, id:&str, facts:&crate::winmodel::Facts) -> Option<Value> {
+        let state=self.windows.read();
+        let window=state.window(id)?;
+        if window.maximized() || window.fullscreen() || state.overview_place(id).is_some() { return None; }
+        let frame=self.frames.get(id)?;
+        if !frame.native_grips { return None; }
+        let binding=Self::grab_binding(frame,&window,&state)?;
+        let rect=window.frame();
+        if ![rect.x,rect.y,rect.w,rect.h].iter().all(|n|n.is_finite()) { return None; }
+        let area=facts.work(facts.display_for(rect))?;
+        let (min_w,min_h)=facts.grab_min_size(window.app())?;
+        let mut options=json!({"inset":binding.1,"minW":min_w,"minH":min_h,"minTop":area.y,"areas":facts.grab_areas()});
+        let mut links=Vec::new();
+        if facts.grab_snap() && window.grab_snapped()? {
+            for other in state.windows().filter(|w|w.id()!=id && !w.minimized() && !w.fullscreen() && !w.pip()
+                && w.desktop()==state.active_desktop()) {
+                if !other.grab_snapped()? { continue; }
+                if !facts.same_display(rect,other.frame()) { continue; }
+                let (node,inset)=Self::grab_binding(self.frames.get(other.id())?,&other,&state)?;
+                let (min_w,min_h)=facts.grab_min_size(other.app())?;
+                links.push(json!({"id":other.id(),"node":node,"inset":inset,"minW":min_w,"minH":min_h}));
+            }
+            if links.len()>8 { links.drain(..links.len()-8); }
+        }
+        if !links.is_empty() { options["links"]=json!(links); options["area"]=area.to_value(); }
+        Some(json!({"node":binding.0,"opts":options,"frame":rect.to_value()}))
+    }
+    fn grab_binding(frame:&Frame, window:&crate::winmodel::Window<'_>, state:&WindowState) -> Option<(i32,i32)> {
+        if !Self::valid(frame.binding) { return None; }
+        let node=scene::parent(frame.binding.node);
+        scene::generation(node)?;
+        let inset=if frame.native_grips && !window.maximized() && state.overview_place(window.id()).is_none() {6} else {0};
+        Some((node,inset))
+    }
     /// Binds a window's node (0 unbinds it) and paints it.
     pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool, native_visibility: bool, leaving: bool, native_grips: bool) -> bool {
         self.frames.remove(id);

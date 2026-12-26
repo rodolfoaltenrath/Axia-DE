@@ -1,0 +1,71 @@
+//! A real grip prepares resize limits from the session, compared with the old adapter.
+#![cfg(target_os = "linux")]
+#[path = "support/ui.rs"]
+mod ui;
+
+#[test]
+#[ignore = "requires built axia-server/axia-media and npm ci"]
+fn native_resize_plans_match_the_compatibility_adapter() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+        let mut captures=Vec::new();
+        for variant in ["native","legacy"] {
+            let report=ui::run_ui(repo,"window_resize_plan",&DRIVER.replace("@VARIANT@",variant),mode,1000,"resize-plan.png");
+            for flag in ["drawn","snapped","correctPath","updated","completed","staleFallback","saved"] {
+                assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
+            }
+            captures.push(report["plans"].clone());
+        }
+        assert_eq!(captures[0],captures[1],"{mode}: native and compatibility limits and linked windows differ");
+    }
+}
+
+const DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {Window} from '@ROOT@/themes/default/components/Window.jsx';
+import {configureWindows,wm,useWindows,getApp,beginNativeResize} from '@ROOT@/sdk/windows.js';
+import {settings,useSettings} from '@ROOT@/sdk/settings.js';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
+const Body=()=>null;
+function configure(first,second){configureWindows({apps:[{id:'one',name:'One',Component:Body,minSize:first},
+ {id:'two',name:'Two',Component:Body,minSize:second}],workArea:{x:10,y:28,w:980,h:650},chrome:{w:2,h:43},snap:true,nativeSnap:'@VARIANT@'==='native'});}
+configure([180,120],[250,160]);
+settings.set({language:'en',nativeAppearance:'axia',effects:false,titleBarNativeView:false,reduceMotion:true,mode:'@MODE@'});
+const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});
+const one=wm.open('one',{new:true,frame:{x:100,y:80,w:300,h:260}}),two=wm.open('two',{new:true,frame:{x:600,y:80,w:300,h:260}});
+const raw=[],fallback=wm.beginResize;
+let fallbackCalls=0,acceptGrab=false;wm.beginResize=(id,edges)=>{fallbackCalls++;return fallback(id,edges);};
+lord.wm.grab=(node,edges,opts)=>{raw.push(JSON.parse(JSON.stringify({node,edges,opts})));return acceptGrab;};
+function App(){useSettings();const{mounted,focused}=useWindows();return h(ThemeProvider,{tokens:theme},h(View,{style:{width:1000,height:700,backgroundColor:theme.windowBg}},
+ mounted.map(win=>h(Window,{key:win.id,win,app:getApp(win.id),t:theme,focused:win.id===focused}))));}
+render(h(App));
+const press=(x,y)=>{const node=lord.nativeViews.hitTest(x,y);for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,node,x,y,0);__lordEvent(type,target,x,y,0);globalThis.__lordNativeView();}};
+function normalized(r){return {node:r.node===wm.previewNode(one),edges:r.edges,opts:{...r.opts,
+ links:r.opts.links?.map(l=>({...l,node:l.node===wm.previewNode(l.id)}))}};}
+async function run(){
+ const drawn=await until(()=>wm.previewNode(one)&&wm.previewNode(two));
+ wm.snap(one,'left');wm.snap(two,'right');wm.focus(one);
+ const snapped=await until(()=>wm.get(one)?.snapped==='left'&&wm.get(two)?.snapped==='right');await sleep(300);
+ const f=wm.frame(wm.get(one));press(f.x+f.w-1,f.y+100);await sleep(100);
+ configure([210,130],[280,170]);press(f.x+f.w-1,f.y+100);await sleep(100);
+ const plans=raw.slice(0,2).map(normalized);
+ const correctPath=raw.length===2&&('@VARIANT@'==='native'?fallbackCalls===0:fallbackCalls===2);
+ const updated=plans[0]?.opts?.minW===180&&plans[0]?.opts?.links?.[0]?.minW===250
+  &&plans[1]?.opts?.minW===210&&plans[1]?.opts?.links?.[0]?.minW===280;
+ const other=wm.frame(wm.get(two));acceptGrab=true;press(f.x+f.w-1,f.y+100);
+ globalThis.__lordWm('end',{node:wm.previewNode(one),dx:0,dy:0,dw:20,dh:0,
+  links:[{node:wm.previewNode(two),dx:20,dy:0,dw:-20,dh:0}]});
+ const completed=await until(()=>wm.get(one)?.w===f.w+20&&wm.get(two)?.x===other.x+20&&wm.get(two)?.w===other.w-20);
+ acceptGrab=false;
+ const before=fallbackCalls;beginNativeResize(one,8,{node:-123,frame:wm.frame(wm.get(one)),opts:{inset:6}});
+ const staleFallback=fallbackCalls===before+1;
+ const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
+ console.log('window_resize_plan-observation '+JSON.stringify({drawn:!!drawn,snapped,correctPath,updated,completed,staleFallback,plans,saved:!!saved?.ok}));
+}
+setTimeout(()=>run().catch(error=>console.error('resize plan: '+(error.stack||error))),200);
+"#;
