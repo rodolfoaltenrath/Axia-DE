@@ -967,8 +967,8 @@ Fatias de interface (cada uma completa, com seus chamadores):
       (`shell:overview`), sobre a tela inteira; ela recebe o ponteiro e devolve o que foi escolhido
       (`pick`, `drop`, `card`, `add`, `remove`, `close`, `backdrop`, `hover`). Saíram do `overview.jsx`
       `Labels`, `Card`, `Strip`, `Ghost`, a cobertura de cada janela e os ouvintes de ponteiro. 14 testes da
-      view e `overview_runtime.rs` (que já travava o comportamento antes). Faltam o estado e o cálculo
-      (Snap Assist, teclas) e o fundo no Rust.
+      view e `overview_runtime.rs` (que já travava o comportamento antes). Restam a migração do estado
+      do Snap Assist e do fundo; o cálculo e as teclas avançaram nas etapas abaixo.
       **Cálculo feito:** a lista de janelas, a grade e a faixa de desktops vêm da sessão
       (`overview_model.rs`, pedido `overview` do `windowList`): filtra painéis do tema, tela cheia,
       picture-in-picture e outros desktops (e, por app, a identidade do lançador), desenha a janela
@@ -988,15 +988,19 @@ Fatias de interface (cada uma completa, com seus chamadores):
       mudou); o `overview.jsx` deixou de assinar a lista de janelas, o desktop ativo e a lista de desktops
       para o Overview comum. O Snap Assist calcula agora a próxima zona, os
       candidatos e a grade a partir do modelo de janelas Rust; a interface JS
-      recebe IDs e posições, monta os componentes e ainda controla a abertura,
-      atualização e escolha. As áreas úteis e os metadados do tema continuam
-      atravessando a ponte, e a seleção final ainda usa os comandos do SDK.
+      recebe IDs e posições, monta os componentes e ainda controla a abertura
+      e atualização. A confirmação revalida a zona e a janela no modelo Rust e
+      executa encaixe, desminimização e foco em uma transação; opções desatualizadas
+      não alteram janelas. As áreas úteis e os metadados do tema continuam
+      atravessando a ponte, e a apresentação ainda depende do adaptador JS.
       Testes Rust cobrem até 12 candidatos, zonas ocupadas, várias telas e
       layouts escolhidos. A integração headless escolhe uma janela e consulta
       outra que ainda não existe no espelho JS; roda no CI GPU=1. Passaram
-      1.031 testes da shell, nove contratos LPK e as integrações de Overview,
+      1.032 testes da shell, nove contratos LPK e as integrações de Overview,
       atalhos e comandos de janela; build GPU=0. O caminho anterior do Overview
-      comum já produziu capturas idênticas.
+      comum já produziu capturas idênticas. A integração verifica que a escolha
+      não chama os wrappers JS de encaixe e foco; teste de modelo cobre uma
+      janela minimizada, revisão única e seleção que ficou desatualizada.
       **Teclas feitas:** a view nativa do Overview recebe as teclas (setas e Tab movem o contorno, Enter
       escolhe a janela contornada, Escape fecha); o `overview.jsx` deixou de ouvir `keydown` e de guardar o
       `hoverStore`, e o efeito `hover` deixou de existir.

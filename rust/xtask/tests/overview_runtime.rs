@@ -22,7 +22,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
         });
         for flag in [
             "drawn", "opened", "placed", "smaller", "inside", "strip", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
-            "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapNativeModel", "saved",
+            "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapNativePick", "snapNativeModel", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
         }
@@ -109,12 +109,16 @@ async function run(){
  await sleep(300);
  const newDesktop=desktopList.get().length===before+1;const dragMoves=!onActiveDesktop(wm.get(ids[0]));
  closeOverview();
- const requests=[],nativeRequest=lord.nativeApps.request.bind(lord.nativeApps);
- lord.nativeApps.request=text=>{const request=JSON.parse(text);if(request.cmd==='snapAssistCompute')requests.push(request);return nativeRequest(text);};
+ const requests=[],picks=[],nativeRequest=lord.nativeApps.request.bind(lord.nativeApps);
+ lord.nativeApps.request=text=>{const request=JSON.parse(text);if(request.cmd==='snapAssistCompute')requests.push(request);if(request.cmd==='snapAssistPick')picks.push(request);return nativeRequest(text);};
  wm.snap(ids[1],'left',{assist:true});await until(()=>!!overview.get()?.assist);await sleep(300);
  const assist=overview.get();const snapChoice=assist?.assist?.target==='right'&&assist.list.some(w=>w.id===ids[2]);
  const snapNative=requests.length>0&&requests.every(r=>!('windows' in r)&&!('windows' in r.facts));
+ const oldSnap=wm.snap,oldFocus=wm.focus;let sdkSnap=0,sdkFocus=0;
+ wm.snap=(...args)=>{sdkSnap++;return oldSnap(...args);};wm.focus=(...args)=>{sdkFocus++;return oldFocus(...args);};
  if(snapChoice){[x,y]=centre(assist.places.get(ids[2]),ids[2]);await click(x,y);}
+ const snapNativePick=picks.length===1&&!('windows' in picks[0])&&sdkSnap===0&&sdkFocus===0;
+ wm.snap=oldSnap;wm.focus=oldFocus;
  const snapApplied=wm.get(ids[2])?.snapped==='right'&&!overview.get();
  wm.snap(ids[2],'restore');
  const raw=JSON.parse(lord.windowList.call('open',JSON.stringify([windowModelFacts(),{app:'probe',instance:'native-only',frame:{x:50,y:60,w:300,h:200}}])));
@@ -123,7 +127,7 @@ async function run(){
  const snapNativeModel=!!nativeOnly&&!wm.get(nativeOnly)&&direct.result?.list.includes(nativeOnly);
  lord.windowList.call('close',JSON.stringify([windowModelFacts(),nativeOnly]));
  lord.nativeApps.request=nativeRequest;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapNativeModel,saved:!!saved?.ok}));
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapNativePick,snapNativeModel,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

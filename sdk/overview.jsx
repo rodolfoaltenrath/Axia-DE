@@ -24,7 +24,7 @@ import { t } from './i18n.js';
 import { useTheme } from './theme.js';
 import { Layer } from './layers.js';
 import { settings } from './settings.js';
-import { windows, wm, getApp, windowTitle, activeDesktop, desktopList, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, setSnapAssistHook, setOverviewPlaces, sessionOverview, windowModelFacts } from './windows.js';
+import { windows, wm, getApp, windowTitle, activeDesktop, desktopList, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, setSnapAssistHook, setOverviewPlaces, sessionOverview, windowModelFacts, applyNativeWindowState } from './windows.js';
 import { launcherIdOf } from './dock.js';
 import { windowIcon, windowIconFacts } from './apps.js';
 import { addRunner } from './nativeview.js';
@@ -118,8 +118,9 @@ function pick(id) {
   const a = overview.get()?.assist;
   closeOverview();
   if (a) {
-    wm.snap(id, a.target, { display: a.display });
-    wm.focus(id);
+    const reply = nativeAppRequest(lord.nativeApps, { cmd: 'snapAssistPick', id, anchor: a.id, zone: a.zone,
+      target: a.target, display: a.display.id, layout: a.layout || [], facts: windowModelFacts() });
+    if (reply.state) applyNativeWindowState(reply);
     openSnapAssist(a);                    // the next free zone, if any
     return;
   }

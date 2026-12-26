@@ -187,6 +187,34 @@ fn assist_preserves_explicit_layout_order_and_limits_candidates() {
 }
 
 #[test]
+fn assist_pick_snaps_and_focuses_once_and_rejects_stale_choices() {
+    let mut session = Session::default();
+    let anchor = open(&mut session,"notes",json!({"x":10,"y":40,"w":300,"h":200}));
+    let chosen = open(&mut session,"files",json!({"x":30,"y":60,"w":300,"h":200}));
+    let other = open(&mut session,"files",json!({"x":80,"y":80,"w":300,"h":200}));
+    let input = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,
+        "work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{"files":{"minSize":[350,150]}},"snap":true});
+    session.call("snap",&[input.clone(),json!(anchor),json!("left")]).unwrap();
+    call(&mut session,"minimize",&[json!(chosen)]);
+    let reader = session.reader(); let before = reader.revision();
+    let args = |id: &str,target: &str| [input.clone(),json!(id),json!(anchor),json!("left"),json!(target),json!(1),json!([])];
+    let reply = session.call("snapAssistPick",&args(&chosen,"right")).unwrap();
+    assert_eq!(reply["result"],true);
+    assert_eq!(reader.revision(),before+1,"snap, unminimize and focus commit in one revision");
+    {
+        let state = reader.read(); let window = state.window(&chosen).unwrap();
+        assert_eq!(window.snapped(),Some("right"));
+        assert_eq!((window.frame().x,window.frame().y,window.frame().w,window.frame().h),(500.,28.,500.,600.));
+        assert!(!window.minimized());
+        assert_eq!(state.focused_window(),Some(chosen.as_str()));
+    }
+    let revision = reader.revision();
+    assert!(session.call("snapAssistPick",&args(&other,"right")).unwrap()["result"].is_null(),"the target is now occupied");
+    assert!(session.call("snapAssistPick",&args("missing","right")).unwrap()["result"].is_null());
+    assert_eq!(reader.revision(),revision,"stale or missing selections do not mutate windows");
+}
+
+#[test]
 fn the_strip_has_a_card_per_desktop_the_add_button_until_nine_and_mirrors_in_rtl() {
     let mut s = Session::default();
     open(&mut s, "files", json!({"x":10,"y":10,"w":300,"h":200}));

@@ -796,6 +796,22 @@ impl WindowState {
                     result = self.snap_key(&facts, i, dir);
                 }
             }
+            "snapAssistPick" => {
+                let id = a(0).as_str().unwrap_or_default();
+                let anchor = a(1).as_str().unwrap_or_default();
+                let zone = a(2).as_str().unwrap_or_default();
+                let target = a(3).as_str().and_then(Zone::from_name);
+                let display = facts.display_index(a(4));
+                let layout = a(5).as_array().map(Vec::as_slice).unwrap_or(&[]);
+                let plan = crate::overview_model::compute_assist(self, facts, anchor, zone, a(4), layout);
+                if let (Some(target),Some(display),Some(index)) = (target,display,self.find(id)) {
+                    if plan["target"] == target.name() && plan["list"].as_array().is_some_and(|list|list.iter().any(|v|v.as_str()==Some(id))) {
+                        self.snap_to(facts,index,target,Some(display));
+                        self.focus(id);
+                        result = json!(true);
+                    }
+                }
+            }
             "arrange" => self.arrange(&facts, a(0).as_array().map_or(&[], Vec::as_slice), a(1).as_str().unwrap_or_default()),
             "center" => {
                 if let Some(i) = win(self) {

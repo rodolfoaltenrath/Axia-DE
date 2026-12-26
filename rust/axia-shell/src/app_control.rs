@@ -46,6 +46,13 @@ impl Controller {
         self.windows.as_ref().and_then(Session::take_service_effects)
     }
     pub fn request(&mut self, input: &Value) -> Value {
+        if input["cmd"] == "snapAssistPick" {
+            let Some(windows) = &mut self.windows else { return json!({"result":null}); };
+            if !windows.resident() { return json!({"result":null}); }
+            let args = [input["facts"].clone(),input["id"].clone(),input["anchor"].clone(),input["zone"].clone(),
+                input["target"].clone(),input["display"].clone(),input["layout"].clone()];
+            return windows.call("snapAssistPick",&args).unwrap_or_else(|_|json!({"result":null}));
+        }
         if input["cmd"] == "snapAssistCompute" {
             let Some(windows) = &self.windows else { return json!({"result":null}); };
             if !windows.resident() { return json!({"result":null}); }
