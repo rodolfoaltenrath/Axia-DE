@@ -394,20 +394,54 @@ fn the_overview_the_session_owns_is_told_again_only_when_it_changes() {
     let service = session.desktop_service();
     let metadata = json!({"registry":[{"id":"files","name":"Files"}],"catalog":[]});
     call(&mut session, "open", &[json!({"app":"files","new":true,"frame":{"x":10,"y":40,"w":300,"h":200}})]);
-    assert!(service.borrow_mut().overview_effects(&metadata).is_empty(), "closed, and told nothing");
+    assert!(service.borrow_mut().overview_effects(&mut session,&metadata).is_empty(), "closed, and told nothing");
     call(&mut session, "overviewOpen", &[Value::Null]);
-    let told = service.borrow_mut().overview_effects(&metadata);
+    let told = service.borrow_mut().overview_effects(&mut session,&metadata);
     assert_eq!(told[0]["kind"], "overviewState");
     assert_eq!(told[0]["state"]["list"].as_array().unwrap().len(), 1);
-    assert!(service.borrow_mut().overview_effects(&metadata).is_empty(), "the same Overview is not said twice");
+    assert!(service.borrow_mut().overview_effects(&mut session,&metadata).is_empty(), "the same Overview is not said twice");
     call(&mut session, "open", &[json!({"app":"files","new":true,"frame":{"x":50,"y":60,"w":300,"h":200}})]);
-    let told = service.borrow_mut().overview_effects(&metadata);
+    let told = service.borrow_mut().overview_effects(&mut session,&metadata);
     assert_eq!(told[0]["state"]["list"].as_array().unwrap().len(), 2, "a window that opens joins it");
     call(&mut session, "overviewClose", &[]);
     assert!(session.reader().read().overview_owned().is_none());
     assert!(!session.reader().read().overview());
-    let told = service.borrow_mut().overview_effects(&metadata);
+    let told = service.borrow_mut().overview_effects(&mut session,&metadata);
     assert_eq!(told[0]["state"], Value::Null, "and closing tells JS it is gone");
+}
+
+#[test]
+fn native_overview_places_follow_theme_geometry_and_fall_back_when_disabled() {
+    crate::native_view::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
+    let mut session = Session::default();
+    call(&mut session,"open",&[json!({"app":"files","frame":{"x":50,"y":60,"w":300,"h":200}})]);
+    call(&mut session,"toggleMaximize",&[json!("files")]);
+    let service = session.desktop_service();
+    let mut facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,
+        "work":{"x":40,"y":30,"w":900,"h":600}}],"apps":{}});
+    service.borrow_mut().theme_facts(&facts,true);
+    call(&mut session,"overviewOpen",&[Value::Null]);
+    let metadata = json!({"registry":[{"id":"files"}],"catalog":[]});
+    let state = service.borrow_mut().overview_now(&mut session,&metadata);
+    assert_eq!(state["nativePlaces"],true);
+    let place = session.reader().read().overview_place("files").unwrap();
+    assert_eq!(place.dx,state["places"]["files"]["x"].as_f64().unwrap()-40.);
+    assert_eq!(place.dy,state["places"]["files"]["y"].as_f64().unwrap()-30.);
+    facts["displays"][0]["work"]["x"] = json!(80);
+    service.borrow_mut().theme_facts(&facts,true);
+    assert!(service.borrow().invalidated());
+    service.borrow_mut().effects();
+    assert!(service.borrow_mut().overview_effects(&mut session,&metadata).is_empty(),"the visible grid is unchanged");
+    let moved = session.reader().read().overview_place("files").unwrap();
+    assert_eq!(moved.dx,place.dx-40.,"the native transform follows the changed theme area");
+    service.borrow_mut().effects();
+    assert!(service.borrow_mut().overview_effects(&mut session,&metadata).is_empty());
+    assert!(!service.borrow().invalidated(),"updating the native positions settles without an idle loop");
+    service.borrow_mut().theme_facts(&facts,false);
+    service.borrow_mut().effects();
+    assert_eq!(service.borrow_mut().overview_effects(&mut session,&metadata)[0]["state"]["nativePlaces"],false);
+    call(&mut session,"overviewClose",&[]);
+    assert!(session.reader().read().overview_place("files").is_none());
 }
 
 #[test]
@@ -506,7 +540,7 @@ fn native_assist_transforms_are_relative_to_a_maximized_windows_work_area() {
     let facts = crate::winmodel::Facts::from_value(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,
         "work":{"x":50,"y":28,"w":900,"h":600},"main":true}],"apps":{}}));
     let layout = json!({"places":{"files":{"x":310,"y":150,"scale":0.4},"missing":{"x":1,"y":2,"scale":0.5}}});
-    session.set_assist_places(&facts,&layout);
+    session.set_overview_places(&facts,&layout);
     let reader = session.reader(); let state = reader.read();
     let place = state.overview_place("files").unwrap();
     assert_eq!((place.dx,place.dy,place.scale),(260.,122.,0.4));

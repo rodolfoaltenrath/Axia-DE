@@ -107,7 +107,8 @@ pub unsafe extern "C" fn axia_windows_call(
             // the windows' change, and the Overview as it is now, so JS needs no second call
             let mut reply = s.call(op, args)?;
             let metadata = s.catalog_store().read().clone();
-            reply["overview"] = s.desktop_service().borrow_mut().overview_now(&metadata);
+            let service = s.desktop_service();
+            reply["overview"] = service.borrow_mut().overview_now(s,&metadata);
             return Ok(reply.to_string());
         }
         s.call(op, args).map(|v| v.to_string())

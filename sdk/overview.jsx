@@ -41,7 +41,7 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 export const overview = createStore(null);
 
 // What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
-const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)) });
+const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativePlaces: r.nativePlaces === true });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function startAssist(a) {
   if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
@@ -59,11 +59,11 @@ function openSnapAssist(a) {
 }
 // Both the normal Overview and Snap Assist receive changes from the session.
 // the session draws the windows smaller: it only needs where
-let previousAssist = false;
+let previousNativePlaces = false;
 overview.subscribe((o) => {
-  const wasAssist = previousAssist;
-  previousAssist = !!o?.assist;
-  if (previousAssist || (wasAssist && !o)) return;
+  const wasNative = previousNativePlaces;
+  previousNativePlaces = !!o?.assist || !!o?.nativePlaces;
+  if (previousNativePlaces || (wasNative && !o)) return;
   const places = {};
   for (const [id, p] of o?.places || []) {
     const w = wm.get(id);

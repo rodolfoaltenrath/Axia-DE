@@ -117,7 +117,7 @@ function facts() {
   return { displays, apps, snap: snapOn };
 }
 // Theme-provided work areas and app minimum sizes change far less often than
-// keyboard events. The native input owner can reuse them between updates.
+// keyboard events. Native input and Overview reuse them between updates.
 export function syncNativeSnapFacts() {
   if (typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__) return;
   try { lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, facts: facts() })); } catch (e) { /* old hosts keep the JS path */ }

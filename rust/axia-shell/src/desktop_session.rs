@@ -21,6 +21,8 @@ pub struct Service {
     assist: Option<Assist>,
     assist_generation: u64,
     assist_dirty: bool,
+    theme_facts: Option<(Value, crate::winmodel::Facts)>,
+    theme_dirty: bool,
 }
 
 struct Assist {
@@ -58,6 +60,8 @@ impl Service {
             assist: None,
             assist_generation: 0,
             assist_dirty: false,
+            theme_facts: None,
+            theme_dirty: false,
         }
     }
     pub(crate) fn bind_settings(&mut self, home: &str) {
@@ -83,20 +87,26 @@ impl Service {
         crate::overview_model::compute(&self.windows.read(), &inputs, app)
     }
     /// What the Overview shows while it is the session's own (null when it isn't); `sent` remembers it.
-    pub(crate) fn overview_now(&mut self, metadata: &Value) -> Value {
+    pub(crate) fn overview_now(&mut self, session: &mut Session, metadata: &Value) -> Value {
         let owned = self.windows.read().overview_owned().map(|app| app.map(str::to_owned));
-        let state = match owned {
+        let mut state = match owned {
             Some(app) => self.overview(metadata, app.as_deref()),
             None => Value::Null,
         };
+        if state.is_object() {
+            let native = self.theme_facts.is_some();
+            if let Some((_, facts)) = &self.theme_facts { session.set_overview_places(facts,&state); }
+            state["nativePlaces"] = json!(native);
+        }
         self.overview_sent = Some(state.clone());
         state
     }
     /// The Overview changed since JS was told (the windows moved, a desktop came or went): the effect
     /// that tells it, `{"kind":"overviewState","state":…}` (state null once it is closed).
-    pub(crate) fn overview_effects(&mut self, metadata: &Value) -> Vec<Value> {
+    pub(crate) fn overview_effects(&mut self, session: &mut Session, metadata: &Value) -> Vec<Value> {
+        self.theme_dirty = false;
         let before = self.overview_sent.clone();
-        let state = self.overview_now(metadata);
+        let state = self.overview_now(session,metadata);
         if before.as_ref().map_or(state.is_null(), |old| *old == state) {
             return Vec::new();
         }
@@ -111,7 +121,7 @@ impl Service {
         let layout = input["layout"].as_array().cloned().unwrap_or_default();
         let state = crate::overview_model::compute_assist(&self.windows.read(),&facts,&id,&zone,&display,&layout);
         if state.is_null() { return json!({"state":null}); }
-        session.set_assist_places(&facts,&state);
+        session.set_overview_places(&facts,&state);
         self.assist_generation = (self.assist_generation % 9_007_199_254_740_991) + 1;
         let token = self.assist_generation;
         self.assist = Some(Assist { token,id,zone,display,layout,facts_value,facts,sent:state.clone() });
@@ -134,6 +144,17 @@ impl Service {
             }
         }
     }
+    pub(crate) fn theme_facts(&mut self, facts: &Value, enabled: bool) {
+        let valid = enabled && facts["displays"].as_array().is_some_and(|v| !v.is_empty() && v.len() <= 16)
+            && facts["apps"].as_object().is_some_and(|v| v.len() <= 4096);
+        let changed = if valid { self.theme_facts.as_ref().is_none_or(|(old,_)| old != facts) }
+            else { self.theme_facts.is_some() };
+        if changed {
+            self.theme_facts = valid.then(||(facts.clone(),crate::winmodel::Facts::from_value(facts)));
+            self.theme_dirty = true;
+        }
+        self.assist_facts(facts);
+    }
     pub(crate) fn assist_effects(&mut self, session: &mut Session) -> Vec<Value> {
         self.assist_dirty = false;
         let Some(assist) = self.assist.as_mut() else { return Vec::new() };
@@ -141,7 +162,7 @@ impl Service {
         if state == assist.sent { return Vec::new(); }
         let token = assist.token;
         assist.sent = state.clone();
-        if !state.is_null() { session.set_assist_places(&assist.facts,&state); }
+        if !state.is_null() { session.set_overview_places(&assist.facts,&state); }
         if state.is_null() { self.assist = None; session.clear_assist_places(); }
         vec![json!({"kind":"snapAssistState","token":token,"state":state})]
     }
@@ -154,7 +175,7 @@ impl Service {
         } else { vec![json!({"kind":"settings","patch":{key:value}})] }
     }
     pub fn invalidated(&self) -> bool {
-        self.assist_dirty || self.changes.pending() || self.frames.as_ref().is_some_and(|frames| frames.pending()) || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
+        self.theme_dirty || self.assist_dirty || self.changes.pending() || self.frames.as_ref().is_some_and(|frames| frames.pending()) || self.settings.as_ref().is_some_and(|(_, _, changes)| changes.pending())
             || self.locale.as_ref().is_some_and(|(_, changes)| changes.pending())
     }
     fn index(&self, id: Option<i64>) -> usize {

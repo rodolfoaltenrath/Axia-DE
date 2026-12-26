@@ -1194,7 +1194,8 @@ impl Session {
             if service.invalidated() {
                 self.queue_service_effects(service.effects());
                 let metadata = self.catalog_store().read().clone();
-                self.queue_service_effects(service.overview_effects(&metadata));
+                let overview = service.overview_effects(self,&metadata);
+                self.queue_service_effects(overview);
                 let assist = service.assist_effects(self);
                 self.queue_service_effects(assist);
             }
@@ -1296,8 +1297,8 @@ impl Session {
             .into_iter().flatten().reduce(f64::min)
     }
     pub(crate) fn service_pending(&self) -> bool { !self.core.effects.borrow().is_empty() }
-    pub(crate) fn update_assist_facts(&self, facts: &Value) {
-        if let Some(service) = self.core.desktops.borrow().as_ref() { service.borrow_mut().assist_facts(facts); }
+    pub(crate) fn update_theme_facts(&self, facts: &Value, enabled: bool) {
+        self.desktop_service().borrow_mut().theme_facts(facts,enabled);
     }
     pub(crate) fn take_service_effects(&self) -> Option<Value> {
         let mut effects = self.core.effects.borrow_mut();
@@ -1354,7 +1355,7 @@ impl Session {
         })
     }
 
-    pub(crate) fn set_assist_places(&mut self, facts: &Facts, layout: &Value) {
+    pub(crate) fn set_overview_places(&mut self, facts: &Facts, layout: &Value) {
         self.core.state.update(|state| {
             let next = layout["places"].as_object().into_iter().flatten().filter_map(|(id,p)| {
                 let window = state.find(id).map(|index| &state.wins[index])?;

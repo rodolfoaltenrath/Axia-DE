@@ -21,7 +21,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
             full = Some(image::open(path).unwrap().into_rgb8());
         });
         for flag in [
-            "drawn", "opened", "placed", "smaller", "inside", "strip", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
+            "drawn", "opened", "placed", "smaller", "inside", "strip", "normalNativePlaces", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
             "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativePick", "snapNativeModel", "snapNextZone", "snapEventuallyCloses", "snapNativeCleanup", "snapAutoCleanup", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
@@ -64,7 +64,7 @@ import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const Body=()=>h(View,{style:{flex:1,padding:20}},h(Text,{style:{fontSize:14}},'Window body'));
-configureWindows({apps:[{id:'probe',name:'Probe',Component:Body,minSize:[180,120]}],workArea:{x:10,y:28,w:980,h:650},chrome:{w:2,h:43},snap:true});
+configureWindows({apps:[{id:'probe',name:'Probe',Component:Body,minSize:[180,120]}],workArea:{x:10,y:28,w:980,h:650},chrome:{w:2,h:43},snap:true,nativeSnap:true});
 settings.set({language:'en',nativeAppearance:'axia',effects:false,titleBarNativeView:false,reduceMotion:true,mode:'@MODE@'});
 const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});
 const ids=[];
@@ -86,8 +86,11 @@ async function run(){
   console.log("overview-observation "+JSON.stringify({drawn,saved:!!saved?.ok}));
   return;
  }
+ const initialWindowCall=lord.windowList.call.bind(lord.windowList);let normalCalls=0;
+ lord.windowList.call=(op,...args)=>{if(op==='setPlaces')normalCalls++;return initialWindowCall(op,...args);};
  openOverview();const opened=await until(()=>!!overview.get());await sleep(500);
  const o=overview.get();
+ const nativeFlag=o.nativePlaces===true;
  const placed=o.list.length===3&&ids.every(id=>o.places.has(id));
  const smaller=ids.every(id=>{const p=o.places.get(id);return p.scale>0&&p.scale<1;});
  const inside=ids.every(id=>{const p=o.places.get(id),f=wm.frame(wm.get(id));return p.x>=o.area.x-1&&p.y>=o.area.y&&p.x+f.w*p.scale<=o.area.x+o.area.w+1&&p.y+f.h*p.scale<=o.area.y+o.area.h+1;});
@@ -109,6 +112,11 @@ async function run(){
  await sleep(300);
  const newDesktop=desktopList.get().length===before+1;const dragMoves=!onActiveDesktop(wm.get(ids[0]));
  closeOverview();
+ const normalNativePlaces=nativeFlag&&normalCalls===0;
+ const apps=[{id:'probe',name:'Probe',Component:Body,minSize:[180,120]}];
+ configureWindows({apps,nativeSnap:false});openOverview();await until(()=>!!overview.get());await sleep(200);
+ const normalFallback=overview.get()?.nativePlaces===false&&normalCalls>0;closeOverview();
+ configureWindows({apps,nativeSnap:true});lord.windowList.call=initialWindowCall;
  const requests=[],picks=[],nativeRequest=lord.nativeApps.request.bind(lord.nativeApps);
  lord.nativeApps.request=text=>{const request=JSON.parse(text);if(request.cmd==='snapAssistOpen'||request.cmd==='snapAssistCompute')requests.push(request);if(request.cmd==='snapAssistPick')picks.push(request);return nativeRequest(text);};
  const oldWindowCall=lord.windowList.call.bind(lord.windowList);let trackPlaces=true,jsPlaces=0;
@@ -150,7 +158,7 @@ async function run(){
  trackPlaces=false;
  lord.nativeApps.request=nativeRequest;
  lord.windowList.call=oldWindowCall;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativePick,snapNativeModel,snapNextZone,snapEventuallyCloses,snapNativeCleanup,snapAutoCleanup,saved:!!saved?.ok}));
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,normalNativePlaces,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativePick,snapNativeModel,snapNextZone,snapEventuallyCloses,snapNativeCleanup,snapAutoCleanup,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

@@ -122,7 +122,7 @@ impl Controller {
             match input["cmd"].as_str().unwrap() {
                 "shellSnapFacts" => {
                     if !windows.resident() { return json!({"ok":false}); }
-                    windows.update_assist_facts(&input["facts"]);
+                    windows.update_theme_facts(&input["facts"],input["enabled"] != false);
                     let facts = if input["enabled"] == false { &Value::Null } else { &input["facts"] };
                     return json!({"ok":windows.shell_scene().borrow_mut().set_snap_facts(facts)});
                 },
