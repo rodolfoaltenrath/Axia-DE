@@ -458,16 +458,44 @@ fn snap_assist_tracks_native_revisions_facts_and_generation_without_polling() {
     assert!(shared.borrow().invalidated(),"theme geometry schedules a native update");
     shared.borrow_mut().effects();
     assert_eq!(shared.borrow_mut().assist_effects(&mut session)[0]["state"]["area"]["w"],400);
-    shared.borrow_mut().close_assist(token + 1);
+    shared.borrow_mut().close_assist(&mut session,token + 1);
+    assert!(session.reader().read().overview_place("files").is_some(),"a stale close cannot clear the active layout");
+    assert!(shared.borrow_mut().open_assist(&mut session,&json!({"id":"missing"}))["state"].is_null());
+    assert!(session.reader().read().overview_place("files").is_some(),"a failed open preserves the active layout");
     assert!(shared.borrow_mut().open_assist(&mut session,&args)["token"].as_u64().unwrap() > token);
-    shared.borrow_mut().close_assist(token);
+    shared.borrow_mut().close_assist(&mut session,token);
     call(&mut session,"close",&[json!("notes")]);
     shared.borrow_mut().effects();
     let closed = shared.borrow_mut().assist_effects(&mut session);
     assert_eq!(closed.len(),1);
     assert_ne!(closed[0]["token"],token);
     assert!(closed[0]["state"].is_null());
+    assert!(session.reader().read().overview_place("files").is_none(),"losing the anchor clears native transforms immediately");
     assert!(shared.borrow_mut().assist_effects(&mut session).is_empty());
+}
+
+#[test]
+fn assist_close_clears_only_its_own_transforms() {
+    let mut session = Session::default();
+    call(&mut session,"open",&[json!({"app":"notes","frame":{"x":20,"y":40,"w":300,"h":200}})]);
+    call(&mut session,"open",&[json!({"app":"files","frame":{"x":80,"y":90,"w":300,"h":200}})]);
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,
+        "work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    session.call("snap",&[facts.clone(),json!("notes"),json!("left")]).unwrap();
+    let shared = session.desktop_service();
+    let args = json!({"id":"notes","zone":"left","display":1,"layout":[],"facts":facts});
+    let token = shared.borrow_mut().open_assist(&mut session,&args)["token"].as_u64().unwrap();
+    assert!(session.reader().read().overview_place("files").is_some());
+    shared.borrow_mut().close_assist(&mut session,token);
+    assert!(session.reader().read().overview_place("files").is_none(),"explicit close clears the layout");
+    let token = shared.borrow_mut().open_assist(&mut session,&args)["token"].as_u64().unwrap();
+    call(&mut session,"overviewOpen",&[Value::Null]);
+    call(&mut session,"setPlaces",&[json!({"files":{"dx":123,"dy":45,"scale":0.5}})]);
+    let place = session.reader().read().overview_place("files").unwrap();
+    shared.borrow_mut().close_assist(&mut session,token);
+    assert_eq!(session.reader().read().overview_place("files"),Some(place),"a newer normal Overview retains its layout");
+    call(&mut session,"overviewClose",&[]);
+    assert!(session.reader().read().overview_place("files").is_none(),"closing the normal Overview clears its own layout");
 }
 
 #[test]

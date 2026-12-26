@@ -59,8 +59,11 @@ function openSnapAssist(a) {
 }
 // Both the normal Overview and Snap Assist receive changes from the session.
 // the session draws the windows smaller: it only needs where
+let previousAssist = false;
 overview.subscribe((o) => {
-  if (o?.assist) return;
+  const wasAssist = previousAssist;
+  previousAssist = !!o?.assist;
+  if (previousAssist || (wasAssist && !o)) return;
   const places = {};
   for (const [id, p] of o?.places || []) {
     const w = wm.get(id);

@@ -926,6 +926,7 @@ impl WindowState {
             "overviewClose" => {
                 self.overview = false;
                 self.overview_owned = None;
+                self.places.clear();
             }
             // { id: { dx, dy, scale } }: the whole set, so an empty one clears it
             "setPlaces" => {
@@ -1365,6 +1366,15 @@ impl Session {
             }).collect();
             let changed = state.places != next;
             if changed { state.places = next; }
+            ((),changed)
+        });
+    }
+
+    /// A stale assist must never remove a newer, session-owned Overview's layout.
+    pub(crate) fn clear_assist_places(&mut self) {
+        self.core.state.update(|state| {
+            let changed = state.overview_owned.is_none() && !state.places.is_empty();
+            if changed { state.places.clear(); }
             ((),changed)
         });
     }

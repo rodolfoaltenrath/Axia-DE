@@ -53,9 +53,10 @@ impl Controller {
             return service.borrow_mut().open_assist(windows,input);
         }
         if input["cmd"] == "snapAssistClose" {
-            let Some(windows) = &self.windows else { return json!({"ok":false}); };
+            let Some(windows) = &mut self.windows else { return json!({"ok":false}); };
             if !windows.resident() { return json!({"ok":false}); }
-            windows.desktop_service().borrow_mut().close_assist(input["token"].as_u64().unwrap_or(0));
+            let service = windows.desktop_service();
+            service.borrow_mut().close_assist(windows,input["token"].as_u64().unwrap_or(0));
             return json!({"ok":true});
         }
         if input["cmd"] == "snapAssistPick" {

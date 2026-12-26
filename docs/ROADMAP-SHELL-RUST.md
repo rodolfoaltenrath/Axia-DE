@@ -980,7 +980,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       **Transformação das janelas feita:** no Overview comum, o JS ainda diz onde cada janela vai
       (`setOverviewPlaces`, operação `setPlaces`: `dx`, `dy` e `scale`); no Snap Assist, o serviço
       Rust grava diretamente essas transformações no modelo, inclusive para janelas maximizadas.
-      O JS ainda limpa as posições ao fechar. A sessão pinta a transformação no nó da
+      O serviço Rust também limpa as posições ao fechar o Snap Assist ou perder
+      sua janela de origem, sem apagar o layout de um Overview comum mais novo;
+      `overviewClose` limpa o layout do próprio Overview. A sessão pinta a transformação no nó da
       janela (`window_frame.rs`). As capturas do Overview ficaram idênticas byte a byte, e o
       `overview_runtime` agora confere que, depois de abrir e fechar o Overview, as janelas voltam
       exatamente como estavam.
@@ -1002,7 +1004,7 @@ Fatias de interface (cada uma completa, com seus chamadores):
       Testes Rust cobrem até 12 candidatos, zonas ocupadas, várias telas e
       layouts escolhidos. A integração headless escolhe uma janela e consulta
       outra que ainda não existe no espelho JS; roda no CI GPU=1. Passaram
-      1.034 testes da shell, nove contratos LPK e as integrações de Overview,
+      1.035 testes da shell, nove contratos LPK e as integrações de Overview,
       atalhos e comandos de janela; build GPU=0. O caminho anterior do Overview
       comum já produziu capturas idênticas. A integração verifica que a escolha
       não chama os wrappers JS de encaixe e foco; teste de modelo cobre uma
@@ -1011,7 +1013,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       consulta JS e a sequência de múltiplas zonas até fechar o assistente.
       Durante a abertura e a atualização do Snap Assist, a integração verifica
       que nenhuma operação JS `setPlaces` é enviada; testes Rust conferem também
-      a origem das transformações para janelas maximizadas.
+      a origem das transformações para janelas maximizadas. O encerramento foi
+      testado por Escape, perda da janela de origem, token antigo e troca para
+      outro Overview, sem pedir ao JS para limpar as transformações do assistente.
       **Teclas feitas:** a view nativa do Overview recebe as teclas (setas e Tab movem o contorno, Enter
       escolhe a janela contornada, Escape fecha); o `overview.jsx` deixou de ouvir `keydown` e de guardar o
       `hoverStore`, e o efeito `hover` deixou de existir.
