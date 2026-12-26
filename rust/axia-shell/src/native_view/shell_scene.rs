@@ -61,6 +61,11 @@ pub(crate) struct Service {
     native_assist: bool,
     native_overview: bool,
     gesture_overview: bool,
+    backdrop_anchor: Option<(Node,u64)>,
+    backdrop_generation: u64,
+    backdrop: Option<Mount>,
+    backdrop_source: Reader<Option<Value>>,
+    backdrop_changes: Subscription,
     commands: crate::forcequit::App,
 }
 impl Service {
@@ -70,9 +75,13 @@ impl Service {
         let home = super::resource_roots().1.unwrap_or_default();
         let displays = super::services::displays::reader();
         let display_changes = displays.subscribe();
+        let backdrop_source = owner.desktop_service().borrow().chrome_reader();
+        let backdrop_changes = backdrop_source.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
             opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
-            snap_facts: None, snap_facts_value: Value::Null, native_assist: false, native_overview: false, gesture_overview: false, commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
+            snap_facts: None, snap_facts_value: Value::Null, native_assist: false, native_overview: false, gesture_overview: false,
+            backdrop_anchor: None, backdrop_generation: 0, backdrop: None, backdrop_source, backdrop_changes,
+            commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
     pub(crate) fn set_gesture_overview(&mut self, enabled: bool) { self.gesture_overview = enabled; }
     pub(crate) fn set_snap_facts(&mut self, facts: &Value, native_assist: bool, native_overview: bool) -> bool {
@@ -99,6 +108,8 @@ impl Service {
         self.clear_powerbox(owner);
         if self.root.is_some() { self.cancel(owner); self.power.reset_root(owner); }
         self.hud = None;
+        self.backdrop = None;
+        self.backdrop_anchor = None;
         self.identify = None;
         self.display_confirm = None;
         self.close_control(owner);
@@ -129,6 +140,61 @@ impl Service {
         host.facts(json!({}));
         let handle = super::register_host(host,Some(self.owner.clone()));
         self.hud = Some(Mount { nonce:0,handle,node });
+    }
+    /// Bind the theme's insertion point, preserving sibling order and rejecting stale unbinds.
+    pub(crate) fn backdrop_bind(&mut self, id: i32) -> Option<u64> {
+        if !self.root_live() { return None; }
+        let node = Node::bind(id)?;
+        if !self.backdrop_anchor_live(node) { return None; }
+        self.backdrop = None;
+        self.backdrop_generation = (self.backdrop_generation % 9_007_199_254_740_991) + 1;
+        let token = self.backdrop_generation;
+        self.backdrop_anchor = Some((node,token));
+        Some(token)
+    }
+    fn backdrop_anchor_live(&self, node: Node) -> bool {
+        if !self.root_live() || !node.live() { return false; }
+        let root = self.root.unwrap().0;
+        if node.0 == root { return false; }
+        let mut at = node.0;
+        while at != root && at != 0 { at = scene::parent(at); }
+        at == root
+    }
+    pub(crate) fn backdrop_unbind(&mut self, token: u64) -> bool {
+        if !self.backdrop_anchor.is_some_and(|(_,current)|current==token) { return false; }
+        self.backdrop = None;
+        self.backdrop_anchor = None;
+        true
+    }
+    pub(crate) fn backdrop_status(&self) -> Value {
+        let mount = self.backdrop.as_ref().filter(|mount|mount.node.live());
+        json!({"bound":self.backdrop_anchor.is_some_and(|(node,_)|self.backdrop_anchor_live(node)),
+            "handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0)})
+    }
+    fn sync_backdrop(&mut self, owner: &Session) {
+        self.backdrop_changes.take();
+        let Some((anchor,token)) = self.backdrop_anchor.filter(|(node,_)|self.backdrop_anchor_live(*node)) else {
+            self.backdrop = None; self.backdrop_anchor = None; return;
+        };
+        let active = self.backdrop_source.read().is_some();
+        if self.backdrop.as_ref().is_some_and(|mount| !active || mount.nonce != token || !mount.node.live()
+            || !super::with(|registry|registry.hosts.contains_key(&mount.handle))) { self.backdrop = None; }
+        if active && self.backdrop.is_none() {
+            let id = scene::create(scene::VIEW);
+            let Some(node) = Node::bind(id) else { scene::destroy(id); return; };
+            use scene::Prop::{Num,Str};
+            let props = [("position",Str("absolute".into())),("left",Num(0.)),("top",Num(0.)),
+                ("width",Str("100%".into())),("height",Str("100%".into())),("pointerEvents",Str("box-none".into()))];
+            scene::set_style(id,&props.iter().map(|(key,value)|(*key,Some(value))).collect::<Vec<_>>());
+            if !scene::insert(anchor.0,id,0) { scene::destroy(id); return; }
+            let (assets,home) = super::resource_roots();
+            let mut host = Host::new(id,Box::new(super::overview_backdrop::Backdrop::new(owner)),&assets,home.as_deref());
+            host.bind_locale(home.as_deref().unwrap_or(""),&assets);
+            host.facts(json!({"focused":true}));
+            let handle = super::register_host(host,Some(self.owner.clone()));
+            self.backdrop = Some(Mount {nonce:token,handle,node});
+        }
+        if let Some(mount) = &self.backdrop { super::with_host(mount.handle,|host|host.tick(super::now_ms())); }
     }
     pub(crate) fn power_opened(&self) -> bool { self.root_live() && self.power.opened() }
     pub(crate) fn powerbox_opened(&self) -> bool { self.root_live() && crate::launcher::powerbox::native_key().is_some() }
@@ -537,6 +603,8 @@ impl Service {
             self.cancel(owner);
             self.power.reset_root(owner);
             self.hud = None;
+            self.backdrop = None;
+            self.backdrop_anchor = None;
             self.identify = None;
             self.display_confirm = None;
             self.close_control(owner);
@@ -549,6 +617,7 @@ impl Service {
             return;
         }
         self.sync_display_confirm(owner);
+        self.sync_backdrop(owner);
         self.sync_control(owner);
         self.sync_powerbox(owner);
         let power_layer = if self.power.opened() { self.layer(60) } else { None };
@@ -598,6 +667,9 @@ impl Service {
             || self.powerbox.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
         let control_pending = self.control.as_ref().is_some_and(|control|!control.open.get() || !control.mount.node.live()
             || !super::with(|registry|registry.hosts.contains_key(&control.mount.handle)));
-        self.root.is_some() && (control_pending || powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
+        let backdrop_pending = self.backdrop_changes.pending() || self.backdrop_anchor.is_some_and(|(node,_)|!self.backdrop_anchor_live(node))
+            || self.backdrop_anchor.is_some() && (self.backdrop_source.read().is_some() != self.backdrop.is_some()
+                || self.backdrop.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle))));
+        self.root.is_some() && (backdrop_pending || control_pending || powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
     }
 }

@@ -1062,14 +1062,17 @@ Fatias de interface (cada uma completa, com seus chamadores):
       React; o caminho anterior permanece disponível para hosts sem assinatura.
       O fundo sob as janelas, incluindo área, escurecimento, mensagem de desktop
       vazio e fechamento normal ou do Snap Assist, é uma view Rust que assina a
-      mesma projeção. O tema ainda monta a âncora para preservar sua ordem de
-      camadas; hosts antigos conservam o fundo React.
+      mesma projeção. O tema registra uma âncora para preservar a ordem de camadas;
+      a sessão monta e remove a view conforme o Overview abre e fecha, sem manter
+      a sessão viva após seu encerramento. A troca de raiz, a destruição de nós e
+      pedidos antigos de desvinculação são protegidos por geração. Hosts antigos
+      conservam a montagem anterior e o fundo React de compatibilidade.
       Hosts antigos e temas sem dados completos continuam usando o formato anterior.
       A montagem e a negociação de compatibilidade são verificadas nos testes;
       a integração verifica troca de idioma com a view aberta, catálogo próprio e
       mudança de título sem novos fatos JS. Testes Rust cobrem seleção entre
       desktops vazios, alterações equivalentes e o encerramento da projeção.
-      Passaram 1.059 testes da shell (11 ignorados), as integrações de Overview,
+      Passaram 1.061 testes da shell (11 ignorados), as integrações de Overview,
       atalhos e gestos e o build GPU=0. As novas capturas clara e escura também
       são idênticas byte a byte às da entrega anterior.
       As capturas headless antes e

@@ -17,7 +17,7 @@
 //
 // A theme mounts <OverviewBackdrop /> below its windows and <OverviewChrome /> above them, inside its
 // ThemeProvider. Nothing here runs unless it is open.
-import { createElement as h, useEffect, useLayoutEffect, useRef } from 'react';
+import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { View, Text, mainDisplay, screen } from '@lordos/runtime';
 import { createStore, useStore } from './store.js';
 import { t } from './i18n.js';
@@ -171,6 +171,19 @@ export function useOverviewPlace(id) {
 }
 
 export function OverviewBackdrop() {
+  const ref = useRef(null), [bound, setBound] = useState(false);
+  useLayoutEffect(() => {
+    if (!ref.current || !lord.nativeApps || !lord.windowList) return undefined;
+    let token;
+    try { const reply = nativeAppRequest(lord.nativeApps, { cmd: 'shellBackdrop', node: ref.current.id }); if (reply?.bound) token = reply.token; } catch (_) { /* old host */ }
+    if (!token) return undefined;
+    setBound(true);
+    return () => { try { nativeAppRequest(lord.nativeApps, { cmd: 'shellBackdrop', unbind: token }); } catch (_) {} };
+  }, []);
+  return h(View, { ref, style: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, pointerEvents: 'box-none' } }, bound ? null : h(BackdropFallback));
+}
+
+function BackdropFallback() {
   const o = useStore(overview);
   if (!o) return null;
   if (o.nativeBackdrop && lord.windowList) return h(NativeBackdrop);

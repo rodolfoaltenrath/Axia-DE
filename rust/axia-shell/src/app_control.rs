@@ -117,7 +117,7 @@ impl Controller {
             let scene = windows.shell_scene();
             return scene.borrow_mut().power_command(windows,input);
         }
-        if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellGestureOverview" | "shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
+        if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellGestureOverview" | "shellRoot" | "shellLayer" | "shellKeyboard" | "shellBackdrop" | "shellBackdropStatus" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             match input["cmd"].as_str().unwrap() {
                 "shellSnapFacts" => {
@@ -133,6 +133,17 @@ impl Controller {
                 },
                 "switcherStatus" => return windows.switcher_status(),
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),
+                "shellBackdropStatus" => return windows.shell_scene().borrow().backdrop_status(),
+                "shellBackdrop" => {
+                    if !windows.resident() { return json!({"bound":false}); }
+                    let scene = windows.shell_scene();
+                    let mut scene = scene.borrow_mut();
+                    if let Some(token) = input["unbind"].as_u64() {
+                        return json!({"unbound":scene.backdrop_unbind(token)});
+                    }
+                    let token = input["node"].as_i64().and_then(|id|i32::try_from(id).ok()).and_then(|id|scene.backdrop_bind(id));
+                    return json!({"bound":token.is_some(),"token":token});
+                },
                 "displayConfirmStatus" => return windows.shell_scene().borrow().display_confirm_status(),
                 "powerboxStatus" => return windows.shell_scene().borrow().powerbox_status(),
                 "displayIdentifyStatus" => return windows.shell_scene().borrow().identify_status(),

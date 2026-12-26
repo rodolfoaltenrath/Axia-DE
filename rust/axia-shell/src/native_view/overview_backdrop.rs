@@ -5,7 +5,7 @@ use axia_state::{Reader, Subscription};
 use serde_json::{json, Value};
 
 pub(super) struct Backdrop {
-    session: Option<crate::winmodel::Session>,
+    session: Option<crate::winmodel::WeakSession>,
     projection: Reader<Option<Value>>,
     changes: Subscription,
     tree: Value,
@@ -15,7 +15,7 @@ pub(super) struct Backdrop {
 impl Backdrop {
     pub(super) fn new(session: &crate::winmodel::Session) -> Self {
         let projection = session.desktop_service().borrow().chrome_reader();
-        Self { session: Some(session.clone()), ..Self::from_reader(projection) }
+        Self { session: Some(session.downgrade()), ..Self::from_reader(projection) }
     }
 
     fn from_reader(projection: Reader<Option<Value>>) -> Self {
@@ -38,9 +38,10 @@ impl Backdrop {
     }
 
     fn close(&mut self) -> Value {
-        let Some(session) = &mut self.session else {
+        let Some(owner) = &self.session else {
             return json!({"effects":[{"kind":"overview","op":"backdrop"}]});
         };
+        let Some(mut session) = owner.upgrade() else { return json!({}); };
         let reader = session.reader();
         let state = reader.read();
         if !state.overview() { return json!({}); }
@@ -50,7 +51,7 @@ impl Backdrop {
             let token = self.projection.read().as_ref().and_then(|state|state["assistToken"].as_u64());
             let Some(token) = token else { return json!({}); };
             let service = session.desktop_service();
-            let reply = service.borrow_mut().assist_action(session,token,"backdrop","");
+            let reply = service.borrow_mut().assist_action(&mut session,token,"backdrop","");
             return reply;
         }
         let Ok(reply) = session.call("overviewClose",&[json!({})]) else { return json!({}); };
@@ -130,5 +131,15 @@ mod tests {
         let close = view.request(&json!({"cmd":"backdrop"}));
         assert!(close["effects"].as_array().unwrap().iter().any(|effect|effect["kind"]=="snapAssistState"&&effect["nativeClosed"]==true));
         assert!(!session.reader().read().overview());
+    }
+
+    #[test]
+    fn backdrop_does_not_keep_the_session_alive() {
+        let session = crate::winmodel::Session::default();
+        let weak = session.downgrade();
+        let mut view = Backdrop::new(&session);
+        drop(session);
+        assert!(weak.upgrade().is_none());
+        assert!(view.request(&json!({"cmd":"backdrop"}))["effects"].is_null());
     }
 }

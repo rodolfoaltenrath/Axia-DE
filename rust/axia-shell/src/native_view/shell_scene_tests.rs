@@ -98,6 +98,51 @@ fn tick(session: &mut Session) { session.service_tick(Instant::now()); }
 fn handle(control: &mut Controller) -> u32 { control.request(&json!({"cmd":"switcherStatus"}))["handle"].as_u64().unwrap() as u32 }
 
 #[test]
+fn overview_backdrop_mount_belongs_to_session_and_checks_anchor_generation() {
+    let (mut session,mut control,root) = fixture();
+    let orphan = scene::create(scene::VIEW);
+    assert_eq!(control.request(&json!({"cmd":"shellBackdrop","node":orphan}))["bound"],false);
+    let anchor = scene::create(scene::VIEW);
+    assert!(scene::insert(root,anchor,0));
+    let first = control.request(&json!({"cmd":"shellBackdrop","node":anchor}))["token"].as_u64().unwrap();
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"shellBackdropStatus"}))["handle"],0);
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    let service = session.desktop_service();
+    service.borrow_mut().overview_now(&mut session,&json!({"registry":[],"catalog":[]}));
+    tick(&mut session);
+    let status = control.request(&json!({"cmd":"shellBackdropStatus"}));
+    let node = status["node"].as_i64().unwrap() as i32;
+    assert_ne!(status["handle"],0);
+    assert_eq!(scene::parent(node),anchor);
+    let second = control.request(&json!({"cmd":"shellBackdrop","node":anchor}))["token"].as_u64().unwrap();
+    assert_ne!(first,second);
+    assert_eq!(control.request(&json!({"cmd":"shellBackdrop","unbind":first}))["unbound"],false);
+    tick(&mut session);
+    assert_ne!(control.request(&json!({"cmd":"shellBackdropStatus"}))["handle"],0);
+    scene::destroy(anchor);
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"shellBackdropStatus"}))["bound"],false);
+    let replacement = scene::create(scene::VIEW);
+    assert!(scene::insert(root,replacement,0));
+    let third = control.request(&json!({"cmd":"shellBackdrop","node":replacement}))["token"].as_u64().unwrap();
+    assert_eq!(control.request(&json!({"cmd":"shellBackdrop","unbind":second}))["unbound"],false);
+    tick(&mut session);
+    assert_ne!(control.request(&json!({"cmd":"shellBackdropStatus"}))["handle"],0);
+    session.call("overviewClose",&[json!({})]).unwrap();
+    service.borrow_mut().overview_now(&mut session,&json!({"registry":[],"catalog":[]}));
+    tick(&mut session);
+    assert_eq!(control.request(&json!({"cmd":"shellBackdropStatus"}))["handle"],0);
+    assert_eq!(control.request(&json!({"cmd":"shellBackdrop","unbind":third}))["unbound"],true);
+    assert_eq!(control.request(&json!({"cmd":"shellBackdropStatus"}))["bound"],false);
+    let next_root = scene::create(scene::VIEW);
+    scene::set_test_root(next_root);
+    assert_eq!(control.request(&json!({"cmd":"shellRoot","node":next_root}))["bound"],true);
+    assert_eq!(control.request(&json!({"cmd":"shellBackdrop","node":replacement}))["bound"],false);
+    scene::destroy(orphan); scene::destroy(root); scene::destroy(next_root);
+}
+
+#[test]
 fn powerbox_mount_is_owned_by_the_session_and_survives_root_replacement() {
     use crate::launcher::powerbox;
     powerbox::reset();
