@@ -42,6 +42,7 @@ pub(super) struct Overview {
     press: Option<(String, f64, f64)>,
     drag: Option<Drag>,
     tree: Value,
+    locale: Value,
 }
 
 fn hit(r: &Value, x: f64, y: f64) -> bool {
@@ -57,12 +58,30 @@ fn effect(op: &str, extra: Value) -> Value {
     out
 }
 
+/// The default theme's catalog is native; custom themes keep supplying their own selection.
+fn wallpaper(preferences: &Value) -> Value {
+    static DEFAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let default = DEFAULT.get_or_init(|| {
+        let defaults: Value = serde_json::from_str(include_str!("../../../../sdk/settings-defaults.json")).unwrap();
+        defaults["wallpaper"].as_str().unwrap_or_default().to_owned()
+    });
+    let id = preferences["wallpaper"].as_str().unwrap_or(default);
+    let catalog = crate::native_style::catalog::wallpapers().as_array().unwrap();
+    let matches = |entry: &&Value| entry["id"].as_str() == Some(id);
+    let selected = preferences["wallpaperUser"].as_array().and_then(|items| items.iter().find(matches))
+        .or_else(||catalog.iter().find(matches))
+        .or_else(||catalog.iter().find(|entry|entry["id"].as_str()==Some(default)))
+        .or_else(||catalog.first());
+    selected.and_then(|entry|entry["thumb"].as_str().filter(|s|!s.is_empty()).or_else(||entry["src"].as_str().filter(|s|!s.is_empty())))
+        .map_or(Value::Null, |src|json!(src))
+}
+
 impl Overview {
     pub(super) fn with_session(session: crate::winmodel::Session) -> Self {
         Self { session: Some(session), ..Self::default() }
     }
 
-    /// JS provides only theme-specific wallpaper and translated labels; the session owns the geometry.
+    /// Theme-specific wallpaper remains a fact; the session owns the geometry and labels.
     fn session_args(&self, input: &Value) -> Option<Value> {
         let session = self.session.as_ref()?;
         let service = session.desktop_service();
@@ -70,12 +89,12 @@ impl Overview {
         let windows = state["nativeChrome"].as_array()?.clone();
         let strip = if let Some(strip) = state["strip"].as_object() {
             let cards = strip.get("cards")?.as_array()?;
-            let names = input["names"].as_array()?;
+            let names = input["names"].as_array();
             let active = session.reader().read().active_desktop();
             let mut result = Vec::with_capacity(cards.len());
             for (index,card) in cards.iter().enumerate() {
                 result.push(json!({"id":card["id"],"x":card["x"],"y":card["y"],"w":card["w"],"h":card["h"],
-                    "name":names.get(index).and_then(Value::as_str).unwrap_or(""),"active":card["id"].as_i64()==Some(active),"windows":card["windows"]}));
+                    "name":names.and_then(|names|names.get(index)).cloned().unwrap_or_else(||json!({"key":"shell.desktops.name","params":{"n":index+1}})),"active":card["id"].as_i64()==Some(active),"windows":card["windows"]}));
             }
             json!({"canRemove":cards.len()>1,"add":strip.get("add"),"wallpaper":input["wallpaper"],"cards":result})
         } else { Value::Null };
@@ -287,6 +306,14 @@ impl NativeApp for Overview {
     fn uses_shell_appearance(&self) -> bool {
         true
     }
+    fn uses_preferences(&self) -> bool { self.session.is_some() }
+    fn sync_with_preferences(&mut self, input: &Value, preferences: &Value) -> Value {
+        if input["args"]["nativeModel"] == true && input["args"]["nativeWallpaper"] == true {
+            let mut input = input.clone();
+            input["args"]["wallpaper"] = wallpaper(preferences);
+            self.request(&input)
+        } else { self.request(input) }
+    }
     fn set_native_appearance(&mut self, theme: Rc<Value>) {
         self.appearance = Some(theme);
     }
@@ -300,10 +327,12 @@ impl NativeApp for Overview {
                     } else { input["args"].clone() };
                 }
                 let tree = self.render(&theme);
-                if tree == self.tree {
+                let locale = json!([input["lang"],input["context"]["localeRevision"]]);
+                if tree == self.tree && locale == self.locale {
                     json!({"same":true})
                 } else {
                     self.tree = tree.clone();
+                    self.locale = locale;
                     json!({"tree":tree})
                 }
             }

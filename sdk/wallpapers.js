@@ -11,6 +11,8 @@ import settingsDefaults from './settings-defaults.json';
 export const DEFAULT_WALLPAPER = settingsDefaults.wallpaper;
 // The still background Settings offers for the login screen.
 export const GREETER_WALLPAPER = 'violet-horizon';
+// A theme can identify the unchanged native catalog without serializing it twice.
+export const nativeWallpaperCatalog = Symbol('nativeWallpaperCatalog');
 
 // Categories in the order Settings shows them; a theme's own wallpapers come after.
 export const WALLPAPER_CATEGORIES = ['horizons', 'cosmos', 'gradients'];

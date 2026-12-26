@@ -30,7 +30,7 @@ import { windowIcon, windowIconFacts } from './apps.js';
 import { addRunner } from './nativeview.js';
 import { syncNativeCatalog } from './nativecatalog.js';
 import { overviewBridge } from './nativeoverview.js';
-import { findWallpaper, wallpaperThumb } from './wallpapers.js';
+import { findWallpaper, wallpaperThumb, nativeWallpaperCatalog } from './wallpapers.js';
 import { clearTextFocus } from './components.jsx';
 import { nativeAppRequest } from './nativeappmodel.js';
 
@@ -41,7 +41,7 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 export const overview = createStore(null);
 
 // What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
-const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true, nativeViewModel: r.nativeViewModel === true });
+const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true, nativeViewModel: r.nativeViewModel === true, nativeViewTheme: r.nativeViewTheme === true });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function startAssist(a) {
   if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
@@ -233,9 +233,10 @@ function NativeOverview({ o, th }) {
     && o.nativeChrome.every((row) => typeof row.title === 'string' && !!row.icon)
     && (!o.strip || o.strip.cards.every((card) => Array.isArray(card.windows) && card.windows.every((w) => !!w.icon)));
   const s = settings.get();
+  const nativeWallpaper = o.nativeViewTheme && !!th[nativeWallpaperCatalog] && th[nativeWallpaperCatalog] === th.wallpapers;
   const args = nativeModel ? { nativeModel: true, revision: version.current.revision, active,
-    names: o.strip ? o.strip.cards.map((_, i) => t('shell.desktops.name', { n: i + 1 })) : [],
-    wallpaper: o.strip ? wallpaperThumb(findWallpaper(th.wallpapers, s.wallpaper, s.wallpaperUser)) : null }
+    ...(!o.nativeViewTheme ? { names: o.strip ? o.strip.cards.map((_, i) => t('shell.desktops.name', { n: i + 1 })) : [] } : null),
+    ...(nativeWallpaper ? { nativeWallpaper: true } : { wallpaper: o.strip ? wallpaperThumb(findWallpaper(th.wallpapers, s.wallpaper, s.wallpaperUser)) : null }) }
     : chromeArgs(o, all, active, th);
   const json = JSON.stringify({ focused: true, args });
   useLayoutEffect(() => {

@@ -232,6 +232,38 @@ fn session_view_builds_chrome_from_current_native_projection() {
 }
 
 #[test]
+fn native_wallpaper_selection_matches_default_theme_and_personal_fallbacks() {
+    let default = wallpaper(&json!({}));
+    assert_eq!(wallpaper(&json!({"wallpaper":"missing"})),default);
+    assert_eq!(wallpaper(&json!({"wallpaper":"aurora"})),"asset:wallpapers/thumbs/gradients/aurora.jpg");
+    assert_eq!(wallpaper(&json!({"wallpaper":"aurora","wallpaperUser":[{"id":"aurora","thumb":"personal-thumb","src":"personal"}]})),"personal-thumb");
+    assert_eq!(wallpaper(&json!({"wallpaper":"personal","wallpaperUser":[{"id":"personal","thumb":"","src":"personal"}]})),"personal");
+    assert_eq!(wallpaper(&json!({"wallpaper":"personal","wallpaperUser":[{"id":"personal"}]})),Value::Null);
+}
+
+#[test]
+fn native_labels_and_preferences_are_used_without_theme_facts() {
+    super::super::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
+    let mut session = crate::winmodel::Session::default();
+    session.call("open",&[json!({}),json!({"app":"a"})]).unwrap();
+    let metadata = json!({"registry":[{"id":"a","name":"A","iconData":{"kind":"letter","name":"A"}}]});
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    let service = session.desktop_service();
+    service.borrow_mut().theme_facts(&facts,true);
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    service.borrow_mut().overview_now(&mut session,&metadata);
+    let mut view = Overview::with_session(session);
+    let input = json!({"cmd":"sync","args":{"nativeModel":true,"nativeWallpaper":true}});
+    view.sync_with_preferences(&input,&json!({"wallpaper":"aurora"}));
+    assert_eq!(view.args["strip"]["cards"][0]["name"],json!({"key":"shell.desktops.name","params":{"n":1}}));
+    assert_eq!(view.args["strip"]["wallpaper"],"asset:wallpapers/thumbs/gradients/aurora.jpg");
+    view.sync_with_preferences(&input,&json!({"wallpaper":"personal","wallpaperUser":[{"id":"personal","src":"personal"}]}));
+    assert_eq!(view.args["strip"]["wallpaper"],"personal");
+    view.sync_with_preferences(&json!({"cmd":"sync","args":{"nativeModel":true,"wallpaper":"theme-wallpaper"}}),&json!({}));
+    assert_eq!(view.args["strip"]["wallpaper"],"theme-wallpaper");
+}
+
+#[test]
 fn session_overview_selects_windows_in_one_native_transaction_and_rejects_stale_rows() {
     let mut session = crate::winmodel::Session::default();
     for app in ["a","b"] { session.call("open",&[json!({}),json!({"app":app})]).unwrap(); }

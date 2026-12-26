@@ -158,6 +158,7 @@ pub(crate) fn add_native_chrome(layout: &mut Value, state: &WindowState, facts: 
     }).collect();
     layout["nativeChrome"] = json!(windows);
     layout["nativeViewModel"] = json!(true);
+    layout["nativeViewTheme"] = json!(true);
     if let Some(facts) = facts { add_strip_miniatures(layout,state,facts,icons.as_ref()); }
 }
 
