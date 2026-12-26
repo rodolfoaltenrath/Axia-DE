@@ -108,16 +108,27 @@ overviewBridge.openAssist = (effect) => {
 // A fullscreen Linux app is presented above every layer: the overview wouldn't be seen.
 const blocked = () => typeof lord !== 'undefined' && !!lord.wayland?.fullscreen?.();
 
+function nativeOverviewCommand(action, app = null) {
+  if (typeof lord === 'undefined' || !lord.windowList || !lord.nativeApps) return false;
+  try {
+    const reply = nativeAppRequest(lord.nativeApps, { cmd: 'shellOverviewCommand', action, app });
+    if (reply?.handled) { globalThis.__lordNativeView?.(); return true; }
+  } catch (_) { /* old host */ }
+  return false;
+}
+
 export function openOverview({ app = null } = {}) {
   if (blocked()) return;
-  if (overview.get()?.assist) closeOverview();
   syncNativeCatalog();
+  if (nativeOverviewCommand('open', app)) return;
+  if (overview.get()?.assist) closeOverview();
   clearTextFocus();                       // its keys are the overview's
   const r = sessionOverview('overviewOpen', app);
   if (!r) { sessionOverview('overviewClose'); return; }
   overview.set(hydrate(r));
 }
 export function closeOverview() {
+  if (nativeOverviewCommand('close')) return;
   const current = overview.get();
   if (!current) return;
   if (current.assist) {
@@ -126,10 +137,16 @@ export function closeOverview() {
   } else sessionOverview('overviewClose');
   overview.set(null);
 }
-export function toggleOverview() { if (overview.get()) closeOverview(); else openOverview(); }
+export function toggleOverview() {
+  if (!overview.get()) syncNativeCatalog();
+  if (nativeOverviewCommand('toggle')) return;
+  if (overview.get()) closeOverview(); else openOverview();
+}
 export const overviewOpen = () => !!overview.get();
 // Only the windows of the app in front.
 export function toggleAppWindows() {
+  if (!overview.get()) syncNativeCatalog();
+  if (nativeOverviewCommand('appToggle')) return;
   if (overview.get()) { closeOverview(); return; }
   const w = wm.get(wm.focused());
   if (w) openOverview({ app: launcherIdOf(w) });

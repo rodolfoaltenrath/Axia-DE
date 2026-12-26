@@ -993,7 +993,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       `overviewClose` do modelo de janelas, que já respondem com o que ele mostra). Quando as janelas, os
       desktops ou os monitores mudam, ela recalcula e avisa o JS (efeito `overviewState`, só quando algo
       mudou); o `overview.jsx` deixou de assinar a lista de janelas, o desktop ativo e a lista de desktops
-      para o Overview comum. O Snap Assist calcula agora a próxima zona, os
+      para o Overview comum. Os comandos públicos do SDK para abrir, fechar,
+      alternar e mostrar o aplicativo em foco também delegam a decisão à sessão;
+      ela usa o foco e o estado atuais e publica os efeitos para o espelho JS.
+      Hosts antigos mantêm os comandos anteriores. O Snap Assist calcula agora a próxima zona, os
       candidatos e a grade a partir do modelo de janelas Rust; a interface JS
       recebe IDs e posições e monta os componentes. O serviço residente Rust
       acompanha a abertura, as revisões das janelas e mudanças de área útil,
@@ -1077,7 +1080,7 @@ Fatias de interface (cada uma completa, com seus chamadores):
       a integração verifica troca de idioma com a view aberta, catálogo próprio e
       mudança de título sem novos fatos JS. Testes Rust cobrem seleção entre
       desktops vazios, alterações equivalentes e o encerramento da projeção.
-      Passaram 1.065 testes da shell (11 ignorados), incluindo o fechamento com
+      Passaram 1.066 testes da shell (11 ignorados), incluindo o fechamento com
       guarda, as integrações de Overview,
       atalhos e gestos e o build GPU=0. As novas capturas clara e escura também
       são idênticas byte a byte às da entrega anterior.

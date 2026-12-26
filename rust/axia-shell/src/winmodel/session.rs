@@ -1419,18 +1419,25 @@ impl Session {
         }
     }
     pub(crate) fn open_native_overview(&mut self, app_only: bool) {
+        self.open_native_overview_target(if app_only { None } else { Some(Value::Null) });
+    }
+    /// An explicit app filter from the SDK; None below means derive the focused app instead.
+    pub(crate) fn open_native_overview_app(&mut self, app: Value) {
+        self.open_native_overview_target(Some(app));
+    }
+    fn open_native_overview_target(&mut self, target: Option<Value>) {
         if crate::app_control::switcher_source::current().0 { return; }
         let service = self.desktop_service();
         if self.reader().read().overview() && service.borrow().assist_active() { self.close_native_overview(); }
         let metadata = self.catalog_store().read().clone();
-        let app = if app_only {
+        let app = if let Some(app) = target { app } else {
             let reader = self.reader(); let windows = reader.read();
             let Some(window) = windows.focused_window().and_then(|id|windows.window(id)) else { return; };
             let at = axia_native::windows::WindowRef { id: window.id(), app: window.app(), title: window.title(), args: window.args() };
             let registry = metadata["registry"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             let catalog = metadata["catalog"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             json!(axia_native::windows::launcher_identity(&at,registry,catalog))
-        } else { Value::Null };
+        };
         let Ok(reply) = self.call("overviewOpen",&[json!({}),app]) else { return; };
         let state = service.borrow_mut().overview_now(self,&metadata);
         if state.is_null() {

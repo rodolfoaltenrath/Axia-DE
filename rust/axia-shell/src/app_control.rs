@@ -75,6 +75,18 @@ impl Controller {
             return json!({"result":crate::overview_model::compute_assist(&reader.read(),&facts,
                 input["id"].as_str().unwrap_or_default(),input["zone"].as_str().unwrap_or_default(),&input["display"],layout)});
         }
+        if input["cmd"] == "shellOverviewCommand" {
+            let Some(windows) = &mut self.windows else { return json!({"handled":false}); };
+            if !windows.resident() { return json!({"handled":false}); }
+            match input["action"].as_str() {
+                Some("open") if input["app"].is_null() || input["app"].is_string() => windows.open_native_overview_app(input["app"].clone()),
+                Some("close") => windows.close_native_overview(),
+                Some("toggle") => windows.toggle_native_overview(false),
+                Some("appToggle") => windows.toggle_native_overview(true),
+                _ => return json!({"handled":false}),
+            }
+            return json!({"handled":true});
+        }
         #[cfg(feature = "disk-watch-test")]
         if input["cmd"] == "diskHealthTest" {
             return self.windows.as_ref().map_or_else(|| json!({"error":"app.invalidRequest"}), |session| session.inject_disk_health(input));

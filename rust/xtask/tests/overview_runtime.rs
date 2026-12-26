@@ -21,7 +21,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
             full = Some(image::open(path).unwrap().into_rgb8());
         });
         for flag in [
-            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeRows", "nativeMiniatures", "nativeMiniIcons", "nativeMiniCatalog", "nativeResident", "nativeGuardedClose", "nativeBackdrop", "backdropEmpty", "nativeLiveUpdate", "nativeLiveFallback", "nativeLabels", "nativeLocaleChange", "nativeThemeFallback", "customThemeFallback", "nativeFallbackInput", "nativeOldHostFallback", "nativeSnapResident", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
+            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeRows", "nativeMiniatures", "nativeMiniIcons", "nativeMiniCatalog", "nativeResident", "nativeGuardedClose", "nativeBackdrop", "backdropEmpty", "nativeLiveUpdate", "nativeLiveFallback", "nativeLabels", "nativeLocaleChange", "nativeThemeFallback", "customThemeFallback", "nativeFallbackInput", "nativeOldHostFallback", "nativeSnapResident", "nativeSdkCommands", "nativeSdkFallback", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
             "dragMoves", "newDesktop", "snapChoice", "snapNativeRows", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativeOpen", "snapNativePick", "snapNativeModel", "nativeChromeOnly", "snapNextZone", "snapStaleIgnored", "snapEventuallyCloses", "snapSdkKey", "snapNativeCleanup", "snapExplicitCleanup", "snapAutoCleanup", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
@@ -63,7 +63,7 @@ import {createElement as h} from 'react';
 import {render,View,Text,mainDisplay} from '@lordos/runtime';
 import {Window} from '@ROOT@/themes/default/components/Window.jsx';
 import {configureWindows,wm,useWindows,getApp,desktopList,activeDesktop,onActiveDesktop,windowModelFacts} from '@ROOT@/sdk/windows.js';
-import {openOverview,closeOverview,overview,OverviewBackdrop,OverviewChrome} from '@ROOT@/sdk/overview.jsx';
+import {openOverview,closeOverview,toggleOverview,toggleAppWindows,overview,OverviewBackdrop,OverviewChrome} from '@ROOT@/sdk/overview.jsx';
 import {overviewBridge} from '@ROOT@/sdk/nativeoverview.js';
 import {nativeCatalogFacts} from '@ROOT@/sdk/nativecatalog.js';
 import {settings,useSettings} from '@ROOT@/sdk/settings.js';
@@ -83,7 +83,7 @@ function App(){useSettings();const{mounted,focused}=useWindows();return h(ThemeP
 let legacyBackdropMounted=false;
 if('@SHOT@'==='legacy'){
  const request=lord.nativeApps.request.bind(lord.nativeApps),mount=lord.nativeViews.mount.bind(lord.nativeViews);
- lord.nativeApps.request=text=>['shellBackdrop','shellOverview'].includes(JSON.parse(text).cmd)?{bound:false,registered:false}:request(text);
+ lord.nativeApps.request=text=>['shellBackdrop','shellOverview','shellOverviewCommand'].includes(JSON.parse(text).cmd)?{bound:false,registered:false,handled:false}:request(text);
  lord.nativeViews.mount=(node,id,...rest)=>{const handle=mount(node,id,...rest);if(id==='shell:overview-backdrop'&&handle)legacyBackdropMounted=true;return handle;};
 }
 render(h(App));
@@ -106,8 +106,8 @@ async function run(){
  lord.nativeViews.mount=(node,id,text,...rest)=>{const handle=priorMount(node,id,text,...rest);if(id==='shell:overview'){chromeHandles.add(handle);chromePackets.push(JSON.parse(text).args);}if(id==='shell:overview-backdrop'&&handle)backdropHandles.add(handle);return handle;};
  lord.nativeViews.unmount=handle=>{backdropHandles.delete(handle);chromeHandles.delete(handle);return priorUnmount(handle);};
  lord.nativeViews.facts=(handle,text)=>{if(chromeHandles.has(handle))chromePackets.push(JSON.parse(text).args);return priorFacts(handle,text);};
- const initialWindowCall=lord.windowList.call.bind(lord.windowList);let normalCalls=0;
- lord.windowList.call=(op,...args)=>{if(op==='setPlaces')normalCalls++;return initialWindowCall(op,...args);};
+ const initialWindowCall=lord.windowList.call.bind(lord.windowList);let normalCalls=0,overviewCalls=0;
+ lord.windowList.call=(op,...args)=>{if(op==='setPlaces')normalCalls++;if(op==='overviewOpen'||op==='overviewClose')overviewCalls++;return initialWindowCall(op,...args);};
  const priorFocus=wm.focus,priorMove=wm.moveToDesktop;let normalFocusCalls=0,normalMoveCalls=0;
  wm.focus=(...args)=>{normalFocusCalls++;return priorFocus(...args);};
  wm.moveToDesktop=(...args)=>{normalMoveCalls++;return priorMove(...args);};
@@ -169,6 +169,14 @@ async function run(){
  await key('ArrowRight');await key('Enter');
  const keysFocus=wm.focused()!==ids[1]&&!overview.get();
  openOverview();await until(()=>!!overview.get());await sleep(300);await key('Escape');const escapeCloses=!overview.get();
+ toggleAppWindows();const appOnly=await until(()=>overview.get()?.app==='probe');toggleAppWindows();
+ const appOnlyClosed=!overview.get();toggleOverview();const toggledOpen=await until(()=>!!overview.get());toggleOverview();
+ const nativeSdkCommands=appOnly&&appOnlyClosed&&toggledOpen&&!overview.get()&&overviewCalls===0;
+ const oldRequest=lord.nativeApps.request.bind(lord.nativeApps),callsBeforeFallback=overviewCalls;
+ lord.nativeApps.request=text=>JSON.parse(text).cmd==='shellOverviewCommand'?{handled:false}:oldRequest(text);
+ openOverview();const fallbackOpened=await until(()=>!!overview.get());closeOverview();
+ const nativeSdkFallback=fallbackOpened&&!overview.get()&&overviewCalls>=callsBeforeFallback+2;
+ lord.nativeApps.request=oldRequest;
  // dragging the first window onto the add button gives it a desktop of its own
  openOverview();await until(()=>!!overview.get());await sleep(400);
  const p=overview.get().places.get(ids[0]),add=overview.get().strip.add;
@@ -240,7 +248,7 @@ async function run(){
  closeOverview();
  const nativeFallbackInput=chromePackets.some(p=>!p.nativeModel&&Array.isArray(p.windows));
  lord.nativeViews.mount=priorMount;lord.nativeViews.unmount=priorUnmount;lord.nativeViews.facts=priorFacts;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeRows,nativeMiniatures,nativeMiniIcons,nativeMiniCatalog,nativeResident,nativeGuardedClose,nativeBackdrop,backdropEmpty,nativeLiveUpdate,nativeLiveFallback,nativeLabels,nativeLocaleChange,nativeThemeFallback,customThemeFallback,nativeFallbackInput,nativeOldHostFallback,nativeSnapResident,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapNativeRows,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,nativeChromeOnly,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeRows,nativeMiniatures,nativeMiniIcons,nativeMiniCatalog,nativeResident,nativeGuardedClose,nativeBackdrop,backdropEmpty,nativeLiveUpdate,nativeLiveFallback,nativeLabels,nativeLocaleChange,nativeThemeFallback,customThemeFallback,nativeFallbackInput,nativeOldHostFallback,nativeSnapResident,nativeSdkCommands,nativeSdkFallback,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapNativeRows,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,nativeChromeOnly,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;
