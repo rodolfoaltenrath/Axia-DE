@@ -998,7 +998,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       recebe IDs e posições e monta os componentes. O serviço residente Rust
       acompanha a abertura, as revisões das janelas e mudanças de área útil,
       enviando atualizações somente quando o resultado muda; o JS ainda solicita
-      a abertura, trata o fechamento automático e mantém um espelho para a apresentação.
+      a abertura e mantém um espelho para a apresentação. A sessão ativa o estado
+      de Overview ao abrir o assistente e o encerra automaticamente quando a origem
+      ou os candidatos desaparecem, ou quando outro comando fecha o Overview.
       Cada escolha recebe um novo token, impedindo que eventos de uma região anterior
       alterem a seguinte. A confirmação
       revalida a zona e a janela no modelo Rust e
@@ -1020,6 +1022,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       a origem das transformações para janelas maximizadas. O encerramento foi
       testado por Escape, perda da janela de origem, token antigo e troca para
       outro Overview, sem pedir ao JS para limpar as transformações do assistente.
+      A integração verifica abertura e encerramento automático sem chamadas JS
+      `setOverview` ou `overviewClose`; testes Rust cobrem fechamento externo e
+      transferência para um Overview comum sem perder sua disposição.
       A integração também cobre o Overview comum sem `setPlaces`, o fallback de
       temas externos e o retorno visual após fechar; teste Rust cobre mudança da
       área útil durante o Overview e verifica que o serviço volta a ficar ocioso.

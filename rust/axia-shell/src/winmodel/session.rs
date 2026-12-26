@@ -1209,7 +1209,7 @@ impl Session {
                 let metadata = self.catalog_store().read().clone();
                 let overview = service.overview_effects(self,&metadata);
                 self.queue_service_effects(overview);
-                let assist = service.assist_effects(self);
+                let assist = service.assist_effects(self,&metadata);
                 self.queue_service_effects(assist);
             }
         }

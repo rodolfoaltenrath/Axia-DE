@@ -24,7 +24,7 @@ import { t } from './i18n.js';
 import { useTheme } from './theme.js';
 import { Layer } from './layers.js';
 import { settings } from './settings.js';
-import { windows, wm, getApp, windowTitle, activeDesktop, desktopList, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, setSnapAssistHook, setOverviewPlaces, sessionOverview, windowModelFacts, applyNativeWindowState } from './windows.js';
+import { windows, wm, getApp, windowTitle, activeDesktop, desktopList, onDesktopOf, windowViews, setActiveDesktop, createDesktop, closeDesktop, setSnapAssistHook, setOverviewPlaces, sessionOverview, windowModelFacts, applyNativeWindowState } from './windows.js';
 import { launcherIdOf } from './dock.js';
 import { windowIcon, windowIconFacts } from './apps.js';
 import { addRunner } from './nativeview.js';
@@ -47,6 +47,7 @@ function startAssist(a) {
   if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
   const reply = nativeAppRequest(lord.nativeApps, { cmd: 'snapAssistOpen', id: a.id, zone: a.zone,
     display: a.display.id, layout: a.layout || [], facts: windowModelFacts() });
+  if (reply.windowReply?.state) applyNativeWindowState(reply.windowReply);
   return reply.state ? { ...hydrate(reply.state), assist: { ...a, token: reply.token, target: reply.state.target } } : null;
 }
 function openSnapAssist(a) {
@@ -54,7 +55,6 @@ function openSnapAssist(a) {
   const o = startAssist(a);
   if (!o) return;
   clearTextFocus();
-  overviewShowing.set(true);
   overview.set(o);
 }
 // Both the normal Overview and Snap Assist receive changes from the session.
@@ -85,6 +85,7 @@ overviewBridge.perform = (effect) => {
 overviewBridge.assist = (effect) => {
   const current = overview.get();
   if (!current?.assist || current.assist.token !== effect.token) return;
+  if (effect.windowReply?.state) applyNativeWindowState(effect.windowReply);
   if (!effect.state) {
     if (effect.nativeClosed) overview.set(null); else closeOverview();
     return;

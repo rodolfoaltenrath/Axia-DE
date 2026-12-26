@@ -469,8 +469,10 @@ fn snap_assist_tracks_native_revisions_facts_and_generation_without_polling() {
     let opened = shared.borrow_mut().open_assist(&mut session,&args);
     let token = opened["token"].as_u64().unwrap();
     assert_eq!(opened["state"]["list"],json!(["files"]));
+    assert_eq!(opened["windowReply"]["state"]["overview"],true);
+    assert!(session.reader().read().overview());
     shared.borrow_mut().effects();
-    assert!(shared.borrow_mut().assist_effects(&mut session).is_empty());
+    assert!(shared.borrow_mut().assist_effects(&mut session,&json!({})).is_empty());
     {
         let reader = session.reader(); let state = reader.read(); let place = state.overview_place("files").unwrap();
         assert_eq!(place.dx,opened["state"]["places"]["files"]["x"].as_f64().unwrap()-80.);
@@ -479,19 +481,19 @@ fn snap_assist_tracks_native_revisions_facts_and_generation_without_polling() {
     call(&mut session,"setFrame",&[json!("files"),json!({"x":80,"y":90,"w":700,"h":500})]);
     assert!(shared.borrow().invalidated());
     shared.borrow_mut().effects();
-    let effects = shared.borrow_mut().assist_effects(&mut session);
+    let effects = shared.borrow_mut().assist_effects(&mut session,&json!({}));
     assert_eq!(effects.len(),1);
     assert_eq!(effects[0]["token"],token);
     assert_ne!(effects[0]["state"]["places"]["files"],opened["state"]["places"]["files"]);
     shared.borrow_mut().effects();
-    assert!(shared.borrow_mut().assist_effects(&mut session).is_empty(),"unchanged state is not republished");
+    assert!(shared.borrow_mut().assist_effects(&mut session,&json!({})).is_empty(),"unchanged state is not republished");
     assert!(!shared.borrow().invalidated(),"the service becomes idle after handling the revision");
     let mut new_facts = facts.clone();
     new_facts["displays"][0]["work"]["w"] = json!(800);
     shared.borrow_mut().assist_facts(&new_facts);
     assert!(shared.borrow().invalidated(),"theme geometry schedules a native update");
     shared.borrow_mut().effects();
-    assert_eq!(shared.borrow_mut().assist_effects(&mut session)[0]["state"]["area"]["w"],400);
+    assert_eq!(shared.borrow_mut().assist_effects(&mut session,&json!({}))[0]["state"]["area"]["w"],400);
     shared.borrow_mut().close_assist(&mut session,token + 1);
     assert!(session.reader().read().overview_place("files").is_some(),"a stale close cannot clear the active layout");
     assert!(shared.borrow_mut().open_assist(&mut session,&json!({"id":"missing"}))["state"].is_null());
@@ -500,12 +502,13 @@ fn snap_assist_tracks_native_revisions_facts_and_generation_without_polling() {
     shared.borrow_mut().close_assist(&mut session,token);
     call(&mut session,"close",&[json!("notes")]);
     shared.borrow_mut().effects();
-    let closed = shared.borrow_mut().assist_effects(&mut session);
+    let closed = shared.borrow_mut().assist_effects(&mut session,&json!({}));
     assert_eq!(closed.len(),1);
     assert_ne!(closed[0]["token"],token);
     assert!(closed[0]["state"].is_null());
+    assert_eq!(closed[0]["nativeClosed"],true);
     assert!(session.reader().read().overview_place("files").is_none(),"losing the anchor clears native transforms immediately");
-    assert!(shared.borrow_mut().assist_effects(&mut session).is_empty());
+    assert!(shared.borrow_mut().assist_effects(&mut session,&json!({})).is_empty());
 }
 
 #[test]
@@ -526,10 +529,80 @@ fn assist_close_clears_only_its_own_transforms() {
     call(&mut session,"overviewOpen",&[Value::Null]);
     call(&mut session,"setPlaces",&[json!({"files":{"dx":123,"dy":45,"scale":0.5}})]);
     let place = session.reader().read().overview_place("files").unwrap();
+    assert!(shared.borrow_mut().open_assist(&mut session,&args)["state"].is_null());
     shared.borrow_mut().close_assist(&mut session,token);
     assert_eq!(session.reader().read().overview_place("files"),Some(place),"a newer normal Overview retains its layout");
     call(&mut session,"overviewClose",&[]);
     assert!(session.reader().read().overview_place("files").is_none(),"closing the normal Overview clears its own layout");
+}
+
+#[test]
+fn losing_assist_anchor_closes_the_native_overview_and_publishes_its_reply() {
+    let mut session = Session::default();
+    for app in ["notes","files"] { call(&mut session,"open",&[json!({"app":app,"frame":{"x":30,"y":40,"w":300,"h":200}})]); }
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{}});
+    session.call("snap",&[facts.clone(),json!("notes"),json!("left")]).unwrap();
+    let service = session.desktop_service();
+    let token = service.borrow_mut().open_assist(&mut session,&json!({"id":"notes","zone":"left","display":1,"facts":facts}))["token"].as_u64().unwrap();
+    call(&mut session,"setOverview",&[json!(true)]);
+    call(&mut session,"close",&[json!("notes")]);
+    service.borrow_mut().effects();
+    let effects = service.borrow_mut().assist_effects(&mut session,&json!({}));
+    assert_eq!(effects.len(),1);
+    assert_eq!(effects[0]["token"],token);
+    assert_eq!(effects[0]["nativeClosed"],true);
+    assert_eq!(effects[0]["windowReply"]["state"]["overview"],false);
+    assert!(!session.reader().read().overview());
+    assert!(session.reader().read().overview_place("files").is_none());
+    assert!(service.borrow_mut().assist_effects(&mut session,&json!({})).is_empty());
+}
+
+#[test]
+fn external_overview_close_releases_an_active_assist() {
+    let mut session = Session::default();
+    for app in ["notes","files"] { call(&mut session,"open",&[json!({"app":app,"frame":{"x":30,"y":40,"w":300,"h":200}})]); }
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{}});
+    session.call("snap",&[facts.clone(),json!("notes"),json!("left")]).unwrap();
+    let service = session.desktop_service();
+    let token = service.borrow_mut().open_assist(&mut session,&json!({"id":"notes","zone":"left","display":1,"facts":facts}))["token"].as_u64().unwrap();
+    call(&mut session,"setOverview",&[json!(true)]);
+    service.borrow_mut().effects();
+    assert!(service.borrow_mut().assist_effects(&mut session,&json!({})).is_empty());
+    call(&mut session,"setOverview",&[json!(false)]);
+    service.borrow_mut().effects();
+    let effects = service.borrow_mut().assist_effects(&mut session,&json!({}));
+    assert_eq!(effects.len(),1);
+    assert_eq!(effects[0]["token"],token);
+    assert_eq!(effects[0]["nativeClosed"],true);
+    assert!(effects[0]["state"].is_null());
+    assert!(session.reader().read().overview_place("files").is_none());
+    assert!(!service.borrow().assist_active());
+}
+
+#[test]
+fn normal_overview_takes_over_from_assist_without_losing_its_layout() {
+    crate::native_view::services::displays::update(&json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true}]})).unwrap();
+    let mut session = Session::default();
+    for app in ["notes","files"] { call(&mut session,"open",&[json!({"app":app,"frame":{"x":30,"y":40,"w":300,"h":200}})]); }
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{}});
+    session.call("snap",&[facts.clone(),json!("notes"),json!("left")]).unwrap();
+    let service = session.desktop_service();
+    let token = service.borrow_mut().open_assist(&mut session,&json!({"id":"notes","zone":"left","display":1,"facts":facts}))["token"].as_u64().unwrap();
+    call(&mut session,"setOverview",&[json!(true)]);
+    call(&mut session,"overviewOpen",&[Value::Null]);
+    call(&mut session,"setPlaces",&[json!({"files":{"dx":123,"dy":45,"scale":0.5}})]);
+    let place = session.reader().read().overview_place("files").unwrap();
+    let metadata = json!({"registry":[{"id":"notes"},{"id":"files"}],"catalog":[]});
+    service.borrow_mut().effects();
+    let _ = service.borrow_mut().overview_effects(&mut session,&metadata);
+    let effects = service.borrow_mut().assist_effects(&mut session,&metadata);
+    assert_eq!(effects.len(),2);
+    assert_eq!(effects[0]["token"],token);
+    assert_eq!(effects[0]["nativeClosed"],true);
+    assert_eq!(effects[1]["kind"],"overviewState");
+    assert!(effects[1]["state"].is_object());
+    assert!(session.reader().read().overview_owned().is_some());
+    assert_eq!(session.reader().read().overview_place("files"),Some(place));
 }
 
 #[test]

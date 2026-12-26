@@ -113,6 +113,7 @@ impl Service {
         vec![json!({"kind":"overviewState","state":state})]
     }
     pub(crate) fn open_assist(&mut self, session: &mut Session, input: &Value) -> Value {
+        if self.windows.read().overview_owned().is_some() { return json!({"state":null}); }
         let facts_value = input["facts"].clone();
         let facts = crate::winmodel::Facts::from_value(&facts_value);
         let id = input["id"].as_str().unwrap_or_default().to_owned();
@@ -122,11 +123,15 @@ impl Service {
         let state = crate::overview_model::compute_assist(&self.windows.read(),&facts,&id,&zone,&display,&layout);
         if state.is_null() { return json!({"state":null}); }
         session.set_overview_places(&facts,&state);
+        let Ok(window_reply) = session.call("setOverview",&[json!({}),json!(true)]) else {
+            session.clear_assist_places();
+            return json!({"state":null});
+        };
         self.assist_generation = (self.assist_generation % 9_007_199_254_740_991) + 1;
         let token = self.assist_generation;
         self.assist = Some(Assist { token,id,zone,display,layout,facts_value,facts,sent:state.clone() });
         self.assist_dirty = false;
-        json!({"state":state,"token":token})
+        json!({"state":state,"token":token,"windowReply":window_reply})
     }
     pub(crate) fn close_assist(&mut self, session: &mut Session, token: u64) {
         if self.assist.as_ref().is_some_and(|assist|assist.token == token) {
@@ -184,16 +189,31 @@ impl Service {
         }
         self.assist_facts(facts);
     }
-    pub(crate) fn assist_effects(&mut self, session: &mut Session) -> Vec<Value> {
+    pub(crate) fn assist_effects(&mut self, session: &mut Session, metadata: &Value) -> Vec<Value> {
         self.assist_dirty = false;
         let Some(assist) = self.assist.as_mut() else { return Vec::new() };
-        let state = crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout);
+        let (normal_open, overview_open) = {
+            let windows = self.windows.read();
+            (windows.overview_owned().is_some(),windows.overview())
+        };
+        let closed = !overview_open;
+        let state = if normal_open || closed { Value::Null } else {
+            crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout)
+        };
         if state == assist.sent { return Vec::new(); }
         let token = assist.token;
         assist.sent = state.clone();
         if !state.is_null() { session.set_overview_places(&assist.facts,&state); }
-        if state.is_null() { self.assist = None; session.clear_assist_places(); }
-        vec![json!({"kind":"snapAssistState","token":token,"state":state})]
+        if !state.is_null() { return vec![json!({"kind":"snapAssistState","token":token,"state":state})]; }
+        self.assist = None;
+        session.clear_assist_places();
+        if normal_open {
+            let normal = self.overview_now(session,metadata);
+            return vec![json!({"kind":"snapAssistState","token":token,"state":null,"nativeClosed":true}),
+                json!({"kind":"overviewState","state":normal})];
+        }
+        let reply = session.call("overviewClose",&[json!({})]).unwrap_or(Value::Null);
+        vec![json!({"kind":"snapAssistState","token":token,"state":null,"nativeClosed":true,"windowReply":reply})]
     }
     fn persist(&self, key: &str, value: &Value) -> Vec<Value> {
         if let Some((home, _, _)) = &self.settings {
