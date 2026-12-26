@@ -4,6 +4,9 @@ import { createContext, createElement, useContext, useEffect } from 'react';
 import { settings } from './settings.js';
 import { createStore } from './store.js';
 
+// Native shell views may use the compiled palette only while these tokens still match it.
+export const nativeShellPalette = Symbol('nativeShellPalette');
+
 // Minimal tokens every theme must provide (see themes/README.md).
 export const DEFAULT_TOKENS = {
   mode: 'dark',

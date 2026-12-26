@@ -32,6 +32,7 @@ mod network_panel;
 mod emoji_panel;
 mod overview;
 mod overview_backdrop;
+mod overview_placeholder;
 mod panel_nodes;
 mod tray_panel;
 mod notifications;
@@ -333,6 +334,8 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
         Some(Box::new(dialog) as Box<dyn NativeApp>)
     } else if id == "files" && native_locale && owner.is_some() && facts["icon"].is_null() {
         Some(Box::new(files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default())).with_session(owner.as_ref().unwrap())) as Box<dyn NativeApp>)
+    } else if id == "shell:overview-placeholder" && native_locale && owner.is_some() {
+        owner.as_ref().map(|session| Box::new(overview_placeholder::Placeholder::new(session)) as Box<dyn NativeApp>)
     } else if id == "shell:overview-backdrop" && native_locale && owner.is_some() {
         owner.as_ref().map(|session| Box::new(overview_backdrop::Backdrop::new(session)) as Box<dyn NativeApp>)
     } else if id == "shell:overview" && native_locale && owner.is_some() {

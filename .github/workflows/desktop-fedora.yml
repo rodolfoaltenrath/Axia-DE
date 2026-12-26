@@ -509,7 +509,7 @@ jobs:
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test shell_launch_runtime -- --ignored --nocapture
       - name: Rust Overview and Snap Assist integration
         if: matrix.gpu == 1
-        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test overview_runtime -- --ignored --nocapture
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test overview_runtime --test overview_placeholder_runtime -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1
         with:

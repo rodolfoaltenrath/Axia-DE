@@ -21,7 +21,7 @@ import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from
 import { View, Text, mainDisplay, screen } from '@lordos/runtime';
 import { createStore, useStore } from './store.js';
 import { t } from './i18n.js';
-import { useTheme } from './theme.js';
+import { useTheme, nativeShellPalette } from './theme.js';
 import { Layer } from './layers.js';
 import { settings } from './settings.js';
 import { windows, wm, getApp, windowTitle, activeDesktop, desktopList, onDesktopOf, windowViews, setActiveDesktop, createDesktop, closeDesktop, setSnapAssistHook, setOverviewPlaces, sessionOverview, windowModelFacts, applyNativeWindowState } from './windows.js';
@@ -41,7 +41,7 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 export const overview = createStore(null);
 
 // What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
-const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true, nativeViewModel: r.nativeViewModel === true, nativeViewTheme: r.nativeViewTheme === true, nativeViewLive: r.nativeViewLive === true, nativeBackdrop: r.nativeBackdrop === true });
+const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true, nativeViewModel: r.nativeViewModel === true, nativeViewTheme: r.nativeViewTheme === true, nativeViewLive: r.nativeViewLive === true, nativeBackdrop: r.nativeBackdrop === true, nativePlaceholder: r.nativePlaceholder === true });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function startAssist(a) {
   if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
@@ -173,13 +173,38 @@ function drop(id, over) {
 // A minimized window's body when it has nothing else to show: its app icon and title. Inside the
 // window's scaled node, so the sizes are divided by the scale.
 export function OverviewPlaceholder({ win, scale }) {
+  const shown = useStore(windowViews, (v) => v.sets.placeholder.has(win.id));
+  if (!shown) return null;
+  return h(PlaceholderContent, { win, scale });
+}
+
+function PlaceholderContent({ win, scale }) {
   const th = useTheme();
-  if (!useStore(windowViews, (v) => v.sets.placeholder.has(win.id))) return null;
+  const o = useStore(overview);
+  const row = o?.nativeChrome?.find((w) => w.id === win.id);
+  const icon = row?.icon;
+  const palette = th[nativeShellPalette];
+  // Custom React icons may not have an equivalent native drawing.
+  const nativeIcon = icon?.kind === 'letter' && typeof icon.name === 'string'
+    || icon?.kind === 'image' && typeof icon.path === 'string' && icon.path.length > 0 && icon.path.length <= 1024 && !icon.path.includes('\0');
+  if (o?.nativePlaceholder && lord.windowList && th[nativeWallpaperCatalog] === th.wallpapers && th.wallpapers
+    && palette && palette.windowBg === th.windowBg && palette.textDim === th.textDim
+    && nativeIcon && typeof row.title === 'string' && scale >= 48 / 512) return h(NativePlaceholder, { id: win.id });
   const Icon = windowIcon(win, getApp);
   return h(View, { style: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: Math.round(10 / scale),
     padding: Math.round(12 / scale), backgroundColor: th.windowBg, borderRadius: win.maximized ? 0 : 8, overflow: 'hidden', pointerEvents: 'none' } },
   Icon ? h(Icon, { size: Math.round(48 / scale) }) : null,
   h(Text, { style: { maxWidth: '100%', fontSize: Math.round(13 / scale), color: th.textDim, whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, windowTitle(win)));
+}
+
+function NativePlaceholder({ id }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const handle = ref.current ? lord.nativeViews.mount(ref.current.id, 'shell:overview-placeholder', JSON.stringify({ args: { id } }), lord.windowList) : 0;
+    if (!handle) return undefined;
+    return () => lord.nativeViews.unmount(handle);
+  }, [id]);
+  return h(View, { ref, style: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, pointerEvents: 'none' } });
 }
 
 // The window's place in the overview, or null. WindowShell reads it.

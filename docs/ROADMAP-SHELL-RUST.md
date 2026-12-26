@@ -1075,12 +1075,18 @@ Fatias de interface (cada uma completa, com seus chamadores):
       a sessão viva após seu encerramento. A troca de raiz, a destruição de nós e
       pedidos antigos de desvinculação são protegidos por geração. Hosts antigos
       conservam a montagem anterior e o fundo React de compatibilidade.
+      A prévia de uma superfície minimizada também pode ser desenhada em Rust,
+      usando título, ícone, escala e estado da sessão. Temas próprios, ícones
+      React sem equivalente nativo, cores próprias e escalas fora do limite da
+      view mantêm o componente anterior. A integração usa uma superfície
+      simulada, compara as duas apresentações em claro e escuro e verifica a
+      atualização do título; o tema ainda monta a âncora. Falta teste físico.
       Hosts antigos e temas sem dados completos continuam usando o formato anterior.
       A montagem e a negociação de compatibilidade são verificadas nos testes;
       a integração verifica troca de idioma com a view aberta, catálogo próprio e
       mudança de título sem novos fatos JS. Testes Rust cobrem seleção entre
       desktops vazios, alterações equivalentes e o encerramento da projeção.
-      Passaram 1.066 testes da shell (11 ignorados), incluindo o fechamento com
+      Passaram 1.067 testes da shell (11 ignorados), incluindo o fechamento com
       guarda, as integrações de Overview,
       atalhos e gestos e o build GPU=0. As novas capturas clara e escura também
       são idênticas byte a byte às da entrega anterior.

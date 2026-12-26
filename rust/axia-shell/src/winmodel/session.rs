@@ -1663,6 +1663,7 @@ impl Window<'_> {
         (x.is_finite() && y.is_finite()).then_some((x,y))
     }
     pub fn minimized(&self) -> bool { self.0.on("minimized") }
+    pub fn surface(&self) -> bool { self.0.surface() }
     pub fn pip(&self) -> bool { self.0.on("pip") }
     pub fn maximized(&self) -> bool { self.0.on("maximized") }
     pub fn fullscreen(&self) -> bool { self.0.on("fullscreen") }
