@@ -970,8 +970,8 @@ Fatias de interface (cada uma completa, com seus chamadores):
       também são executados pelo serviço Rust. O fechamento de janelas com guardas ainda usa efeitos para o JS.
       Saíram do `overview.jsx`
       `Labels`, `Card`, `Strip`, `Ghost`, a cobertura de cada janela e os ouvintes de ponteiro. 14 testes da
-      view e `overview_runtime.rs` (que já travava o comportamento antes). Restam a apresentação,
-      o espelho de compatibilidade e o fundo; o cálculo, o serviço e as teclas avançaram abaixo.
+      view e `overview_runtime.rs` (que já travava o comportamento antes). Restam partes da apresentação
+      e o espelho de compatibilidade; o cálculo, o fundo, o serviço e as teclas avançaram abaixo.
       **Cálculo feito:** a lista de janelas, a grade e a faixa de desktops vêm da sessão
       (`overview_model.rs`, pedido `overview` do `windowList`): filtra painéis do tema, tela cheia,
       picture-in-picture e outros desktops (e, por app, a identidade do lançador), desenha a janela
@@ -1060,12 +1060,16 @@ Fatias de interface (cada uma completa, com seus chamadores):
       fornecem seu wallpaper. A view assina diretamente a projeção da sessão e
       atualiza títulos, ícones, seleção e geometria sem uma revisão enviada pelo
       React; o caminho anterior permanece disponível para hosts sem assinatura.
+      O fundo sob as janelas, incluindo área, escurecimento, mensagem de desktop
+      vazio e fechamento normal ou do Snap Assist, é uma view Rust que assina a
+      mesma projeção. O tema ainda monta a âncora para preservar sua ordem de
+      camadas; hosts antigos conservam o fundo React.
       Hosts antigos e temas sem dados completos continuam usando o formato anterior.
       A montagem e a negociação de compatibilidade são verificadas nos testes;
       a integração verifica troca de idioma com a view aberta, catálogo próprio e
       mudança de título sem novos fatos JS. Testes Rust cobrem seleção entre
       desktops vazios, alterações equivalentes e o encerramento da projeção.
-      Passaram 1.057 testes da shell (11 ignorados), as integrações de Overview,
+      Passaram 1.059 testes da shell (11 ignorados), as integrações de Overview,
       atalhos e gestos e o build GPU=0. As novas capturas clara e escura também
       são idênticas byte a byte às da entrega anterior.
       As capturas headless antes e

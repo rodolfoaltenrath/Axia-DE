@@ -41,7 +41,7 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 export const overview = createStore(null);
 
 // What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
-const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true, nativeViewModel: r.nativeViewModel === true, nativeViewTheme: r.nativeViewTheme === true, nativeViewLive: r.nativeViewLive === true });
+const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true, nativeViewModel: r.nativeViewModel === true, nativeViewTheme: r.nativeViewTheme === true, nativeViewLive: r.nativeViewLive === true, nativeBackdrop: r.nativeBackdrop === true });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function startAssist(a) {
   if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
@@ -173,10 +173,29 @@ export function useOverviewPlace(id) {
 export function OverviewBackdrop() {
   const o = useStore(overview);
   if (!o) return null;
+  if (o.nativeBackdrop && lord.windowList) return h(NativeBackdrop);
   const { area } = o;
   return h(View, { onClick: closeOverview, style: { position: 'absolute', left: area.x, top: area.y, width: area.w, height: area.h,
     backgroundColor: 'rgba(8,10,16,0.45)', alignItems: 'center', justifyContent: 'center' } },
   (o.count ?? o.list.length) ? null : h(Text, { style: { fontSize: 15, color: '#fff' } }, t('shell.desktops.empty')));
+}
+
+// The anchor stays in the theme's stacking order; the session draws and updates its contents.
+function NativeBackdrop() {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const handle = ref.current ? lord.nativeViews.mount(ref.current.id, 'shell:overview-backdrop', JSON.stringify({ focused: true, args: {} }), lord.windowList) : 0;
+    if (!handle) return undefined;
+    const off = addRunner(handle, (effect) => {
+      if (effect.kind === 'windowModel') applyNativeWindowState(effect.reply);
+      else if (effect.kind === 'overviewState') overviewBridge.perform?.(effect);
+      else if (effect.kind === 'snapAssistState') overviewBridge.assist?.(effect);
+      else if (effect.kind === 'overview' && effect.op === 'backdrop') closeOverview();
+    });
+    globalThis.__lordNativeView();
+    return () => { off(); lord.nativeViews.unmount(handle); };
+  }, []);
+  return h(View, { ref, style: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, pointerEvents: 'box-none' } });
 }
 
 // What the user chose in the chrome (native_view/overview.rs): the effects its view sends back.
