@@ -203,3 +203,51 @@ fn physical_snap_uses_latest_theme_facts_and_repeats_without_js_input() {
     assert_eq!(session.physical_key(105,1,"ArrowLeft",16,true),0);
     scene::destroy(root);
 }
+
+#[test]
+fn physical_snap_opens_assist_in_the_session_and_drops_stale_openings() {
+    let (_home,mut session,mut control,root) = input_fixture("native-assist","linux");
+    let facts = json!({"displays":[
+        {"id":1,"x":0,"y":0,"w":640,"h":700,"main":true,"work":{"x":0,"y":0,"w":640,"h":700}},
+        {"id":2,"x":640,"y":0,"w":640,"h":700,"work":{"x":640,"y":0,"w":640,"h":700}}
+    ],"apps":{},"snap":true});
+    assert_eq!(control.request(&json!({"cmd":"shellSnapFacts","facts":facts,"nativeAssist":true}))["ok"],true);
+    call(&mut session,"setFrame",&[json!("notes"),json!({"x":700,"y":40,"w":300,"h":200})]);
+    focus(&mut session,"notes");
+    let _ = session.take_service_effects();
+    {
+        let _fullscreen = crate::app_control::switcher_source::set(true,42);
+        press(&mut session,105,"ArrowLeft",16);
+        assert!(!session.reader().read().overview(),"a fullscreen client covers the shell");
+        assert!(!session.take_service_effects().unwrap().as_array().unwrap().iter().any(|e|e["kind"]=="snapAssistOpened"));
+    }
+    call(&mut session,"snap",&[json!("notes"),json!("restore")]);
+    press(&mut session,105,"ArrowLeft",16);
+    assert!(session.reader().read().overview());
+    let effects = session.take_service_effects().unwrap();
+    let opening = effects.as_array().unwrap().iter().find(|effect|effect["kind"]=="snapAssistOpened").unwrap();
+    assert_eq!(opening["id"],"notes");
+    assert_eq!(opening["zone"],"left");
+    assert_eq!(opening["display"],2);
+    assert_eq!(opening["windowReply"]["state"]["overview"],true);
+    assert!(opening["state"]["list"].as_array().is_some_and(|list|!list.is_empty()));
+    assert!(!effects.as_array().unwrap().iter().any(|effect|effect["kind"]=="shellSnapAssist"));
+    let token = opening["token"].as_u64().unwrap();
+    assert_eq!(control.request(&json!({"cmd":"snapAssistClose","token":token}))["ok"],true);
+    call(&mut session,"snap",&[json!("notes"),json!("restore")]);
+    focus(&mut session,"notes");
+    press(&mut session,105,"ArrowLeft",16);
+    let service = session.desktop_service();
+    let token = service.borrow().assist_token().unwrap();
+    service.borrow_mut().close_assist(&mut session,token);
+    let effects = session.take_service_effects().unwrap();
+    assert!(!effects.as_array().unwrap().iter().any(|effect|effect["kind"]=="snapAssistOpened"),"a closed generation must not be presented later");
+    call(&mut session,"snap",&[json!("notes"),json!("restore")]);
+    focus(&mut session,"notes");
+    press(&mut session,105,"ArrowLeft",16);
+    assert!(service.borrow().assist_active());
+    call(&mut session,"overviewOpen",&[Value::Null]);
+    let effects = session.take_service_effects().unwrap();
+    assert!(!effects.as_array().unwrap().iter().any(|effect|effect["kind"]=="snapAssistOpened"),"a newer normal Overview must not be replaced by an older opening");
+    scene::destroy(root);
+}

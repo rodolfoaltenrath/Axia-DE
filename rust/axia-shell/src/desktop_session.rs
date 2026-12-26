@@ -143,6 +143,7 @@ impl Service {
         Some(session.call("overviewClose",&[json!({})]).unwrap_or(Value::Null))
     }
     pub(crate) fn assist_active(&self) -> bool { self.assist.is_some() }
+    pub(crate) fn assist_token(&self) -> Option<u64> { self.assist.as_ref().map(|assist|assist.token) }
     /// Handles a view action against the active generation, keeping the sequence in Rust.
     pub(crate) fn assist_action(&mut self, session: &mut Session, token: u64, op: &str, id: &str) -> Value {
         let Some(assist) = self.assist.as_ref().filter(|assist|assist.token == token) else { return json!({}); };

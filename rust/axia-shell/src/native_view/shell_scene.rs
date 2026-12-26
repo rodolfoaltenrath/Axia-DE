@@ -57,6 +57,8 @@ pub(crate) struct Service {
     pending: VecDeque<(u64, Value)>,
     input: super::shell_input::Input,
     snap_facts: Option<crate::winmodel::Facts>,
+    snap_facts_value: Value,
+    native_assist: bool,
     commands: crate::forcequit::App,
 }
 impl Service {
@@ -68,15 +70,19 @@ impl Service {
         let display_changes = displays.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
             opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
-            snap_facts: None, commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
+            snap_facts: None, snap_facts_value: Value::Null, native_assist: false, commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
-    pub(crate) fn set_snap_facts(&mut self, facts: &Value) -> bool {
+    pub(crate) fn set_snap_facts(&mut self, facts: &Value, native_assist: bool) -> bool {
         if !facts["displays"].as_array().is_some_and(|v| !v.is_empty() && v.len() <= 16)
             || !facts["apps"].as_object().is_some_and(|v| v.len() <= 4096) {
             self.snap_facts = None;
+            self.snap_facts_value = Value::Null;
+            self.native_assist = false;
             return false;
         }
         self.snap_facts = Some(crate::winmodel::Facts::from_value(facts));
+        self.snap_facts_value = facts.clone();
+        self.native_assist = native_assist && facts["snap"] == true;
         true
     }
     fn root_live(&self) -> bool {
@@ -468,7 +474,24 @@ impl Service {
                         let zone = reply["result"].as_str().map(str::to_owned);
                         if reply["state"].is_object() { owner.queue_service_effects(vec![json!({"kind":"windowModel","reply":reply})]); }
                         if let Some(zone) = zone {
-                            owner.queue_service_effects(vec![json!({"kind":"shellSnapAssist","scene":self.generation(),"id":id,"zone":zone})]);
+                            if self.native_assist {
+                                let display = {
+                                    let reader = owner.reader();
+                                    let windows = reader.read();
+                                    if windows.overview() || crate::app_control::switcher_source::current().0 { None }
+                                    else { windows.window(&id).and_then(|w|facts.display_id_for(w.frame())) }
+                                };
+                                if let Some(display) = display {
+                                    let service = owner.desktop_service();
+                                    let opened = service.borrow_mut().open_assist(owner,&json!({"id":id,"zone":zone,"display":display,"facts":self.snap_facts_value}));
+                                    if opened["state"].is_object() {
+                                        owner.queue_service_effects(vec![json!({"kind":"snapAssistOpened","id":id,"zone":zone,"display":display,
+                                            "token":opened["token"],"state":opened["state"],"windowReply":opened["windowReply"]})]);
+                                    }
+                                }
+                            } else {
+                                owner.queue_service_effects(vec![json!({"kind":"shellSnapAssist","scene":self.generation(),"id":id,"zone":zone})]);
+                            }
                         }
                     }
                 }

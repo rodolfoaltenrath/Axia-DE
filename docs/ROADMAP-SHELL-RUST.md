@@ -997,8 +997,11 @@ Fatias de interface (cada uma completa, com seus chamadores):
       candidatos e a grade a partir do modelo de janelas Rust; a interface JS
       recebe IDs e posições e monta os componentes. O serviço residente Rust
       acompanha a abertura, as revisões das janelas e mudanças de área útil,
-      enviando atualizações somente quando o resultado muda; o JS ainda solicita
-      a abertura e mantém um espelho para a apresentação. A sessão ativa o estado
+      enviando atualizações somente quando o resultado muda; o JS mantém um espelho
+      para a apresentação. O atalho físico de encaixe abre o assistente diretamente
+      na sessão, respeitando tela cheia e a opção do tema; temas com gancho próprio
+      conservam o adaptador. Encaixes solicitados pelo SDK ainda usam esse adaptador.
+      A sessão ativa o estado
       de Overview ao abrir o assistente e o encerra automaticamente quando a origem
       ou os candidatos desaparecem, ou quando outro comando fecha o Overview.
       Cada escolha recebe um novo token, impedindo que eventos de uma região anterior
@@ -1028,6 +1031,9 @@ Fatias de interface (cada uma completa, com seus chamadores):
       O cancelamento explícito também encerra o assistente e o estado de Overview
       em uma única solicitação à sessão, sem `overviewClose` no JS; tokens antigos
       e um Overview comum mais recente não são afetados.
+      O teste do atalho físico confere abertura sem pedido JS `snapAssistOpen` e a
+      opção de desativar o assistente; testes Rust cobrem seleção do monitor,
+      tela cheia e descarte da abertura quando sua geração já foi encerrada.
       A integração também cobre o Overview comum sem `setPlaces`, o fallback de
       temas externos e o retorno visual após fechar; teste Rust cobre mudança da
       área útil durante o Overview e verifica que o serviço volta a ficar ocioso.

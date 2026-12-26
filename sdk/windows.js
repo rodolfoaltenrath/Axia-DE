@@ -120,7 +120,7 @@ function facts() {
 // keyboard events. Native input and Overview reuse them between updates.
 export function syncNativeSnapFacts() {
   if (typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__) return;
-  try { lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, facts: facts() })); } catch (e) { /* old hosts keep the JS path */ }
+  try { lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, nativeAssist: assistHookNative && snapOn && assistOn, facts: facts() })); } catch (e) { /* old hosts keep the JS path */ }
 }
 // A changed window comes as a new object, but its parts that didn't change (args, restore, pip…) keep
 // the objects they had: an app's AppHost and effects see a new `args` only when its content changed.
@@ -341,7 +341,8 @@ export function snappedOn(d, except) {
 // Snap Assist: sdk/overview.jsx draws it and sets the hook; ({ id, zone, display, layout }) after a
 // snap (layout: the zones of the layout picked in the theme's flyout, if that's where it came from).
 let assistHook = null;
-export function setSnapAssistHook(fn) { assistHook = fn; }
+let assistHookNative = false;
+export function setSnapAssistHook(fn, native = false) { assistHook = fn; assistHookNative = !!native; syncNativeSnapFacts(); }
 function offerAssist(id, zone, display, layout) {
   if (!snapOn || !assistOn || !assistHook || !zone || zone === 'max') return;
   const w = windows.get().find((x) => x.id === id);

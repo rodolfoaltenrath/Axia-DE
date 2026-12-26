@@ -13,9 +13,9 @@ thread_local! { static SOURCE: std::cell::Cell<(bool,i64)> = const { std::cell::
 #[cfg(test)]
 pub(crate) fn current() -> (bool,i64) { SOURCE.with(std::cell::Cell::get) }
 #[cfg(test)]
-pub(super) struct Guard((bool,i64));
+pub(crate) struct Guard((bool,i64));
 #[cfg(test)]
-pub(super) fn set(fullscreen: bool, surface: i64) -> Guard {
+pub(crate) fn set(fullscreen: bool, surface: i64) -> Guard {
     Guard(SOURCE.with(|source| source.replace((fullscreen,surface))))
 }
 #[cfg(test)]

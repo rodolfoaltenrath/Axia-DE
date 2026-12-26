@@ -18,7 +18,7 @@
 // A theme mounts <OverviewBackdrop /> below its windows and <OverviewChrome /> above them, inside its
 // ThemeProvider. Nothing here runs unless it is open.
 import { createElement as h, useEffect, useLayoutEffect, useRef } from 'react';
-import { View, Text, mainDisplay } from '@lordos/runtime';
+import { View, Text, mainDisplay, screen } from '@lordos/runtime';
 import { createStore, useStore } from './store.js';
 import { t } from './i18n.js';
 import { useTheme } from './theme.js';
@@ -91,6 +91,17 @@ overviewBridge.assist = (effect) => {
     return;
   }
   overview.set({ ...hydrate(effect.state), assist: { ...current.assist, token: effect.nextToken ?? current.assist.token, target: effect.state.target } });
+};
+overviewBridge.openAssist = (effect) => {
+  const display = screen.displays.find((d) => d.id === effect.display);
+  if (!display || overview.get()) {
+    const reply = nativeAppRequest(lord.nativeApps, { cmd: 'snapAssistClose', token: effect.token });
+    if (reply.windowReply?.state) applyNativeWindowState(reply.windowReply);
+    return;
+  }
+  if (effect.windowReply?.state) applyNativeWindowState(effect.windowReply);
+  clearTextFocus();
+  overview.set({ ...hydrate(effect.state), assist: { id: effect.id, zone: effect.zone, display, layout: [], token: effect.token, target: effect.state.target } });
 };
 
 // A fullscreen Linux app is presented above every layer: the overview wouldn't be seen.
@@ -244,4 +255,4 @@ export function OverviewChrome() {
   return h(Layer, { name: 'overlay' }, h(NativeOverview, { o, th }));
 }
 
-setSnapAssistHook(openSnapAssist);
+setSnapAssistHook(openSnapAssist, true);

@@ -151,6 +151,9 @@ impl Facts {
     pub(crate) fn display_index(&self, id: &Value) -> Option<usize> {
         self.displays.iter().position(|display| &display.id == id)
     }
+    pub(crate) fn display_id_for(&self, frame: Rect) -> Option<Value> {
+        self.display_for(frame).map(|index| self.displays[index].id.clone())
+    }
     pub(crate) fn builtin(&self, id: &str) -> bool {
         self.apps.get(id).is_some_and(|app| app["builtin"] == true)
     }
@@ -1321,10 +1324,13 @@ impl Session {
         // Identity validation belongs here, before JS can apply its snapshot.
         let nonce = self.core.switcher_nonce.get();
         let generation = self.core.shell_scene.borrow().as_ref().and_then(|scene|scene.borrow().generation());
+        let assist_visible = { let state = self.core.state.read(); state.overview() && state.overview_owned().is_none() };
+        let assist_token = assist_visible.then(|| self.core.desktops.borrow().as_ref().and_then(|service|service.borrow().assist_token())).flatten();
         effects.retain(|effect| !matches!(effect["kind"].as_str(),Some("shellGesture" | "shellLaunch" | "shellSnapAssist"))
             || generation.is_some() && effect["scene"].as_u64()==generation);
         effects.retain(|effect| !matches!(effect["kind"].as_str(),Some("switcher" | "windowModel"))
             || effect.get("nonce").is_none() || effect["nonce"].as_u64() == Some(nonce));
+        effects.retain(|effect| effect["kind"] != "snapAssistOpened" || effect["token"].as_u64().is_some_and(|token| Some(token) == assist_token));
         (!effects.is_empty()).then(|| Value::Array(std::mem::take(&mut *effects)))
     }
     pub(crate) fn memory_service(&self) -> std::rc::Rc<std::cell::RefCell<crate::window_memory::Memory>> {

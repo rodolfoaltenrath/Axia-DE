@@ -11,7 +11,7 @@ fn physical_shortcuts_ignore_the_stale_js_profile_and_respect_close_guards() {
     for mode in ["light", "dark"] {
         for width in [640, 1000] {
             let report = ui::run_ui(repo,"shell_launch",DRIVER,mode,width,"shell-launch.png");
-            for flag in ["staleProfile","files","settings","monitor","noRepeat","closeGuard","closeAllowed","snapGeometry","snapAssist","nativeSnap","fallbackSnap",
+            for flag in ["staleProfile","files","settings","monitor","noRepeat","closeGuard","closeAllowed","snapGeometry","snapAssist","nativeSnap","nativeAssistOpen","nativeAssistDisabled","fallbackSnap",
                 "nativeOwnership","macosPasses","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{width}/{flag}: {report}");
             }
@@ -23,6 +23,7 @@ const DRIVER: &str = r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';
 import {configureWindows,wm,setSnapAssistHook} from '@ROOT@/sdk/windows.js';
+import {overview,closeOverview} from '@ROOT@/sdk/overview.jsx';
 import {useShortcuts,resetShortcuts,shortcutTaken} from '@ROOT@/sdk/shortcuts.js';
 import {ThemeProvider} from '@ROOT@/sdk/theme.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
@@ -69,6 +70,14 @@ async function run(){
  // Opening a window refreshes the compatibility keyboard capture. It does
  // not send the physical key or ask JS to select the launch command.
  const nativeOwnership=superTaps===0&&jsKeys.every(([code,value])=>[125,29,42,56].includes(code)&&value===1)&&requests.every(input=>['shellKeyboard','shellSnapFacts'].includes(input.cmd));
+ setSnapAssistHook(()=>{},true);wm.snap('files','restore');wm.focus('files');
+ const opensBefore=requests.filter(input=>input.cmd==='snapAssistOpen').length;
+ await chord([125],105);
+ const nativeAssistOpen=await until(()=>overview.get()?.assist?.id==='files')&&requests.filter(input=>input.cmd==='snapAssistOpen').length===opensBefore;
+ closeOverview();
+ configureWindows({apps:['files','settings','monitor'].map(id=>({id,name:id,Component:()=>null,Icon:()=>null})),snapAssist:false});wm.snap('files','restore');wm.focus('files');await chord([125],105);
+ const nativeAssistDisabled=!overview.get()&&wm.get('files')?.snapped==='left';
+ configureWindows({apps:['files','settings','monitor'].map(id=>({id,name:id,Component:()=>null,Icon:()=>null})),snapAssist:true});setSnapAssistHook(value=>{assist=value;});
  lord.settings.state({cmd:'patch',patch:{shortcutProfile:'macos'}});
  const count=opened.length;await chord([125],18);await chord([125],23);await chord([29,42],1);
  const macosPasses=opened.length===count&&jsKeys.some(([code,value])=>code===18&&value===1);
@@ -79,7 +88,7 @@ async function run(){
  wm.snapKey=oldSnapKey;
  probing=false;settingsBridge.perform=perform;
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
- console.log('shell_launch-observation '+JSON.stringify({staleProfile,files,settings:preferences,monitor,noRepeat,closeGuard,closeAllowed,snapGeometry,snapAssist,nativeSnap,fallbackSnap,nativeOwnership,macosPasses,saved:!!saved?.ok,jsKeys,requests,opened}));
+ console.log('shell_launch-observation '+JSON.stringify({staleProfile,files,settings:preferences,monitor,noRepeat,closeGuard,closeAllowed,snapGeometry,snapAssist,nativeSnap,nativeAssistOpen,nativeAssistDisabled,fallbackSnap,nativeOwnership,macosPasses,saved:!!saved?.ok,jsKeys,requests,opened}));
 }
 setTimeout(()=>run().catch(error=>console.error('shell_launch driver: '+(error.stack||error))),200);
 "#;
