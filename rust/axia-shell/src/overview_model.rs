@@ -27,13 +27,16 @@ fn rect(display: &Value) -> Option<Rect> {
 
 /// The work area of a display: its bar and, on the main one, the Dock.
 fn work_area(i: &Inputs, display: &Value) -> Rect {
-    let reply = crate::window_policy::request(&json!({
-        "op": "workArea",
-        "display": {"x": display["x"], "y": display["y"], "w": display["w"], "h": display["h"], "main": display["main"] == true},
-        "size": i.prefs["dockSize"], "position": i.prefs["dockPosition"], "autohide": i.prefs["dockAutohide"] == true,
-        "menuAll": i.prefs["menuBarAllDisplays"] == true,
-    }));
-    rect(&reply).or_else(|| rect(display)).unwrap_or_default()
+    let Some(frame) = rect(display) else { return Rect::default() };
+    if ![frame.x, frame.y, frame.w, frame.h].iter().all(|v| v.is_finite()) || frame.w <= 0. || frame.h <= 0. { return frame; }
+    let area = crate::window_policy::work_area(
+        crate::window_policy::Rect { x: frame.x, y: frame.y, w: frame.w, h: frame.h },
+        display["main"] == true, i.prefs["dockSize"].as_f64(), i.prefs["dockPosition"].as_str(),
+        i.prefs["dockAutohide"] == true, i.prefs["menuBarAllDisplays"] == true,
+    );
+    // The compatibility response could not represent infinite coordinates.
+    if ![area.x, area.y, area.w, area.h].iter().all(|v| v.is_finite()) { frame }
+    else { Rect::new(area.x, area.y, area.w, area.h) }
 }
 
 fn main_display<'a>(i: &Inputs<'a>) -> Option<&'a Value> {

@@ -111,6 +111,27 @@ fn a_maximized_window_on_the_other_display_takes_that_displays_work_area() {
 }
 
 #[test]
+fn direct_work_area_matches_the_compatibility_api_for_all_dock_placements() {
+    for display in [json!({"x":-800,"y":-50,"w":800,"h":600,"main":false}),
+        json!({"x":0,"y":10,"w":1200,"h":800,"main":true}),
+        json!({"x":0,"y":0,"w":20,"h":20,"main":true}),
+        json!({"x":0,"y":0,"w":0,"h":20,"main":true})] {
+        for position in ["bottom", "left", "right", "unknown"] {
+            for autohide in [false, true] {
+                for menu_all in [false, true] {
+                    let prefs = json!({"dockSize":72,"dockPosition":position,"dockAutohide":autohide,"menuBarAllDisplays":menu_all});
+                    let inputs = Inputs { registry:&[], catalog:&[], displays:&[], prefs:&prefs, rtl:false };
+                    let reply = crate::window_policy::request(&json!({"op":"workArea","display":display,
+                        "size":72,"position":position,"autohide":autohide,"menuAll":menu_all}));
+                    let previous = rect(&reply).or_else(|| rect(&display)).unwrap_or_default();
+                    assert_eq!(work_area(&inputs,&display),previous,"{display} {prefs}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_strip_has_a_card_per_desktop_the_add_button_until_nine_and_mirrors_in_rtl() {
     let mut s = Session::default();
     open(&mut s, "files", json!({"x":10,"y":10,"w":300,"h":200}));

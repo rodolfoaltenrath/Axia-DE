@@ -33,6 +33,21 @@ impl Rect {
     }
 }
 
+/// Work area shared by native consumers and the compatibility request API.
+pub fn work_area(display: Rect, main: bool, size: Option<f64>, position: Option<&str>, autohide: bool, menu_all: bool) -> Rect {
+    let bar = if main || menu_all { 28. } else { 0. };
+    let mut area = Rect { x: display.x, y: display.y + bar, w: display.w, h: display.h - bar };
+    if main && !autohide {
+        let thickness = crate::dock_layout::thickness(size.filter(|v| v.is_finite()).unwrap_or(54.));
+        match position.unwrap_or("bottom") {
+            "left" => { area.x += thickness; area.w -= thickness; }
+            "right" => area.w -= thickness,
+            _ => area.h -= thickness,
+        }
+    }
+    area
+}
+
 /// Whether session restore and the per-app window memory keep this window: neither a dialog nor an
 /// auxiliary window of its app.
 pub fn remembers(dialog: bool, auxiliary: bool) -> bool {
@@ -80,19 +95,8 @@ pub fn request(input: &Value) -> Value {
     match input["op"].as_str().unwrap_or("") {
         "workArea" => {
             let Some(display)=Rect::from(&input["display"]) else { return json!({"error":"app.invalidRequest"}); };
-            let main=input["display"]["main"]==true;
-            let bar=if main || input["menuAll"]==true {28.} else {0.};
-            let mut area=Rect {x:display.x,y:display.y+bar,w:display.w,h:display.h-bar};
-            if main && input["autohide"]!=true {
-                let size=input["size"].as_f64().filter(|v|v.is_finite()).unwrap_or(54.);
-                let thickness=crate::dock_layout::thickness(size);
-                match input["position"].as_str().unwrap_or("bottom") {
-                    "left" => {area.x+=thickness;area.w-=thickness;},
-                    "right" => area.w-=thickness,
-                    _ => area.h-=thickness,
-                }
-            }
-            area.json()
+            work_area(display, input["display"]["main"]==true, input["size"].as_f64(), input["position"].as_str(),
+                input["autohide"]==true, input["menuAll"]==true).json()
         }
         "remembers" => {
             let dialog = input["dialog"] == true;

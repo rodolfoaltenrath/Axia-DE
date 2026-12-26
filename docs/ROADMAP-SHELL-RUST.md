@@ -376,6 +376,14 @@ views nativas lerem direto, sem JSON.
       Contrato e limites em `STATE-RUST.md`.
       O cálculo da área útil do tema, incluindo barra e Dock nos monitores, já
       está em Rust; o adaptador mantém um cache por geometria e preferências.
+      O Overview nativo agora chama a mesma função Rust tipada diretamente,
+      sem montar um pedido JSON interno; a API de compatibilidade continua
+      usando a mesma regra para temas e apps. O teste compara as duas rotas
+      em monitores principais e secundários, Dock nas três posições e áreas
+      pequenas. O encaixe por teclado e as áreas úteis de temas externos ainda
+      dependem do adaptador e não foram migrados nesta etapa. Passaram 1.028
+      testes da shell e a integração headless do Overview em claro e escuro;
+      o build do compositor foi validado com GPU=0.
       Os padrões e a normalização das preferências do Dock também são Rust,
       com transporte limitado aos campos usados e cache para leituras repetidas.
       O mesmo cálculo usa o serviço puro já disponível aos hosts isolados.
