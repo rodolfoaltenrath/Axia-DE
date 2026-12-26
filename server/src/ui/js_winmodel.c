@@ -63,6 +63,11 @@ static JSValue f_bind_fx(JSContext *c, JSValueConst self, int argc, JSValueConst
     JS_FreeCString(c, id);
     return JS_NewBool(c, bound);
 }
+static JSValue f_frame_visibility(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)argc; (void)argv;
+    AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
+    return s ? JS_NewBool(c, axia_windows_frame_visibility(s)) : JS_EXCEPTION;
+}
 
 void js_winmodel_register(JSContext *c, JSValue lord) {
     JS_SetPropertyStr(c, lord, "winmodel", JS_NewCFunction(c, f_call, "winmodel", 2));
@@ -76,5 +81,6 @@ void js_windows_register(JSContext *c, JSValue lord) {
     JS_SetOpaque(o, axia_windows_new());
     JS_SetPropertyStr(c, o, "call", JS_NewCFunction(c, f_list_call, "call", 2));
     JS_SetPropertyStr(c, o, "bindFx", JS_NewCFunction(c, f_bind_fx, "bindFx", 3));
+    JS_SetPropertyStr(c, o, "frameVisibility", JS_NewCFunction(c, f_frame_visibility, "frameVisibility", 0));
     JS_SetPropertyStr(c, lord, "windowList", o);
 }

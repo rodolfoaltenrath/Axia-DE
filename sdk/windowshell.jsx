@@ -54,12 +54,13 @@ export function WindowShell({ win, style, frame = null, frameStyle = null, child
     && !!palette && palette.windowBg === th.windowBg && palette.textDim === th.textDim;
   const geo = wm.frame(win);
   const tv = useOverviewPlace(win.id);
-  const here = useStore(windowViews, (v) => !v.sets.parked.has(win.id));
+  const painted = frame && !APP_HOST;
+  const nativeVisibility = !!painted && !!lord.windowList?.frameVisibility?.();
+  const here = useStore(windowViews, (v) => nativeVisibility || !v.sets.parked.has(win.id));
   const m = resizable && !win.maximized && !tv ? WINDOW_EDGE : 0;
   const inner = useRef(null), binding = useRef({ node: 0, plan: 0 });
-  const painted = frame && !APP_HOST;
   const plan = useRef(0);
-  plan.current = frame ? planOf(frame) | (nativePlaceholder ? 8 : 0) : 0;
+  plan.current = frame ? planOf(frame) | (nativePlaceholder ? 8 : 0) | (nativeVisibility ? 16 : 0) | (leaving ? 32 : 0) : 0;
   const currentPlan = plan.current;
   if (!inner.current) inner.current = (n) => {
     binding.current.node = n?.id || 0;
@@ -74,7 +75,7 @@ export function WindowShell({ win, style, frame = null, frameStyle = null, child
   const place = tv ? { transform: `translate(${tv.x - geo.x}px, ${tv.y - geo.y}px) scale(${tv.scale})`, transformOrigin: 'left top' } : null;
   return (
     <View ref={wm.frameRef(win.id, m)} onMouseDown={tv ? undefined : onMouseDown}
-      style={{ position: 'absolute', left: geo.x - m, top: geo.y - m, width: geo.w + 2 * m, height: geo.h + 2 * m, display: here && (!win.minimized || tv || leaving) ? 'flex' : 'none', ...(tv ? { pointerEvents: 'box-none' } : null) }}>
+      style={{ position: 'absolute', left: geo.x - m, top: geo.y - m, width: geo.w + 2 * m, height: geo.h + 2 * m, ...(nativeVisibility ? null : { display: here && (!win.minimized || tv || leaving) ? 'flex' : 'none' }), ...(tv ? { pointerEvents: 'box-none' } : null) }}>
       <View ref={inner.current} style={{ position: 'absolute', left: m, top: m, right: m, bottom: m, ...(painted ? null : frameStyle), ...style, ...(!painted && win.maximized && !win.fullscreen ? MAXIMIZED_CORNERS : null), ...(painted ? null : place) }}>
         {tv ? h(OverviewPlaceholder, { win, scale: tv.scale, resident: !!painted && nativePlaceholder }) : null}
         {children}

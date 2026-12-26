@@ -11,10 +11,12 @@ fn desktop_slides_use_native_bindings_and_finish_without_js_callbacks() {
         .unwrap();
     for mode in ["light", "dark"] {
         for width in [640, 1000] {
+          for variant in ["native", "legacy"] {
+            let driver = DRIVER.replace("@FRAME@",if variant == "native" {"{own:true}"} else {"null"});
             let report = ui::run_ui_with_capture(
                 repo,
                 "desktop_animation",
-                DRIVER,
+                &driver,
                 mode,
                 width,
                 "desktop-animation.png",
@@ -36,11 +38,13 @@ fn desktop_slides_use_native_bindings_and_finish_without_js_callbacks() {
                     } else {
                         [233, 235, 239, 255]
                     };
-                    assert_eq!(
-                        edited.get_pixel(310, 240).0,
-                        background,
-                        "an explicit transform must survive native cancellation and completion"
-                    );
+                    let pixel = edited.get_pixel(310, 240).0;
+                    if variant == "legacy" {
+                        assert_eq!(pixel,background,"an explicit transform must survive native cancellation and completion");
+                    } else {
+                        assert_ne!(pixel,[46,129,198,255],"the shifted native frame may cast a shadow here, but its content must move");
+                        assert_eq!(edited.get_pixel(350,240).0,[46,129,198,255],"the shifted native frame stays visible");
+                    }
                 },
             );
             for flag in [
@@ -53,8 +57,9 @@ fn desktop_slides_use_native_bindings_and_finish_without_js_callbacks() {
                 "closed",
                 "saved",
             ] {
-                assert_eq!(report[flag], true, "{mode}/{width}/{flag}: {report}");
+                assert_eq!(report[flag], true, "{mode}/{width}/{variant}/{flag}: {report}");
             }
+          }
         }
     }
 }
@@ -79,14 +84,14 @@ const a=wm.open('notes',{instance:'a',desktop:1,frame:{x:60,y:120,w:220,h:160}})
  b=wm.open('notes',{instance:'b',desktop:2,frame:{x:300,y:120,w:220,h:160}});
 setActiveDesktop(1);
 const source=lord.windowList,bind=source.bindFx,bindings=new Map();let bindingCalls=0,unbindings=0;
-source.bindFx=(id,node)=>{bindingCalls++;if(node)bindings.set(id,node);else{bindings.delete(id);unbindings++;}return bind.call(source,id,node);};
+source.bindFx=(id,node,plan)=>{bindingCalls++;if(node)bindings.set(id,node);else{bindings.delete(id);unbindings++;}return bind.call(source,id,node,plan);};
 let jsAnimations=0,callbacks=0,renders=0,remount,legacyObservers=0;
 lord.anim.slide=()=>{jsAnimations++;throw Error('desktop slide ran through JS');};
 lord.anim.clear=()=>{jsAnimations++;throw Error('desktop clear ran through JS');};
 globalThis.__lordAnimDone=()=>{callbacks++;};
 const mount=lord.nativeViews.mount,send=lord.nativeViews.facts;
 lord.nativeViews.mount=(node,id,text,...sources)=>{if(id==='shell:desktops')legacyObservers++;return mount(node,id,text,...sources);};
-function Windows(){const{mounted}=useWindows();renders++;return mounted.map(win=>h(WindowShell,{key:win.id,win,style:{backgroundColor:win.id===b?'#2e81c6':'#d04a4a'}},null));}
+function Windows(){const{mounted}=useWindows();renders++;return mounted.map(win=>h(WindowShell,{key:win.id,win,frame:@FRAME@,style:{backgroundColor:win.id===b?'#2e81c6':'#d04a4a'}},null));}
 function App(){const[rev,setRev]=useState(0);remount=()=>setRev(n=>n+1);return h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:{}})},
  h(View,{style:{width:@WIDTH@,height:700,backgroundColor:'@MODE@'==='dark'?'#202126':'#e9ebef'}},h(Windows,{key:rev})));}
 render(h(App));

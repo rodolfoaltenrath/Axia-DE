@@ -53,6 +53,11 @@ pub unsafe extern "C" fn axia_winmodel_free(s: *mut c_char) {
 pub extern "C" fn axia_windows_new() -> *mut super::session::Session {
     Box::into_raw(Box::default())
 }
+/// Whether the session has a frame owner ready to control window visibility.
+#[no_mangle]
+pub unsafe extern "C" fn axia_windows_frame_visibility(s:*const super::Session)->i32 {
+    s.as_ref().is_some_and(|session|session.desktop_service().borrow().frames.is_some()) as i32
+}
 /// Bind a paint node to a window in this context; no window data crosses the ABI.
 #[no_mangle]
 pub unsafe extern "C" fn axia_windows_bind_fx(s:*const super::Session,id:*const c_char,node:i32,plan:i32)->i32 {
@@ -63,13 +68,14 @@ pub unsafe extern "C" fn axia_windows_bind_fx(s:*const super::Session,id:*const 
     let shared=session.desktop_service();
     let mut shared=shared.borrow_mut();
     let result=shared.animation.bind(id,node,crate::native_view::now_ms());
-    // bit 0: own frame; bit 1: transparent; bit 2: session paints; bit 3: session mounts the Overview placeholder
+    // bit 0: own frame; 1: transparent; 2: session paints; 3: native placeholder;
+    // 4: session controls visibility; 5: the minimize animation is still visible.
     if plan & 4 != 0 || node == 0 {
         if let Some(frames)=shared.frames.as_mut() {
-            frames.bind(id,node,crate::window_frame::Plan { own: plan & 1 != 0, transparent: plan & 2 != 0 },plan & 8 != 0);
+            frames.bind(id,node,crate::window_frame::Plan { own: plan & 1 != 0, transparent: plan & 2 != 0 },plan & 8 != 0,plan & 16 != 0,plan & 32 != 0);
         }
     } else if let Some(frames)=shared.frames.as_mut() {
-        frames.bind(id,0,crate::window_frame::Plan::default(),false);
+        frames.bind(id,0,crate::window_frame::Plan::default(),false,false,false);
     }
     result as i32
 }

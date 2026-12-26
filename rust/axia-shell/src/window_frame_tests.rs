@@ -79,6 +79,49 @@ fn a_files_dialog_brings_its_own_frame_and_palette() {
 }
 
 #[test]
+fn native_visibility_tracks_desktops_overview_and_the_minimize_animation() {
+    let root = scene::create(scene::VIEW);
+    let outer = scene::create(scene::VIEW);
+    let inner = scene::create(scene::VIEW);
+    assert!(scene::insert(root,outer,0));
+    assert!(scene::insert(outer,inner,0));
+    let mut session = crate::winmodel::Session::default();
+    session.debug_load(&[json!({"id":"notes","app":"notes","x":0,"y":0,"w":400,"h":300,"desktop":1})]);
+    let service = session.desktop_service();
+    let home = std::env::temp_dir().join(format!("axia-frame-visibility-{}",std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    service.borrow_mut().bind_settings(home.to_str().unwrap());
+    let bind = |leaving| assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",inner,Plan::default(),false,true,leaving));
+    let paint = || { let mut service=service.borrow_mut(); let frames=service.frames.as_mut().unwrap(); frames.touch(); frames.paint(); };
+    bind(false);
+    assert_eq!(scene::test_display_none(outer),Some(false));
+    session.call("minimize",&[json!({}),json!("notes")]).unwrap(); paint();
+    assert_eq!(scene::test_display_none(outer),Some(true));
+    bind(true);
+    assert_eq!(scene::test_display_none(outer),Some(false),"the leaving animation remains visible");
+    bind(false);
+    assert_eq!(scene::test_display_none(outer),Some(true));
+    session.call("setPlaces",&[json!({}),json!({"notes":{"dx":0,"dy":0,"scale":0.5}})]).unwrap(); paint();
+    assert_eq!(scene::test_display_none(outer),Some(false),"a minimized Overview window is shown");
+    session.call("setDesktops",&[json!({}),json!([1,2]),json!(2)]).unwrap(); paint();
+    assert_eq!(scene::test_display_none(outer),Some(true),"another desktop stays hidden even during Overview");
+    session.call("setActiveDesktop",&[json!({}),json!(1)]).unwrap(); paint();
+    assert_eq!(scene::test_display_none(outer),Some(false));
+    session.call("setPlaces",&[json!({}),json!({})]).unwrap(); paint();
+    assert_eq!(scene::test_display_none(outer),Some(true));
+    session.call("focus",&[json!({}),json!("notes")]).unwrap(); paint();
+    assert_eq!(scene::test_display_none(outer),Some(false),"restoring makes the window visible");
+    let replacement = scene::create(scene::VIEW);
+    assert!(scene::insert(root,replacement,0));
+    assert!(scene::insert(replacement,inner,0));
+    session.call("minimize",&[json!({}),json!("notes")]).unwrap(); paint();
+    assert_eq!(scene::test_display_none(replacement),Some(true),"a reparented frame updates its current outer node");
+    assert_eq!(scene::test_display_none(outer),Some(false),"the former parent is not changed");
+    scene::destroy(root);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn native_placeholder_is_owned_by_the_bound_frame_and_keeps_siblings() {
     let root = scene::create(scene::VIEW);
     scene::set_test_root(root);
@@ -96,7 +139,7 @@ fn native_placeholder_is_owned_by_the_bound_frame_and_keeps_siblings() {
     let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
     let metadata = json!({"registry":[],"catalog":[]});
     service.borrow_mut().theme_facts(&facts,true);
-    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",frame_node,Plan::default(),true));
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",frame_node,Plan::default(),true,false,false));
     session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
     let projection = service.borrow_mut().overview_now(&mut session,&metadata);
     assert_eq!(projection["nativePlaceholderResident"],true);
@@ -116,7 +159,7 @@ fn native_placeholder_is_owned_by_the_bound_frame_and_keeps_siblings() {
     service.borrow_mut().effects();
     assert_eq!(service.borrow().frames.as_ref().unwrap().placeholder_status("linux#7")["handle"],0);
     assert_eq!(scene::first_child(frame_node),sibling);
-    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",0,Plan::default(),false));
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",0,Plan::default(),false,false,false));
     scene::destroy(root);
     let _ = std::fs::remove_dir_all(home);
 }

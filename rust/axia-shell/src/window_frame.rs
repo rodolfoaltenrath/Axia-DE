@@ -91,6 +91,10 @@ struct Frame {
     binding: Binding,
     plan: Plan,
     native_placeholder: bool,
+    native_visibility: bool,
+    leaving: bool,
+    outer: Option<Binding>,
+    visible: Option<bool>,
     placeholder: Option<PlaceholderMount>,
     applied: style::Props,
 }
@@ -132,7 +136,7 @@ impl Frames {
         scene::generation(binding.node) == Some(binding.generation)
     }
     /// Binds a window's node (0 unbinds it) and paints it.
-    pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool) -> bool {
+    pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool, native_visibility: bool, leaving: bool) -> bool {
         self.frames.remove(id);
         if node == 0 {
             return true;
@@ -141,7 +145,9 @@ impl Frames {
         if !self.windows.read().windows().any(|w| w.id() == id) {
             return false;
         }
-        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, native_placeholder, placeholder: None, applied: style::Props::new() });
+        let parent = scene::parent(node);
+        let outer = scene::generation(parent).map(|generation|Binding {node:parent,generation});
+        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, native_placeholder, native_visibility, leaving, outer, visible: None, placeholder: None, applied: style::Props::new() });
         self.dirty = true;
         self.paint();
         true
@@ -162,6 +168,22 @@ impl Frames {
         self.frames.retain(|id, frame| Self::valid(frame.binding) && state.windows().any(|w| w.id() == id));
         for (id, frame) in &mut self.frames {
             let Some(window) = state.window(id) else { continue };
+            if frame.native_visibility {
+                let parent = scene::parent(frame.binding.node);
+                let outer = scene::generation(parent).map(|generation|Binding {node:parent,generation});
+                if frame.outer.map(|binding|(binding.node,binding.generation)) != outer.map(|binding|(binding.node,binding.generation)) {
+                    frame.outer = outer;
+                    frame.visible = None;
+                }
+                let visible = (window.pip() || window.desktop() == state.active_desktop())
+                    && (!window.minimized() || state.overview_place(id).is_some() || frame.leaving);
+                if frame.visible != Some(visible) {
+                    if let Some(outer) = frame.outer {
+                        scene::set_style(outer.node,&[("display",Some(&scene::Prop::Str(if visible {"flex"} else {"none"}.into())))]);
+                        frame.visible = Some(visible);
+                    }
+                }
+            }
             let args = window.args();
             let files_chrome = if window.app() == "files" { &args["nativeChrome"] } else { &Value::Null };
             let mut look = style_of(frame.plan, truthy(&args["csd"]), focused.as_deref() == Some(id.as_str()),

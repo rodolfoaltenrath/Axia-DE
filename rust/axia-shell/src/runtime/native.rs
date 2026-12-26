@@ -46,6 +46,10 @@ pub(crate) fn root() -> Option<(i32,u64)> {
 }
 #[cfg(test)]
 pub(crate) fn set_test_root(id: i32) { TEST_ROOT.with(|root|root.set(generation(id).map(|generation|(id,generation)))); }
+#[cfg(test)]
+pub(crate) fn test_display_none(id: i32) -> Option<bool> {
+    unsafe { with_scene(|s, _| s.node(id as usize).map(|node|node.s.display_none != 0)) }
+}
 pub(crate) fn animation_props(id: i32) -> Option<crate::anim::AnimProps> {
     unsafe { with_scene(|s, _| {
         let n=s.node(id as usize)?;
