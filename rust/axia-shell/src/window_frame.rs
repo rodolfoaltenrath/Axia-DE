@@ -25,12 +25,19 @@ pub(crate) fn grip_pointer(kind:&str, target:i32) -> bool {
     let grip = GRIPS.with(|grips|grips.borrow().get(&target).cloned());
     let Some(grip) = grip.filter(|g|scene::generation(target)==Some(g.generation)) else { return false; };
     if kind == "down" {
-        if let Some(owner) = grip.owner.upgrade() {
+        if let Some(mut owner) = grip.owner.upgrade() {
             let reader = owner.reader();
             let state = reader.read();
             let valid = state.window(&grip.id).is_some_and(|w|!w.maximized()) && state.overview_place(&grip.id).is_none();
             drop(state);
-            if valid { owner.queue_service_effects(vec![json!({"kind":"shellResize","id":grip.id,"edges":grip.edges})]); }
+            if valid {
+                if let Ok(reply) = owner.call("focus",&[json!({}),json!(grip.id)]) {
+                    let mut effects=Vec::new();
+                    if reply["state"].is_object() { effects.push(json!({"kind":"windowModel","reply":reply})); }
+                    effects.push(json!({"kind":"shellResize","id":grip.id,"edges":grip.edges}));
+                    owner.queue_service_effects(effects);
+                }
+            }
         }
     }
     true

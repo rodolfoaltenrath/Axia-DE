@@ -129,7 +129,10 @@ fn resize_zones_belong_to_the_frame_and_revalidate_the_window() {
     assert!(scene::insert(root,outer,0));
     assert!(scene::insert(outer,inner,0));
     let mut session=crate::winmodel::Session::default();
-    session.debug_load(&[json!({"id":"notes","app":"notes","x":0,"y":0,"w":400,"h":300,"desktop":1})]);
+    session.debug_load(&[
+        json!({"id":"notes","app":"notes","x":0,"y":0,"w":400,"h":300,"desktop":1}),
+        json!({"id":"other","app":"notes","x":500,"y":0,"w":200,"h":200,"desktop":1}),
+    ]);
     let service=session.desktop_service();
     let home=std::env::temp_dir().join(format!("axia-frame-grips-{}",std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
@@ -145,6 +148,14 @@ fn resize_zones_belong_to_the_frame_and_revalidate_the_window() {
     assert_ne!(first,0);
     assert_eq!(unsafe { crate::native_view::axia_view_pointer(c"down".as_ptr(),first,0.,0.,0) },-outer);
     assert_eq!(unsafe { crate::native_view::axia_view_pointer(c"move".as_ptr(),first,0.,0.,0) },outer);
+    assert_eq!(session.reader().read().focused_window(),Some("notes"));
+    let effects=session.take_service_effects().unwrap();
+    assert_eq!(effects[0]["kind"],"windowModel");
+    assert_eq!(effects[0]["reply"]["state"]["views"]["front"],"notes");
+    assert_eq!(effects[1],json!({"kind":"shellResize","id":"notes","edges":1}));
+    let revision=session.reader().revision();
+    assert!(grip_pointer("down",first));
+    assert_eq!(session.reader().revision(),revision,"pressing the focused window does not change its revision");
     assert_eq!(session.take_service_effects().unwrap(),json!([{"kind":"shellResize","id":"notes","edges":1}]));
     session.call("toggleMaximize",&[json!({}),json!("notes")]).unwrap();
     let _ = session.take_service_effects();
