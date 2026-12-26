@@ -132,6 +132,61 @@ fn direct_work_area_matches_the_compatibility_api_for_all_dock_placements() {
 }
 
 #[test]
+fn assist_uses_authoritative_windows_and_follows_occupied_zones() {
+    let mut session = Session::default();
+    let anchor = open(&mut session,"notes",json!({"x":20,"y":40,"w":300,"h":200}));
+    let candidate = open(&mut session,"files",json!({"x":30,"y":70,"w":400,"h":300}));
+    let panel = open(&mut session,"panel",json!({"x":0,"y":0,"w":200,"h":100}));
+    let other_display = open(&mut session,"files",json!({"x":1100,"y":40,"w":300,"h":200}));
+    let input = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}},
+        {"id":2,"x":1000,"y":0,"w":800,"h":600,"work":{"x":1000,"y":0,"w":800,"h":600}}],
+        "apps":{"panel":{"builtin":true}},"snap":true});
+    session.call("snap",&[input.clone(),json!(anchor),json!("top-left")]).unwrap();
+    session.call("snap",&[input.clone(),json!(other_display),json!("left")]).unwrap();
+    call(&mut session,"minimize",&[json!(candidate)]);
+    let facts = crate::winmodel::Facts::from_value(&input);
+    let reader = session.reader();
+    let result = compute_assist(&reader.read(),&facts,&anchor,"top-left",&json!(1),&[]);
+    assert_eq!(result["target"],"top-right");
+    assert_eq!(result["area"],json!({"x":500,"y":28,"w":500,"h":300}));
+    assert_eq!(result["list"],json!([other_display,candidate]),"minimized and other-display windows remain candidates; panels do not");
+    assert!(result["places"][&panel].is_null());
+    assert!(result["places"][&candidate]["scale"].as_f64().unwrap() > 0.);
+    drop(reader);
+    let occupying = open(&mut session,"files",json!({"x":10,"y":40,"w":200,"h":200}));
+    session.call("snap",&[input.clone(),json!(occupying),json!("top-right")]).unwrap();
+    let reader = session.reader();
+    let result = compute_assist(&reader.read(),&facts,&anchor,"top-left",&json!(1),&[]);
+    assert_eq!(result["target"],"bottom-left");
+    assert!(!result["list"].as_array().unwrap().iter().any(|v|v==&json!(occupying)));
+    assert!(compute_assist(&reader.read(),&facts,&anchor,"left",&json!(1),&[]).is_null());
+    assert!(compute_assist(&reader.read(),&facts,&anchor,"top-left",&json!(999),&[]).is_null());
+}
+
+#[test]
+fn assist_preserves_explicit_layout_order_and_limits_candidates() {
+    let mut session = Session::default();
+    let anchor = open(&mut session,"notes",json!({"x":10,"y":40,"w":300,"h":200}));
+    let input = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,
+        "work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    session.call("snap",&[input.clone(),json!(anchor),json!("top-left")]).unwrap();
+    let mut candidates = Vec::new();
+    for _ in 0..15 { candidates.push(open(&mut session,"files",json!({"x":10,"y":40,"w":300,"h":200}))); }
+    let fullscreen = open(&mut session,"files",json!({"x":10,"y":40,"w":300,"h":200}));
+    call(&mut session,"setFullscreen",&[json!(fullscreen),json!(true)]);
+    let pip = open(&mut session,"files",json!({"x":10,"y":40,"w":300,"h":200}));
+    call(&mut session,"setPip",&[json!(pip),json!({"x":0,"y":0,"w":200,"h":100})]);
+    let layout = [json!("top-left"),json!("bottom-left"),json!("top-right"),json!("bottom-right")];
+    let facts = crate::winmodel::Facts::from_value(&input);
+    let reader = session.reader();
+    let result = compute_assist(&reader.read(),&facts,&anchor,"top-left",&json!(1),&layout);
+    assert_eq!(result["target"],"bottom-left");
+    let expected: Vec<_> = candidates.iter().rev().take(12).cloned().collect();
+    assert_eq!(result["list"],json!(expected));
+    assert_eq!(result["places"].as_object().unwrap().len(),12);
+}
+
+#[test]
 fn the_strip_has_a_card_per_desktop_the_add_button_until_nine_and_mirrors_in_rtl() {
     let mut s = Session::default();
     open(&mut s, "files", json!({"x":10,"y":10,"w":300,"h":200}));

@@ -480,7 +480,8 @@ A theme turns it on with `configureWindows({ snap: true })` (Lord Flow does);
   Overview (`sdk/overview.jsx`, `assist` in its state), which already draws real windows smaller
   without redrawing the apps; the grid inside the zone is the Overview's, in Rust (`winmodel/layout.rs`). A click or Enter
   snaps that window there and the next free zone follows; Escape, a click outside the zone or nothing
-  left to offer ends it.
+  left to offer ends it. The session's Rust model selects candidates and the next zone directly from
+  its windows; the SDK still supplies theme work areas and displays the result.
 - **Resizing snapped windows together:** dragging an edge of a snapped window that another snapped
   window on the same display touches moves that line for every window along it (two halves; the
   middle line of four quarters moves all four). `lord.wm.grab` receives the other snapped windows'

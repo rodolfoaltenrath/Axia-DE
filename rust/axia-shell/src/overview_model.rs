@@ -102,6 +102,42 @@ pub fn compute(state: &WindowState, i: &Inputs, app: Option<&str>) -> Value {
     json!({"app": app, "list": list, "places": places, "strip": strip, "area": area.to_value()})
 }
 
+/// Snap Assist borrows the authoritative windows and uses the theme's current display facts.
+pub(crate) fn compute_assist(state: &WindowState, facts: &crate::winmodel::Facts, id: &str,
+    zone: &str, display_id: &Value, layout: &[Value]) -> Value {
+    use crate::snap::{self, SnapRect, Zone};
+    let Some(zone) = Zone::from_name(zone) else { return Value::Null };
+    let Some(display) = facts.display_index(display_id) else { return Value::Null };
+    let Some(snapped) = state.window(id) else { return Value::Null };
+    if snapped.snapped() != Some(zone.name()) || (!snapped.pip() && snapped.desktop() != state.active_desktop()) {
+        return Value::Null;
+    }
+    let occupied: Vec<Zone> = state.windows().filter(|w| w.id() != id && !w.minimized() && !w.fullscreen() && !w.pip()
+        && w.desktop() == state.active_desktop() && facts.display_for(w.frame()) == Some(display))
+        .filter_map(|w| w.snapped().and_then(Zone::from_name)).collect();
+    let layout: Vec<Zone> = layout.iter().filter_map(|v| v.as_str().and_then(Zone::from_name)).collect();
+    let Some(target) = snap::assist_zones(zone, &layout, &occupied).first().copied() else { return Value::Null };
+    let Some(work) = facts.work(Some(display)) else { return Value::Null };
+    let target_area = snap::zone_rect(target, SnapRect::new(work.x,work.y,work.w,work.h));
+    let area = Rect::new(target_area.x,target_area.y,target_area.w,target_area.h);
+    let candidates: Vec<_> = state.windows().rev().filter(|w| {
+        let builtin = facts.builtin(w.id().split('#').next().unwrap_or_default());
+        (!builtin || w.id().starts_with("linux#")) && w.id() != id && !w.fullscreen() && !w.pip()
+            && w.desktop() == state.active_desktop()
+            && !(w.snapped().is_some() && facts.display_for(w.frame()) == Some(display))
+    }).take(12).collect();
+    let frames: Vec<_> = candidates.iter().map(|w| {
+        let frame = w.frame();
+        let shown = if w.maximized() { facts.work(facts.display_for(frame)).unwrap_or(frame) } else { frame };
+        (shown.w,shown.h)
+    }).collect();
+    let places = crate::winmodel::grid(&frames,area,&crate::winmodel::ASSIST_GRID);
+    if places.is_empty() { return Value::Null; }
+    let list: Vec<_> = candidates.iter().take(places.len()).map(|w|w.id()).collect();
+    let places: Map<String,Value> = candidates.iter().zip(places).map(|(w,p)|(w.id().into(),p.to_value())).collect();
+    json!({"app":null,"list":list,"places":places,"strip":null,"area":area.to_value(),"target":target.name()})
+}
+
 #[cfg(test)]
 #[path = "overview_model_tests.rs"]
 mod tests;

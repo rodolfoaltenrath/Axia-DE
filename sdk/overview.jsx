@@ -18,14 +18,13 @@
 // A theme mounts <OverviewBackdrop /> below its windows and <OverviewChrome /> above them, inside its
 // ThemeProvider. Nothing here runs unless it is open.
 import { createElement as h, useEffect, useLayoutEffect, useRef } from 'react';
-import { View, Text, mainDisplay, displayFor } from '@lordos/runtime';
+import { View, Text, mainDisplay } from '@lordos/runtime';
 import { createStore, useStore } from './store.js';
 import { t } from './i18n.js';
 import { useTheme } from './theme.js';
 import { Layer } from './layers.js';
 import { settings } from './settings.js';
-import { windows, wm, getApp, workAreaOf, windowTitle, activeDesktop, desktopList, onActiveDesktop, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, snappedOn, setSnapAssistHook, setOverviewPlaces, sessionOverview } from './windows.js';
-import { gridLayout } from './winmodel.js';
+import { windows, wm, getApp, windowTitle, activeDesktop, desktopList, onDesktopOf, overviewShowing, windowViews, setActiveDesktop, createDesktop, closeDesktop, setSnapAssistHook, setOverviewPlaces, sessionOverview, windowModelFacts } from './windows.js';
 import { launcherIdOf } from './dock.js';
 import { windowIcon, windowIconFacts } from './apps.js';
 import { addRunner } from './nativeview.js';
@@ -33,6 +32,7 @@ import { syncNativeCatalog } from './nativecatalog.js';
 import { overviewBridge } from './nativeoverview.js';
 import { findWallpaper, wallpaperThumb } from './wallpapers.js';
 import { clearTextFocus } from './components.jsx';
+import { nativeAppRequest } from './nativeappmodel.js';
 
 const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#'));   // not the theme's panels
 
@@ -44,18 +44,10 @@ export const overview = createStore(null);
 const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)) });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function assistState(a) {
-  const api = typeof lord !== 'undefined' && lord.snap;
-  const snapped = wm.get(a.id);
-  if (!api || !snapped || snapped.snapped !== a.zone || !onActiveDesktop(snapped)) return null;
-  const target = api.assist(a.zone, snappedOn(a.display, a.id).map((w) => w.snapped), a.layout || [])[0];
-  const area = target ? api.rect(target, workAreaOf(a.display)) : null;
-  if (!area) return null;
-  // most recent first; windows already placed in a layout on this display aren't offered
-  const list = windows.get().filter((w) => own(w) && w.id !== a.id && !w.fullscreen && !w.pip && onActiveDesktop(w)
-    && !(w.snapped && displayFor(w).id === a.display.id)).reverse().slice(0, 12);
-  const places = gridLayout(list, area, wm.frame, 'assist');
-  if (!places.size) return null;
-  return { app: null, list: list.filter((w) => places.has(w.id)), strip: null, area, places, assist: { ...a, target } };
+  if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
+  const result = nativeAppRequest(lord.nativeApps, { cmd: 'snapAssistCompute', id: a.id, zone: a.zone,
+    display: a.display.id, layout: a.layout || [], facts: windowModelFacts() }).result;
+  return result ? { ...hydrate(result), assist: { ...a, target: result.target } } : null;
 }
 function openSnapAssist(a) {
   if (blocked() || overview.get()) return;

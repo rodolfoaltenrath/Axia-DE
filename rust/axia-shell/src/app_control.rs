@@ -46,6 +46,15 @@ impl Controller {
         self.windows.as_ref().and_then(Session::take_service_effects)
     }
     pub fn request(&mut self, input: &Value) -> Value {
+        if input["cmd"] == "snapAssistCompute" {
+            let Some(windows) = &self.windows else { return json!({"result":null}); };
+            if !windows.resident() { return json!({"result":null}); }
+            let facts = crate::winmodel::Facts::from_value(&input["facts"]);
+            let layout = input["layout"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let reader = windows.reader();
+            return json!({"result":crate::overview_model::compute_assist(&reader.read(),&facts,
+                input["id"].as_str().unwrap_or_default(),input["zone"].as_str().unwrap_or_default(),&input["display"],layout)});
+        }
         #[cfg(feature = "disk-watch-test")]
         if input["cmd"] == "diskHealthTest" {
             return self.windows.as_ref().map_or_else(|| json!({"error":"app.invalidRequest"}), |session| session.inject_disk_health(input));

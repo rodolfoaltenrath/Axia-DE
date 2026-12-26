@@ -22,7 +22,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
         });
         for flag in [
             "drawn", "opened", "placed", "smaller", "inside", "strip", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
-            "dragMoves", "newDesktop", "saved",
+            "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapNativeModel", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
         }
@@ -53,9 +53,9 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
 
 const DRIVER: &str = r#"
 import {createElement as h} from 'react';
-import {render,View,Text} from '@lordos/runtime';
+import {render,View,Text,mainDisplay} from '@lordos/runtime';
 import {Window} from '@ROOT@/themes/default/components/Window.jsx';
-import {configureWindows,wm,useWindows,getApp,desktopList,activeDesktop,onActiveDesktop} from '@ROOT@/sdk/windows.js';
+import {configureWindows,wm,useWindows,getApp,desktopList,activeDesktop,onActiveDesktop,windowModelFacts} from '@ROOT@/sdk/windows.js';
 import {openOverview,closeOverview,overview,OverviewBackdrop,OverviewChrome} from '@ROOT@/sdk/overview.jsx';
 import {settings,useSettings} from '@ROOT@/sdk/settings.js';
 import {ThemeProvider} from '@ROOT@/sdk/theme.js';
@@ -64,7 +64,7 @@ import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const Body=()=>h(View,{style:{flex:1,padding:20}},h(Text,{style:{fontSize:14}},'Window body'));
-configureWindows({apps:[{id:'probe',name:'Probe',Component:Body,minSize:[180,120]}],workArea:{x:10,y:28,w:980,h:650},chrome:{w:2,h:43}});
+configureWindows({apps:[{id:'probe',name:'Probe',Component:Body,minSize:[180,120]}],workArea:{x:10,y:28,w:980,h:650},chrome:{w:2,h:43},snap:true});
 settings.set({language:'en',nativeAppearance:'axia',effects:false,titleBarNativeView:false,reduceMotion:true,mode:'@MODE@'});
 const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});
 const ids=[];
@@ -109,7 +109,21 @@ async function run(){
  await sleep(300);
  const newDesktop=desktopList.get().length===before+1;const dragMoves=!onActiveDesktop(wm.get(ids[0]));
  closeOverview();
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,saved:!!saved?.ok}));
+ const requests=[],nativeRequest=lord.nativeApps.request.bind(lord.nativeApps);
+ lord.nativeApps.request=text=>{const request=JSON.parse(text);if(request.cmd==='snapAssistCompute')requests.push(request);return nativeRequest(text);};
+ wm.snap(ids[1],'left',{assist:true});await until(()=>!!overview.get()?.assist);await sleep(300);
+ const assist=overview.get();const snapChoice=assist?.assist?.target==='right'&&assist.list.some(w=>w.id===ids[2]);
+ const snapNative=requests.length>0&&requests.every(r=>!('windows' in r)&&!('windows' in r.facts));
+ if(snapChoice){[x,y]=centre(assist.places.get(ids[2]),ids[2]);await click(x,y);}
+ const snapApplied=wm.get(ids[2])?.snapped==='right'&&!overview.get();
+ wm.snap(ids[2],'restore');
+ const raw=JSON.parse(lord.windowList.call('open',JSON.stringify([windowModelFacts(),{app:'probe',instance:'native-only',frame:{x:50,y:60,w:300,h:200}}])));
+ const nativeOnly=raw.result;
+ const direct=lord.nativeApps.request(JSON.stringify({cmd:'snapAssistCompute',id:ids[1],zone:'left',display:mainDisplay().id,layout:[],facts:windowModelFacts()}));
+ const snapNativeModel=!!nativeOnly&&!wm.get(nativeOnly)&&direct.result?.list.includes(nativeOnly);
+ lord.windowList.call('close',JSON.stringify([windowModelFacts(),nativeOnly]));
+ lord.nativeApps.request=nativeRequest;
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapNativeModel,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

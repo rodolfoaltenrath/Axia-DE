@@ -111,7 +111,7 @@ const rect = (r) => ({ x: r.x, y: r.y, w: r.w, h: r.h });
 function facts() {
   const apps = {};
   for (const [id, a] of registry) {
-    apps[id] = { size: a.size || null, minSize: a.minSize || null };
+    apps[id] = { size: a.size || null, minSize: a.minSize || null, builtin: !!a.builtin };
   }
   const displays = (screen.displays || []).map((d) => ({ id: d.id, x: d.x, y: d.y, w: d.w, h: d.h, main: !!d.main, work: rect(workAreaOf(d)) }));
   return { displays, apps, snap: snapOn };

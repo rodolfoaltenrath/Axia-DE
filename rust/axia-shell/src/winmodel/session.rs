@@ -130,7 +130,7 @@ impl Facts {
     }
 
     /// The display with most of a rectangle, else the one at its center (runtime/index.js displayFor).
-    fn display_for(&self, r: Rect) -> Option<usize> {
+    pub(crate) fn display_for(&self, r: Rect) -> Option<usize> {
         let mut best = None;
         let mut area = 0.0;
         for (i, d) in self.displays.iter().enumerate() {
@@ -144,8 +144,15 @@ impl Facts {
         best.or_else(|| self.display_at(r.x + r.w / 2.0, r.y + r.h / 2.0))
     }
 
-    fn work(&self, i: Option<usize>) -> Option<Rect> {
+    pub(crate) fn work(&self, i: Option<usize>) -> Option<Rect> {
         i.and_then(|i| self.displays.get(i)).map(|d| d.work)
+    }
+
+    pub(crate) fn display_index(&self, id: &Value) -> Option<usize> {
+        self.displays.iter().position(|display| &display.id == id)
+    }
+    pub(crate) fn builtin(&self, id: &str) -> bool {
+        self.apps.get(id).is_some_and(|app| app["builtin"] == true)
     }
 
     /// `r` with its top no higher than the work area of the display under the middle of that top:
