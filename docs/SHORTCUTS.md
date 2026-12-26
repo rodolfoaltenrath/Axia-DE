@@ -36,7 +36,8 @@ If Super alone and all Super shortcuts stop responding together, check the
 keyboard's hardware Win Lock/game mode; the desktop cannot enable a key that
 the keyboard firmware suppresses.
 
-`sdk/shortcutprofile.js` defines the bindings and `sdk/shortcuts.js`
+`rust/axia-shell/src/launcher/shortcut_profile.rs` defines the bindings.
+`sdk/shortcutprofile.js` caches the Rust tables per host, and `sdk/shortcuts.js`
 composes them with the theme and optional modules. Desktop navigation uses the
 matching profile as well. The C-side fixed grab tables accept `macos`,
 `macos-desktops` and `linux`; legacy theme names remain supported.

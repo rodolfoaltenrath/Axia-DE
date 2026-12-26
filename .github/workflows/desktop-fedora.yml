@@ -47,9 +47,6 @@ jobs:
         run: cargo test --manifest-path rust/Cargo.toml --target-dir server/build/greeter-rust --locked --offline -p axia-greeter
       - name: Rust LPK API compatibility contract
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test lpk_api -- --include-ignored
-      - name: Desktop model regression tests
-        run: |
-          node server/tests/shortcut_profile_test.mjs
       - name: Rust observable state contracts
         if: matrix.gpu == 1
         run: cargo test --manifest-path rust/Cargo.toml --target-dir server/build/rust --locked --offline -p axia-state
@@ -723,6 +720,9 @@ jobs:
       - name: Store suggestions native policy
         if: matrix.gpu == 1
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test suggestions_runtime -- --ignored --nocapture
+      - name: Native shortcut profiles in session and isolated app
+        if: matrix.gpu == 1
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test shortcut_profile_runtime -- --ignored --nocapture
       - name: Native network model in session and isolated app
         if: matrix.gpu == 1
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test network_model_runtime -- --ignored --nocapture

@@ -52,7 +52,7 @@ libwayland-server real e dois clientes locais por socketpair, sem sessão gráfi
 cargo test --manifest-path rust/Cargo.toml --locked --offline
 make -C server build/switcher-ffi-test test-rust
 server/build/switcher-ffi-test
-node server/tests/shortcut_profile_test.mjs
+cargo test --manifest-path rust/Cargo.toml -p xtask --test shortcut_profile_runtime -- --ignored
 make check
 ```
 

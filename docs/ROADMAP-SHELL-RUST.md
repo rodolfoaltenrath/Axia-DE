@@ -837,6 +837,15 @@ views nativas lerem direto, sem JSON.
       fatos e pacotes simulados para conferir planos, dispensa e novidades.
       O backend de pacotes Debian e hardware real não foram validados no Fedora;
       hosts sem a nova capacidade não oferecem essas sugestões.
+- Perfis de atalhos: as combinações explícitas macOS e Linux pertencem ao Rust,
+  acessíveis pelo serviço puro do launcher na sessão e em apps isolados. O SDK
+  conserva callbacks e identidade das entradas sem sobrescrita, e consulta as
+  tabelas uma vez por contexto. O dispatcher, registro e execução dos atalhos
+  continuam em JS; esta entrega não conclui a migração dos atalhos ou da fase.
+  O teste Node anterior foi substituído por teste de política Rust e integração
+  headless Rust da sessão e de um app isolado, incluindo a política de vidro.
+  Validação: 1.026 testes da shell, integração headless dos perfis, nove testes
+  de compatibilidade LPK e integração dos comandos de janela; build com GPU=0.
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,
       outros adaptadores restantes): trocar por eventos empurrados do Rust.
       Impressão e scanner também entregam conclusões por `eventfd` do worker Rust;
