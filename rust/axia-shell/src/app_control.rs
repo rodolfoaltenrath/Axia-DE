@@ -88,9 +88,13 @@ impl Controller {
             let scene = windows.shell_scene();
             return scene.borrow_mut().power_command(windows,input);
         }
-        if matches!(input["cmd"].as_str(),Some("shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
+        if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellRoot" | "shellLayer" | "shellKeyboard" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             match input["cmd"].as_str().unwrap() {
+                "shellSnapFacts" => {
+                    if !windows.resident() { return json!({"ok":false}); }
+                    return json!({"ok":windows.shell_scene().borrow_mut().set_snap_facts(&input["facts"])});
+                },
                 "switcherStatus" => return windows.switcher_status(),
                 "desktopHudStatus" => return windows.shell_scene().borrow().hud_status(),
                 "displayConfirmStatus" => return windows.shell_scene().borrow().display_confirm_status(),

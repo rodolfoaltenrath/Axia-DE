@@ -380,8 +380,8 @@ views nativas lerem direto, sem JSON.
       sem montar um pedido JSON interno; a API de compatibilidade continua
       usando a mesma regra para temas e apps. O teste compara as duas rotas
       em monitores principais e secundários, Dock nas três posições e áreas
-      pequenas. O encaixe por teclado e as áreas úteis de temas externos ainda
-      dependem do adaptador e não foram migrados nesta etapa. Passaram 1.028
+      pequenas. As áreas úteis de temas externos continuam no adaptador.
+      Passaram 1.028
       testes da shell e a integração headless do Overview em claro e escuro;
       o build do compositor foi validado com GPU=0.
       Os padrões e a normalização das preferências do Dock também são Rust,
@@ -857,10 +857,21 @@ views nativas lerem direto, sem JSON.
 - O Alt+F4 do perfil Linux também é reconhecido no controlador de entrada Rust,
   que seleciona a janela pelo foco nativo e conserva posse da tecla até a
   liberação. O efeito de fechar ainda passa pelo adaptador de janelas para
-  respeitar guardas de documentos e o fechamento de clientes externos. Os
-  atalhos de encaixe e os demais callbacks continuam no dispatcher JS.
+  respeitar guardas de documentos e o fechamento de clientes externos.
   A suíte da shell passou com 1.027 testes e a integração headless verificou
   perfil defasado, repetição e guarda recusando e aceitando o fechamento.
+- No perfil Linux, Super+setas do tema padrão agora é reconhecido pelo
+  controlador Rust, que seleciona a janela focada e executa o encaixe no
+  modelo sem enviar cada tecla ao dispatcher JS. Área útil e tamanhos mínimos
+  ainda são sincronizados pelo adaptador quando mudam e interpretados uma vez;
+  Snap Assist continua
+  sendo aberto pelo adaptador após o modelo atualizar o espelho. Temas que
+  não habilitam esse caminho preservam o dispatcher anterior. O teste Rust
+  cobre repetição, mudança de área e limites, e a integração headless cobre
+  área personalizada, Snap Assist, perfil defasado e fallback do tema.
+  Passaram 1.029 testes da shell, nove contratos LPK e integrações de atalhos,
+  Overview e comandos de janela; build GPU=0. Outros atalhos e o Snap Assist
+  continuam pendentes.
 - [ ] Timers JS de 2 s ou menos (`netstatus`, `useStats`, `system.js`,
       outros adaptadores restantes): trocar por eventos empurrados do Rust.
       Impressão e scanner também entregam conclusões por `eventfd` do worker Rust;

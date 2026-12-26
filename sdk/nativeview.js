@@ -29,7 +29,7 @@ import { useAppWindow } from './components.jsx';
 import { typeScale } from './controls.jsx';
 import { useTheme } from './theme.js';
 import { useLocale, formatNumber } from './i18n.js';
-import { wm, applyNativeWindowState } from './windows.js';
+import { wm, applyNativeWindowState, offerNativeSnapAssist } from './windows.js';
 import { launchApp } from './apps.js';
 import { nativeCatalogFacts, syncNativeCatalog } from './nativecatalog.js';
 import { restoreBridge } from './nativerestore.js';
@@ -92,6 +92,7 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'shellGesture') gestureBridge.perform?.(effect);
           else if (effect.kind === 'shellLaunch') executeNativeEffect({ kind: 'openApp', app: effect.app });
           else if (effect.kind === 'shellCloseWindow') wm.close(effect.id);
+          else if (effect.kind === 'shellSnapAssist') offerNativeSnapAssist(effect.id, effect.zone);
           else notificationBridge.perform?.(effect);
         }
     } finally { drainingServices = false; }

@@ -29,7 +29,7 @@ import { toggleClipboardPanel, clipboardPanel } from './clipboard.js';
 import { toggleEmojiPanel } from './emoji.jsx';
 import { quitFrontApp } from './dock.js';
 import { hasNowPlaying, mediaToggle, mediaNext, mediaPrev, mediaStop } from './media.js';
-import { wm } from './windows.js';
+import { wm, syncNativeSnapFacts } from './windows.js';
 import { cancelSwitcher } from './appswitcher.jsx';
 import { syncNativeCatalog } from './nativecatalog.js';
 import { useSettings } from './settings.js';
@@ -201,6 +201,7 @@ export function useShortcuts({ grabs = '', table = [], onSuperTap: tap = null, a
   tapRef.current = tap;
   useEffect(() => {
     if (!(typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__)) syncNativeCatalog();
+    syncNativeSnapFacts();
     themeTable = table;
     appsPaste = profile === 'macos';
     onSuperTap = () => tapRef.current?.();

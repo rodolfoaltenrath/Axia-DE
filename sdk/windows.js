@@ -32,6 +32,8 @@ const rebuild = () => {
 let areaFn = null;
 let area = { x: 0, y: 0, w: screen.width, h: screen.height };
 let chrome = { w: 0, h: 0 };
+// Themes opt in when they refresh configureWindows whenever their work area changes.
+let nativeSnap = false;
 // The display under the pointer: new windows open there.
 const pointer = { x: -1, y: -1 };
 addListener('pointermove', (e) => { pointer.x = e.x; pointer.y = e.y; });
@@ -113,6 +115,12 @@ function facts() {
   }
   const displays = (screen.displays || []).map((d) => ({ id: d.id, x: d.x, y: d.y, w: d.w, h: d.h, main: !!d.main, work: rect(workAreaOf(d)) }));
   return { displays, apps, snap: snapOn };
+}
+// Theme-provided work areas and app minimum sizes change far less often than
+// keyboard events. The native input owner can reuse them between updates.
+export function syncNativeSnapFacts() {
+  if (typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__) return;
+  try { lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', facts: nativeSnap ? facts() : null })); } catch (e) { /* old hosts keep the JS path */ }
 }
 // A changed window comes as a new object, but its parts that didn't change (args, restore, pip…) keep
 // the objects they had: an app's AppHost and effects see a new `args` only when its content changed.
@@ -218,6 +226,7 @@ onScreenChange((now, old) => {
     area = { ...area, w: Math.max(200, area.w + now.width - old.width), h: Math.max(150, area.h + now.height - old.height) };
   }
   run('screen');
+  syncNativeSnapFacts();
 });
 // Menus of each window: id → [{ label, items: [{ label, hint, onClick, disabled, checked } | '-'] }]
 export const appMenus = createStore({});
@@ -226,7 +235,7 @@ export const appMenus = createStore({});
 // used to open Linux app windows at the size they requested.
 // snap: true turns on window snapping (dragging a window to an edge of the screen, see "Snapping"
 // below); both desktop themes do. snapAssist: false keeps the snapping without Snap Assist.
-export function configureWindows({ apps, workArea, chrome: c, snap, snapAssist }) {
+export function configureWindows({ apps, workArea, chrome: c, snap, snapAssist, nativeSnap: useNativeSnap }) {
   themeApps = apps;
   rebuild();
   if (typeof workArea === 'function') areaFn = workArea;
@@ -234,18 +243,22 @@ export function configureWindows({ apps, workArea, chrome: c, snap, snapAssist }
   if (c) chrome = c;
   if (snap != null) snapOn = !!snap;
   if (snapAssist != null) assistOn = !!snapAssist;
+  if (useNativeSnap != null) nativeSnap = !!useNativeSnap;
+  syncNativeSnapFacts();
 }
 
 // SDK internal apps (they don't appear in the app launcher): 'linux' = Wayland windows.
 export function registerBuiltinApp(app) {
   builtins = [...builtins.filter((a) => a.id !== app.id), app];
   registry.set(app.id, app);
+  syncNativeSnapFacts();
 }
 // Apps installed as a package (packages.js). They don't override the theme's.
 export function setPackageApps(list) {
   // a package is never a system app, whatever its manifest says (only apps/ built into the theme)
   packageApps = list.filter((a) => !themeApps.some((t) => t.id === a.id)).map((a) => ({ ...a, system: false }));
   rebuild();
+  syncNativeSnapFacts();
 }
 export const windowChrome = () => chrome;
 
@@ -334,6 +347,7 @@ function offerAssist(id, zone, display, layout) {
   const w = windows.get().find((x) => x.id === id);
   if (w && w.snapped === zone) assistHook({ id, zone, display: display || displayFor(w), layout: Array.isArray(layout) ? layout : [] });
 }
+export function offerNativeSnapAssist(id, zone) { offerAssist(id, zone); }
 
 const grabAreas = () => screen.displays.map((d) => workAreaOf(d)).map((a, i) => ({ x: screen.displays[i].x, w: screen.displays[i].w, y: a.y }));
 // Resizing a snapped window: the others snapped on its display, which follow an edge they share with it.

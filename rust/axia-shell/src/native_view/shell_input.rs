@@ -4,12 +4,13 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub(super) enum Desktop { Arrow(bool), Add, Close }
-pub(super) enum Claim { Pass, Consumed, Active, Open { hold: i32, back: bool }, Window(crate::winmodel::AppCommand), CloseWindow, Desktop(Desktop), Launch(&'static str) }
+pub(super) enum Claim { Pass, Consumed, Active, Open { hold: i32, back: bool }, Window(crate::winmodel::AppCommand), CloseWindow, Snap(&'static str), Desktop(Desktop), Launch(&'static str) }
 pub(super) struct Input {
     preferences: Reader<Value>,
     changes: Subscription,
     linux: bool,
     taken: BTreeSet<i32>,
+    repeating: BTreeSet<i32>,
     held_modifiers: i32,
 }
 impl Input {
@@ -18,7 +19,7 @@ impl Input {
         let preferences = crate::settings::with(&home, |settings|settings.reader());
         let linux = preferences.read()["shortcutProfile"] == "linux";
         let changes = preferences.subscribe();
-        Self { preferences, changes, linux, taken: BTreeSet::new(), held_modifiers: 0 }
+        Self { preferences, changes, linux, taken: BTreeSet::new(), repeating: BTreeSet::new(), held_modifiers: 0 }
     }
     pub(super) fn pending(&self) -> bool { self.changes.pending() }
     pub(super) fn sync(&mut self) -> bool {
@@ -57,16 +58,18 @@ impl Input {
         if code==41 && letter==0 && flags & !1==modifier { return Some(Command::Cycle(flags & 1!=0)); }
         None
     }
-    pub(super) fn claim(&mut self, active: bool, code: i32, value: i32, key: &str, flags: i32, enabled: bool) -> Claim {
+    pub(super) fn claim(&mut self, active: bool, code: i32, value: i32, key: &str, flags: i32, enabled: bool, snap_ready: bool) -> Claim {
         let mask = Self::modifier_mask(code);
         let owned_key = self.taken.contains(&code);
         let owned_modifier = self.held_modifiers & mask != 0;
         if value == 0 {
             self.taken.remove(&code);
+            self.repeating.remove(&code);
             self.held_modifiers &= flags | !mask;
         } else if value == 1 {
             // A fresh press after a lost release is a new gesture, never a repeat.
             self.taken.remove(&code);
+            self.repeating.remove(&code);
         }
         if active {
             if value != 0 { self.taken.insert(code); }
@@ -74,6 +77,9 @@ impl Input {
             return Claim::Active;
         }
         if (owned_key && value != 1) || owned_modifier {
+            if value == 2 && self.repeating.contains(&code) && enabled && snap_ready && self.linux && flags & 31 == 16 {
+                if let Some(dir) = Self::snap_direction(code) { return Claim::Snap(dir); }
+            }
             if value != 0 { self.taken.insert(code); }
             return Claim::Consumed;
         }
@@ -91,6 +97,14 @@ impl Input {
             }
         }
         if enabled && value==1 {
+            if self.linux && snap_ready && mods == 16 {
+                if let Some(dir) = Self::snap_direction(code) {
+                    self.taken.insert(code);
+                    self.repeating.insert(code);
+                    self.held_modifiers |= mods;
+                    return Claim::Snap(dir);
+                }
+            }
             if self.linux && code == 62 && mods == 4 {
                 self.taken.insert(code);
                 self.held_modifiers |= mods;
@@ -124,5 +138,8 @@ impl Input {
             }
         }
         Claim::Pass
+    }
+    fn snap_direction(code: i32) -> Option<&'static str> {
+        match code { 103 => Some("up"), 105 => Some("left"), 106 => Some("right"), 108 => Some("down"), _ => None }
     }
 }

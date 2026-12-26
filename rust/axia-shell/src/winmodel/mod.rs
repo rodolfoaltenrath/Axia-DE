@@ -19,6 +19,7 @@ pub(crate) use layout::strip as overview_strip;
 pub(crate) use desktops::MAX_DESKTOPS;
 pub(crate) use session::WeakSession;
 pub use session::{AppCommand, WindowMenuAction, Session, Window, WindowReader, WindowState};
+pub(crate) use session::Facts;
 pub(crate) use session::SwitcherOpening;
 
 use serde_json::Value;

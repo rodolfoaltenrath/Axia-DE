@@ -56,6 +56,7 @@ pub(crate) struct Service {
     swipe: swipe::Swipe,
     pending: VecDeque<(u64, Value)>,
     input: super::shell_input::Input,
+    snap_facts: Option<crate::winmodel::Facts>,
     commands: crate::forcequit::App,
 }
 impl Service {
@@ -67,7 +68,16 @@ impl Service {
         let display_changes = displays.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
             opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
-            commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
+            snap_facts: None, commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
+    }
+    pub(crate) fn set_snap_facts(&mut self, facts: &Value) -> bool {
+        if !facts["displays"].as_array().is_some_and(|v| !v.is_empty() && v.len() <= 16)
+            || !facts["apps"].as_object().is_some_and(|v| v.len() <= 4096) {
+            self.snap_facts = None;
+            return false;
+        }
+        self.snap_facts = Some(crate::winmodel::Facts::from_value(facts));
+        true
     }
     fn root_live(&self) -> bool {
         self.root.is_some_and(|root| scene::root() == Some((root.0,root.1)))
@@ -439,7 +449,7 @@ impl Service {
         self.sync_input(owner);
         let nonce = self.opening.read().as_ref().map(|opening|opening.nonce);
         use super::shell_input::{Claim,Input};
-        match self.input.claim(nonce.is_some(),code,value,key,flags,enabled) {
+        match self.input.claim(nonce.is_some(),code,value,key,flags,enabled,self.snap_facts.is_some()) {
             Claim::Pass => return 0,
             Claim::Consumed => {},
             Claim::Launch(app) => {
@@ -449,6 +459,18 @@ impl Service {
                 let id = owner.reader().read().focused_window().map(str::to_owned);
                 if let Some(id) = id {
                     owner.queue_service_effects(vec![json!({"kind":"shellCloseWindow","scene":self.generation(),"id":id})]);
+                }
+            },
+            Claim::Snap(dir) => {
+                let id = owner.reader().read().focused_window().map(str::to_owned);
+                if let (Some(id), Some(facts)) = (id,self.snap_facts.as_ref()) {
+                    if let Ok(reply) = owner.snap_key(facts,&id,dir) {
+                        let zone = reply["result"].as_str().map(str::to_owned);
+                        if reply["state"].is_object() { owner.queue_service_effects(vec![json!({"kind":"windowModel","reply":reply})]); }
+                        if let Some(zone) = zone {
+                            owner.queue_service_effects(vec![json!({"kind":"shellSnapAssist","scene":self.generation(),"id":id,"zone":zone})]);
+                        }
+                    }
                 }
             },
             Claim::Desktop(command) => {

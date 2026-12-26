@@ -698,6 +698,10 @@ impl WindowState {
     /// only when something changed or was asked for).
     fn call(&mut self, op: &str, args: &[Value], control: Option<(AppCommand, &[&str])>) -> Result<(Value, bool), String> {
         let facts = Facts::from_value(args.first().unwrap_or(&Value::Null));
+        self.call_prepared(op, args, control, &facts)
+    }
+
+    fn call_prepared(&mut self, op: &str, args: &[Value], control: Option<(AppCommand, &[&str])>, facts: &Facts) -> Result<(Value, bool), String> {
         let a = |i: usize| args.get(i + 1).unwrap_or(&Value::Null);
         let before = self.wins.clone();
         let (desktops, active, overview) = (self.desktops.clone(), self.active, self.overview);
@@ -1274,7 +1278,7 @@ impl Session {
         // Identity validation belongs here, before JS can apply its snapshot.
         let nonce = self.core.switcher_nonce.get();
         let generation = self.core.shell_scene.borrow().as_ref().and_then(|scene|scene.borrow().generation());
-        effects.retain(|effect| !matches!(effect["kind"].as_str(),Some("shellGesture" | "shellLaunch"))
+        effects.retain(|effect| !matches!(effect["kind"].as_str(),Some("shellGesture" | "shellLaunch" | "shellSnapAssist"))
             || generation.is_some() && effect["scene"].as_u64()==generation);
         effects.retain(|effect| !matches!(effect["kind"].as_str(),Some("switcher" | "windowModel"))
             || effect.get("nonce").is_none() || effect["nonce"].as_u64() == Some(nonce));
@@ -1307,6 +1311,15 @@ impl Session {
 
     pub fn call(&mut self, op: &str, args: &[Value]) -> Result<Value, String> {
         self.core.state.update(|state| match state.call(op, args, None) {
+            Ok((reply, changed)) => (Ok(reply), changed),
+            Err(error) => (Err(error), false),
+        })
+    }
+
+    /// Execute the physical shortcut using the already parsed theme facts.
+    pub(crate) fn snap_key(&mut self, facts: &Facts, id: &str, direction: &str) -> Result<Value, String> {
+        let args = [Value::Null, json!(id), json!(direction)];
+        self.core.state.update(|state| match state.call_prepared("snapKey", &args, None, facts) {
             Ok((reply, changed)) => (Ok(reply), changed),
             Err(error) => (Err(error), false),
         })

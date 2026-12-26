@@ -162,3 +162,44 @@ fn linux_close_targets_native_focus_once_and_keeps_releases_owned() {
     assert_eq!(session.physical_key(62,1,"F4",4,true),0);
     scene::destroy(root);
 }
+
+#[test]
+fn physical_snap_uses_latest_theme_facts_and_repeats_without_js_input() {
+    let (home,mut session,mut control,root) = input_fixture("window-snap","linux");
+    focus(&mut session,"notes");
+    assert_eq!(session.physical_key(105,1,"ArrowLeft",16,true),0,"without facts the compatibility path remains active");
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":640,"h":700,"main":true,
+        "work":{"x":50,"y":30,"w":500,"h":600}}],"apps":{"notes":{"minSize":[300,100]}},"snap":true});
+    assert_eq!(control.request(&json!({"cmd":"shellSnapFacts","facts":facts}))["ok"],true);
+    let _ = session.take_service_effects();
+    assert_eq!(session.physical_key(105,1,"ArrowLeft",16,true),1);
+    {
+        let reader = session.reader(); let state = reader.read(); let w = state.window("notes").unwrap();
+        assert_eq!(w.snapped(),Some("left"));
+        assert_eq!((w.frame().x,w.frame().y,w.frame().w,w.frame().h),(50.,30.,300.,600.));
+    }
+    let effects = session.take_service_effects().unwrap();
+    assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="shellSnapAssist" && e["id"]=="notes" && e["zone"]=="left"));
+    assert_eq!(session.physical_key(105,0,"ArrowLeft",16,true),1);
+    assert_eq!(session.physical_key(103,1,"ArrowUp",16,true),1);
+    assert_eq!(session.reader().read().window("notes").unwrap().snapped(),Some("top-left"));
+    assert_eq!(session.physical_key(103,2,"ArrowUp",16,true),1);
+    assert!(session.reader().read().window("notes").unwrap().maximized(),"a held arrow repeats the command");
+    assert_eq!(session.physical_key(125,0,"Meta",0,true),3);
+    assert_eq!(session.physical_key(103,2,"ArrowUp",0,true),1);
+    assert_eq!(session.physical_key(103,0,"ArrowUp",0,true),1);
+    let updated = json!({"displays":[{"id":1,"x":0,"y":0,"w":640,"h":700,"main":true,
+        "work":{"x":100,"y":50,"w":400,"h":400}}],"apps":{"notes":{"minSize":[100,100]}},"snap":true});
+    assert_eq!(control.request(&json!({"cmd":"shellSnapFacts","facts":updated}))["ok"],true);
+    press(&mut session,105,"ArrowLeft",16);
+    {
+        let reader = session.reader(); let state = reader.read(); let w = state.window("notes").unwrap();
+        assert_eq!((w.frame().x,w.frame().y,w.frame().w,w.frame().h),(100.,50.,200.,400.));
+    }
+    assert_eq!(session.physical_key(125,0,"Meta",0,true),3);
+    assert_eq!(control.request(&json!({"cmd":"shellSnapFacts","facts":{"displays":[],"apps":{}}}))["ok"],false);
+    assert_eq!(session.physical_key(105,1,"ArrowLeft",16,true),0,"invalidated facts restore the compatibility path");
+    crate::settings::with(&home.0,|settings|settings.command(&json!({"cmd":"patch","patch":{"shortcutProfile":"macos"}})));
+    assert_eq!(session.physical_key(105,1,"ArrowLeft",16,true),0);
+    scene::destroy(root);
+}
