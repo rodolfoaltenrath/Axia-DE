@@ -195,3 +195,49 @@ fn a_lit_window_title_row_has_a_close_button_that_asks_to_close_the_window() {
     assert_eq!(button["events"]["onClick"], json!(["close", "a"]));
     assert_eq!(effects(&call(&mut view, "close", json!("a"), json!({}))), vec![json!({"kind":"overview","op":"close","id":"a"})]);
 }
+
+#[test]
+fn session_overview_selects_windows_in_one_native_transaction_and_rejects_stale_rows() {
+    let mut session = crate::winmodel::Session::default();
+    for app in ["a","b"] { session.call("open",&[json!({}),json!({"app":app})]).unwrap(); }
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    let mut view = Overview::with_session(session.clone());
+    view.request(&json!({"cmd":"sync","args":args()}));
+    let reader = session.reader(); let before = reader.revision();
+    view.key("ArrowRight","",0);
+    let reply = view.key("Enter","",0).unwrap();
+    assert!(effects(&reply).iter().any(|e|e["kind"]=="windowModel"));
+    assert!(effects(&reply).iter().any(|e|e["kind"]=="overviewState" && e["state"].is_null()));
+    assert_eq!(reader.revision(),before+1);
+    assert_eq!(reader.read().focused_window(),Some("b"));
+    assert!(!reader.read().overview());
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    session.call("setFullscreen",&[json!({}),json!("a"),json!(true)]).unwrap();
+    let before = reader.revision();
+    call(&mut view,"press",json!("a"),pointer(150.,250.));
+    assert!(effects(&call(&mut view,"dragEnd",Value::Null,pointer(150.,250.))).is_empty());
+    assert_eq!(reader.revision(),before,"a stale row cannot focus or close the Overview");
+}
+
+#[test]
+fn session_overview_handles_desktops_and_preserves_snap_assist_fallback() {
+    let mut session = crate::winmodel::Session::default();
+    session.call("open",&[json!({}),json!({"app":"a"})]).unwrap();
+    session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
+    let mut view = Overview::with_session(session.clone());
+    view.request(&json!({"cmd":"sync","args":args()}));
+    assert_eq!(effects(&call(&mut view,"add",Value::Null,json!({})))[0]["kind"],"windowModel");
+    assert_eq!(session.reader().read().desktops(),&[1,2]);
+    call(&mut view,"press",json!("a"),pointer(150.,250.));
+    call(&mut view,"pointerMove",Value::Null,pointer(200.,60.));
+    assert_eq!(effects(&call(&mut view,"dragEnd",Value::Null,pointer(200.,60.)))[0]["kind"],"windowModel");
+    assert_eq!(session.reader().read().window("a").unwrap().desktop(),2);
+    call(&mut view,"card",json!(2),json!({}));
+    assert_eq!(session.reader().read().active_desktop(),2);
+    call(&mut view,"remove",json!(1),json!({}));
+    assert_eq!(session.reader().read().desktops(),&[2]);
+    assert!(effects(&call(&mut view,"backdrop",Value::Null,json!({}))).iter().any(|e|e["kind"]=="overviewState"));
+    assert!(!session.reader().read().overview());
+    session.call("setOverview",&[json!({}),json!(true)]).unwrap();
+    assert_eq!(effects(&call(&mut view,"backdrop",Value::Null,json!({})))[0]["kind"],"overview","Snap Assist retains its own lifecycle");
+}

@@ -207,10 +207,16 @@ function NativeOverview({ o, th }) {
   const json = JSON.stringify({ focused: true, args: chromeArgs(o, all, active, th) });
   useLayoutEffect(() => {
     const s = state.current;
-    s.handle = ref.current ? lord.nativeViews.mount(ref.current.id, 'shell:overview', json) : 0;
+    s.handle = ref.current ? (lord.windowList
+      ? lord.nativeViews.mount(ref.current.id, 'shell:overview', json, lord.windowList)
+      : lord.nativeViews.mount(ref.current.id, 'shell:overview', json)) : 0;
     s.sent = json;
     if (!s.handle) return undefined;
-    const off = addRunner(s.handle, (effect) => { if (effect.kind === 'overview') { try { choose(effect); } catch (e) { console.error('overview:', e); } } });
+    const off = addRunner(s.handle, (effect) => {
+      if (effect.kind === 'windowModel') applyNativeWindowState(effect.reply);
+      else if (effect.kind === 'overviewState') overviewBridge.perform?.(effect);
+      else if (effect.kind === 'overview') { try { choose(effect); } catch (e) { console.error('overview:', e); } }
+    });
     globalThis.__lordNativeView();
     return () => { off(); lord.nativeViews.unmount(s.handle); s.handle = 0; };
   }, []);

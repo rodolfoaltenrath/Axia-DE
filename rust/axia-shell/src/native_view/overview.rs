@@ -1,9 +1,9 @@
 //! The Overview's chrome: the strip of desktops along the top, the title above each window, the outline
 //! of the window under the pointer or the keys, and what is dragged. The shell mounts it (`shell:overview`,
 //! sdk/overview.jsx) over a full-screen node above the windows, which the Overview has drawn smaller:
-//! JS says where each one goes (`args`), this draws that and answers the pointer, and tells JS what the
-//! user chose (`{"kind":"overview","op":…}` effects): go to a window, drop a window on a desktop, go to
-//! a desktop, add or remove one, close a window or the Overview. It takes the keys too: the arrows and Tab
+//! JS says where each one goes (`args`), and this draws that and answers the pointer. In the session,
+//! window selection and desktop commands mutate the native owner; Snap Assist and guarded window closes
+//! still use `{"kind":"overview","op":…}` effects. It takes the keys too: the arrows and Tab
 //! move the outline, Enter goes to the outlined window and Escape closes the Overview.
 //!
 //! `args`: `windows: [{id, title, icon, x, y, w, h, ly, lh, maximized}]` (the places, in view
@@ -31,6 +31,7 @@ struct Drag {
 
 #[derive(Default)]
 pub(super) struct Overview {
+    session: Option<crate::winmodel::Session>,
     appearance: Option<Rc<Value>>,
     args: Value,
     /// The window under the pointer, and the card whose remove button shows.
@@ -57,6 +58,57 @@ fn effect(op: &str, extra: Value) -> Value {
 }
 
 impl Overview {
+    pub(super) fn with_session(session: crate::winmodel::Session) -> Self {
+        Self { session: Some(session), ..Self::default() }
+    }
+
+    /// Returns None for the compatibility/Snap Assist view, which still dispatches through JS.
+    fn native_action(&mut self, op: &str, id: &Value, over: &Value) -> Option<Value> {
+        let session = self.session.as_mut()?;
+        let reader = session.reader();
+        let state = reader.read();
+        if state.overview_owned().is_none() { return None; }
+        let shown = |id: &str| self.args["windows"].as_array().is_some_and(|list|list.iter().any(|w|w["id"]==id))
+            && state.window(id).is_some_and(|w|w.desktop()==state.active_desktop() && !w.fullscreen() && !w.pip());
+        let mut close = false;
+        let action = match op {
+            "pick" => {
+                let Some(id) = id.as_str().filter(|id|shown(id)) else { return Some(json!({})); };
+                close = true;
+                Some(("overviewPick",vec![json!({}),json!(id)]))
+            }
+            "backdrop" => { close = true; Some(("overviewClose",vec![json!({})])) }
+            "card" => {
+                let Some(desk) = id.as_i64().filter(|desk|state.desktops().contains(desk)) else { return Some(json!({})); };
+                if desk == state.active_desktop() { close = true; Some(("overviewClose",vec![json!({})])) }
+                else { Some(("setActiveDesktop",vec![json!({}),json!(desk)])) }
+            }
+            "remove" => {
+                let Some(desk) = id.as_i64().filter(|desk|state.desktops().contains(desk)) else { return Some(json!({})); };
+                Some(("closeDesktop",vec![json!({}),json!(desk)]))
+            }
+            "add" => Some(("createDesktop",vec![json!({})])),
+            "drop" => None,
+            _ => return None,
+        };
+        let drop_id = if op == "drop" { id.as_str().filter(|id|shown(id)).map(str::to_owned) } else { None };
+        let target = if over == "add" { Some(None) } else { over.as_i64().filter(|desk|state.desktops().contains(desk)).map(Some) };
+        drop(state);
+        let reply = if let Some((op,args)) = action { session.call(op,&args) }
+            else if let (Some(id),Some(target)) = (drop_id,target) {
+                session.app_command(crate::winmodel::AppCommand::MoveWindowToDesktop(target),&[&id])
+            } else { return Some(json!({})); };
+        let Ok(reply) = reply else { return Some(json!({})); };
+        let mut effects = Vec::new();
+        if reply["state"].is_object() { effects.push(json!({"kind":"windowModel","reply":reply})); }
+        if close { effects.push(json!({"kind":"overviewState","state":null})); }
+        Some(json!({"effects":effects}))
+    }
+
+    fn choose(&mut self, op: &str, extra: Value) -> Value {
+        self.native_action(op,&extra["id"],&extra["over"])
+            .unwrap_or_else(||json!({"effects":[effect(op,extra)]}))
+    }
     fn theme(&self, input: &Value) -> Value {
         self.appearance.as_deref().cloned().unwrap_or_else(|| input["context"]["theme"].clone())
     }
@@ -175,7 +227,7 @@ impl NativeApp for Overview {
             return None;
         }
         if key == "Escape" {
-            return Some(json!({"effects":[effect("backdrop", json!({}))]}));
+            return Some(self.choose("backdrop",json!({})));
         }
         let ids: Vec<String> = self.args["windows"].as_array()?.iter().filter_map(|w| w["id"].as_str().map(str::to_owned)).collect();
         if ids.is_empty() {
@@ -187,7 +239,7 @@ impl NativeApp for Overview {
             "ArrowLeft" => (at + ids.len() - 1) % ids.len(),
             "Enter" => {
                 let id = self.lit()?.to_owned();
-                return Some(json!({"effects":[effect("pick", json!({"id":id}))]}));
+                return Some(self.choose("pick",json!({"id":id})));
             }
             _ => return None,
         };
@@ -259,13 +311,15 @@ impl NativeApp for Overview {
                     (None, Some((id, _, _))) => Some(effect("pick", json!({"id":id}))),
                     _ => None,
                 };
-                json!({"capture":false,"effects":reply.into_iter().collect::<Vec<_>>()})
+                let mut result = reply.map(|item|self.choose(item["op"].as_str().unwrap_or_default(),item.clone())).unwrap_or_else(||json!({}));
+                result["capture"] = json!(false);
+                result
             }
-            Some("card") => json!({"effects":[effect("card", json!({"id":input["key"]}))]}),
+            Some("card") => self.choose("card",json!({"id":input["key"]})),
             Some("close") => json!({"effects":[effect("close", json!({"id":input["key"]}))]}),
-            Some("remove") => json!({"effects":[effect("remove", json!({"id":input["key"]}))]}),
-            Some("add") => json!({"effects":[effect("add", json!({}))]}),
-            Some("backdrop") => json!({"effects":[effect("backdrop", json!({}))]}),
+            Some("remove") => self.choose("remove",json!({"id":input["key"]})),
+            Some("add") => self.choose("add",json!({})),
+            Some("backdrop") => self.choose("backdrop",json!({})),
             _ => json!({}),
         }
     }

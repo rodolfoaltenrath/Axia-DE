@@ -21,7 +21,7 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
             full = Some(image::open(path).unwrap().into_rgb8());
         });
         for flag in [
-            "drawn", "opened", "placed", "smaller", "inside", "strip", "normalNativePlaces", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
+            "drawn", "opened", "placed", "smaller", "inside", "strip", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
             "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativePick", "snapNativeModel", "snapNextZone", "snapEventuallyCloses", "snapNativeCleanup", "snapAutoCleanup", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
@@ -88,6 +88,9 @@ async function run(){
  }
  const initialWindowCall=lord.windowList.call.bind(lord.windowList);let normalCalls=0;
  lord.windowList.call=(op,...args)=>{if(op==='setPlaces')normalCalls++;return initialWindowCall(op,...args);};
+ const priorFocus=wm.focus,priorMove=wm.moveToDesktop;let normalFocusCalls=0,normalMoveCalls=0;
+ wm.focus=(...args)=>{normalFocusCalls++;return priorFocus(...args);};
+ wm.moveToDesktop=(...args)=>{normalMoveCalls++;return priorMove(...args);};
  openOverview();const opened=await until(()=>!!overview.get());await sleep(500);
  const o=overview.get();
  const nativeFlag=o.nativePlaces===true;
@@ -112,6 +115,7 @@ async function run(){
  await sleep(300);
  const newDesktop=desktopList.get().length===before+1;const dragMoves=!onActiveDesktop(wm.get(ids[0]));
  closeOverview();
+ const normalNativeActions=normalFocusCalls===0&&normalMoveCalls===0;wm.focus=priorFocus;wm.moveToDesktop=priorMove;
  const normalNativePlaces=nativeFlag&&normalCalls===0;
  const apps=[{id:'probe',name:'Probe',Component:Body,minSize:[180,120]}];
  configureWindows({apps,nativeSnap:false});openOverview();await until(()=>!!overview.get());await sleep(200);
@@ -158,7 +162,7 @@ async function run(){
  trackPlaces=false;
  lord.nativeApps.request=nativeRequest;
  lord.windowList.call=oldWindowCall;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,normalNativePlaces,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativePick,snapNativeModel,snapNextZone,snapEventuallyCloses,snapNativeCleanup,snapAutoCleanup,saved:!!saved?.ok}));
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativePick,snapNativeModel,snapNextZone,snapEventuallyCloses,snapNativeCleanup,snapAutoCleanup,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

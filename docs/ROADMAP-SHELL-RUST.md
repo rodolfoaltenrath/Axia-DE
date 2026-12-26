@@ -964,8 +964,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       **Chrome do Overview feito (2026-12-09):** a faixa de desktops (miniaturas, papel de parede,
       remover, adicionar), o título de cada janela com o botão de fechar, o contorno da janela sob o
       ponteiro ou as teclas e o que é arrastado são a view nativa `native_view/overview.rs`
-      (`shell:overview`), sobre a tela inteira; ela recebe o ponteiro e devolve o que foi escolhido
-      (`pick`, `drop`, `card`, `add`, `remove`, `close`, `backdrop`, `hover`). Saíram do `overview.jsx`
+      (`shell:overview`), sobre a tela inteira; ela recebe o ponteiro e executa no proprietário Rust
+      seleção de janela, arraste para desktop, troca, criação e remoção de desktops e fechamento do
+      Overview comum. O Snap Assist e o fechamento de janelas com guardas ainda usam efeitos para o JS.
+      Saíram do `overview.jsx`
       `Labels`, `Card`, `Strip`, `Ghost`, a cobertura de cada janela e os ouvintes de ponteiro. 14 testes da
       view e `overview_runtime.rs` (que já travava o comportamento antes). Restam a apresentação,
       o espelho de compatibilidade e o fundo; o cálculo, o serviço e as teclas avançaram abaixo.
@@ -1019,6 +1021,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       A integração também cobre o Overview comum sem `setPlaces`, o fallback de
       temas externos e o retorno visual após fechar; teste Rust cobre mudança da
       área útil durante o Overview e verifica que o serviço volta a ficar ocioso.
+      A view vinculada à sessão executa as ações comuns sem wrappers JS; a escolha
+      fecha o Overview e foca em uma revisão, e ignora janelas desatualizadas.
+      Passaram 1.038 testes da shell e as integrações headless verificaram clique,
+      teclado e arraste sem os wrappers de foco ou movimentação; build GPU=0.
       **Teclas feitas:** a view nativa do Overview recebe as teclas (setas e Tab movem o contorno, Enter
       escolhe a janela contornada, Escape fecha); o `overview.jsx` deixou de ouvir `keydown` e de guardar o
       `hoverStore`, e o efeito `hover` deixou de existir.

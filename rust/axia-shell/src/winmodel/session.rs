@@ -928,6 +928,19 @@ impl WindowState {
                 self.overview_owned = None;
                 self.places.clear();
             }
+            "overviewPick" => {
+                if self.overview_owned.is_some() {
+                    if let Some(id) = a(0).as_str() {
+                        if self.find(id).is_some_and(|i| self.here(&self.wins[i]) && !self.wins[i].on("fullscreen") && !self.wins[i].on("pip")) {
+                            self.overview = false;
+                            self.overview_owned = None;
+                            self.places.clear();
+                            self.focus(id);
+                            result = json!(true);
+                        }
+                    }
+                }
+            }
             // { id: { dx, dy, scale } }: the whole set, so an empty one clears it
             "setPlaces" => {
                 self.places = a(0).as_object().into_iter().flatten().filter_map(|(id, p)| {

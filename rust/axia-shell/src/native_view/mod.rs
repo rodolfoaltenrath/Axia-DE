@@ -332,6 +332,8 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
         Some(Box::new(dialog) as Box<dyn NativeApp>)
     } else if id == "files" && native_locale && owner.is_some() && facts["icon"].is_null() {
         Some(Box::new(files_effects::FilesEffects::new(Box::new(crate::files::FilesView::default())).with_session(owner.as_ref().unwrap())) as Box<dyn NativeApp>)
+    } else if id == "shell:overview" && native_locale && owner.is_some() {
+        owner.clone().map(|session| Box::new(overview::Overview::with_session(session)) as Box<dyn NativeApp>)
     } else if id == "shell:titlebar" {
         owner.clone().map(|session| Box::new(if native_locale {
             titlebar::TitleBar::with_session(session)
