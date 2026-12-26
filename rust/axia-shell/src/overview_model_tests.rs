@@ -84,12 +84,12 @@ fn desktop_miniatures_use_current_windows_and_each_display_work_area() {
         {"id":2,"x":1000,"y":0,"w":800,"h":600,"work":{"x":1020,"y":30,"w":760,"h":540}}
     ],"apps":{"panel":{"builtin":true}}}));
     let mut layout = json!({"strip":{"cards":[{"id":1,"w":200},{"id":2,"w":200}]}});
-    add_strip_miniatures(&mut layout,&s.reader().read(),&facts,&Value::Null);
+    add_strip_miniatures(&mut layout,&s.reader().read(),&facts,None);
     assert_eq!(layout["strip"]["cards"][0]["windows"],json!([{"id":visible,"x":20.0,"y":30.0,"w":80.0,"h":60.0}]));
     assert_eq!(layout["strip"]["cards"][1]["windows"],json!([{"id":other,"x":204.0,"y":6.0,"w":152.0,"h":108.0}]));
     assert!(!layout.to_string().contains(&panel));
     let mut no_strip = json!({"strip":null});
-    add_strip_miniatures(&mut no_strip,&s.reader().read(),&facts,&Value::Null);
+    add_strip_miniatures(&mut no_strip,&s.reader().read(),&facts,None);
     assert!(no_strip["strip"].is_null(),"app-specific Overview keeps no strip");
 }
 
@@ -121,6 +121,34 @@ fn thumbnail_icons_match_native_packages_linux_apps_and_fallbacks() {
     assert_eq!(icon("linux#desktop")["path"],"/editor.png");
     assert_eq!(icon("linux#unknown"),json!({"kind":"letter","name":"org.Unknown"}));
     assert!(IconCatalog::new(&Value::Null).is_none());
+}
+
+#[test]
+fn native_chrome_uses_session_titles_positions_and_catalog_with_compatibility_fallback() {
+    let mut s = Session::default();
+    s.debug_load(&[
+        json!({"id":"files#1","app":"files","title":"Documentos","x":0,"y":0,"w":300,"h":200}),
+        json!({"id":"notes#1","app":"notes","title":"","x":0,"y":0,"w":300,"h":200,"maximized":true})
+    ]);
+    let metadata = json!({"registry":[
+        {"id":"files","name":"Arquivos","icon":true,"nativeIcon":true,"iconData":{"kind":"image","path":"/files.png"}},
+        {"id":"notes","name":"Notas","icon":false}
+    ],"catalog":[]});
+    let mut layout = json!({"list":["notes#1","files#1"],"places":{
+        "notes#1":{"x":10,"y":20,"w":200,"h":100,"ly":2,"lh":18},
+        "files#1":{"x":220,"y":20,"w":200,"h":100,"ly":2,"lh":18}},"strip":null});
+    add_native_chrome(&mut layout,&s.reader().read(),None,&metadata);
+    assert_eq!(layout["nativeChrome"][0]["id"],"notes#1");
+    assert_eq!(layout["nativeChrome"][0]["title"],"Notas");
+    assert_eq!(layout["nativeChrome"][0]["icon"],json!({"kind":"letter","name":"notes#1"}));
+    assert_eq!(layout["nativeChrome"][0]["maximized"],true);
+    assert_eq!(layout["nativeChrome"][1]["title"],"Documentos");
+    assert_eq!(layout["nativeChrome"][1]["icon"]["path"],"/files.png");
+    assert_eq!(layout["nativeChrome"][1]["x"],220);
+    add_native_chrome(&mut layout,&s.reader().read(),None,&Value::Null);
+    assert!(layout["nativeChrome"][0].get("title").is_none());
+    assert!(layout["nativeChrome"][1].get("icon").is_none());
+    assert!(layout["strip"].is_null());
 }
 
 #[test]

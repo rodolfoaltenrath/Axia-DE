@@ -41,7 +41,7 @@ const own = (w) => !(getApp(w.id)?.builtin && !String(w.id).startsWith('linux#')
 export const overview = createStore(null);
 
 // What the session says the Overview shows (rust/axia-shell/src/overview_model.rs) as the store holds it.
-const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativePlaces: r.nativePlaces === true });
+const hydrate = (r) => ({ app: r.app ?? null, list: r.list.map((id) => wm.get(id)).filter(Boolean), count: r.list.length, strip: r.strip, area: r.area, places: new Map(Object.entries(r.places)), nativeChrome: r.nativeChrome, nativePlaces: r.nativePlaces === true });
 // Snap Assist: the next free zone of the layout and the windows offered for it, or null.
 function startAssist(a) {
   if (typeof lord === 'undefined' || !lord.snap || !lord.nativeApps || !a.display) return null;
@@ -176,7 +176,7 @@ export function OverviewBackdrop() {
   const { area } = o;
   return h(View, { onClick: closeOverview, style: { position: 'absolute', left: area.x, top: area.y, width: area.w, height: area.h,
     backgroundColor: 'rgba(8,10,16,0.45)', alignItems: 'center', justifyContent: 'center' } },
-  o.list.length ? null : h(Text, { style: { fontSize: 15, color: '#fff' } }, t('shell.desktops.empty')));
+  (o.count ?? o.list.length) ? null : h(Text, { style: { fontSize: 15, color: '#fff' } }, t('shell.desktops.empty')));
 }
 
 // What the user chose in the chrome (native_view/overview.rs): the effects its view sends back.
@@ -196,7 +196,10 @@ function choose(effect) {
 // What the view draws: where each window goes, its title and icon, and the strip of desktops with
 // a miniature of the windows on each (the other desktops' windows aren't drawn, only their frames).
 function chromeArgs(o, all, active, th) {
-  const windowsOf = o.list.filter((w) => o.places.has(w.id)).map((w) => {
+  const windowsOf = Array.isArray(o.nativeChrome) ? o.nativeChrome.map((row) => {
+    const w = row.icon && typeof row.title === 'string' ? null : wm.get(row.id);
+    return (row.icon && typeof row.title === 'string') || w ? { ...row, title: row.title ?? windowTitle(w), icon: row.icon || windowIconFacts(w) } : null;
+  }).filter(Boolean) : o.list.filter((w) => o.places.has(w.id)).map((w) => {
     const p = o.places.get(w.id);
     return { id: w.id, title: windowTitle(w), icon: windowIconFacts(w), x: p.x, y: p.y, w: p.w, h: p.h, ly: p.ly, lh: p.lh, maximized: !!w.maximized };
   });

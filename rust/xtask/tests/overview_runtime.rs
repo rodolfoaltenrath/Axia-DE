@@ -21,8 +21,8 @@ fn the_overview_places_the_windows_and_answers_clicks_keys_and_drags() {
             full = Some(image::open(path).unwrap().into_rgb8());
         });
         for flag in [
-            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeMiniatures", "nativeMiniIcons", "nativeMiniCatalog", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
-            "dragMoves", "newDesktop", "snapChoice", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativeOpen", "snapNativePick", "snapNativeModel", "snapNextZone", "snapStaleIgnored", "snapEventuallyCloses", "snapSdkKey", "snapNativeCleanup", "snapExplicitCleanup", "snapAutoCleanup", "saved",
+            "drawn", "opened", "placed", "smaller", "inside", "strip", "nativeRows", "nativeMiniatures", "nativeMiniIcons", "nativeMiniCatalog", "normalNativePlaces", "normalNativeActions", "normalFallback", "clickFocuses", "clickCloses", "keysFocus", "escapeCloses",
+            "dragMoves", "newDesktop", "snapChoice", "snapNativeRows", "snapApplied", "snapNative", "snapLiveUpdates", "snapNativePlaces", "snapNativeOpen", "snapNativePick", "snapNativeModel", "nativeChromeOnly", "snapNextZone", "snapStaleIgnored", "snapEventuallyCloses", "snapSdkKey", "snapNativeCleanup", "snapExplicitCleanup", "snapAutoCleanup", "saved",
         ] {
             assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
         }
@@ -100,13 +100,14 @@ async function run(){
  const smaller=ids.every(id=>{const p=o.places.get(id);return p.scale>0&&p.scale<1;});
  const inside=ids.every(id=>{const p=o.places.get(id),f=wm.frame(wm.get(id));return p.x>=o.area.x-1&&p.y>=o.area.y&&p.x+f.w*p.scale<=o.area.x+o.area.w+1&&p.y+f.h*p.scale<=o.area.y+o.area.h+1;});
  const strip=!!o.strip&&o.strip.cards.length===1&&!!o.strip.add;
+ const nativeRows=Array.isArray(o.nativeChrome)&&ids.every(id=>o.nativeChrome.some(w=>w.id===id&&w.title===wm.get(id)?.title&&w.icon?.kind==='letter'));
  const nativeMiniatures=Array.isArray(o.strip?.cards[0]?.windows)&&ids.every(id=>o.strip.cards[0].windows.some(w=>w.id===id));
  const nativeMiniIcons=nativeMiniatures&&o.strip.cards[0].windows.every(w=>w.icon?.kind==='letter'&&w.icon.name===w.id);
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
  const metadata=nativeCatalogFacts(true).get();
  const changed={...metadata,registry:metadata.registry.map(a=>a.id==='probe'?{...a,icon:true,nativeIcon:true,iconData:{kind:'letter',name:'Native'}}:a)};
  lord.nativeApps.request(JSON.stringify({cmd:'metadata',...changed}));
- const nativeMiniCatalog=await until(()=>overview.get()?.strip?.cards[0]?.windows?.every(w=>w.icon?.name==='Native'));
+ const nativeMiniCatalog=await until(()=>overview.get()?.strip?.cards[0]?.windows?.every(w=>w.icon?.name==='Native')&&overview.get()?.nativeChrome?.every(w=>w.icon?.name==='Native'));
  lord.nativeApps.request(JSON.stringify({cmd:'metadata',...metadata}));
  await until(()=>overview.get()?.strip?.cards[0]?.windows?.every(w=>w.icon?.name===w.id));
  // a click on the second window goes to it and closes the Overview
@@ -137,6 +138,7 @@ async function run(){
  lord.windowList.call=(op,...args)=>{if(trackPlaces&&op==='setPlaces')jsPlaces++;if(trackPlaces&&op==='overviewClose')jsSnapCloses++;if(trackPlaces&&op==='setOverview')jsSnapOpens++;return oldWindowCall(op,...args);};
  wm.snap(ids[1],'left',{assist:true});await until(()=>!!overview.get()?.assist);await sleep(300);
  let assist=overview.get();const snapChoice=assist?.assist?.target==='right'&&assist.list.some(w=>w.id===ids[2]);
+ const snapNativeRows=assist?.nativeChrome?.some(w=>w.id===ids[2]&&w.title===wm.get(ids[2])?.title&&!!w.icon)===true;
  const snapNative=!!assist&&requests.length===0;
  const snapNativeOpen=!!assist&&jsSnapOpens===0;
  const oldScale=assist?.places.get(ids[2])?.scale;
@@ -155,6 +157,7 @@ async function run(){
  const nativeOnly=raw.result;
  const direct=lord.nativeApps.request(JSON.stringify({cmd:'snapAssistCompute',id:ids[1],zone:'left',display:mainDisplay().id,layout:[],facts:windowModelFacts()}));
  const snapNativeModel=!!nativeOnly&&!wm.get(nativeOnly)&&direct.result?.list.includes(nativeOnly);
+ openOverview();const nativeChromeOnly=await until(()=>overview.get()?.nativeChrome?.some(w=>w.id===nativeOnly&&!!w.icon));closeOverview();
  lord.windowList.call('close',JSON.stringify([windowModelFacts(),nativeOnly]));
  const extra=wm.open('probe',{new:true,frame:{x:100,y:120,w:320,h:220}});
  wm.snap(ids[1],'top-left',{assist:true});await until(()=>overview.get()?.assist?.target==='top-right');await sleep(200);
@@ -180,7 +183,7 @@ async function run(){
  trackPlaces=false;
  lord.nativeApps.request=nativeRequest;
  lord.windowList.call=oldWindowCall;
- console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeMiniatures,nativeMiniIcons,nativeMiniCatalog,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
+ console.log('overview-observation '+JSON.stringify({drawn,opened,placed,smaller,inside,strip,nativeRows,nativeMiniatures,nativeMiniIcons,nativeMiniCatalog,normalNativePlaces,normalNativeActions,normalFocusCalls,normalMoveCalls,normalFallback,clickFocuses,clickCloses,keysFocus,escapeCloses,dragMoves,newDesktop,snapChoice,snapNativeRows,snapApplied,snapNative,snapLiveUpdates,snapNativePlaces,snapNativeOpen,snapNativePick,snapNativeModel,nativeChromeOnly,snapNextZone,snapStaleIgnored,snapEventuallyCloses,snapSdkKey,snapNativeCleanup,snapExplicitCleanup,snapAutoCleanup,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('overview driver: '+(error.stack||error))),200);
 "#;

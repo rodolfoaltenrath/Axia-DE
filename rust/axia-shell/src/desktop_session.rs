@@ -97,8 +97,8 @@ impl Service {
         };
         if state.is_object() {
             let native = self.theme_facts.is_some();
+            crate::overview_model::add_native_chrome(&mut state,&self.windows.read(),self.theme_facts.as_ref().map(|(_,facts)|facts),metadata);
             if let Some((_, facts)) = &self.theme_facts {
-                crate::overview_model::add_strip_miniatures(&mut state,&self.windows.read(),facts,metadata);
                 session.set_overview_places(facts,&state);
             }
             state["nativePlaces"] = json!(native);
@@ -125,8 +125,9 @@ impl Service {
         let zone = input["zone"].as_str().unwrap_or_default().to_owned();
         let display = input["display"].clone();
         let layout = input["layout"].as_array().cloned().unwrap_or_default();
-        let state = crate::overview_model::compute_assist(&self.windows.read(),&facts,&id,&zone,&display,&layout);
+        let mut state = crate::overview_model::compute_assist(&self.windows.read(),&facts,&id,&zone,&display,&layout);
         if state.is_null() { return json!({"state":null}); }
+        crate::overview_model::add_native_chrome(&mut state,&self.windows.read(),None,&session.catalog_store().read());
         session.set_overview_places(&facts,&state);
         let Ok(window_reply) = session.call("setOverview",&[json!({}),json!(true)]) else {
             session.clear_assist_places();
@@ -160,8 +161,9 @@ impl Service {
             if reply["result"] != true { return json!({}); }
             if reply["state"].is_object() { effects.push(json!({"kind":"windowModel","reply":reply})); }
             let assist = self.assist.as_mut().unwrap();
-            let next = crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout);
+            let mut next = crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout);
             if !next.is_null() {
+                crate::overview_model::add_native_chrome(&mut next,&self.windows.read(),None,&session.catalog_store().read());
                 session.set_overview_places(&assist.facts,&next);
                 assist.sent = next.clone();
                 self.assist_generation = (self.assist_generation % 9_007_199_254_740_991) + 1;
@@ -204,9 +206,10 @@ impl Service {
             (windows.overview_owned().is_some(),windows.overview())
         };
         let closed = !overview_open;
-        let state = if normal_open || closed { Value::Null } else {
+        let mut state = if normal_open || closed { Value::Null } else {
             crate::overview_model::compute_assist(&self.windows.read(),&assist.facts,&assist.id,&assist.zone,&assist.display,&assist.layout)
         };
+        if !state.is_null() { crate::overview_model::add_native_chrome(&mut state,&self.windows.read(),None,metadata); }
         if state == assist.sent { return Vec::new(); }
         let token = assist.token;
         assist.sent = state.clone();

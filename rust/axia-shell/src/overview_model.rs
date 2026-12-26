@@ -137,11 +137,33 @@ fn thumbnail_icon(w: &crate::winmodel::Window<'_>, metadata: &IconCatalog<'_>) -
     Some(json!({"kind":"letter","name":name}))
 }
 
+/// The chrome uses the same window order, titles and icon descriptors as the session's model.
+pub(crate) fn add_native_chrome(layout: &mut Value, state: &WindowState, facts: Option<&crate::winmodel::Facts>, metadata: &Value) {
+    let Some(list) = layout.get("list").and_then(Value::as_array) else { return; };
+    let Some(places) = layout.get("places").and_then(Value::as_object) else { return; };
+    let icons = IconCatalog::new(metadata);
+    let windows: Vec<Value> = list.iter().filter_map(|id| {
+        let id = id.as_str()?;
+        let window = state.window(id)?;
+        let place = places.get(id)?;
+        let mut out = json!({"id":id,"x":place["x"],"y":place["y"],"w":place["w"],"h":place["h"],
+            "ly":place["ly"],"lh":place["lh"],"maximized":window.maximized()});
+        if !window.title().is_empty() { out["title"] = json!(window.title()); }
+        else if let Some(icons) = &icons {
+            let app = icons.registry.get(id.split('#').next().unwrap_or_default());
+            out["title"] = json!(app.and_then(|app|app["name"].as_str()).unwrap_or(""));
+        }
+        if let Some(icon) = icons.as_ref().and_then(|icons|thumbnail_icon(&window,icons)) { out["icon"] = icon; }
+        Some(out)
+    }).collect();
+    layout["nativeChrome"] = json!(windows);
+    if let Some(facts) = facts { add_strip_miniatures(layout,state,facts,icons.as_ref()); }
+}
+
 /// Desktop thumbnails use the same authoritative windows and theme work areas as the window frames.
-pub(crate) fn add_strip_miniatures(layout: &mut Value, state: &WindowState, facts: &crate::winmodel::Facts, metadata: &Value) {
+fn add_strip_miniatures(layout: &mut Value, state: &WindowState, facts: &crate::winmodel::Facts, icons: Option<&IconCatalog<'_>>) {
     let Some(main) = facts.main_bounds() else { return; };
     let Some(cards) = layout.get_mut("strip").and_then(|strip|strip.get_mut("cards")).and_then(Value::as_array_mut) else { return; };
-    let icons = IconCatalog::new(metadata);
     for card in cards {
         let Some(desktop) = card["id"].as_i64() else { continue; };
         let scale = card["w"].as_f64().unwrap_or(0.) / main.w.max(1.);
@@ -153,7 +175,7 @@ pub(crate) fn add_strip_miniatures(layout: &mut Value, state: &WindowState, fact
             let frame = if w.maximized() { facts.work(facts.display_for(frame)).unwrap_or(frame) } else { frame };
             let mut out = json!({"id":w.id(),"x":(frame.x-main.x)*scale,"y":(frame.y-main.y)*scale,
                 "w":(frame.w*scale).max(10.),"h":(frame.h*scale).max(8.)});
-            if let Some(icon) = icons.as_ref().and_then(|icons|thumbnail_icon(&w,icons)) { out["icon"] = icon; }
+            if let Some(icon) = icons.and_then(|icons|thumbnail_icon(&w,icons)) { out["icon"] = icon; }
             out
         }).collect();
         card["windows"] = json!(windows);

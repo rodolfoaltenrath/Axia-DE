@@ -490,6 +490,7 @@ fn overview_republishes_thumbnail_icons_when_catalog_changes_and_then_idles() {
     call(&mut session,"overviewOpen",&[Value::Null]);
     let initial = service.borrow_mut().overview_now(&mut session,&metadata);
     assert_eq!(initial["strip"]["cards"][0]["windows"][0]["icon"]["path"],"/old.png");
+    assert_eq!(initial["nativeChrome"][0]["title"],"Files");
     service.borrow_mut().effects();
     metadata["registry"][0]["iconData"]["path"] = json!("/new.png");
     assert!(catalog.set(metadata.clone()));
@@ -497,6 +498,7 @@ fn overview_republishes_thumbnail_icons_when_catalog_changes_and_then_idles() {
     service.borrow_mut().effects();
     let effects = service.borrow_mut().overview_effects(&mut session,&metadata);
     assert_eq!(effects[0]["state"]["strip"]["cards"][0]["windows"][0]["icon"]["path"],"/new.png");
+    assert_eq!(effects[0]["state"]["nativeChrome"][0]["icon"]["path"],"/new.png");
     service.borrow_mut().effects();
     assert!(!service.borrow().invalidated());
     assert!(!catalog.set(metadata));
@@ -607,6 +609,34 @@ fn native_assist_opens_for_sdk_snap_key_and_drag_with_layout_and_isolated_fallba
     assert_eq!(reply["nativeAssist"],true);
     let effects = session.take_service_effects().unwrap();
     assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="snapAssistOpened" && e["id"]=="notes"));
+}
+
+#[test]
+fn assist_republishes_native_chrome_when_titles_or_catalog_change() {
+    let mut session = Session::default();
+    for app in ["notes","files"] { call(&mut session,"open",&[json!({"app":app,"frame":{"x":30,"y":40,"w":300,"h":200}})]); }
+    let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
+    let catalog = session.catalog_store();
+    let mut metadata = json!({"registry":[{"id":"files","name":"Files","icon":true,"iconData":{"kind":"image","path":"/old.png"}}],"catalog":[]});
+    catalog.set(metadata.clone());
+    session.call("snap",&[facts.clone(),json!("notes"),json!("left")]).unwrap();
+    let service = session.desktop_service();
+    let opened = service.borrow_mut().open_assist(&mut session,&json!({"id":"notes","zone":"left","display":1,"facts":facts}));
+    assert_eq!(opened["state"]["nativeChrome"][0]["title"],"Files");
+    service.borrow_mut().effects();
+    call(&mut session,"patch",&[json!("files"),json!({"title":"New title"})]);
+    service.borrow_mut().effects();
+    let effects = service.borrow_mut().assist_effects(&mut session,&metadata);
+    assert_eq!(effects[0]["state"]["nativeChrome"][0]["title"],"New title");
+    metadata["registry"][0]["iconData"]["path"] = json!("/new.png");
+    catalog.set(metadata.clone());
+    assert!(service.borrow().invalidated());
+    service.borrow_mut().effects();
+    let effects = service.borrow_mut().assist_effects(&mut session,&metadata);
+    assert_eq!(effects[0]["state"]["nativeChrome"][0]["icon"]["path"],"/new.png");
+    service.borrow_mut().effects();
+    assert!(service.borrow_mut().assist_effects(&mut session,&metadata).is_empty());
+    assert!(!service.borrow().invalidated());
 }
 
 #[test]
