@@ -245,6 +245,19 @@ impl Service {
         plan["factsRevision"]=source["resizeRevision"].as_u64()?.into();
         Some(plan)
     }
+    /// Validate the compatibility mirror without sending the full plan to it.
+    pub(crate) fn checked_move(&self, id:&str, allow_snap:bool, stamp:&Value) -> Option<Value> {
+        let plan=self.move_plan(id,allow_snap)?;
+        for key in ["node","revision","factsRevision"] {
+            if stamp[key].as_u64().is_none() || stamp[key].as_u64()!=plan[key].as_u64() {return None;}
+        }
+        if stamp["inset"].as_i64().is_none() || stamp["inset"].as_i64()!=plan["opts"]["inset"].as_i64()
+            || stamp["maximized"].as_bool().is_none() || stamp["maximized"].as_bool()!=plan["maximized"].as_bool() {return None;}
+        for key in ["x","y","w","h"] {
+            if stamp["raw"][key].as_f64().is_none() || stamp["raw"][key].as_f64()!=plan["raw"][key].as_f64() {return None;}
+        }
+        Some(plan)
+    }
     pub(crate) fn prepare_move(&mut self, id:&str, allow_snap:bool) -> Option<Value> {
         let plan=self.move_plan(id,allow_snap);
         self.pending_move=plan.as_ref().map(|plan|(id.to_owned(),allow_snap,plan.clone()));
@@ -254,6 +267,7 @@ impl Service {
         let (planned_id,allow_snap,plan)=self.pending_move.take()?;
         (planned_id==id && self.move_plan(id,allow_snap).as_ref()==Some(&plan)).then_some(plan)
     }
+    pub(crate) fn discard_move(&mut self) { self.pending_move=None; }
     pub(crate) fn prepare_resize(&mut self, id:&str) -> Option<Value> {
         let plan=self.resize_plan(id);
         self.pending_resize=plan.as_ref().map(|plan|(id.to_owned(),plan.clone()));

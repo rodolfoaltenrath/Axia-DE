@@ -34,6 +34,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const capability=typeof lord.windowList.frameMovePlan==='function',source=lord.windowList.frameMovePlan?.bind(lord.windowList);
 const startCapability=typeof lord.windowList.beginFrameMove==='function',startSource=lord.windowList.beginFrameMove?.bind(lord.windowList);
+lord.windowList.startFrameMove=undefined;
 let nativeCalls=0,emptyPlans=0,poison=false,revise=false,marker=false,lastPlan=null;
 if('@VARIANT@'==='legacy')lord.windowList.frameMovePlan=undefined;
 else lord.windowList.frameMovePlan=(...args)=>{nativeCalls++;const plan=source(...args);lastPlan=plan;if(!plan)emptyPlans++;if(plan&&poison)return {...plan,node:-1};

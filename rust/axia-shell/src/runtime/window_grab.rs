@@ -1091,6 +1091,32 @@ mod tests {
             assert_eq!(axia_grab_finish_session(&moved),1);
             let frame=moving_owner.reader().read().window("window").unwrap().frame();
             assert_eq!((frame.x,frame.y),(130.,120.));
+            // Exercise the atomic ABI through a real session binding and controller.
+            let inner=crate::runtime::native::create(crate::runtime::native::VIEW);
+            assert!(crate::runtime::native::insert(id,inner,0));
+            let service=moving_owner.desktop_service();
+            let home=std::env::temp_dir().join(format!("axia-atomic-grab-{}",std::process::id()));
+            std::fs::create_dir_all(&home).unwrap();
+            service.borrow_mut().bind_settings(home.to_str().unwrap());
+            let mut atomic_facts=move_facts.clone();atomic_facts["resizeRevision"]=serde_json::json!(1);
+            service.borrow_mut().theme_facts(&atomic_facts,true);
+            assert!(service.borrow_mut().frames.as_mut().unwrap().bind("window",inner,crate::window_frame::Plan::default(),false,false,false,false,false,false,true));
+            let plan=service.borrow().move_plan("window",true).unwrap();
+            let stamp=serde_json::json!({"node":plan["node"],"inset":plan["opts"]["inset"],"revision":plan["revision"],
+                "factsRevision":plan["factsRevision"],"raw":plan["raw"],"maximized":plan["maximized"]}).to_string();
+            let win=std::ffi::CString::new("window").unwrap();
+            grab_note_pointer(150.,150.,1);
+            let reply=crate::winmodel::axia_windows_start_frame_move(&moving_owner,win.as_ptr(),stamp.as_ptr().cast(),stamp.len(),1);
+            assert!(!reply.is_null());
+            let result:serde_json::Value=serde_json::from_slice(std::ffi::CStr::from_ptr(reply).to_bytes()).unwrap();
+            crate::winmodel::axia_winmodel_free(reply);
+            assert_eq!(result["node"],id);
+            grab_motion(160.,160.);grab_note_pointer(160.,160.,0);
+            let mut finished=End::default();assert_eq!(grab_finish(&mut finished),1);grab_restore();
+            assert_eq!(axia_grab_finish_session(&finished),1);
+            let frame=moving_owner.reader().read().window("window").unwrap().frame();
+            assert_eq!((frame.x,frame.y),(140.,130.));
+            let _=std::fs::remove_dir_all(home);
             let resize=serde_json::json!({"node":id,"frame":{"x":100,"y":100,"w":320,"h":240},"opts":{"inset":6,"minW":160,"minH":100,"minTop":28,"areas":[]}});
             let mut owner=crate::winmodel::Session::default();
             owner.debug_load(&[serde_json::json!({"id":"window","app":"a","x":100,"y":100,"w":320,"h":240,"desktop":1})]);

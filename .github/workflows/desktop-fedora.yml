@@ -518,7 +518,7 @@ jobs:
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test window_overview_input_runtime -- --ignored --nocapture
       - name: Rust window geometry integration
         if: matrix.gpu == 1
-        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test window_geometry_runtime --test window_move_plan_runtime -- --ignored --nocapture
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test window_geometry_runtime --test window_move_plan_runtime --test window_move_atomic_runtime -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1
         with:

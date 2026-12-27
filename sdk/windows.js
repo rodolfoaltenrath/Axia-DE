@@ -391,7 +391,20 @@ function beginGrab(id, edges) {
 // A synchronized native frame can also prepare the title-bar move. Old
 // hosts and mismatched frame refs keep the compatibility path above.
 function beginMove(id) {
-  if (!nativeFrameGeometry.get() || typeof lord.windowList?.frameMovePlan !== 'function') return beginGrab(id, 0);
+  if (!nativeFrameGeometry.get()) return beginGrab(id, 0);
+  if (typeof lord.windowList?.startFrameMove === 'function') {
+    const w = mirror.get(id), f = frameNodes.get(id);
+    if (!w || !f || w.fullscreen || !lord.wm) return beginGrab(id, 0);
+    const stamp = { node: f.node, inset: f.inset, factsRevision: nativeResizeFactsRevision, revision: revs.get(id),
+      maximized: !!w.maximized, raw: { x: w.x, y: w.y, w: w.w, h: w.h } };
+    let result;
+    try { result = lord.windowList.startFrameMove(id, JSON.stringify(stamp), !!snapApi()); } catch (_) { return beginGrab(id, 0); }
+    if (result === false) return false;
+    if (!result?.frame || result.node !== f.node) return beginGrab(id, 0);
+    grab = { id, node: result.node, edges: 0, f: result.frame, links: new Map() };
+    return true;
+  }
+  if (typeof lord.windowList?.frameMovePlan !== 'function') return beginGrab(id, 0);
   let plan;
   try { plan = lord.windowList.frameMovePlan(id, !!snapApi()); } catch (_) { return beginGrab(id, 0); }
   const w = mirror.get(id), f = frameNodes.get(id), start = plan?.frame;

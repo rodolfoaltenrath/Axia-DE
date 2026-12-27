@@ -80,6 +80,21 @@ pub unsafe extern "C" fn axia_windows_frame_move_plan(s:*const super::Session,id
     let plan=session.desktop_service().borrow_mut().prepare_move(id,allow_snap!=0);
     plan.map_or(std::ptr::null_mut(),|plan|into_c(plan.to_string()))
 }
+/// Atomically validate the live binding and start a session-owned move.
+#[no_mangle]
+pub unsafe extern "C" fn axia_windows_start_frame_move(s:*const super::Session,id:*const c_char,stamp:*const c_char,len:usize,allow_snap:i32)->*mut c_char {
+    let Some(session)=s.as_ref() else {return std::ptr::null_mut()};
+    if id.is_null() || stamp.is_null() || len>16384 {return std::ptr::null_mut();}
+    let Ok(id)=CStr::from_ptr(id).to_str() else {return std::ptr::null_mut()};
+    if id.len()>512 {return std::ptr::null_mut();}
+    let Ok(stamp)=serde_json::from_slice::<Value>(std::slice::from_raw_parts(stamp.cast::<u8>(),len)) else {return std::ptr::null_mut()};
+    let service=session.desktop_service();
+    let plan={let mut service=service.borrow_mut();service.discard_move();service.checked_move(id,allow_snap!=0,&stamp)};
+    let Some(plan)=plan else {return std::ptr::null_mut()};
+    let result=serde_json::json!({"node":plan["node"],"frame":plan["frame"]});
+    if !crate::runtime::window_grab::begin_session_move(session,id,plan) {return into_c("false".into());}
+    into_c(result.to_string())
+}
 /// Start the move only if the prepared plan still describes the current session.
 #[no_mangle]
 pub unsafe extern "C" fn axia_windows_begin_frame_move(s:*const super::Session,id:*const c_char)->i32 {

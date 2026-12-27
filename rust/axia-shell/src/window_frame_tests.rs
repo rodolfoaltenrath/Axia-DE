@@ -289,7 +289,20 @@ fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
     assert_eq!(moving["frame"],plan["frame"]);
     assert!(service.borrow().move_plan("left",false).unwrap()["opts"].get("snap").is_none());
     assert_eq!(service.borrow().move_plan("left",true).unwrap()["opts"]["detach"],json!({"w":312.,"h":212.}));
+    let stamp=json!({"node":moving["node"],"inset":moving["opts"]["inset"],"revision":moving["revision"],
+        "factsRevision":moving["factsRevision"],"raw":moving["raw"],"maximized":moving["maximized"]});
+    assert_eq!(service.borrow().checked_move("left",true,&stamp),Some(moving.clone()));
+    for key in ["node","inset","revision","factsRevision","maximized"] {
+        let mut stale=stamp.clone();stale[key]=Value::Null;
+        assert!(service.borrow().checked_move("left",true,&stale).is_none(),"{key} must be current");
+    }
+    for key in ["x","y","w","h"] {
+        let mut stale=stamp.clone();stale["raw"][key]=json!(-999);
+        assert!(service.borrow().checked_move("left",true,&stale).is_none(),"{key} must be current");
+    }
+    assert!(service.borrow().checked_move("right",true,&stamp).is_none());
     session.call("toggleMaximize",&[facts.clone(),json!("left")]).unwrap();
+    assert!(service.borrow().checked_move("left",true,&stamp).is_none(),"maximization invalidates the stamp");
     let maximized=service.borrow().move_plan("left",true).unwrap();
     assert_eq!(maximized["frame"],json!({"x":0,"y":30,"w":1000,"h":700}));
     assert_eq!(maximized["opts"]["inset"],0);
@@ -298,6 +311,9 @@ fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
     assert!(service.borrow_mut().prepare_move("left",true).is_some());
     assert!(service.borrow_mut().take_move("left").is_some());
     assert!(service.borrow_mut().take_move("left").is_none(),"a move plan is consumed once");
+    assert!(service.borrow_mut().prepare_move("left",true).is_some());
+    service.borrow_mut().discard_move();
+    assert!(service.borrow_mut().take_move("left").is_none(),"an atomic start discards a pending legacy plan");
     assert!(service.borrow_mut().prepare_move("left",false).is_some());
     assert!(service.borrow_mut().take_move("right").is_none(),"a move cannot be redirected to another window");
     assert!(service.borrow_mut().prepare_move("left",true).is_some());

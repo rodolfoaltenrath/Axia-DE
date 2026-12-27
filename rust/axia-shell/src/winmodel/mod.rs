@@ -9,6 +9,8 @@ mod displays;
 mod ffi;
 #[cfg(test)]
 pub(crate) use ffi::axia_windows_bind_fx;
+#[cfg(test)]
+pub(crate) use ffi::{axia_windows_start_frame_move,axia_winmodel_free};
 mod layout;
 mod place;
 pub(crate) use place::{restore_frame, MAX_PLACES};
