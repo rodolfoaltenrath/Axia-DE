@@ -88,6 +88,7 @@ impl Service {
             commands: crate::forcequit::App::with_window_metadata(std::rc::Rc::new(crate::winmodel::WindowReader(owner.reader())),owner.catalog_store()) }
     }
     pub(crate) fn set_gesture_overview(&mut self, enabled: bool) { self.gesture_overview = enabled; }
+    pub(crate) fn native_assist(&self) -> bool { self.native_assist }
     pub(crate) fn set_snap_facts(&mut self, facts: &Value, native_assist: bool, native_overview: bool) -> bool {
         self.native_overview = native_overview;
         if !facts["displays"].as_array().is_some_and(|v| !v.is_empty() && v.len() <= 16)

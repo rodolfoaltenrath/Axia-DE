@@ -106,38 +106,61 @@ pub(crate) fn begin_resize(plan:&serde_json::Value, edges:i32)->bool {
     unsafe { grab_begin(node,edges,&limits)==0 }
 }
 
-struct NativeResize {
+struct NativeGrab {
     owner: crate::winmodel::WeakSession,
     id: String,
     plan: serde_json::Value,
     edges: i32,
 }
-thread_local! { static NATIVE_RESIZE: RefCell<Option<NativeResize>> = const { RefCell::new(None) }; }
+thread_local! { static NATIVE_GRAB: RefCell<Option<NativeGrab>> = const { RefCell::new(None) }; }
 
 pub(crate) fn begin_session_resize(owner:&crate::winmodel::Session, id:&str, plan:serde_json::Value, edges:i32)->bool {
     if !begin_resize(&plan,edges) { return false; }
-    NATIVE_RESIZE.with(|slot| *slot.borrow_mut()=Some(NativeResize { owner:owner.downgrade(),id:id.to_owned(),plan,edges }));
+    NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab { owner:owner.downgrade(),id:id.to_owned(),plan,edges }));
     true
 }
 
-/// Finish only a session-owned resize; return false to keep the old JS path.
+pub(crate) fn begin_session_move(owner:&crate::winmodel::Session, id:&str, plan:serde_json::Value)->bool {
+    if !begin_move(&plan) { return false; }
+    NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab { owner:owner.downgrade(),id:id.to_owned(),plan,edges:0 }));
+    true
+}
+
+/// Finish a session-owned grab; return false to keep the old JS path.
 /// The controller has already restored the scene nodes before this is called.
 #[no_mangle]
 pub unsafe extern "C" fn axia_grab_finish_session(end:*const End)->i32 {
     let Some(end)=end.as_ref() else {return 0};
-    let Some(resize)=NATIVE_RESIZE.with(|slot|slot.borrow_mut().take()) else {return 0};
-    if resize.plan["node"].as_i64()!=Some(end.node as i64) || resize.edges!=end.edges {return 0;}
-    let Some(mut owner)=resize.owner.upgrade() else {return 1;};
+    let Some(grab)=NATIVE_GRAB.with(|slot|slot.borrow_mut().take()) else {return 0};
+    if grab.plan["node"].as_i64()!=Some(end.node as i64) || grab.edges!=end.edges {return 0;}
+    let Some(mut owner)=grab.owner.upgrade() else {return 1;};
     let Some(facts)=owner.desktop_service().borrow().resize_facts() else {return 0;};
-    let links=resize.plan["opts"]["links"].as_array();
+    let links=grab.plan["opts"]["links"].as_array();
     let moved:Vec<_>=end.links.iter().take(end.nlinks.clamp(0,LINKS as i32) as usize).filter_map(|link| {
         let id=links?.iter().find(|value|value["node"].as_i64()==Some(link.node as i64))?["id"].as_str()?;
         Some(serde_json::json!({"id":id,"dx":link.dx,"dy":link.dy,"dw":link.dw,"dh":link.dh}))
     }).collect();
-    let data=serde_json::json!({"id":resize.id,"f":resize.plan["frame"],"edges":resize.edges,
-        "dx":end.dx,"dy":end.dy,"dw":end.dw,"dh":end.dh,"links":moved});
-    let Ok(reply)=owner.call("grabEnd",&[facts,data]) else {return 0};
+    let pointer=CONTROLLER.with(|state|state.borrow().pointer);
+    let zone=crate::snap::Zone::from_index(end.zone).map(|zone|zone.name());
+    let data=serde_json::json!({"id":grab.id,"f":grab.plan["frame"],"edges":grab.edges,
+        "dx":end.dx,"dy":end.dy,"dw":end.dw,"dh":end.dh,"links":moved,
+        "pointer":{"x":pointer[0],"y":pointer[1]},"zone":zone,"detached":end.detached!=0});
+    let Ok(reply)=owner.call("grabEnd",&[facts.clone(),data]) else {return 0};
+    let assist=reply["result"]["assist"].as_str().map(str::to_owned);
+    let display=reply["result"]["display"].as_u64();
     if reply["state"].is_object() {owner.queue_service_effects(vec![serde_json::json!({"kind":"windowModel","reply":reply})]);}
+    if let Some(zone)=assist {
+        let native=owner.shell_scene().borrow().native_assist();
+        if native {
+            let display=display.and_then(|i|usize::try_from(i).ok())
+                .and_then(|i|facts["displays"].get(i)).and_then(|d|d.get("id")).cloned()
+                .or_else(||owner.reader().read().window(&grab.id)
+                    .and_then(|w|crate::winmodel::Facts::from_value(&facts).display_id_for(w.frame())));
+            if let Some(display)=display {owner.offer_native_assist(&grab.id,&zone,&display,&serde_json::Value::Null,&facts);}
+        } else {
+            owner.queue_service_effects(vec![serde_json::json!({"kind":"windowMoveAssist","id":grab.id,"zone":zone,"display":display})]);
+        }
+    }
     1
 }
 #[repr(C)]
@@ -704,7 +727,7 @@ pub unsafe extern "C" fn grab_begin(node: i32, edges: i32, limits: *const Limits
         }
         state.script_off();
         let result=state.setup(node, edges, limits.read());
-        if result==0 {NATIVE_RESIZE.with(|slot|slot.borrow_mut().take());}
+        if result==0 {NATIVE_GRAB.with(|slot|slot.borrow_mut().take());}
         result
     })
 }
@@ -768,7 +791,7 @@ pub unsafe extern "C" fn grab_restore() {
 #[no_mangle]
 pub unsafe extern "C" fn grab_cancel() {
     CONTROLLER.with(|state| state.borrow_mut().cancel());
-    NATIVE_RESIZE.with(|slot|slot.borrow_mut().take());
+    NATIVE_GRAB.with(|slot|slot.borrow_mut().take());
 }
 /// # Safety
 /// Same UI-thread and readable-limits requirements as grab_begin.
@@ -788,7 +811,7 @@ pub unsafe extern "C" fn grab_script_begin(
         if state.setup(node, 0, limits.read()) != 0 {
             return -1;
         }
-        NATIVE_RESIZE.with(|slot|slot.borrow_mut().take());
+        NATIVE_GRAB.with(|slot|slot.borrow_mut().take());
         state.script = Script {
             on: true,
             start: -1.0,
@@ -819,6 +842,68 @@ pub unsafe extern "C" fn grab_script_tick(now: f64) {
 mod tests {
     use super::*;
     #[test]
+    fn session_move_end_matches_legacy_for_snap_detach_and_displays() {
+        use serde_json::json;
+        let facts=json!({"displays":[
+            {"id":1,"x":0,"y":0,"w":1000,"h":800,"work":{"x":0,"y":28,"w":1000,"h":772}},
+            {"id":2,"x":1000,"y":0,"w":1000,"h":800,"work":{"x":1000,"y":40,"w":1000,"h":760}}],
+            "apps":{},"snap":true});
+        let cases=[
+            (json!({"id":"w","app":"a","x":100,"y":100,"w":300,"h":200,"desktop":1}),-1,0,50.,30.,0.,0.,150.,130.),
+            (json!({"id":"w","app":"a","x":100,"y":100,"w":300,"h":200,"desktop":1}),0,0,900.,0.,0.,0.,1001.,200.),
+            (json!({"id":"w","app":"a","x":0,"y":28,"w":500,"h":772,"desktop":1,"snapped":"left","restore":{"x":100,"y":100,"w":300,"h":200}}),-1,1,450.,60.,-200.,-572.,520.,120.),
+            (json!({"id":"w","app":"a","x":100,"y":100,"w":300,"h":200,"desktop":1,"maximized":true}),1,1,1100.,30.,-700.,-572.,1998.,200.),
+        ];
+        for (window,zone,detached,dx,dy,dw,dh,px,py) in cases {
+            let start=if window["maximized"]==true {json!({"x":0,"y":28,"w":1000,"h":772})}
+                else {json!({"x":window["x"],"y":window["y"],"w":window["w"],"h":window["h"]})};
+            let mut native=crate::winmodel::Session::default();
+            let mut legacy=crate::winmodel::Session::default();
+            native.debug_load(&[window.clone()]);legacy.debug_load(&[window]);
+            native.desktop_service().borrow_mut().theme_facts(&facts,true);
+            let plan=json!({"node":7,"frame":start,"opts":{}});
+            NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab {owner:native.downgrade(),id:"w".into(),plan,edges:0}));
+            grab_note_pointer(px,py,0);
+            let end=End {node:7,edges:0,zone,detached,dx,dy,dw,dh,..End::default()};
+            let data=json!({"id":"w","f":start,"edges":0,"zone":crate::snap::Zone::from_index(zone).map(|z|z.name()),
+                "detached":detached!=0,"dx":dx,"dy":dy,"dw":dw,"dh":dh,"links":[],"pointer":{"x":px,"y":py}});
+            let expected=legacy.call("grabEnd",&[facts.clone(),data]).unwrap();
+            assert_eq!(unsafe {axia_grab_finish_session(&end)},1);
+            assert_eq!(native.debug_window("w"),legacy.debug_window("w"));
+            let effects=native.take_service_effects().unwrap();
+            if let Some(assist)=expected["result"]["assist"].as_str() {
+                let offer=effects.as_array().unwrap().iter().find(|effect|effect["kind"]=="windowMoveAssist").unwrap();
+                assert_eq!(offer["zone"],assist);assert_eq!(offer["display"],expected["result"]["display"]);
+            } else {
+                assert!(!effects.as_array().unwrap().iter().any(|effect|effect["kind"]=="windowMoveAssist"));
+            }
+            assert_eq!(unsafe {axia_grab_finish_session(&end)},0);
+        }
+    }
+    #[test]
+    fn session_move_end_opens_native_assist_after_publishing_window() {
+        use serde_json::json;
+        let facts=json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":800,"work":{"x":0,"y":28,"w":1000,"h":772}}],
+            "apps":{},"snap":true});
+        let mut owner=crate::winmodel::Session::default();
+        owner.debug_load(&[json!({"id":"w","app":"a","x":100,"y":100,"w":300,"h":200,"desktop":1}),
+            json!({"id":"other","app":"b","x":400,"y":100,"w":300,"h":200,"desktop":1})]);
+        owner.desktop_service().borrow_mut().theme_facts(&facts,true);
+        owner.shell_scene().borrow_mut().set_snap_facts(&facts,true,true);
+        let plan=json!({"node":7,"frame":{"x":100,"y":100,"w":300,"h":200},"opts":{}});
+        NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab {owner:owner.downgrade(),id:"w".into(),plan,edges:0}));
+        grab_note_pointer(1.,200.,0);
+        let end=End {node:7,edges:0,zone:0,dx:-90.,..End::default()};
+        assert_eq!(unsafe {axia_grab_finish_session(&end)},1);
+        assert_eq!(owner.debug_window("w")["snapped"],"left");
+        let effects=owner.take_service_effects().unwrap();
+        let effects=effects.as_array().unwrap();
+        assert_eq!(effects[0]["kind"],"windowModel");
+        let assist=effects.iter().find(|e|e["kind"]=="snapAssistOpened").unwrap();
+        assert_eq!(assist["id"],"w");assert_eq!(assist["display"],1);
+        assert!(!effects.iter().any(|e|e["kind"]=="windowMoveAssist"));
+    }
+    #[test]
     fn session_resize_end_applies_linked_changes_once_and_publishes_state() {
         let mut owner=crate::winmodel::Session::default();
         owner.debug_load(&[serde_json::json!({"id":"left","app":"a","x":0,"y":28,"w":500,"h":700,"desktop":1,"snapped":"left"}),
@@ -826,7 +911,7 @@ mod tests {
         let facts=serde_json::json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":800,"work":{"x":0,"y":28,"w":1000,"h":700}}],"apps":{},"snap":true});
         owner.desktop_service().borrow_mut().theme_facts(&facts,true);
         let plan=serde_json::json!({"node":7,"frame":{"x":0,"y":28,"w":500,"h":700},"opts":{"links":[{"id":"right","node":8}]}});
-        let set_owner=|| NATIVE_RESIZE.with(|slot| *slot.borrow_mut()=Some(NativeResize {owner:owner.downgrade(),id:"left".into(),plan:plan.clone(),edges:8}));
+        let set_owner=|| NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab {owner:owner.downgrade(),id:"left".into(),plan:plan.clone(),edges:8}));
         let mut end=End {node:7,edges:8,dw:20.,nlinks:2,..End::default()};
         end.links[0]=EndLink {node:8,dx:20.,dw:-20.,..EndLink::default()};
         end.links[1]=EndLink {node:9,dx:100.,..EndLink::default()};
@@ -844,10 +929,10 @@ mod tests {
         set_owner();end.node=99;
         assert_eq!(unsafe {axia_grab_finish_session(&end)},0,"unrelated completions must not use this session");
         set_owner();unsafe {grab_cancel()};
-        assert!(NATIVE_RESIZE.with(|slot|slot.borrow().is_none()),"cancel discards the session owner");
+        assert!(NATIVE_GRAB.with(|slot|slot.borrow().is_none()),"cancel discards the session owner");
         let orphan=crate::winmodel::Session::default();
         let weak=orphan.downgrade();drop(orphan);
-        NATIVE_RESIZE.with(|slot| *slot.borrow_mut()=Some(NativeResize {owner:weak,id:"gone".into(),plan:plan.clone(),edges:8}));
+        NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab {owner:weak,id:"gone".into(),plan:plan.clone(),edges:8}));
         end.node=7;assert_eq!(unsafe {axia_grab_finish_session(&end)},1,"a destroyed context must not fall through to another session");
     }
     #[test]
@@ -992,12 +1077,20 @@ mod tests {
             assert_eq!((*node).s.height.unit, 0);
             let moving=serde_json::json!({"node":id,"opts":{"inset":6,"minW":160,"minH":100,"minTop":28}});
             assert!(!begin_move(&moving),"a real button must be held");
+            let mut moving_owner=crate::winmodel::Session::default();
+            moving_owner.debug_load(&[serde_json::json!({"id":"window","app":"a","x":100,"y":100,"w":320,"h":240,"desktop":1})]);
+            let move_facts=serde_json::json!({"displays":[{"id":1,"x":0,"y":0,"w":1280,"h":800,"work":{"x":0,"y":28,"w":1280,"h":772}}],"apps":{}});
+            moving_owner.desktop_service().borrow_mut().theme_facts(&move_facts,true);
+            let moving=serde_json::json!({"node":id,"frame":{"x":100,"y":100,"w":320,"h":240},"opts":{"inset":6,"minW":160,"minH":100,"minTop":28}});
             grab_note_pointer(120.,130.,1);
-            assert!(begin_move(&moving));
+            assert!(begin_session_move(&moving_owner,"window",moving));
             grab_motion(150.,150.);
             grab_note_pointer(150.,150.,0);
             let mut moved=End::default();assert_eq!(grab_finish(&mut moved),1);
             assert_eq!((moved.dx,moved.dy),(30.,20.));grab_restore();
+            assert_eq!(axia_grab_finish_session(&moved),1);
+            let frame=moving_owner.reader().read().window("window").unwrap().frame();
+            assert_eq!((frame.x,frame.y),(130.,120.));
             let resize=serde_json::json!({"node":id,"frame":{"x":100,"y":100,"w":320,"h":240},"opts":{"inset":6,"minW":160,"minH":100,"minTop":28,"areas":[]}});
             let mut owner=crate::winmodel::Session::default();
             owner.debug_load(&[serde_json::json!({"id":"window","app":"a","x":100,"y":100,"w":320,"h":240,"desktop":1})]);

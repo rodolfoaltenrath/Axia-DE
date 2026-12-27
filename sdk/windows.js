@@ -126,7 +126,7 @@ export function syncNativeSnapFacts() {
   try {
     const current = facts(), text = JSON.stringify(current);
     if (text !== nativeResizeFactsText) { nativeResizeFactsText = text; nativeResizeFactsRevision++; }
-    const reply = lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, nativeAssist: assistHookNative && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: { ...current, resizeRevision: nativeResizeFactsRevision } }));
+    const reply = lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, nativeAssist: assistHookNative && !!assistHook && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: { ...current, resizeRevision: nativeResizeFactsRevision } }));
     nativeFrameGeometry.set(!!nativeSnap && reply?.ok === true && !!lord.windowList?.frameGeometry?.());
   } catch (e) { nativeFrameGeometry.set(false); /* old hosts keep the JS path */ }
 }
@@ -359,7 +359,7 @@ function offerAssist(id, zone, display, layout) {
   const w = windows.get().find((x) => x.id === id);
   if (w && w.snapped === zone) assistHook({ id, zone, display: display || displayFor(w), layout: Array.isArray(layout) ? layout : [] });
 }
-export function offerNativeSnapAssist(id, zone) { offerAssist(id, zone); }
+export function offerNativeSnapAssist(id, zone, display) { offerAssist(id, zone, Number.isInteger(display) ? screen.displays[display] : undefined); }
 
 const grabAreas = () => screen.displays.map((d) => workAreaOf(d)).map((a, i) => ({ x: screen.displays[i].x, w: screen.displays[i].w, y: a.y }));
 // Resizing a snapped window: the others snapped on its display, which follow an edge they share with it.

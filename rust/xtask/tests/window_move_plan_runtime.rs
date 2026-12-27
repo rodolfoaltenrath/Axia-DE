@@ -11,7 +11,7 @@ fn native_move_plans_preserve_snapping_detach_and_fallbacks() {
         let mut results=Vec::new();
         for variant in ["native","nativeStart","legacy"] {
             let report=ui::run_ui(repo,"window_move_plan",&DRIVER.replace("@VARIANT@",variant),mode,1000,"move-plan.png");
-            for flag in ["capability","startCapability","rejectedWithoutButton","drawn","snapped","maximized","restored","path","nativeUsed","snapDisabled","malformedFallback","staleFallback","revisionFallback","completed","saved"] {
+            for flag in ["capability","startCapability","rejectedWithoutButton","drawn","snapped","assistBridge","maximized","restored","path","nativeUsed","snapDisabled","malformedFallback","staleFallback","revisionFallback","nativeEndClears","completed","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
             results.push(report["plans"].clone());
@@ -23,9 +23,9 @@ fn native_move_plans_preserve_snapping_detach_and_fallbacks() {
 
 const DRIVER:&str=r#"
 import {createElement as h} from 'react';
-import {render,View} from '@lordos/runtime';
+import {render,View,screen} from '@lordos/runtime';
 import {Window} from '@ROOT@/themes/default/components/Window.jsx';
-import {configureWindows,wm,useWindows,getApp} from '@ROOT@/sdk/windows.js';
+import {configureWindows,wm,useWindows,getApp,setSnapAssistHook} from '@ROOT@/sdk/windows.js';
 import {settings,useSettings} from '@ROOT@/sdk/settings.js';
 import {ThemeProvider} from '@ROOT@/sdk/theme.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
@@ -57,6 +57,11 @@ async function run(){
  const fresh=source(id,true),rejectedWithoutButton=!!fresh&&!startSource(id)&&!startSource(id);
  wm.beginMove(id);
  wm.snap(id,'left');const snapped=await until(()=>wm.get(id)?.snapped==='left');await sleep(100);wm.beginMove(id);
+ const offers=[];setSnapAssistHook(value=>offers.push(value));
+ const services=lord.nativeApps.takeServices.bind(lord.nativeApps);let injected=true;
+ lord.nativeApps.takeServices=()=>{if(injected){injected=false;return [{kind:'windowMoveAssist',id,zone:'left',display:0},{kind:'windowMoveAssist',id,zone:'right',display:0}];}return services();};
+ globalThis.__lordNativeView();lord.nativeApps.takeServices=services;setSnapAssistHook(null);
+ const assistBridge=offers.length===1&&offers[0].id===id&&offers[0].zone==='left'&&offers[0].display===screen.displays[0];
  wm.toggleMaximize(id);const maximized=await until(()=>wm.get(id)?.maximized);await sleep(100);wm.beginMove(id);
  wm.toggleMaximize(id);const restored=await until(()=>!wm.get(id)?.maximized);await sleep(100);
  const savedSnap=lord.snap;lord.snap=null;wm.beginMove(id);lord.snap=savedSnap;
@@ -72,10 +77,14 @@ async function run(){
  const markerAt=raw.length;marker=true;wm.beginMove(id);marker=false;
  const nativeUsed=raw[markerAt]?.opts?.minW===('@VARIANT@'==='native'?321:180);
  const initial=wm.frame(wm.get(id));accept=true;wm.beginMove(id);
+ globalThis.__lordWm('nativeEnd',{node:wm.previewNode(id)});
+ globalThis.__lordWm('end',{node:wm.previewNode(id),dx:90,dy:80,dw:0,dh:0,links:[]});
+ const nativeEndClears=wm.get(id)?.x===initial.x&&wm.get(id)?.y===initial.y;
+ wm.beginMove(id);
  globalThis.__lordWm('end',{node:wm.previewNode(id),dx:30,dy:20,dw:0,dh:0,links:[]});
  const completed=await until(()=>wm.get(id)?.x===initial.x+30&&wm.get(id)?.y===initial.y+20);
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
- console.log('window_move_plan-observation '+JSON.stringify({capability,startCapability,rejectedWithoutButton,drawn:!!drawn,snapped,maximized,restored,path,nativeUsed,snapDisabled,malformedFallback,staleFallback,revisionFallback,completed,plans,nativeCalls,emptyPlans,saved:!!saved?.ok}));
+ console.log('window_move_plan-observation '+JSON.stringify({capability,startCapability,rejectedWithoutButton,drawn:!!drawn,snapped,assistBridge,maximized,restored,path,nativeUsed,snapDisabled,malformedFallback,staleFallback,revisionFallback,nativeEndClears,completed,plans,nativeCalls,emptyPlans,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('move plan: '+(error.stack||error))),200);
 "#;

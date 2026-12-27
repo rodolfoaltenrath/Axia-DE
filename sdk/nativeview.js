@@ -99,6 +99,7 @@ globalThis.__lordNativeView = () => {
             else wm.beginResize(effect.id, effect.edges);
           }
           else if (effect.kind === 'shellSnapAssist') offerNativeSnapAssist(effect.id, effect.zone);
+          else if (effect.kind === 'windowMoveAssist') offerNativeSnapAssist(effect.id, effect.zone, effect.display);
           else notificationBridge.perform?.(effect);
         }
     } finally { drainingServices = false; }

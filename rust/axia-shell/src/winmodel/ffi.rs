@@ -88,7 +88,7 @@ pub unsafe extern "C" fn axia_windows_begin_frame_move(s:*const super::Session,i
     let Ok(id)=CStr::from_ptr(id).to_str() else {return 0};
     if id.len()>512 {return 0;}
     let plan=session.desktop_service().borrow_mut().take_move(id);
-    plan.is_some_and(|plan|crate::runtime::window_grab::begin_move(&plan)) as i32
+    plan.is_some_and(|plan|crate::runtime::window_grab::begin_session_move(session,id,plan)) as i32
 }
 /// Start a resize from the current session facts and bindings, on the UI thread.
 #[no_mangle]
