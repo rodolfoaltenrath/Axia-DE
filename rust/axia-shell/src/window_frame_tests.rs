@@ -250,7 +250,7 @@ fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
     let root=scene::create(scene::VIEW);
     let mut session=crate::winmodel::Session::default();
     session.debug_load(&[
-        json!({"id":"left","app":"notes","x":0,"y":30,"w":500,"h":700,"desktop":1,"snapped":"left"}),
+        json!({"id":"left","app":"notes","x":0,"y":30,"w":500,"h":700,"desktop":1,"snapped":"left","restore":{"x":10,"y":50,"w":300,"h":200}}),
         json!({"id":"right","app":"files","x":500,"y":30,"w":500,"h":700,"desktop":1,"snapped":"right"}),
         json!({"id":"offscreen","app":"notes","x":-900,"y":30,"w":300,"h":400,"desktop":1,"snapped":"left"}),
     ]);
@@ -283,6 +283,18 @@ fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
         "areas":[{"x":-1000.,"w":1000.,"y":20.},{"x":0.,"w":1000.,"y":30.}],
         "links":[{"id":"right","node":right,"inset":6,"minW":350.,"minH":200.}],
         "area":{"x":0,"y":30,"w":1000,"h":700}}));
+    let moving=service.borrow().move_plan("left",true).unwrap();
+    assert_eq!(moving["node"],left);assert_eq!(moving["opts"]["inset"],6);
+    assert_eq!(moving["opts"]["snap"].as_array().unwrap().len(),2);
+    assert_eq!(moving["frame"],plan["frame"]);
+    assert!(service.borrow().move_plan("left",false).unwrap()["opts"].get("snap").is_none());
+    assert_eq!(service.borrow().move_plan("left",true).unwrap()["opts"]["detach"],json!({"w":312.,"h":212.}));
+    session.call("toggleMaximize",&[facts.clone(),json!("left")]).unwrap();
+    let maximized=service.borrow().move_plan("left",true).unwrap();
+    assert_eq!(maximized["frame"],json!({"x":0,"y":30,"w":1000,"h":700}));
+    assert_eq!(maximized["opts"]["inset"],0);
+    assert_eq!(maximized["opts"]["detach"],json!({"w":300.,"h":200.}));
+    session.call("toggleMaximize",&[facts.clone(),json!("left")]).unwrap();
     assert!(service.borrow_mut().prepare_resize("left").is_some());
     assert!(service.borrow_mut().take_resize("left").is_some());
     assert!(service.borrow_mut().take_resize("left").is_none(),"a plan is consumed once");

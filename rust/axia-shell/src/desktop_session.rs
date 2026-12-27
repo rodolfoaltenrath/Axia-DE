@@ -236,6 +236,13 @@ impl Service {
         plan["factsRevision"]=json!(revision);
         Some(plan)
     }
+    pub(crate) fn move_plan(&self, id:&str, allow_snap:bool) -> Option<Value> {
+        let (source,facts)=self.theme_facts.as_ref()?;
+        if source["displays"].as_array()?.len()!=facts.grab_areas().len() {return None;}
+        let mut plan=self.frames.as_ref()?.move_plan(id,facts,allow_snap)?;
+        plan["factsRevision"]=source["resizeRevision"].as_u64()?.into();
+        Some(plan)
+    }
     pub(crate) fn prepare_resize(&mut self, id:&str) -> Option<Value> {
         let plan=self.resize_plan(id);
         self.pending_resize=plan.as_ref().map(|plan|(id.to_owned(),plan.clone()));

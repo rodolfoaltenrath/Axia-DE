@@ -388,6 +388,20 @@ function beginGrab(id, edges) {
   grab = { id, node: f.node, edges, f: { x: on.x, y: on.y, w: on.w, h: on.h }, links: new Map(links.map((l) => [l.node, l.id])) };
   return true;
 }
+// A synchronized native frame can also prepare the title-bar move. Old
+// hosts and mismatched frame refs keep the compatibility path above.
+function beginMove(id) {
+  if (!nativeFrameGeometry.get() || typeof lord.windowList?.frameMovePlan !== 'function') return beginGrab(id, 0);
+  let plan;
+  try { plan = lord.windowList.frameMovePlan(id, !!snapApi()); } catch (_) { return beginGrab(id, 0); }
+  const w = mirror.get(id), f = frameNodes.get(id), start = plan?.frame;
+  if (!w || !f || w.fullscreen || !lord.wm || !plan?.opts || !start || plan.node !== f.node || plan.opts.inset !== f.inset
+    || plan.factsRevision !== nativeResizeFactsRevision || plan.revision !== revs.get(id) || plan.maximized !== !!w.maximized
+    || ['x', 'y', 'w', 'h'].some((key) => w[key] !== plan.raw?.[key])) return beginGrab(id, 0);
+  if (!lord.wm.grab(f.node, 0, plan.opts)) return false;
+  grab = { id, node: f.node, edges: 0, f: { ...start }, links: new Map() };
+  return true;
+}
 // A native grip prepares its bounds from the session's synchronized displays,
 // apps and window bindings. Check the live compatibility bindings before use:
 // a theme can have replaced a node since the session produced this plan.
@@ -567,7 +581,7 @@ export const wm = {
   // edges as in xdg_toplevel.resize: 1 top, 2 bottom, 4 left, 8 right (5 = top-left…).
   frameRef,
   previewNode: (id) => frameNodes.get(id)?.node || 0,
-  beginMove: (id) => beginGrab(id, 0),
+  beginMove: (id) => beginMove(id),
   beginResize: (id, edges) => beginGrab(id, edges & 15),
   // LordBench's desktop scene (apps/sysinfo/scene.jsx): axia-server moves the window along a figure of
   // eight (rx × ry px, one turn every periodMs) through the drag's own path, one step per frame, until

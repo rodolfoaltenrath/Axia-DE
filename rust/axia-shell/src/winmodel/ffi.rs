@@ -70,6 +70,16 @@ pub unsafe extern "C" fn axia_windows_frame_overview_input(s:*const super::Sessi
 pub unsafe extern "C" fn axia_windows_frame_geometry(s:*const super::Session)->i32 {
     s.as_ref().is_some_and(|session|session.desktop_service().borrow().has_frame_geometry()) as i32
 }
+/// A current move plan, or null when the compatibility adapter must prepare it.
+#[no_mangle]
+pub unsafe extern "C" fn axia_windows_frame_move_plan(s:*const super::Session,id:*const c_char,allow_snap:i32)->*mut c_char {
+    let Some(session)=s.as_ref() else {return std::ptr::null_mut()};
+    if id.is_null() {return std::ptr::null_mut();}
+    let Ok(id)=CStr::from_ptr(id).to_str() else {return std::ptr::null_mut()};
+    if id.len()>512 {return std::ptr::null_mut();}
+    let plan=session.desktop_service().borrow().move_plan(id,allow_snap!=0);
+    plan.map_or(std::ptr::null_mut(),|plan|into_c(plan.to_string()))
+}
 /// Start a resize from the current session facts and bindings, on the UI thread.
 #[no_mangle]
 pub unsafe extern "C" fn axia_windows_begin_frame_resize(s:*const super::Session,id:*const c_char,edges:i32)->i32 {

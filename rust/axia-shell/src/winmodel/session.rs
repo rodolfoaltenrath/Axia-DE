@@ -165,6 +165,9 @@ impl Facts {
     pub(crate) fn grab_areas(&self) -> Vec<Value> {
         self.displays.iter().map(|d|json!({"x":d.b.x,"w":d.b.w,"y":d.work.y})).collect()
     }
+    pub(crate) fn grab_displays(&self) -> Vec<Value> {
+        self.displays.iter().map(|d|json!({"x":d.b.x,"y":d.b.y,"w":d.b.w,"h":d.b.h,"work":d.work.to_value()})).collect()
+    }
     pub(crate) fn grab_snap(&self) -> bool { self.snap }
     pub(crate) fn same_display(&self, a:Rect, b:Rect) -> bool {
         self.display_for(a).zip(self.display_for(b)).is_some_and(|(a,b)|self.displays[a].id==self.displays[b].id)
@@ -1696,6 +1699,17 @@ impl Window<'_> {
             Some(Value::String(_)) => Some(true),
             _ => None,
         }
+    }
+    pub(crate) fn grab_detach_size(&self) -> Option<Option<(f64,f64)>> {
+        if self.maximized() {
+            let r=self.frame();
+            return (r.w.is_finite() && r.h.is_finite()).then_some((r.w>0. && r.h>0.).then_some((r.w,r.h)));
+        }
+        if !self.grab_snapped()? {return Some(None);}
+        let restore=self.0.data.get("restore").unwrap_or(&Value::Null);
+        if !truthy(restore) {return Some(None);}
+        let (w,h)=(restore.get("w")?.as_f64()?,restore.get("h")?.as_f64()?);
+        (w.is_finite() && h.is_finite()).then_some((w>0. && h>0.).then_some((w,h)))
     }
     pub fn revision(&self) -> u64 { self.0.rev }
     pub fn args(&self) -> &Value { self.0.data.get("args").unwrap_or(&Value::Null) }

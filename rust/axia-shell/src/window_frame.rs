@@ -250,11 +250,28 @@ impl Frames {
         Some(json!({"node":binding.0,"opts":options,"frame":rect.to_value(),
             "windows":windows,"active":state.active_desktop(),"overview":state.overview()}))
     }
+    /// Prepare the title-bar move from synchronized facts. The JS adapter
+    /// validates its live node before handing these limits to the grabber.
+    pub(crate) fn move_plan(&self, id:&str, facts:&crate::winmodel::Facts, allow_snap:bool) -> Option<Value> {
+        let state=self.windows.read();let window=state.window(id)?;
+        if window.fullscreen() || state.overview_place(id).is_some() {return None;}
+        let frame=self.frames.get(id)?;
+        let (node,inset)=Self::grab_binding(frame,&window,&state)?;
+        let raw=window.frame();
+        if ![raw.x,raw.y,raw.w,raw.h].iter().all(|v|v.is_finite()) {return None;}
+        let area=facts.work(facts.display_for(raw))?;
+        let (min_w,min_h)=facts.grab_min_size(window.app())?;
+        let mut opts=json!({"inset":inset,"minW":min_w,"minH":min_h,"minTop":area.y,"areas":facts.grab_areas()});
+        if facts.grab_snap() && allow_snap {opts["snap"]=json!(facts.grab_displays());}
+        if let Some((w,h))=window.grab_detach_size()? {opts["detach"]=json!({"w":w+2.*inset as f64,"h":h+2.*inset as f64});}
+        let visible=if window.maximized() {area} else {raw};
+        Some(json!({"node":node,"opts":opts,"raw":raw.to_value(),"frame":visible.to_value(),"maximized":window.maximized(),"revision":window.revision()}))
+    }
     fn grab_binding(frame:&Frame, window:&crate::winmodel::Window<'_>, state:&WindowState) -> Option<(i32,i32)> {
         if !Self::valid(frame.binding) { return None; }
         let node=scene::parent(frame.binding.node);
         scene::generation(node)?;
-        let inset=if frame.native_grips && !window.maximized() && state.overview_place(window.id()).is_none() {6} else {0};
+        let inset=if (frame.resizable || frame.native_grips) && !window.maximized() && state.overview_place(window.id()).is_none() {6} else {0};
         Some((node,inset))
     }
     /// Binds a window's node (0 unbinds it) and paints it.
