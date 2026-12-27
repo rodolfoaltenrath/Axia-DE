@@ -236,7 +236,9 @@ impl Frames {
             if links.len()>8 { links.drain(..links.len()-8); }
         }
         if !links.is_empty() { options["links"]=json!(links); options["area"]=area.to_value(); }
-        Some(json!({"node":binding.0,"opts":options,"frame":rect.to_value()}))
+        let windows:Vec<_>=state.windows().map(|w|json!({"id":w.id(),"rev":w.revision()})).collect();
+        Some(json!({"node":binding.0,"opts":options,"frame":rect.to_value(),
+            "windows":windows,"active":state.active_desktop(),"overview":state.overview()}))
     }
     fn grab_binding(frame:&Frame, window:&crate::winmodel::Window<'_>, state:&WindowState) -> Option<(i32,i32)> {
         if !Self::valid(frame.binding) { return None; }

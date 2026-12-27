@@ -11,7 +11,7 @@ fn native_resize_plans_match_the_compatibility_adapter() {
         let mut captures=Vec::new();
         for variant in ["native","legacy"] {
             let report=ui::run_ui(repo,"window_resize_plan",&DRIVER.replace("@VARIANT@",variant),mode,1000,"resize-plan.png");
-            for flag in ["drawn","snapped","correctPath","updated","completed","staleFallback","saved"] {
+            for flag in ["drawn","snapped","correctPath","updated","completed","staleFallback","reentrantFacts","reentrantWindows","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
             captures.push(report["plans"].clone());
@@ -24,7 +24,7 @@ const DRIVER:&str=r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';
 import {Window} from '@ROOT@/themes/default/components/Window.jsx';
-import {configureWindows,wm,useWindows,getApp,beginNativeResize} from '@ROOT@/sdk/windows.js';
+import {configureWindows,wm,useWindows,getApp,beginNativeResize,windowViews} from '@ROOT@/sdk/windows.js';
 import {settings,useSettings} from '@ROOT@/sdk/settings.js';
 import {ThemeProvider} from '@ROOT@/sdk/theme.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
@@ -64,8 +64,18 @@ async function run(){
  acceptGrab=false;
  const before=fallbackCalls;beginNativeResize(one,8,{node:-123,frame:wm.frame(wm.get(one)),opts:{inset:6}});
  const staleFallback=fallbackCalls===before+1;
+ wm.focus(two);await sleep(100);
+ let ranFacts=false;const stopFacts=windowViews.subscribe(()=>{if(!ranFacts&&wm.focused()===one){ranFacts=true;configure([320,180],[280,170]);}});
+ const oldFallback=fallbackCalls;const firstCount=raw.length;
+ const next=wm.frame(wm.get(one));press(next.x-3,next.y+100);stopFacts();
+ const reentrantFacts=ranFacts&&fallbackCalls===oldFallback+1&&raw[firstCount]?.opts?.minW===320;
+ wm.focus(two);await sleep(100);
+ let ranWindows=false;const stopWindows=windowViews.subscribe(()=>{if(!ranWindows&&wm.focused()===one){ranWindows=true;wm.minimize(two);}});
+ const oldFallback2=fallbackCalls;const secondCount=raw.length;
+ press(next.x-3,next.y+100);stopWindows();
+ const reentrantWindows=ranWindows&&fallbackCalls===oldFallback2+1&&!raw[secondCount]?.opts?.links?.length;
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
- console.log('window_resize_plan-observation '+JSON.stringify({drawn:!!drawn,snapped,correctPath,updated,completed,staleFallback,plans,saved:!!saved?.ok}));
+ console.log('window_resize_plan-observation '+JSON.stringify({drawn:!!drawn,snapped,correctPath,updated,completed,staleFallback,reentrantFacts,reentrantWindows,plans,saved:!!saved?.ok,debug:{ranFacts,ranWindows,oldFallback,oldFallback2,fallbackCalls,firstCount,secondCount,afterFirst:raw[firstCount],afterSecond:raw[secondCount],focus:wm.focused(),next}}));
 }
 setTimeout(()=>run().catch(error=>console.error('resize plan: '+(error.stack||error))),200);
 "#;

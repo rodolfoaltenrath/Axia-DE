@@ -223,7 +223,10 @@ impl Service {
     pub(crate) fn resize_plan(&self, id:&str) -> Option<Value> {
         let (source,facts)=self.theme_facts.as_ref()?;
         if source["displays"].as_array()?.len()!=facts.grab_areas().len() { return None; }
-        self.frames.as_ref()?.resize_plan(id,facts)
+        let revision=source["resizeRevision"].as_u64()?;
+        let mut plan=self.frames.as_ref()?.resize_plan(id,facts)?;
+        plan["factsRevision"]=json!(revision);
+        Some(plan)
     }
     pub(crate) fn assist_effects(&mut self, session: &mut Session, metadata: &Value) -> Vec<Value> {
         self.assist_dirty = false;

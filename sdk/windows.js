@@ -105,6 +105,8 @@ export const windowViews = createStore({ ...NO_VIEWS, sets: { hidden: new Set(),
 
 const mirror = new Map();           // id → the window object last received
 const revs = new Map();             // id → its revision
+let nativeResizeFactsRevision = 0;
+let nativeResizeFactsText = '';
 const rect = (r) => ({ x: r.x, y: r.y, w: r.w, h: r.h });
 // What the rules need that only this side knows: the displays with the theme's work areas (in
 // lord.screen's order: an index into it names a display), the open apps' sizes, and whether the theme snaps.
@@ -120,7 +122,11 @@ function facts() {
 // keyboard events. Native input and Overview reuse them between updates.
 export function syncNativeSnapFacts() {
   if (typeof __AXIA_APP_HOST__ !== 'undefined' && __AXIA_APP_HOST__) return;
-  try { lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, nativeAssist: assistHookNative && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: facts() })); } catch (e) { /* old hosts keep the JS path */ }
+  try {
+    const current = facts(), text = JSON.stringify(current);
+    if (text !== nativeResizeFactsText) { nativeResizeFactsText = text; nativeResizeFactsRevision++; }
+    lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, nativeAssist: assistHookNative && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: { ...current, resizeRevision: nativeResizeFactsRevision } }));
+  } catch (e) { /* old hosts keep the JS path */ }
 }
 // A changed window comes as a new object, but its parts that didn't change (args, restore, pip…) keep
 // the objects they had: an app's AppHost and effects see a new `args` only when its content changed.
@@ -386,7 +392,11 @@ function beginGrab(id, edges) {
 export function beginNativeResize(id, edges, plan) {
   const w = mirror.get(id), f = frameNodes.get(id), opts = plan?.opts, start = plan?.frame;
   const links = Array.isArray(opts?.links) ? opts.links : [];
+  const current = windows.get(), stamp = plan?.windows;
   if (!w || !f || w.maximized || w.fullscreen || !lord.wm || !opts || !start || f.node !== plan.node || f.inset !== opts.inset
+    || plan.factsRevision !== nativeResizeFactsRevision || plan.active !== activeDesktop.get() || plan.overview !== overviewOn.get()
+    || !Array.isArray(stamp) || stamp.length !== current.length
+    || stamp.some((entry, i) => entry.id !== current[i].id || entry.rev !== revs.get(entry.id))
     || ['x', 'y', 'w', 'h'].some((key) => w[key] !== start[key])
     || links.some((link) => { const binding = frameNodes.get(link.id); return !binding || binding.node !== link.node || binding.inset !== link.inset; }))
     return wm.beginResize(id, edges);

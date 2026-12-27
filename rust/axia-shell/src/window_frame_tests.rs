@@ -193,7 +193,7 @@ fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
     let facts=json!({"displays":[
         {"id":2,"x":-1000,"y":0,"w":1000,"h":800,"work":{"x":-1000,"y":20,"w":1000,"h":780}},
         {"id":1,"x":0,"y":0,"w":1000,"h":800,"main":true,"work":{"x":0,"y":30,"w":1000,"h":700}}],
-        "apps":{"notes":{"minSize":[200,140]},"files":{"minSize":[350,200]}},"snap":true});
+        "apps":{"notes":{"minSize":[200,140]},"files":{"minSize":[350,200]}},"snap":true,"resizeRevision":17});
     service.borrow_mut().bind_settings(home.to_str().unwrap());
     service.borrow_mut().theme_facts(&facts,true);
     let make_node=|| {let outer=scene::create(scene::VIEW);let inner=scene::create(scene::VIEW);
@@ -207,6 +207,10 @@ fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
     }
     let plan=service.borrow().resize_plan("left").unwrap();
     assert_eq!(plan["node"],left);
+    assert_eq!(plan["factsRevision"],17);
+    assert_eq!(plan["active"],1);
+    assert_eq!(plan["overview"],false);
+    assert_eq!(plan["windows"].as_array().unwrap().len(),3);
     assert_eq!(plan["frame"],json!({"x":0,"y":30,"w":500,"h":700}));
     assert_eq!(plan["opts"],json!({"inset":6,"minW":200.,"minH":140.,"minTop":30.,
         "areas":[{"x":-1000.,"w":1000.,"y":20.},{"x":0.,"w":1000.,"y":30.}],
