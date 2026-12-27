@@ -14,7 +14,7 @@
 import { createElement as h, useLayoutEffect, useRef } from 'react';
 import { View } from '@lordos/runtime';
 import { useStore } from './store.js';
-import { wm, fxNodes, windowViews } from './windows.js';
+import { wm, fxNodes, windowViews, nativeFrameGeometry } from './windows.js';
 import { OverviewPlaceholder, useOverviewPlace } from './overview.jsx';
 import { useTheme, nativeShellPalette } from './theme.js';
 import { nativeWallpaperCatalog } from './wallpapers.js';
@@ -58,11 +58,14 @@ export function WindowShell({ win, style, frame = null, frameStyle = null, child
   const nativeVisibility = !!painted && !!lord.windowList?.frameVisibility?.();
   const nativeGrips = !!painted && !!lord.windowList?.frameGrips?.();
   const nativeOverviewInput = !!painted && !!lord.windowList?.frameOverviewInput?.();
+  const geometryReady = useStore(nativeFrameGeometry);
+  const hasOffsets = style && ['left','top','right','bottom'].some((key) => Object.prototype.hasOwnProperty.call(style,key));
+  const nativeGeometry = !!painted && geometryReady && !hasOffsets;
   const here = useStore(windowViews, (v) => nativeVisibility || !v.sets.parked.has(win.id));
   const m = resizable && !win.maximized && !tv ? WINDOW_EDGE : 0;
   const inner = useRef(null), binding = useRef({ node: 0, plan: 0 });
   const plan = useRef(0);
-  plan.current = frame ? planOf(frame) | (nativePlaceholder ? 8 : 0) | (nativeVisibility ? 16 : 0) | (leaving ? 32 : 0) | (nativeGrips && resizable ? 64 : 0) | (nativeOverviewInput ? 128 : 0) : 0;
+  plan.current = frame ? planOf(frame) | (nativePlaceholder ? 8 : 0) | (nativeVisibility ? 16 : 0) | (leaving ? 32 : 0) | (nativeGrips && resizable ? 64 : 0) | (nativeOverviewInput ? 128 : 0) | (nativeGeometry ? 256 : 0) | (resizable ? 512 : 0) : 0;
   const currentPlan = plan.current;
   if (!inner.current) inner.current = (n) => {
     binding.current.node = n?.id || 0;
@@ -77,8 +80,8 @@ export function WindowShell({ win, style, frame = null, frameStyle = null, child
   const place = tv ? { transform: `translate(${tv.x - geo.x}px, ${tv.y - geo.y}px) scale(${tv.scale})`, transformOrigin: 'left top' } : null;
   return (
     <View ref={wm.frameRef(win.id, m)} onMouseDown={tv ? undefined : onMouseDown}
-      style={{ position: 'absolute', left: geo.x - m, top: geo.y - m, width: geo.w + 2 * m, height: geo.h + 2 * m, ...(nativeVisibility ? null : { display: here && (!win.minimized || tv || leaving) ? 'flex' : 'none' }), ...(!nativeOverviewInput && tv ? { pointerEvents: 'box-none' } : null) }}>
-      <View ref={inner.current} style={{ position: 'absolute', left: m, top: m, right: m, bottom: m, ...(painted ? null : frameStyle), ...style, ...(!painted && win.maximized && !win.fullscreen ? MAXIMIZED_CORNERS : null), ...(painted ? null : place) }}>
+      style={{ position: 'absolute', ...(nativeGeometry ? null : { left: geo.x - m, top: geo.y - m, width: geo.w + 2 * m, height: geo.h + 2 * m }), ...(nativeVisibility ? null : { display: here && (!win.minimized || tv || leaving) ? 'flex' : 'none' }), ...(!nativeOverviewInput && tv ? { pointerEvents: 'box-none' } : null) }}>
+      <View ref={inner.current} style={{ position: 'absolute', ...(nativeGeometry ? null : { left: m, top: m, right: m, bottom: m }), ...(painted ? null : frameStyle), ...style, ...(!painted && win.maximized && !win.fullscreen ? MAXIMIZED_CORNERS : null), ...(painted ? null : place) }}>
         {tv ? h(OverviewPlaceholder, { win, scale: tv.scale, resident: !!painted && nativePlaceholder }) : null}
         {children}
       </View>

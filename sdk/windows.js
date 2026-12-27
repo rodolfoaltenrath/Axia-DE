@@ -34,6 +34,7 @@ let area = { x: 0, y: 0, w: screen.width, h: screen.height };
 let chrome = { w: 0, h: 0 };
 // Themes opt in when they refresh configureWindows whenever their work area changes.
 let nativeSnap = false;
+export const nativeFrameGeometry = createStore(false);
 // The display under the pointer: new windows open there.
 const pointer = { x: -1, y: -1 };
 addListener('pointermove', (e) => { pointer.x = e.x; pointer.y = e.y; });
@@ -125,8 +126,9 @@ export function syncNativeSnapFacts() {
   try {
     const current = facts(), text = JSON.stringify(current);
     if (text !== nativeResizeFactsText) { nativeResizeFactsText = text; nativeResizeFactsRevision++; }
-    lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, nativeAssist: assistHookNative && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: { ...current, resizeRevision: nativeResizeFactsRevision } }));
-  } catch (e) { /* old hosts keep the JS path */ }
+    const reply = lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, nativeAssist: assistHookNative && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: { ...current, resizeRevision: nativeResizeFactsRevision } }));
+    nativeFrameGeometry.set(!!nativeSnap && reply?.ok === true && !!lord.windowList?.frameGeometry?.());
+  } catch (e) { nativeFrameGeometry.set(false); /* old hosts keep the JS path */ }
 }
 // A changed window comes as a new object, but its parts that didn't change (args, restore, pip…) keep
 // the objects they had: an app's AppHost and effects see a new `args` only when its content changed.

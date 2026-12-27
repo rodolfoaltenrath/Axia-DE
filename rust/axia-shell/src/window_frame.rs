@@ -164,10 +164,13 @@ struct Frame {
     leaving: bool,
     native_grips: bool,
     native_overview_input: bool,
+    native_geometry: bool,
+    resizable: bool,
     grips: Option<Grips>,
     outer: Option<Binding>,
     visible: Option<bool>,
     overview_input: Option<bool>,
+    outer_geometry: Option<(f64,f64,f64,f64)>,
     placeholder: Option<PlaceholderMount>,
     applied: style::Props,
 }
@@ -189,19 +192,24 @@ pub struct Frames {
     grip_owner: Option<crate::winmodel::WeakSession>,
     projection: Reader<Option<Value>>,
     projection_changes: Subscription,
+    geometry: Reader<Option<Value>>,
+    geometry_changes: Subscription,
+    geometry_cache: Option<crate::winmodel::Facts>,
     frames: BTreeMap<String, Frame>,
     /// What changed since the frames were last painted: a window, the focus, the profile.
     dirty: bool,
 }
 
 impl Frames {
-    pub fn new(windows: Reader<WindowState>, home: &str, projection: Reader<Option<Value>>) -> Self {
+    pub fn new(windows: Reader<WindowState>, home: &str, projection: Reader<Option<Value>>, geometry: Reader<Option<Value>>) -> Self {
         let projection_changes = projection.subscribe();
+        let geometry_changes = geometry.subscribe();
+        let geometry_cache=geometry.read().as_ref().map(crate::winmodel::Facts::from_value);
         Self {
             windows,
             shell: crate::native_style::appearance::Source::new_shell(home),
             app: crate::native_style::appearance::Source::new(home),
-            home: home.to_owned(), grip_owner:None, projection, projection_changes,
+            home: home.to_owned(), grip_owner:None, projection, projection_changes, geometry, geometry_changes, geometry_cache,
             frames: BTreeMap::new(),
             dirty: true,
         }
@@ -250,7 +258,7 @@ impl Frames {
         Some((node,inset))
     }
     /// Binds a window's node (0 unbinds it) and paints it.
-    pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool, native_visibility: bool, leaving: bool, native_grips: bool, native_overview_input: bool) -> bool {
+    pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool, native_visibility: bool, leaving: bool, native_grips: bool, native_overview_input: bool, native_geometry: bool, resizable: bool) -> bool {
         if let Some(old)=self.frames.remove(id) {
             let new_parent=if node>0 {scene::parent(node)} else {0};
             if old.native_overview_input && old.overview_input==Some(true) {
@@ -268,7 +276,7 @@ impl Frames {
         }
         let parent = scene::parent(node);
         let outer = scene::generation(parent).map(|generation|Binding {node:parent,generation});
-        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, native_placeholder, native_visibility, leaving, native_grips, native_overview_input, grips:None, outer, visible: None, overview_input: None, placeholder: None, applied: style::Props::new() });
+        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, native_placeholder, native_visibility, leaving, native_grips, native_overview_input, native_geometry, resizable, grips:None, outer, visible: None, overview_input: None, outer_geometry:None, placeholder: None, applied: style::Props::new() });
         self.dirty = true;
         self.paint();
         true
@@ -277,7 +285,9 @@ impl Frames {
     pub fn paint(&mut self) {
         let (shell_changed, app_changed) = (self.shell.pending(), self.app.pending());
         let projection_changed = self.projection_changes.take().is_some();
-        self.dirty |= shell_changed || app_changed || projection_changed;
+        let geometry_changed=self.geometry_changes.take().is_some();
+        if geometry_changed {self.geometry_cache=self.geometry.read().as_ref().map(crate::winmodel::Facts::from_value);}
+        self.dirty |= shell_changed || app_changed || projection_changed || geometry_changed;
         if !self.dirty || self.frames.is_empty() {
             return;
         }
@@ -285,6 +295,7 @@ impl Frames {
         let (shell, app) = (self.shell.current(), self.app.current());
         let state = self.windows.read();
         let projection = self.projection.read();
+        let geometry = self.geometry_cache.as_ref();
         let focused = state.focused_window().map(str::to_owned);
         self.frames.retain(|id, frame| Self::valid(frame.binding) && state.windows().any(|w| w.id() == id));
         for (id, frame) in &mut self.frames {
@@ -295,7 +306,7 @@ impl Frames {
             if wants_grips && frame.grips.is_none() {
                 frame.grips = create_grips(outer_node,id,self.grip_owner.as_ref().unwrap().clone());
             }
-            if frame.native_visibility || frame.native_overview_input {
+            if frame.native_visibility || frame.native_overview_input || frame.native_geometry {
                 let parent = scene::parent(frame.binding.node);
                 let outer = scene::generation(parent).map(|generation|Binding {node:parent,generation});
                 if frame.outer.map(|binding|(binding.node,binding.generation)) != outer.map(|binding|(binding.node,binding.generation)) {
@@ -307,6 +318,7 @@ impl Frames {
                     frame.outer = outer;
                     frame.visible = None;
                     frame.overview_input = None;
+                    frame.outer_geometry = None;
                 }
             }
             if frame.native_visibility {
@@ -333,6 +345,22 @@ impl Frames {
             let files_chrome = if window.app() == "files" { &args["nativeChrome"] } else { &Value::Null };
             let mut look = style_of(frame.plan, truthy(&args["csd"]), focused.as_deref() == Some(id.as_str()),
                 window.maximized(), window.fullscreen(), &shell, &app, files_chrome);
+            if frame.native_geometry {
+                let margin=if frame.resizable && !window.maximized() && state.overview_place(id).is_none() {6.} else {0.};
+                look["left"]=json!(margin);look["top"]=json!(margin);look["right"]=json!(margin);look["bottom"]=json!(margin);
+                if let Some(facts)=geometry {
+                    let mut rect=window.frame();
+                    if window.maximized() { if let Some(work)=facts.work(facts.display_for(rect)) {rect=work;} }
+                    let outer=(rect.x-margin,rect.y-margin,rect.w+2.*margin,rect.h+2.*margin);
+                    if frame.outer_geometry!=Some(outer) {
+                        if let Some(binding)=frame.outer {
+                            let vals=[scene::Prop::Num(outer.0),scene::Prop::Num(outer.1),scene::Prop::Num(outer.2),scene::Prop::Num(outer.3)];
+                            scene::set_style(binding.node,&[("left",Some(&vals[0])),("top",Some(&vals[1])),("width",Some(&vals[2])),("height",Some(&vals[3]))]);
+                            frame.outer_geometry=Some(outer);
+                        }
+                    }
+                }
+            }
             // the Overview draws the window smaller, from its top left corner
             if let Some(place) = state.overview_place(id) {
                 look["transform"] = json!(format!("translate({}px, {}px) scale({})", place.dx, place.dy, place.scale));
@@ -373,7 +401,7 @@ impl Frames {
     }
     /// Whether the windows or the profile moved since the frames were painted.
     pub fn pending(&self) -> bool {
-        !self.frames.is_empty() && (self.dirty || self.projection_changes.pending() || self.shell.pending() || self.app.pending())
+        !self.frames.is_empty() && (self.dirty || self.projection_changes.pending() || self.geometry_changes.pending() || self.shell.pending() || self.app.pending())
     }
     /// A window or the focus changed.
     pub fn touch(&mut self) {

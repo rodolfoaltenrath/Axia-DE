@@ -78,6 +78,11 @@ static JSValue f_frame_overview_input(JSContext *c, JSValueConst self, int argc,
     AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
     return s ? JS_NewBool(c, axia_windows_frame_overview_input(s)) : JS_EXCEPTION;
 }
+static JSValue f_frame_geometry(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)argc; (void)argv;
+    AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
+    return s ? JS_NewBool(c, axia_windows_frame_geometry(s)) : JS_EXCEPTION;
+}
 static JSValue f_begin_frame_resize(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
     AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
     if (!s) return JS_EXCEPTION;
@@ -106,6 +111,7 @@ void js_windows_register(JSContext *c, JSValue lord) {
     JS_SetPropertyStr(c, o, "frameVisibility", JS_NewCFunction(c, f_frame_visibility, "frameVisibility", 0));
     JS_SetPropertyStr(c, o, "frameGrips", JS_NewCFunction(c, f_frame_grips, "frameGrips", 0));
     JS_SetPropertyStr(c, o, "frameOverviewInput", JS_NewCFunction(c, f_frame_overview_input, "frameOverviewInput", 0));
+    JS_SetPropertyStr(c, o, "frameGeometry", JS_NewCFunction(c, f_frame_geometry, "frameGeometry", 0));
     JS_SetPropertyStr(c, o, "beginFrameResize", JS_NewCFunction(c, f_begin_frame_resize, "beginFrameResize", 2));
     JS_SetPropertyStr(c, lord, "windowList", o);
 }

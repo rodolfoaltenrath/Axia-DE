@@ -24,6 +24,7 @@ pub struct Service {
     assist_generation: u64,
     assist_dirty: bool,
     theme_facts: Option<(Value, crate::winmodel::Facts)>,
+    geometry_facts: Store<Option<Value>>,
     theme_dirty: bool,
     pending_resize: Option<(String,Value)>,
 }
@@ -66,6 +67,7 @@ impl Service {
             assist_generation: 0,
             assist_dirty: false,
             theme_facts: None,
+            geometry_facts: Store::default(),
             theme_dirty: false,
             pending_resize: None,
         }
@@ -78,7 +80,7 @@ impl Service {
         let locale = crate::locale::reader(&home, &crate::native_view::resource_roots().0);
         let locale_changes = locale.subscribe();
         self.locale = Some((locale, locale_changes));
-        self.frames = Some(crate::window_frame::Frames::new(self.windows.clone(), &home, self.chrome.reader()));
+        self.frames = Some(crate::window_frame::Frames::new(self.windows.clone(), &home, self.chrome.reader(),self.geometry_facts.reader()));
         self.settings = Some((home, reader, changes));
     }
     /// What the Overview shows now (overview_model.rs): the windows, the apps (`metadata`: the shell's
@@ -212,6 +214,9 @@ impl Service {
         }
     }
     pub(crate) fn theme_facts(&mut self, facts: &Value, enabled: bool) {
+        let geometry_valid=facts["displays"].as_array().is_some_and(|displays|!displays.is_empty() && displays.len()<=16
+            && displays.iter().all(|d|crate::winmodel::Rect::from_value(d).is_some() && crate::winmodel::Rect::from_value(&d["work"]).is_some()));
+        self.geometry_facts.set(geometry_valid.then(||json!({"displays":facts["displays"]})));
         let valid = enabled && facts["displays"].as_array().is_some_and(|v| !v.is_empty() && v.len() <= 16)
             && facts["apps"].as_object().is_some_and(|v| v.len() <= 4096);
         let changed = if valid { self.theme_facts.as_ref().is_none_or(|(old,_)| old != facts) }
@@ -222,6 +227,7 @@ impl Service {
         }
         self.assist_facts(facts);
     }
+    pub(crate) fn has_frame_geometry(&self) -> bool { self.frames.is_some() && self.geometry_facts.read().is_some() }
     pub(crate) fn resize_plan(&self, id:&str) -> Option<Value> {
         let (source,facts)=self.theme_facts.as_ref()?;
         if source["displays"].as_array()?.len()!=facts.grab_areas().len() { return None; }

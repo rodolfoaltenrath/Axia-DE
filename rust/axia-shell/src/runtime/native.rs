@@ -54,6 +54,10 @@ pub(crate) fn test_display_none(id: i32) -> Option<bool> {
 pub(crate) fn test_pointer_mode(id: i32) -> Option<u8> {
     unsafe { with_scene(|s, _| s.node(id as usize).map(|node|node.s.pointer_none)) }
 }
+#[cfg(test)]
+pub(crate) fn test_box_style(id: i32) -> Option<(f32,f32,f32,f32)> {
+    unsafe { with_scene(|s, _| s.node(id as usize).map(|node|(node.s.pos[0].v,node.s.pos[1].v,node.s.width.v,node.s.height.v))) }
+}
 pub(crate) fn animation_props(id: i32) -> Option<crate::anim::AnimProps> {
     unsafe { with_scene(|s, _| {
         let n=s.node(id as usize)?;

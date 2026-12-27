@@ -91,7 +91,7 @@ fn native_visibility_tracks_desktops_overview_and_the_minimize_animation() {
     let home = std::env::temp_dir().join(format!("axia-frame-visibility-{}",std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     service.borrow_mut().bind_settings(home.to_str().unwrap());
-    let bind = |leaving| assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",inner,Plan::default(),false,true,leaving,false,false));
+    let bind = |leaving| assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",inner,Plan::default(),false,true,leaving,false,false,false,false));
     let paint = || { let mut service=service.borrow_mut(); let frames=service.frames.as_mut().unwrap(); frames.touch(); frames.paint(); };
     bind(false);
     assert_eq!(scene::test_display_none(outer),Some(false));
@@ -131,7 +131,7 @@ fn native_overview_input_follows_places_and_reparenting() {
     let home=std::env::temp_dir().join(format!("axia-frame-input-{}",std::process::id()));
     std::fs::create_dir_all(&home).unwrap();service.borrow_mut().bind_settings(home.to_str().unwrap());
     let paint=|| {let mut service=service.borrow_mut();let frames=service.frames.as_mut().unwrap();frames.touch();frames.paint();};
-    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",inner,Plan::default(),false,false,false,false,true));
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",inner,Plan::default(),false,false,false,false,true,false,false));
     assert_eq!(scene::test_pointer_mode(outer),Some(0));
     session.call("setPlaces",&[json!({}),json!({"notes":{"dx":20,"dy":30,"scale":0.5}})]).unwrap();paint();
     assert_eq!(scene::test_pointer_mode(outer),Some(2),"the Overview passes through the outer box");
@@ -141,8 +141,50 @@ fn native_overview_input_follows_places_and_reparenting() {
     session.call("setPlaces",&[json!({}),json!({})]).unwrap();paint();
     assert_eq!(scene::test_pointer_mode(replacement),Some(0),"closing the Overview restores normal hit testing");
     session.call("setPlaces",&[json!({}),json!({"notes":{"dx":20,"dy":30,"scale":0.5}})]).unwrap();paint();
-    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",0,Plan::default(),false,false,false,false,false));
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",0,Plan::default(),false,false,false,false,false,false,false));
     assert_eq!(scene::test_pointer_mode(replacement),Some(0),"unbinding restores the former parent");
+    scene::destroy(root);let _=std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn native_geometry_tracks_window_work_area_and_overview() {
+    let root=scene::create(scene::VIEW);let outer=scene::create(scene::VIEW);let inner=scene::create(scene::VIEW);
+    assert!(scene::insert(root,outer,0));assert!(scene::insert(outer,inner,0));
+    let mut session=crate::winmodel::Session::default();
+    session.debug_load(&[json!({"id":"notes","app":"notes","x":100,"y":80,"w":400,"h":300,"desktop":1})]);
+    let service=session.desktop_service();let home=std::env::temp_dir().join(format!("axia-frame-geometry-{}",std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();service.borrow_mut().bind_settings(home.to_str().unwrap());
+    let facts=json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":800,"work":{"x":10,"y":28,"w":980,"h":700}}],"apps":{}});
+    service.borrow_mut().theme_facts(&facts,true);
+    assert!(service.borrow().has_frame_geometry());
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",inner,Plan::default(),false,false,false,false,false,true,true));
+    let paint=|| {let mut service=service.borrow_mut();let frames=service.frames.as_mut().unwrap();frames.touch();frames.paint();};
+    assert_eq!(scene::test_box_style(outer),Some((94.,74.,412.,312.)));
+    session.call("setPlaces",&[facts.clone(),json!({"notes":{"dx":50,"dy":20,"scale":0.5}})]).unwrap();paint();
+    assert_eq!(scene::test_box_style(outer),Some((100.,80.,400.,300.)));
+    session.call("setPlaces",&[facts.clone(),json!({})]).unwrap();
+    session.call("toggleMaximize",&[facts.clone(),json!("notes")]).unwrap();paint();
+    assert_eq!(scene::test_box_style(outer),Some((10.,28.,980.,700.)));
+    let mut updated=facts.clone();updated["displays"][0]["work"]["y"]=json!(40);updated["displays"][0]["work"]["h"]=json!(650);
+    service.borrow_mut().theme_facts(&updated,false);
+    {let mut service=service.borrow_mut();service.frames.as_mut().unwrap().paint();}
+    assert_eq!(scene::test_box_style(outer),Some((10.,40.,980.,650.)),"work-area changes update even without snap");
+    assert!(service.borrow().has_frame_geometry());
+    updated["displays"].as_array_mut().unwrap().push(json!({"id":2,"x":-1000,"y":0,"w":1000,"h":800,
+        "work":{"x":-990,"y":25,"w":980,"h":730}}));
+    service.borrow_mut().theme_facts(&updated,true);
+    session.call("toggleMaximize",&[updated.clone(),json!("notes")]).unwrap();
+    session.call("setFrame",&[updated.clone(),json!("notes"),json!({"x":-800,"y":100,"w":400,"h":300})]).unwrap();
+    session.call("toggleMaximize",&[updated.clone(),json!("notes")]).unwrap();paint();
+    assert_eq!(scene::test_box_style(outer),Some((-990.,25.,980.,730.)),"maximized windows use their own monitor's work area");
+    session.call("toggleMaximize",&[updated.clone(),json!("notes")]).unwrap();
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",inner,Plan::default(),false,false,false,false,false,true,false));
+    assert_eq!(scene::test_box_style(outer),Some((-800.,100.,400.,300.)),"non-resizable frames have no invisible margin");
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("notes",inner,Plan::default(),false,false,false,false,false,true,true));
+    service.borrow_mut().theme_facts(&json!({"displays":[]}),false);
+    assert!(!service.borrow().has_frame_geometry(),"invalid facts return ownership to the theme");
+    {let mut service=service.borrow_mut();service.frames.as_mut().unwrap().paint();}
+    assert_eq!(scene::test_box_style(inner).map(|v|(v.0,v.1)),Some((6.,6.)),"inner margins remain stable until the theme takes over");
     scene::destroy(root);let _=std::fs::remove_dir_all(home);
 }
 
@@ -166,7 +208,7 @@ fn resize_zones_belong_to_the_frame_and_revalidate_the_window() {
         let mut service=service.borrow_mut();
         let frames=service.frames.as_mut().unwrap();
         frames.set_grip_owner(session.downgrade());
-        assert!(frames.bind("notes",inner,Plan::default(),false,false,false,true,false));
+        assert!(frames.bind("notes",inner,Plan::default(),false,false,false,true,false,false,false));
     }
     let _ = session.take_service_effects();
     let first=scene::next_sibling(inner);
@@ -197,7 +239,7 @@ fn resize_zones_belong_to_the_frame_and_revalidate_the_window() {
     assert_eq!(scene::next_sibling(inner),0,"Overview windows have no resize zones");
     session.call("setPlaces",&[json!({}),json!({})]).unwrap();
     { let mut service=service.borrow_mut(); let frames=service.frames.as_mut().unwrap(); frames.touch(); frames.paint();
-      assert!(frames.bind("notes",inner,Plan::default(),false,false,false,false,false)); }
+      assert!(frames.bind("notes",inner,Plan::default(),false,false,false,false,false,false,false)); }
     assert_eq!(scene::next_sibling(inner),0,"non-resizable windows have no resize zones");
     scene::destroy(root);
     let _=std::fs::remove_dir_all(home);
@@ -226,9 +268,9 @@ fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
     let (left,left_inner)=make_node();let (right,right_inner)=make_node();
     {
         let mut service=service.borrow_mut();let frames=service.frames.as_mut().unwrap();
-        assert!(frames.bind("left",left_inner,Plan::default(),false,false,false,true,false));
+        assert!(frames.bind("left",left_inner,Plan::default(),false,false,false,true,false,false,false));
         assert!(frames.resize_plan("left",&crate::winmodel::Facts::from_value(&facts)).is_none(),"missing linked binding falls back");
-        assert!(frames.bind("right",right_inner,Plan::default(),false,false,false,true,false));
+        assert!(frames.bind("right",right_inner,Plan::default(),false,false,false,true,false,false,false));
     }
     let plan=service.borrow().resize_plan("left").unwrap();
     assert_eq!(plan["node"],left);
@@ -275,7 +317,7 @@ fn native_placeholder_is_owned_by_the_bound_frame_and_keeps_siblings() {
     let facts = json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":28,"w":1000,"h":600}}],"apps":{},"snap":true});
     let metadata = json!({"registry":[],"catalog":[]});
     service.borrow_mut().theme_facts(&facts,true);
-    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",frame_node,Plan::default(),true,false,false,false,false));
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",frame_node,Plan::default(),true,false,false,false,false,false,false));
     session.call("overviewOpen",&[json!({}),Value::Null]).unwrap();
     let projection = service.borrow_mut().overview_now(&mut session,&metadata);
     assert_eq!(projection["nativePlaceholderResident"],true);
@@ -295,7 +337,7 @@ fn native_placeholder_is_owned_by_the_bound_frame_and_keeps_siblings() {
     service.borrow_mut().effects();
     assert_eq!(service.borrow().frames.as_ref().unwrap().placeholder_status("linux#7")["handle"],0);
     assert_eq!(scene::first_child(frame_node),sibling);
-    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",0,Plan::default(),false,false,false,false,false));
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("linux#7",0,Plan::default(),false,false,false,false,false,false,false));
     scene::destroy(root);
     let _ = std::fs::remove_dir_all(home);
 }
