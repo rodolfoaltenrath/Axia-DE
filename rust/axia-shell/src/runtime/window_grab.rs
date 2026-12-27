@@ -1116,6 +1116,22 @@ mod tests {
             assert_eq!(axia_grab_finish_session(&finished),1);
             let frame=moving_owner.reader().read().window("window").unwrap().frame();
             assert_eq!((frame.x,frame.y),(140.,130.));
+            assert!(service.borrow_mut().frames.as_mut().unwrap().bind("window",inner,crate::window_frame::Plan::default(),false,false,false,true,false,false,true));
+            service.borrow_mut().set_atomic_resize(true);
+            let plan=service.borrow_mut().prepare_resize("window").unwrap();
+            let stamp=serde_json::json!({"node":plan["node"],"inset":plan["opts"]["inset"],"factsRevision":plan["factsRevision"],
+                "active":plan["active"],"overview":plan["overview"],"frame":plan["frame"],"windows":plan["windows"],
+                "bindings":[{"id":"window","node":plan["node"],"inset":plan["opts"]["inset"]}]}).to_string();
+            grab_note_pointer(420.,200.,1);
+            let reply=crate::winmodel::axia_windows_start_frame_resize(&moving_owner,win.as_ptr(),8,stamp.as_ptr().cast(),stamp.len());
+            assert!(!reply.is_null());
+            let result:serde_json::Value=serde_json::from_slice(std::ffi::CStr::from_ptr(reply).to_bytes()).unwrap();
+            crate::winmodel::axia_winmodel_free(reply);
+            assert_eq!(result["node"],id);assert_eq!(result["links"],serde_json::json!([]));
+            grab_motion(430.,200.);grab_note_pointer(430.,200.,0);
+            let mut resized=End::default();assert_eq!(grab_finish(&mut resized),1);grab_restore();
+            assert_eq!(axia_grab_finish_session(&resized),1);
+            assert_eq!(moving_owner.reader().read().window("window").unwrap().frame().w,330.);
             let _=std::fs::remove_dir_all(home);
             let resize=serde_json::json!({"node":id,"frame":{"x":100,"y":100,"w":320,"h":240},"opts":{"inset":6,"minW":160,"minH":100,"minTop":28,"areas":[]}});
             let mut owner=crate::winmodel::Session::default();

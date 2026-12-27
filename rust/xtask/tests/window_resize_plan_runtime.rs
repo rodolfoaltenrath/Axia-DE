@@ -33,6 +33,7 @@ import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const Body=()=>null;
+lord.windowList.startFrameResize=undefined;
 function configure(first,second){configureWindows({apps:[{id:'one',name:'One',Component:Body,minSize:first},
  {id:'two',name:'Two',Component:Body,minSize:second}],workArea:{x:10,y:28,w:980,h:650},chrome:{w:2,h:43},snap:true,nativeSnap:'@VARIANT@'!=='legacy'});}
 configure([180,120],[250,160]);

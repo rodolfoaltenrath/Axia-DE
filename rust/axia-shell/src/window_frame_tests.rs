@@ -283,6 +283,27 @@ fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
         "areas":[{"x":-1000.,"w":1000.,"y":20.},{"x":0.,"w":1000.,"y":30.}],
         "links":[{"id":"right","node":right,"inset":6,"minW":350.,"minH":200.}],
         "area":{"x":0,"y":30,"w":1000,"h":700}}));
+    let stamp=json!({"node":left,"inset":6,"factsRevision":17,"active":plan["active"],"overview":plan["overview"],
+        "frame":plan["frame"],"windows":plan["windows"],"bindings":[{"id":"left","node":left,"inset":6},{"id":"right","node":right,"inset":6}]});
+    service.borrow_mut().set_atomic_resize(true);
+    assert!(service.borrow_mut().prepare_resize("left").is_some());
+    assert_eq!(service.borrow_mut().take_checked_resize("left",&stamp),Some(plan.clone()));
+    assert!(service.borrow_mut().take_checked_resize("left",&stamp).is_none(),"a press is consumed once");
+    for key in ["node","inset","factsRevision","active","overview","windows","bindings","frame"] {
+        let mut stale=stamp.clone();stale[key]=Value::Null;
+        assert!(service.borrow_mut().prepare_resize("left").is_some());
+        assert!(service.borrow_mut().take_checked_resize("left",&stale).is_none(),"{key} must be current");
+    }
+    let mut stale=stamp.clone();stale["bindings"][1]["node"]=json!(9999);
+    assert!(service.borrow_mut().prepare_resize("left").is_some());
+    assert!(service.borrow_mut().take_checked_resize("left",&stale).is_none(),"linked bindings must match");
+    let mut stale=stamp.clone();stale["windows"][1]["rev"]=json!(9999);
+    assert!(service.borrow_mut().prepare_resize("left").is_some());
+    assert!(service.borrow_mut().take_checked_resize("left",&stale).is_none(),"all window revisions must match");
+    assert!(service.borrow_mut().prepare_resize("left").is_some());
+    service.borrow_mut().set_atomic_resize(false);
+    assert!(service.borrow_mut().take_checked_resize("left",&stamp).is_none(),"disabled capability invalidates a press");
+    service.borrow_mut().set_atomic_resize(true);
     let moving=service.borrow().move_plan("left",true).unwrap();
     assert_eq!(moving["node"],left);assert_eq!(moving["opts"]["inset"],6);
     assert_eq!(moving["opts"]["snap"].as_array().unwrap().len(),2);

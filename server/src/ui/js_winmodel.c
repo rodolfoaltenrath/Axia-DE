@@ -128,6 +128,25 @@ static JSValue f_begin_frame_move(JSContext *c, JSValueConst self, int argc, JSV
     JS_FreeCString(c, id);
     return JS_NewBool(c, started);
 }
+static JSValue f_start_frame_resize(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+    AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
+    if (!s) return JS_EXCEPTION;
+    int32_t edges = 0;
+    if (argc < 3 || !JS_IsString(argv[0]) || JS_ToInt32(c, &edges, argv[1]) || !JS_IsString(argv[2])) return JS_NULL;
+    size_t id_len = 0, stamp_len = 0;
+    const char *id = JS_ToCStringLen(c, &id_len, argv[0]);
+    if (!id) return JS_EXCEPTION;
+    const char *stamp = JS_ToCStringLen(c, &stamp_len, argv[2]);
+    if (!stamp) { JS_FreeCString(c, id); return JS_EXCEPTION; }
+    char *reply = id_len <= 512 && strlen(id) == id_len
+        ? axia_windows_start_frame_resize(s, id, edges, stamp, stamp_len) : NULL;
+    JS_FreeCString(c, stamp);
+    JS_FreeCString(c, id);
+    if (!reply) return JS_NULL;
+    JSValue result = JS_ParseJSON(c, reply, strlen(reply), "<start-frame-resize>");
+    axia_winmodel_free(reply);
+    return result;
+}
 static JSValue f_begin_frame_resize(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
     AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
     if (!s) return JS_EXCEPTION;
@@ -161,5 +180,6 @@ void js_windows_register(JSContext *c, JSValue lord) {
     JS_SetPropertyStr(c, o, "startFrameMove", JS_NewCFunction(c, f_start_frame_move, "startFrameMove", 3));
     JS_SetPropertyStr(c, o, "beginFrameMove", JS_NewCFunction(c, f_begin_frame_move, "beginFrameMove", 1));
     JS_SetPropertyStr(c, o, "beginFrameResize", JS_NewCFunction(c, f_begin_frame_resize, "beginFrameResize", 2));
+    JS_SetPropertyStr(c, o, "startFrameResize", JS_NewCFunction(c, f_start_frame_resize, "startFrameResize", 3));
     JS_SetPropertyStr(c, lord, "windowList", o);
 }

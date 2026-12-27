@@ -23,5 +23,6 @@ char        *axia_windows_frame_move_plan(const AxiaWindows *, const char *id, i
 char        *axia_windows_start_frame_move(const AxiaWindows *, const char *id, const char *stamp, size_t len, int allow_snap);
 int          axia_windows_begin_frame_move(const AxiaWindows *, const char *id);
 int          axia_windows_begin_frame_resize(const AxiaWindows *, const char *id, int edges);
+char        *axia_windows_start_frame_resize(const AxiaWindows *, const char *id, int edges, const char *stamp, size_t len);
 int          axia_windows_call(AxiaWindows *, const char *op, const char *json, size_t len, char **out);
 #endif

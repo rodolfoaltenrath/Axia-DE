@@ -126,7 +126,7 @@ export function syncNativeSnapFacts() {
   try {
     const current = facts(), text = JSON.stringify(current);
     if (text !== nativeResizeFactsText) { nativeResizeFactsText = text; nativeResizeFactsRevision++; }
-    const reply = lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, nativeAssist: assistHookNative && !!assistHook && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: { ...current, resizeRevision: nativeResizeFactsRevision } }));
+    const reply = lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, atomicResize: typeof lord.windowList?.startFrameResize === 'function', nativeAssist: assistHookNative && !!assistHook && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: { ...current, resizeRevision: nativeResizeFactsRevision } }));
     nativeFrameGeometry.set(!!nativeSnap && reply?.ok === true && !!lord.windowList?.frameGeometry?.());
   } catch (e) { nativeFrameGeometry.set(false); /* old hosts keep the JS path */ }
 }
@@ -420,8 +420,20 @@ function beginMove(id) {
 // A native grip prepares its bounds from the session's synchronized displays,
 // apps and window bindings. Check the live compatibility bindings before use:
 // a theme can have replaced a node since the session produced this plan.
-export function beginNativeResize(id, edges, plan) {
+export function beginNativeResize(id, edges, plan, atomic = false) {
   const w = mirror.get(id), f = frameNodes.get(id), opts = plan?.opts, start = plan?.frame;
+  if (atomic && typeof lord.windowList?.startFrameResize === 'function') {
+    if (!w || !f || w.maximized || w.fullscreen || !lord.wm) return wm.beginResize(id, edges);
+    const stamp = { node:f.node, inset:f.inset, factsRevision:nativeResizeFactsRevision, active:activeDesktop.get(), overview:overviewOn.get(),
+      frame:{ x:w.x, y:w.y, w:w.w, h:w.h }, windows:windows.get().map((window) => ({ id:window.id, rev:revs.get(window.id) })),
+      bindings:[...frameNodes].map(([id, binding]) => ({ id, node:binding.node, inset:binding.inset })) };
+    let result;
+    try { result = lord.windowList.startFrameResize(id, edges, JSON.stringify(stamp)); } catch (_) { return wm.beginResize(id, edges); }
+    if (result === false) return false;
+    if (!result?.frame || result.node !== f.node || !Array.isArray(result.links)) return wm.beginResize(id, edges);
+    grab = { id, node:result.node, edges, f:result.frame, links:new Map(result.links.map((link) => [link.node, link.id])) };
+    return true;
+  }
   const links = Array.isArray(opts?.links) ? opts.links : [];
   const current = windows.get(), stamp = plan?.windows;
   if (!w || !f || w.maximized || w.fullscreen || !lord.wm || !opts || !start || f.node !== plan.node || f.inset !== opts.inset

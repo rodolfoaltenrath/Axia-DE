@@ -27,6 +27,7 @@ pub struct Service {
     geometry_facts: Store<Option<Value>>,
     theme_dirty: bool,
     pending_resize: Option<(String,Value)>,
+    atomic_resize: bool,
     pending_move: Option<(String,bool,Value)>,
 }
 
@@ -71,6 +72,7 @@ impl Service {
             geometry_facts: Store::default(),
             theme_dirty: false,
             pending_resize: None,
+            atomic_resize: false,
             pending_move: None,
         }
     }
@@ -276,6 +278,29 @@ impl Service {
     pub(crate) fn take_resize(&mut self, id:&str) -> Option<Value> {
         let (planned_id,plan)=self.pending_resize.take()?;
         (planned_id==id && self.resize_plan(id).as_ref()==Some(&plan)).then_some(plan)
+    }
+    pub(crate) fn set_atomic_resize(&mut self, enabled:bool) { self.atomic_resize=enabled; }
+    pub(crate) fn atomic_resize(&self) -> bool { self.atomic_resize }
+    /// Consume and revalidate a press after focus has reached the compatibility mirror.
+    pub(crate) fn take_checked_resize(&mut self, id:&str, stamp:&Value) -> Option<Value> {
+        let plan=self.take_resize(id)?;
+        if !self.atomic_resize {return None;}
+        for key in ["node","factsRevision","active"] {
+            if stamp[key].as_u64().is_none() || stamp[key].as_u64()!=plan[key].as_u64() {return None;}
+        }
+        if stamp["inset"].as_i64().is_none() || stamp["inset"].as_i64()!=plan["opts"]["inset"].as_i64()
+            || stamp["overview"].as_bool().is_none() || stamp["overview"].as_bool()!=plan["overview"].as_bool()
+            || !stamp["windows"].is_array() || stamp["windows"]!=plan["windows"] {return None;}
+        for key in ["x","y","w","h"] {
+            if stamp["frame"][key].as_f64().is_none() || stamp["frame"][key].as_f64()!=plan["frame"][key].as_f64() {return None;}
+        }
+        let bindings=stamp["bindings"].as_array()?;
+        for link in plan["opts"]["links"].as_array().into_iter().flatten() {
+            let binding=bindings.iter().find(|binding|binding["id"]==link["id"])?;
+            if binding["node"].as_u64().is_none() || binding["node"].as_u64()!=link["node"].as_u64()
+                || binding["inset"].as_i64().is_none() || binding["inset"].as_i64()!=link["inset"].as_i64() {return None;}
+        }
+        Some(plan)
     }
     pub(crate) fn resize_facts(&self) -> Option<Value> { self.theme_facts.as_ref().map(|(facts,_)|facts.clone()) }
     pub(crate) fn assist_effects(&mut self, session: &mut Session, metadata: &Value) -> Vec<Value> {

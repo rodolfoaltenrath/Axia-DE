@@ -139,6 +139,7 @@ impl Controller {
                 "shellSnapFacts" => {
                     if !windows.resident() { return json!({"ok":false}); }
                     windows.update_theme_facts(&input["facts"],input["enabled"] != false);
+                    windows.desktop_service().borrow_mut().set_atomic_resize(input["enabled"] != false && input["atomicResize"] == true);
                     let facts = if input["enabled"] == false { &Value::Null } else { &input["facts"] };
                     return json!({"ok":windows.shell_scene().borrow_mut().set_snap_facts(facts,input["nativeAssist"] == true,input["nativeOverview"] == true)});
                 },

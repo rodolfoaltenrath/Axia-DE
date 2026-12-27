@@ -95,7 +95,7 @@ globalThis.__lordNativeView = () => {
           else if (effect.kind === 'shellLaunch') executeNativeEffect({ kind: 'openApp', app: effect.app });
           else if (effect.kind === 'shellCloseWindow') wm.close(effect.id);
           else if (effect.kind === 'shellResize') {
-            if (effect.plan) beginNativeResize(effect.id, effect.edges, effect.plan);
+            if (effect.plan || effect.atomic) beginNativeResize(effect.id, effect.edges, effect.plan, !!effect.atomic);
             else wm.beginResize(effect.id, effect.edges);
           }
           else if (effect.kind === 'shellSnapAssist') offerNativeSnapAssist(effect.id, effect.zone);

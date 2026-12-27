@@ -115,6 +115,21 @@ pub unsafe extern "C" fn axia_windows_begin_frame_resize(s:*const super::Session
     let plan=session.desktop_service().borrow_mut().take_resize(id);
     plan.is_some_and(|plan|crate::runtime::window_grab::begin_session_resize(session,id,plan,edges)) as i32
 }
+/// Consume the press plan, validate the mirror and start a session-owned resize.
+#[no_mangle]
+pub unsafe extern "C" fn axia_windows_start_frame_resize(s:*const super::Session,id:*const c_char,edges:i32,stamp:*const c_char,len:usize)->*mut c_char {
+    let Some(session)=s.as_ref() else {return std::ptr::null_mut()};
+    if id.is_null() || stamp.is_null() || len>1048576 {return std::ptr::null_mut();}
+    let Ok(id)=CStr::from_ptr(id).to_str() else {return std::ptr::null_mut()};
+    if id.len()>512 {return std::ptr::null_mut();}
+    let Ok(stamp)=serde_json::from_slice::<Value>(std::slice::from_raw_parts(stamp.cast::<u8>(),len)) else {return std::ptr::null_mut()};
+    let Some(plan)=session.desktop_service().borrow_mut().take_checked_resize(id,&stamp) else {return std::ptr::null_mut()};
+    let links:Vec<_>=plan["opts"]["links"].as_array().into_iter().flatten()
+        .map(|link|serde_json::json!({"id":link["id"],"node":link["node"]})).collect();
+    let result=serde_json::json!({"node":plan["node"],"frame":plan["frame"],"links":links});
+    if !crate::runtime::window_grab::begin_session_resize(session,id,plan,edges) {return into_c("false".into());}
+    into_c(result.to_string())
+}
 /// Bind a paint node to a window in this context; no window data crosses the ABI.
 #[no_mangle]
 pub unsafe extern "C" fn axia_windows_bind_fx(s:*const super::Session,id:*const c_char,node:i32,plan:i32)->i32 {
