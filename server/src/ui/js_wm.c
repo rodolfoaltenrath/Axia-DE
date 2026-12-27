@@ -26,6 +26,7 @@
 #include "grab.h"
 #include "portal.h"
 #include "ui.h"
+#include "js.h"
 #include "../wl/wl.h"
 #include <time.h>
 
@@ -348,8 +349,19 @@ static JSValue end_data(JSContext *c, const void *arg) {
     JS_SetPropertyStr(c, d, "links", links);
     return d;
 }
+static JSValue native_end_data(JSContext *c, const void *arg) {
+    const GrabEnd *e = arg;
+    JSValue d = JS_NewObject(c);
+    JS_SetPropertyStr(c, d, "node", JS_NewInt32(c, e->node));
+    return d;
+}
 
-void js_wm_end(const GrabEnd *e) { call_wm("end", end_data, e); }
+void js_wm_end(const GrabEnd *e) {
+    if (axia_grab_finish_session(e)) {
+        call_wm("nativeEnd", native_end_data, e);
+        js_native_view_notify();
+    } else call_wm("end", end_data, e);
+}
 
 typedef struct { int zone; AxiaSnapRect r; } ZoneNotice;
 static JSValue zone_data(JSContext *c, const void *arg) {

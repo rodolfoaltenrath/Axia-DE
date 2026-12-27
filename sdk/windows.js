@@ -419,6 +419,11 @@ function showZone(d) {
 // under the pointer, the windows resized along a shared line, or the plain change).
 globalThis.__lordWm = (type, d) => {
   if (type === 'zone') { showZone(d); return; }
+  if (type === 'nativeEnd') {
+    if (grab?.node === d.node) { grab = null; if (snapPreview.get()) snapPreview.set(null); }
+    globalThis.__lordNativeView?.();
+    return;
+  }
   if (type !== 'end' || !grab || grab.node !== d.node) return;
   const { id, f, edges, links } = grab;
   grab = null;

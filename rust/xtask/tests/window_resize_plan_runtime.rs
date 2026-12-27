@@ -11,7 +11,7 @@ fn native_resize_plans_match_the_compatibility_adapter() {
         let mut captures=Vec::new();
         for variant in ["native","compat","legacy"] {
             let report=ui::run_ui(repo,"window_resize_plan",&DRIVER.replace("@VARIANT@",variant),mode,1000,"resize-plan.png");
-            for flag in ["drawn","snapped","correctPath","updated","completed","staleFallback","reentrantFacts","reentrantWindows","nativeStarts","saved"] {
+            for flag in ["drawn","snapped","correctPath","updated","completed","nativeEndClears","staleFallback","reentrantFacts","reentrantWindows","nativeStarts","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
             captures.push(report["plans"].clone());
@@ -69,6 +69,11 @@ async function run(){
  globalThis.__lordWm('end',{node:wm.previewNode(one),dx:0,dy:0,dw:20,dh:0,
   links:[{node:wm.previewNode(two),dx:20,dy:0,dw:-20,dh:0}]});
  const completed=await until(()=>wm.get(one)?.w===f.w+20&&wm.get(two)?.x===other.x+20&&wm.get(two)?.w===other.w-20);
+ const beforeNativeEnd=wm.get(one).w;const current=wm.frame(wm.get(one));
+ press(current.x-3,current.y+100);
+ globalThis.__lordWm('nativeEnd',{node:wm.previewNode(one)});
+ globalThis.__lordWm('end',{node:wm.previewNode(one),dx:0,dy:0,dw:30,dh:0,links:[]});
+ const nativeEndClears=wm.get(one).w===beforeNativeEnd;
  acceptGrab=false;
  const before=fallbackCalls;beginNativeResize(one,8,{node:-123,frame:wm.frame(wm.get(one)),opts:{inset:6}});
  const staleFallback=fallbackCalls===before+1;
@@ -82,9 +87,9 @@ async function run(){
  const oldFallback2=fallbackCalls;const secondCount=raw.length;
  press(next.x-3,next.y+100);stopWindows();
  const reentrantWindows=ranWindows&&fallbackCalls===oldFallback2+1&&!raw[secondCount]?.opts?.links?.length;
- const nativeStarts=noButton&&('@VARIANT@'==='native'?nativeCalls===3:nativeCalls===0);
+ const nativeStarts=noButton&&('@VARIANT@'==='native'?nativeCalls===4:nativeCalls===0);
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
- console.log('window_resize_plan-observation '+JSON.stringify({drawn:!!drawn,snapped,correctPath,updated,completed,staleFallback,reentrantFacts,reentrantWindows,nativeStarts,plans,saved:!!saved?.ok,debug:{ranFacts,ranWindows,nativeCalls,oldFallback,oldFallback2,fallbackCalls,firstCount,secondCount,afterFirst:raw[firstCount],afterSecond:raw[secondCount],focus:wm.focused(),next}}));
+ console.log('window_resize_plan-observation '+JSON.stringify({drawn:!!drawn,snapped,correctPath,updated,completed,nativeEndClears,staleFallback,reentrantFacts,reentrantWindows,nativeStarts,plans,saved:!!saved?.ok,debug:{ranFacts,ranWindows,nativeCalls,oldFallback,oldFallback2,fallbackCalls,firstCount,secondCount,afterFirst:raw[firstCount],afterSecond:raw[secondCount],focus:wm.focused(),next}}));
 }
 setTimeout(()=>run().catch(error=>console.error('resize plan: '+(error.stack||error))),200);
 "#;

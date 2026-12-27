@@ -239,6 +239,7 @@ impl Service {
         let (planned_id,plan)=self.pending_resize.take()?;
         (planned_id==id && self.resize_plan(id).as_ref()==Some(&plan)).then_some(plan)
     }
+    pub(crate) fn resize_facts(&self) -> Option<Value> { self.theme_facts.as_ref().map(|(facts,_)|facts.clone()) }
     pub(crate) fn assist_effects(&mut self, session: &mut Session, metadata: &Value) -> Vec<Value> {
         self.assist_dirty = false;
         let Some(assist) = self.assist.as_mut() else { return Vec::new() };

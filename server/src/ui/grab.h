@@ -1,9 +1,7 @@
 /* grab.h — moving and resizing windows in Rust (runtime/window_grab.rs) (docs/WINDOWS.md).
  *
- * The theme starts the drag (lord.wm.grab) and axia-server follows it on its own: each frame moves the
- * window's node with the pointer, without calling JS or repainting its content (when moving,
- * the window is painted once into a layer and then only copied). On release, JS receives the
- * result (__lordWm('end', …)) and updates the window manager. */
+ * The session or theme starts the drag and axia-server follows it without calling JS per frame.
+ * Session-owned resizes finish in Rust; older theme grabs report their result to __lordWm('end'). */
 #ifndef LORD_GRAB_H
 #define LORD_GRAB_H
 
@@ -65,6 +63,7 @@ void grab_note_shift(int held);
 int  grab_zone_take(int *zone, AxiaSnapRect *rect);
 /* Finished (the button was released): 1 and the result. */
 int  grab_finish(GrabEnd *out);
+int  axia_grab_finish_session(const GrabEnd *out);
 /* After grab_finish, once the release has been routed and right before js_wm_end: the nodes the drag
  * moved go back to what the theme had set, for the window list to place them (the renderer only sends
  * what changed since its last render). grab_cancel() does it at once. */

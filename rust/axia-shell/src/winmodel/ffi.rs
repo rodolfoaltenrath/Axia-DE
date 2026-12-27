@@ -70,7 +70,7 @@ pub unsafe extern "C" fn axia_windows_begin_frame_resize(s:*const super::Session
     let Ok(id)=CStr::from_ptr(id).to_str() else {return 0};
     if id.len()>512 {return 0;}
     let plan=session.desktop_service().borrow_mut().take_resize(id);
-    plan.as_ref().is_some_and(|plan|crate::runtime::window_grab::begin_resize(plan,edges)) as i32
+    plan.is_some_and(|plan|crate::runtime::window_grab::begin_session_resize(session,id,plan,edges)) as i32
 }
 /// Bind a paint node to a window in this context; no window data crosses the ABI.
 #[no_mangle]
