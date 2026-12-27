@@ -62,6 +62,10 @@ pub unsafe extern "C" fn axia_windows_frame_visibility(s:*const super::Session)-
 pub unsafe extern "C" fn axia_windows_frame_grips(s:*const super::Session)->i32 {
     s.as_ref().is_some_and(|session|session.desktop_service().borrow().frames.as_ref().is_some_and(|frames|frames.owns_grips())) as i32
 }
+#[no_mangle]
+pub unsafe extern "C" fn axia_windows_frame_overview_input(s:*const super::Session)->i32 {
+    s.as_ref().is_some_and(|session|session.desktop_service().borrow().frames.is_some()) as i32
+}
 /// Start a resize from the current session facts and bindings, on the UI thread.
 #[no_mangle]
 pub unsafe extern "C" fn axia_windows_begin_frame_resize(s:*const super::Session,id:*const c_char,edges:i32)->i32 {
@@ -83,13 +87,13 @@ pub unsafe extern "C" fn axia_windows_bind_fx(s:*const super::Session,id:*const 
     let mut shared=shared.borrow_mut();
     let result=shared.animation.bind(id,node,crate::native_view::now_ms());
     // bit 0: own frame; 1: transparent; 2: session paints; 3: native placeholder;
-    // 4: session controls visibility; 5: minimize animation; 6: native resize zones.
+    // 4: session controls visibility; 5: minimize animation; 6: resize zones; 7: Overview input.
     if plan & 4 != 0 || node == 0 {
         if let Some(frames)=shared.frames.as_mut() {
-            frames.bind(id,node,crate::window_frame::Plan { own: plan & 1 != 0, transparent: plan & 2 != 0 },plan & 8 != 0,plan & 16 != 0,plan & 32 != 0,plan & 64 != 0);
+            frames.bind(id,node,crate::window_frame::Plan { own: plan & 1 != 0, transparent: plan & 2 != 0 },plan & 8 != 0,plan & 16 != 0,plan & 32 != 0,plan & 64 != 0,plan & 128 != 0);
         }
     } else if let Some(frames)=shared.frames.as_mut() {
-        frames.bind(id,0,crate::window_frame::Plan::default(),false,false,false,false);
+        frames.bind(id,0,crate::window_frame::Plan::default(),false,false,false,false,false);
     }
     result as i32
 }

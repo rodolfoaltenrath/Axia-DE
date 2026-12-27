@@ -513,6 +513,9 @@ jobs:
       - name: Rust window resize integration
         if: matrix.gpu == 1
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test window_grips_runtime --test window_resize_plan_runtime -- --ignored --nocapture
+      - name: Rust Overview window input integration
+        if: matrix.gpu == 1
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test window_overview_input_runtime -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.gpu == 1
         with:

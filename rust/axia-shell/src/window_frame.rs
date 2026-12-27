@@ -163,9 +163,11 @@ struct Frame {
     native_visibility: bool,
     leaving: bool,
     native_grips: bool,
+    native_overview_input: bool,
     grips: Option<Grips>,
     outer: Option<Binding>,
     visible: Option<bool>,
+    overview_input: Option<bool>,
     placeholder: Option<PlaceholderMount>,
     applied: style::Props,
 }
@@ -248,8 +250,15 @@ impl Frames {
         Some((node,inset))
     }
     /// Binds a window's node (0 unbinds it) and paints it.
-    pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool, native_visibility: bool, leaving: bool, native_grips: bool) -> bool {
-        self.frames.remove(id);
+    pub fn bind(&mut self, id: &str, node: i32, plan: Plan, native_placeholder: bool, native_visibility: bool, leaving: bool, native_grips: bool, native_overview_input: bool) -> bool {
+        if let Some(old)=self.frames.remove(id) {
+            let new_parent=if node>0 {scene::parent(node)} else {0};
+            if old.native_overview_input && old.overview_input==Some(true) {
+                if let Some(outer)=old.outer.filter(|outer|outer.node!=new_parent && Self::valid(*outer)) {
+                    scene::set_style(outer.node,&[("pointerEvents",None)]);
+                }
+            }
+        }
         if node == 0 {
             return true;
         }
@@ -259,7 +268,7 @@ impl Frames {
         }
         let parent = scene::parent(node);
         let outer = scene::generation(parent).map(|generation|Binding {node:parent,generation});
-        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, native_placeholder, native_visibility, leaving, native_grips, grips:None, outer, visible: None, placeholder: None, applied: style::Props::new() });
+        self.frames.insert(id.to_owned(), Frame { binding: Binding { node, generation }, plan, native_placeholder, native_visibility, leaving, native_grips, native_overview_input, grips:None, outer, visible: None, overview_input: None, placeholder: None, applied: style::Props::new() });
         self.dirty = true;
         self.paint();
         true
@@ -286,19 +295,37 @@ impl Frames {
             if wants_grips && frame.grips.is_none() {
                 frame.grips = create_grips(outer_node,id,self.grip_owner.as_ref().unwrap().clone());
             }
-            if frame.native_visibility {
+            if frame.native_visibility || frame.native_overview_input {
                 let parent = scene::parent(frame.binding.node);
                 let outer = scene::generation(parent).map(|generation|Binding {node:parent,generation});
                 if frame.outer.map(|binding|(binding.node,binding.generation)) != outer.map(|binding|(binding.node,binding.generation)) {
+                    if frame.native_overview_input && frame.overview_input==Some(true) {
+                        if let Some(old)=frame.outer.filter(|binding|Self::valid(*binding)) {
+                            scene::set_style(old.node,&[("pointerEvents",None)]);
+                        }
+                    }
                     frame.outer = outer;
                     frame.visible = None;
+                    frame.overview_input = None;
                 }
+            }
+            if frame.native_visibility {
                 let visible = (window.pip() || window.desktop() == state.active_desktop())
                     && (!window.minimized() || state.overview_place(id).is_some() || frame.leaving);
                 if frame.visible != Some(visible) {
                     if let Some(outer) = frame.outer {
                         scene::set_style(outer.node,&[("display",Some(&scene::Prop::Str(if visible {"flex"} else {"none"}.into())))]);
                         frame.visible = Some(visible);
+                    }
+                }
+            }
+            if frame.native_overview_input {
+                let overview = state.overview_place(id).is_some();
+                if frame.overview_input != Some(overview) {
+                    if let Some(outer) = frame.outer {
+                        let pass=scene::Prop::Str("box-none".into());
+                        scene::set_style(outer.node,&[("pointerEvents",overview.then_some(&pass))]);
+                        frame.overview_input=Some(overview);
                     }
                 }
             }

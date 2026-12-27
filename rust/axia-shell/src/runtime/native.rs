@@ -50,6 +50,10 @@ pub(crate) fn set_test_root(id: i32) { TEST_ROOT.with(|root|root.set(generation(
 pub(crate) fn test_display_none(id: i32) -> Option<bool> {
     unsafe { with_scene(|s, _| s.node(id as usize).map(|node|node.s.display_none != 0)) }
 }
+#[cfg(test)]
+pub(crate) fn test_pointer_mode(id: i32) -> Option<u8> {
+    unsafe { with_scene(|s, _| s.node(id as usize).map(|node|node.s.pointer_none)) }
+}
 pub(crate) fn animation_props(id: i32) -> Option<crate::anim::AnimProps> {
     unsafe { with_scene(|s, _| {
         let n=s.node(id as usize)?;
