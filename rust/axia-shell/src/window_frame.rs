@@ -34,7 +34,7 @@ pub(crate) fn grip_pointer(kind:&str, target:i32) -> bool {
                 if let Ok(reply) = owner.call("focus",&[json!({}),json!(grip.id)]) {
                     let mut effects=Vec::new();
                     if reply["state"].is_object() { effects.push(json!({"kind":"windowModel","reply":reply})); }
-                    let plan=owner.desktop_service().borrow().resize_plan(&grip.id);
+                    let plan=owner.desktop_service().borrow_mut().prepare_resize(&grip.id);
                     let mut effect=json!({"kind":"shellResize","id":grip.id,"edges":grip.edges});
                     if let Some(plan)=plan { effect["plan"]=plan; }
                     effects.push(effect);

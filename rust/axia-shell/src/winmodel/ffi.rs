@@ -62,6 +62,16 @@ pub unsafe extern "C" fn axia_windows_frame_visibility(s:*const super::Session)-
 pub unsafe extern "C" fn axia_windows_frame_grips(s:*const super::Session)->i32 {
     s.as_ref().is_some_and(|session|session.desktop_service().borrow().frames.as_ref().is_some_and(|frames|frames.owns_grips())) as i32
 }
+/// Start a resize from the current session facts and bindings, on the UI thread.
+#[no_mangle]
+pub unsafe extern "C" fn axia_windows_begin_frame_resize(s:*const super::Session,id:*const c_char,edges:i32)->i32 {
+    let Some(session)=s.as_ref() else {return 0};
+    if id.is_null() {return 0;}
+    let Ok(id)=CStr::from_ptr(id).to_str() else {return 0};
+    if id.len()>512 {return 0;}
+    let plan=session.desktop_service().borrow_mut().take_resize(id);
+    plan.as_ref().is_some_and(|plan|crate::runtime::window_grab::begin_resize(plan,edges)) as i32
+}
 /// Bind a paint node to a window in this context; no window data crosses the ABI.
 #[no_mangle]
 pub unsafe extern "C" fn axia_windows_bind_fx(s:*const super::Session,id:*const c_char,node:i32,plan:i32)->i32 {

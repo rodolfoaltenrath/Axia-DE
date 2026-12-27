@@ -400,7 +400,9 @@ export function beginNativeResize(id, edges, plan) {
     || ['x', 'y', 'w', 'h'].some((key) => w[key] !== start[key])
     || links.some((link) => { const binding = frameNodes.get(link.id); return !binding || binding.node !== link.node || binding.inset !== link.inset; }))
     return wm.beginResize(id, edges);
-  if (!lord.wm.grab(f.node, edges, opts)) return false;
+  const started = typeof lord.windowList?.beginFrameResize === 'function'
+    ? lord.windowList.beginFrameResize(id, edges) : lord.wm.grab(f.node, edges, opts);
+  if (!started) return false;
   grab = { id, node: f.node, edges, f: { ...start }, links: new Map(links.map((link) => [link.node, link.id])) };
   return true;
 }

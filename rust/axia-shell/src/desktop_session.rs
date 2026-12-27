@@ -25,6 +25,7 @@ pub struct Service {
     assist_dirty: bool,
     theme_facts: Option<(Value, crate::winmodel::Facts)>,
     theme_dirty: bool,
+    pending_resize: Option<(String,Value)>,
 }
 
 struct Assist {
@@ -66,6 +67,7 @@ impl Service {
             assist_dirty: false,
             theme_facts: None,
             theme_dirty: false,
+            pending_resize: None,
         }
     }
     pub(crate) fn bind_settings(&mut self, home: &str) {
@@ -227,6 +229,15 @@ impl Service {
         let mut plan=self.frames.as_ref()?.resize_plan(id,facts)?;
         plan["factsRevision"]=json!(revision);
         Some(plan)
+    }
+    pub(crate) fn prepare_resize(&mut self, id:&str) -> Option<Value> {
+        let plan=self.resize_plan(id);
+        self.pending_resize=plan.as_ref().map(|plan|(id.to_owned(),plan.clone()));
+        plan
+    }
+    pub(crate) fn take_resize(&mut self, id:&str) -> Option<Value> {
+        let (planned_id,plan)=self.pending_resize.take()?;
+        (planned_id==id && self.resize_plan(id).as_ref()==Some(&plan)).then_some(plan)
     }
     pub(crate) fn assist_effects(&mut self, session: &mut Session, metadata: &Value) -> Vec<Value> {
         self.assist_dirty = false;

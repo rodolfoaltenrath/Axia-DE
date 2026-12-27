@@ -216,7 +216,12 @@ fn resize_plan_uses_current_display_minimums_and_bound_snapped_neighbours() {
         "areas":[{"x":-1000.,"w":1000.,"y":20.},{"x":0.,"w":1000.,"y":30.}],
         "links":[{"id":"right","node":right,"inset":6,"minW":350.,"minH":200.}],
         "area":{"x":0,"y":30,"w":1000,"h":700}}));
+    assert!(service.borrow_mut().prepare_resize("left").is_some());
+    assert!(service.borrow_mut().take_resize("left").is_some());
+    assert!(service.borrow_mut().take_resize("left").is_none(),"a plan is consumed once");
+    assert!(service.borrow_mut().prepare_resize("left").is_some());
     session.call("minimize",&[json!({}),json!("right")]).unwrap();
+    assert!(service.borrow_mut().take_resize("left").is_none(),"a later native window change invalidates the queued plan");
     assert!(service.borrow().resize_plan("left").unwrap()["opts"].get("links").is_none());
     session.call("setPlaces",&[json!({}),json!({"left":{"dx":0,"dy":0,"scale":0.5}})]).unwrap();
     assert!(service.borrow().resize_plan("left").is_none(),"Overview cannot begin a resize");

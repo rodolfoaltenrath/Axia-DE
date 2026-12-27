@@ -6,7 +6,7 @@
 //! live views returned by node_new/node_get. C cannot free or relink views, text,
 //! style extensions or transforms. Style snapshots never own their ext pointer.
 mod damage;
-mod window_grab;
+pub(crate) mod window_grab;
 mod edges;
 mod image;
 mod image_sampling;

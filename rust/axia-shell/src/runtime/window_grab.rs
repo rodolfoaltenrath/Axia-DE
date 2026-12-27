@@ -44,6 +44,46 @@ pub struct Limits {
     detach_w: f32,
     detach_h: f32,
 }
+
+/// Converts a session-owned resize plan to the same bounded native limits as
+/// the compatibility QuickJS bridge. The plan is produced on the UI thread.
+fn resize_limits(plan: &serde_json::Value) -> Option<(i32, Limits)> {
+    let node = i32::try_from(plan["node"].as_i64()?).ok().filter(|n| *n > 0)?;
+    let opts = plan.get("opts")?.as_object()?;
+    let num = |o: &serde_json::Map<String, serde_json::Value>, k: &str, default: f64, lo: f64, hi: f64| {
+        o.get(k).and_then(|v|v.as_f64()).filter(|v|v.is_finite()).unwrap_or(default).clamp(lo,hi)
+    };
+    let mut lim = Limits { inset:num(opts,"inset",0.,0.,64.) as f32, min_w:num(opts,"minW",120.,32.,8192.) as f32,
+        min_h:num(opts,"minH",80.,32.,8192.) as f32, min_top:num(opts,"minTop",0.,-100000.,100000.) as f32, ..Limits::default() };
+    if let Some(areas)=opts.get("areas").and_then(|v|v.as_array()) {
+        for area in areas.iter().take(4).filter_map(|v|v.as_object()) {
+            let i=lim.nareas as usize;lim.ax[i]=num(area,"x",0.,-100000.,100000.) as f32;
+            lim.aw[i]=num(area,"w",0.,0.,100000.) as f32;lim.ay[i]=num(area,"y",0.,-100000.,100000.) as f32;lim.nareas+=1;
+        }
+    }
+    if let Some(links)=opts.get("links").and_then(|v|v.as_array()) {
+        for link in links.iter().take(LINKS).filter_map(|v|v.as_object()) {
+            let id=num(link,"node",0.,0.,2147483647.) as i32;
+            if id<=0 {continue;}
+            lim.links[lim.nlinks as usize]=Link { node:id, inset:num(link,"inset",0.,0.,64.) as f32,
+                min_w:num(link,"minW",120.,32.,8192.) as f32,min_h:num(link,"minH",80.,32.,8192.) as f32,max_w:0.,max_h:0. };
+            lim.nlinks+=1;
+        }
+    }
+    if let Some(area)=opts.get("area").and_then(|v|v.as_object()) {
+        lim.area=SnapRect::new(num(area,"x",0.,-100000.,100000.),num(area,"y",0.,-100000.,100000.),
+            num(area,"w",0.,0.,100000.),num(area,"h",0.,0.,100000.));
+    }
+    if lim.area.w<=0. || lim.area.h<=0. {lim.nlinks=0;}
+    Some((node,lim))
+}
+
+pub(crate) fn begin_resize(plan:&serde_json::Value, edges:i32)->bool {
+    if edges<=0 || edges>15 || edges&3==3 || edges&12==12 {return false;}
+    let Some((node,limits))=resize_limits(plan) else {return false;};
+    // `grab_begin` only retains copied limits and requires a pressed button.
+    unsafe { grab_begin(node,edges,&limits)==0 }
+}
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct EndLink {
@@ -719,6 +759,21 @@ pub unsafe extern "C" fn grab_script_tick(now: f64) {
 mod tests {
     use super::*;
     #[test]
+    fn resize_plan_limits_match_bridge_clamps_and_link_limit() {
+        let links:Vec<_>=(1..=10).map(|node|serde_json::json!({"node":node,"inset":90,"minW":12,"minH":9000})).collect();
+        let plan=serde_json::json!({"node":42,"opts":{"inset":6,"minW":10,"minH":9000,"minTop":-200000,
+            "areas":[{"x":-10,"y":20,"w":100},{"x":100,"y":30,"w":200}],"links":links,
+            "area":{"x":-0.125,"y":20,"w":100.5,"h":200}}});
+        let (node,lim)=resize_limits(&plan).unwrap();
+        assert_eq!(node,42);assert_eq!((lim.inset,lim.min_w,lim.min_h,lim.min_top),(6.,32.,8192.,-100000.));
+        assert_eq!(lim.nareas,2);assert_eq!((lim.ax[0],lim.ay[1],lim.aw[1]),(-10.,30.,200.));
+        assert_eq!(lim.nlinks,8);assert_eq!((lim.links[0].node,lim.links[0].inset,lim.links[0].min_w,lim.links[0].min_h),(1,64.,32.,8192.));
+        assert_eq!(lim.area,SnapRect::new(-0.125,20.,100.5,200.));
+        let mut no_area=plan.clone();no_area["opts"]["area"]["w"]=serde_json::json!(0);
+        assert_eq!(resize_limits(&no_area).unwrap().1.nlinks,0);
+        assert!(!begin_resize(&plan,3));assert!(!begin_resize(&plan,0));
+    }
+    #[test]
     fn zone_release_keeps_last_rectangle_for_the_pending_hide_notification() {
         let start = GrabStart {
             node: SnapRect::new(100.0, 100.0, 320.0, 240.0),
@@ -830,6 +885,14 @@ mod tests {
             assert_eq!((*node).s.pos[0].unit, 2);
             assert_eq!((*node).s.width.unit, 2);
             assert_eq!((*node).s.height.unit, 0);
+            let resize=serde_json::json!({"node":id,"opts":{"inset":6,"minW":160,"minH":100,"minTop":28,"areas":[]}});
+            assert!(!begin_resize(&resize,8),"a real button must be held");
+            grab_note_pointer(420.,200.,1);
+            assert!(begin_resize(&resize,8));
+            grab_motion(460.,200.);
+            grab_note_pointer(460.,200.,0);
+            let mut resized=End::default();assert_eq!(grab_finish(&mut resized),1);
+            assert_eq!(resized.dw,40.);grab_restore();
             grab_note_pointer(120.0, 130.0, 1);
             assert_eq!(grab_begin(id, 0, &limits), 0);
             crate::runtime::node_destroy(node);
