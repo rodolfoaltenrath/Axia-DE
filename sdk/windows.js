@@ -398,7 +398,9 @@ function beginMove(id) {
   if (!w || !f || w.fullscreen || !lord.wm || !plan?.opts || !start || plan.node !== f.node || plan.opts.inset !== f.inset
     || plan.factsRevision !== nativeResizeFactsRevision || plan.revision !== revs.get(id) || plan.maximized !== !!w.maximized
     || ['x', 'y', 'w', 'h'].some((key) => w[key] !== plan.raw?.[key])) return beginGrab(id, 0);
-  if (!lord.wm.grab(f.node, 0, plan.opts)) return false;
+  const started = typeof lord.windowList?.beginFrameMove === 'function'
+    ? lord.windowList.beginFrameMove(id) : lord.wm.grab(f.node, 0, plan.opts);
+  if (!started) return false;
   grab = { id, node: f.node, edges: 0, f: { ...start }, links: new Map() };
   return true;
 }

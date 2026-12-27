@@ -27,6 +27,7 @@ pub struct Service {
     geometry_facts: Store<Option<Value>>,
     theme_dirty: bool,
     pending_resize: Option<(String,Value)>,
+    pending_move: Option<(String,bool,Value)>,
 }
 
 struct Assist {
@@ -70,6 +71,7 @@ impl Service {
             geometry_facts: Store::default(),
             theme_dirty: false,
             pending_resize: None,
+            pending_move: None,
         }
     }
     pub(crate) fn bind_settings(&mut self, home: &str) {
@@ -242,6 +244,15 @@ impl Service {
         let mut plan=self.frames.as_ref()?.move_plan(id,facts,allow_snap)?;
         plan["factsRevision"]=source["resizeRevision"].as_u64()?.into();
         Some(plan)
+    }
+    pub(crate) fn prepare_move(&mut self, id:&str, allow_snap:bool) -> Option<Value> {
+        let plan=self.move_plan(id,allow_snap);
+        self.pending_move=plan.as_ref().map(|plan|(id.to_owned(),allow_snap,plan.clone()));
+        plan
+    }
+    pub(crate) fn take_move(&mut self, id:&str) -> Option<Value> {
+        let (planned_id,allow_snap,plan)=self.pending_move.take()?;
+        (planned_id==id && self.move_plan(id,allow_snap).as_ref()==Some(&plan)).then_some(plan)
     }
     pub(crate) fn prepare_resize(&mut self, id:&str) -> Option<Value> {
         let plan=self.resize_plan(id);

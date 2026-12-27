@@ -45,7 +45,7 @@ pub struct Limits {
     detach_h: f32,
 }
 
-/// Converts a session-owned resize plan to the same bounded native limits as
+/// Converts a session-owned grab plan to the same bounded native limits as
 /// the compatibility QuickJS bridge. The plan is produced on the UI thread.
 fn resize_limits(plan: &serde_json::Value) -> Option<(i32, Limits)> {
     let node = i32::try_from(plan["node"].as_i64()?).ok().filter(|n| *n > 0)?;
@@ -60,6 +60,22 @@ fn resize_limits(plan: &serde_json::Value) -> Option<(i32, Limits)> {
             let i=lim.nareas as usize;lim.ax[i]=num(area,"x",0.,-100000.,100000.) as f32;
             lim.aw[i]=num(area,"w",0.,0.,100000.) as f32;lim.ay[i]=num(area,"y",0.,-100000.,100000.) as f32;lim.nareas+=1;
         }
+    }
+    let rect=|o:&serde_json::Map<String,serde_json::Value>| SnapRect::new(
+        num(o,"x",0.,-100000.,100000.),num(o,"y",0.,-100000.,100000.),
+        num(o,"w",0.,0.,100000.),num(o,"h",0.,0.,100000.));
+    if let Some(snap)=opts.get("snap").and_then(|v|v.as_array()) {
+        for display in snap.iter().take(8).filter_map(|v|v.as_object()) {
+            if let Some(work)=display.get("work").and_then(|v|v.as_object()) {
+                lim.snap[lim.nsnap as usize]=SnapDisplay {bounds:rect(display),work:rect(work)};
+                lim.nsnap+=1;
+            }
+        }
+    }
+    if let Some(detach)=opts.get("detach").and_then(|v|v.as_object()) {
+        lim.detach_w=num(detach,"w",0.,0.,16384.) as f32;
+        lim.detach_h=num(detach,"h",0.,0.,16384.) as f32;
+        if lim.detach_w<32. || lim.detach_h<32. {lim.detach_w=0.;lim.detach_h=0.;}
     }
     if let Some(links)=opts.get("links").and_then(|v|v.as_array()) {
         for link in links.iter().take(LINKS).filter_map(|v|v.as_object()) {
@@ -76,6 +92,11 @@ fn resize_limits(plan: &serde_json::Value) -> Option<(i32, Limits)> {
     }
     if lim.area.w<=0. || lim.area.h<=0. {lim.nlinks=0;}
     Some((node,lim))
+}
+
+pub(crate) fn begin_move(plan:&serde_json::Value)->bool {
+    let Some((node,limits))=resize_limits(plan) else {return false;};
+    unsafe { grab_begin(node,0,&limits)==0 }
 }
 
 pub(crate) fn begin_resize(plan:&serde_json::Value, edges:i32)->bool {
@@ -845,6 +866,19 @@ mod tests {
         assert!(!begin_resize(&plan,3));assert!(!begin_resize(&plan,0));
     }
     #[test]
+    fn move_plan_limits_match_bridge_snap_and_detach_bounds() {
+        let display=serde_json::json!({"x":-200000,"y":2,"w":1000,"h":800,"work":{"x":-5,"y":30,"w":990,"h":770}});
+        let plan=serde_json::json!({"node":42,"opts":{"snap":vec![display;10],"detach":{"w":20000,"h":300}}});
+        let (_,lim)=resize_limits(&plan).unwrap();
+        assert_eq!(lim.nsnap,8);
+        assert_eq!(lim.snap[0].bounds,SnapRect::new(-100000.,2.,1000.,800.));
+        assert_eq!(lim.snap[0].work,SnapRect::new(-5.,30.,990.,770.));
+        assert_eq!((lim.detach_w,lim.detach_h),(16384.,300.));
+        let mut small=plan.clone();small["opts"]["detach"]["h"]=serde_json::json!(31);
+        let (_,lim)=resize_limits(&small).unwrap();
+        assert_eq!((lim.detach_w,lim.detach_h),(0.,0.));
+    }
+    #[test]
     fn zone_release_keeps_last_rectangle_for_the_pending_hide_notification() {
         let start = GrabStart {
             node: SnapRect::new(100.0, 100.0, 320.0, 240.0),
@@ -956,6 +990,14 @@ mod tests {
             assert_eq!((*node).s.pos[0].unit, 2);
             assert_eq!((*node).s.width.unit, 2);
             assert_eq!((*node).s.height.unit, 0);
+            let moving=serde_json::json!({"node":id,"opts":{"inset":6,"minW":160,"minH":100,"minTop":28}});
+            assert!(!begin_move(&moving),"a real button must be held");
+            grab_note_pointer(120.,130.,1);
+            assert!(begin_move(&moving));
+            grab_motion(150.,150.);
+            grab_note_pointer(150.,150.,0);
+            let mut moved=End::default();assert_eq!(grab_finish(&mut moved),1);
+            assert_eq!((moved.dx,moved.dy),(30.,20.));grab_restore();
             let resize=serde_json::json!({"node":id,"frame":{"x":100,"y":100,"w":320,"h":240},"opts":{"inset":6,"minW":160,"minH":100,"minTop":28,"areas":[]}});
             let mut owner=crate::winmodel::Session::default();
             owner.debug_load(&[serde_json::json!({"id":"window","app":"a","x":100,"y":100,"w":320,"h":240,"desktop":1})]);

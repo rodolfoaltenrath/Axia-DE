@@ -77,8 +77,18 @@ pub unsafe extern "C" fn axia_windows_frame_move_plan(s:*const super::Session,id
     if id.is_null() {return std::ptr::null_mut();}
     let Ok(id)=CStr::from_ptr(id).to_str() else {return std::ptr::null_mut()};
     if id.len()>512 {return std::ptr::null_mut();}
-    let plan=session.desktop_service().borrow().move_plan(id,allow_snap!=0);
+    let plan=session.desktop_service().borrow_mut().prepare_move(id,allow_snap!=0);
     plan.map_or(std::ptr::null_mut(),|plan|into_c(plan.to_string()))
+}
+/// Start the move only if the prepared plan still describes the current session.
+#[no_mangle]
+pub unsafe extern "C" fn axia_windows_begin_frame_move(s:*const super::Session,id:*const c_char)->i32 {
+    let Some(session)=s.as_ref() else {return 0};
+    if id.is_null() {return 0;}
+    let Ok(id)=CStr::from_ptr(id).to_str() else {return 0};
+    if id.len()>512 {return 0;}
+    let plan=session.desktop_service().borrow_mut().take_move(id);
+    plan.is_some_and(|plan|crate::runtime::window_grab::begin_move(&plan)) as i32
 }
 /// Start a resize from the current session facts and bindings, on the UI thread.
 #[no_mangle]

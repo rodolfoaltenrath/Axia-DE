@@ -20,6 +20,7 @@ int          axia_windows_frame_grips(const AxiaWindows *);
 int          axia_windows_frame_overview_input(const AxiaWindows *);
 int          axia_windows_frame_geometry(const AxiaWindows *);
 char        *axia_windows_frame_move_plan(const AxiaWindows *, const char *id, int allow_snap);
+int          axia_windows_begin_frame_move(const AxiaWindows *, const char *id);
 int          axia_windows_begin_frame_resize(const AxiaWindows *, const char *id, int edges);
 int          axia_windows_call(AxiaWindows *, const char *op, const char *json, size_t len, char **out);
 #endif

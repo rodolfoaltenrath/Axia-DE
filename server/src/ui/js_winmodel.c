@@ -98,6 +98,17 @@ static JSValue f_frame_move_plan(JSContext *c, JSValueConst self, int argc, JSVa
     axia_winmodel_free(plan);
     return result;
 }
+static JSValue f_begin_frame_move(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+    AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
+    if (!s) return JS_EXCEPTION;
+    if (argc < 1 || !JS_IsString(argv[0])) return JS_FALSE;
+    size_t length = 0;
+    const char *id = JS_ToCStringLen(c, &length, argv[0]);
+    if (!id) return JS_EXCEPTION;
+    int started = length <= 512 && strlen(id) == length && axia_windows_begin_frame_move(s, id);
+    JS_FreeCString(c, id);
+    return JS_NewBool(c, started);
+}
 static JSValue f_begin_frame_resize(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
     AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
     if (!s) return JS_EXCEPTION;
@@ -128,6 +139,7 @@ void js_windows_register(JSContext *c, JSValue lord) {
     JS_SetPropertyStr(c, o, "frameOverviewInput", JS_NewCFunction(c, f_frame_overview_input, "frameOverviewInput", 0));
     JS_SetPropertyStr(c, o, "frameGeometry", JS_NewCFunction(c, f_frame_geometry, "frameGeometry", 0));
     JS_SetPropertyStr(c, o, "frameMovePlan", JS_NewCFunction(c, f_frame_move_plan, "frameMovePlan", 2));
+    JS_SetPropertyStr(c, o, "beginFrameMove", JS_NewCFunction(c, f_begin_frame_move, "beginFrameMove", 1));
     JS_SetPropertyStr(c, o, "beginFrameResize", JS_NewCFunction(c, f_begin_frame_resize, "beginFrameResize", 2));
     JS_SetPropertyStr(c, lord, "windowList", o);
 }
