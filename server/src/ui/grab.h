@@ -61,6 +61,7 @@ void grab_note_shift(int held);
 /* 1 once each time the snapping zone under a moved window changed (or went away with the drag): the
  * zone (-1 none) and its rectangle. Read after grab_motion and after keys (js_wm_zone_flush). */
 int  grab_zone_take(int *zone, AxiaSnapRect *rect);
+int  axia_grab_zone_session(int zone, const AxiaSnapRect *rect);
 /* Finished (the button was released): 1 and the result. */
 int  grab_finish(GrabEnd *out);
 int  axia_grab_finish_session(const GrabEnd *out);

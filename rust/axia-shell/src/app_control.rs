@@ -128,6 +128,11 @@ impl Controller {
             let scene = windows.shell_scene();
             return scene.borrow_mut().control_command(windows,input);
         }
+        #[cfg(feature="snap-preview-test")]
+        if input["cmd"] == "shellSnapPreviewTest" {
+            let Some(windows)=&self.windows else {return json!({"ok":false})};
+            return crate::runtime::window_grab::test_preview(windows,input);
+        }
         if input["cmd"] == "powerCommand" {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             let scene = windows.shell_scene();
@@ -140,6 +145,7 @@ impl Controller {
                     if !windows.resident() { return json!({"ok":false}); }
                     windows.update_theme_facts(&input["facts"],input["enabled"] != false);
                     windows.desktop_service().borrow_mut().set_atomic_resize(input["enabled"] != false && input["atomicResize"] == true);
+                    windows.desktop_service().borrow_mut().set_native_preview(input["enabled"] != false && input["nativePreview"] == true);
                     let facts = if input["enabled"] == false { &Value::Null } else { &input["facts"] };
                     return json!({"ok":windows.shell_scene().borrow_mut().set_snap_facts(facts,input["nativeAssist"] == true,input["nativeOverview"] == true)});
                 },

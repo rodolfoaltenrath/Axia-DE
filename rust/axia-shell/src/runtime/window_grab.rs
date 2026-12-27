@@ -114,6 +114,108 @@ struct NativeGrab {
 }
 thread_local! { static NATIVE_GRAB: RefCell<Option<NativeGrab>> = const { RefCell::new(None) }; }
 
+struct NativePreview {
+    node:(i32,u64),
+    parent:(i32,u64),
+    target:(i32,u64),
+    owner:crate::winmodel::WeakSession,
+    id:String,
+    rect:SnapRect,
+    shell:crate::native_style::appearance::Source,
+    applied:crate::native_view::style::Props,
+}
+impl Drop for NativePreview {
+    fn drop(&mut self) {
+        if super::native::alive() && super::native::generation(self.node.0)==Some(self.node.1) {
+            super::native::destroy(self.node.0);
+        }
+    }
+}
+impl NativePreview {
+    fn live(&self) -> bool {
+        use super::native as scene;
+        self.owner.upgrade().is_some_and(|owner|owner.reader().read().window(&self.id).is_some())
+            && scene::generation(self.node.0)==Some(self.node.1) && scene::generation(self.parent.0)==Some(self.parent.1)
+            && scene::generation(self.target.0)==Some(self.target.1) && scene::parent(self.target.0)==self.parent.0
+    }
+    fn paint(&mut self) -> bool {
+        use super::native as scene;
+        if !self.live() {return false;}
+        if scene::parent(self.node.0)!=self.parent.0 || scene::next_sibling(self.node.0)!=self.target.0 {
+            if !scene::insert(self.parent.0,self.node.0,self.target.0) {return false;}
+        }
+        let Some((x,y,_,_))=scene::frame(self.parent.0) else {return false};
+        let colors=self.shell.current();
+        let value=serde_json::json!({"position":"absolute","left":self.rect.x+6.-x as f64,"top":self.rect.y+6.-y as f64,
+            "width":self.rect.w-12.,"height":self.rect.h-12.,"borderRadius":8,"pointerEvents":"none",
+            "backgroundColor":if colors["mode"]=="dark" {"rgba(255,255,255,0.10)"} else {"rgba(255,255,255,0.35)"},
+            "border":format!("2px solid {}",colors["accent"].as_str().unwrap_or("#0a84ff"))});
+        let next=crate::native_view::style::normalize(&value);
+        scene::set_style(self.node.0,&crate::native_view::style::diff(&self.applied,&next));
+        self.applied=next;
+        true
+    }
+}
+thread_local! { static NATIVE_PREVIEW:RefCell<Option<NativePreview>> = const { RefCell::new(None) }; }
+pub(crate) fn clear_native_preview() { NATIVE_PREVIEW.with(|slot|*slot.borrow_mut()=None); }
+pub(crate) fn refresh_native_preview() {
+    NATIVE_PREVIEW.with(|slot| {let mut slot=slot.borrow_mut();if slot.as_mut().is_some_and(|preview|!preview.paint()) {*slot=None;}});
+}
+
+/// Paint a session-owned move's snap preview. Return zero for the theme fallback.
+#[no_mangle]
+pub unsafe extern "C" fn axia_grab_zone_session(zone:i32, raw:*const SnapRect)->i32 {
+    let Some(raw)=raw.as_ref() else {return 0};
+    let Some((mut owner,id,node))=NATIVE_GRAB.with(|slot| {
+        let slot=slot.borrow();let grab=slot.as_ref().filter(|grab|grab.edges==0)?;
+        Some((grab.owner.upgrade()?,grab.id.clone(),i32::try_from(grab.plan["node"].as_i64()?).ok()?))
+    }) else {clear_native_preview();return 0};
+    let service=owner.desktop_service();
+    let (home,facts)={let service=service.borrow();
+        let Some(home)=service.preview_home(&id,node) else {clear_native_preview();return 0};
+        let Some(facts)=service.resize_facts() else {clear_native_preview();return 0};
+        (home.to_owned(),facts)};
+    if zone<0 {clear_native_preview();return 1;}
+    let Some(zone)=crate::snap::Zone::from_index(zone) else {clear_native_preview();return 0};
+    let f=crate::winmodel::Facts::from_value(&facts);
+    let display=f.display_at(raw.x+raw.w/2.,raw.y+raw.h/2.);
+    let reply=owner.call("snapPreview",&[facts,serde_json::json!(id),serde_json::json!(zone.name()),serde_json::json!(display)]).ok();
+    let rect=reply.as_ref().and_then(|v|crate::winmodel::Rect::from_value(&v["result"]))
+        .map(|r|SnapRect::new(r.x,r.y,r.w,r.h)).unwrap_or(*raw);
+    let parent=super::native::parent(node);
+    let Some(target_generation)=super::native::generation(node) else {clear_native_preview();return 0};
+    let Some(parent_generation)=super::native::generation(parent) else {clear_native_preview();return 0};
+    let ok=NATIVE_PREVIEW.with(|slot| {
+        let mut slot=slot.borrow_mut();
+        if slot.as_ref().is_some_and(|p|!p.live() || p.target!=(node,target_generation) || p.parent!=(parent,parent_generation)) {*slot=None;}
+        if slot.is_none() {
+            let new=super::native::create(super::native::VIEW);
+            let Some(generation)=super::native::generation(new) else {return false};
+            *slot=Some(NativePreview {node:(new,generation),parent:(parent,parent_generation),target:(node,target_generation),owner:owner.downgrade(),id:id.clone(),
+                rect,shell:crate::native_style::appearance::Source::new_shell(&home),applied:Default::default()});
+        }
+        let preview=slot.as_mut().unwrap();preview.rect=rect;
+        if preview.paint() {true} else {*slot=None;false}
+    });
+    ok as i32
+}
+
+#[cfg(feature="snap-preview-test")]
+pub(crate) fn test_preview(owner:&crate::winmodel::Session, input:&serde_json::Value)->serde_json::Value {
+    let Some(id)=input["id"].as_str() else {return serde_json::json!({"ok":false})};
+    let Some(node)=input["node"].as_i64().and_then(|v|i32::try_from(v).ok()) else {return serde_json::json!({"ok":false})};
+    let Some(zone)=input["zone"].as_i64().and_then(|v|i32::try_from(v).ok()) else {return serde_json::json!({"ok":false})};
+    let Some(rect)=crate::winmodel::Rect::from_value(&input["rect"]) else {return serde_json::json!({"ok":false})};
+    if owner.desktop_service().borrow().preview_home(id,node).is_none() {return serde_json::json!({"ok":false});}
+    NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab {owner:owner.downgrade(),id:id.to_owned(),
+        plan:serde_json::json!({"node":node}),edges:0}));
+    let raw=SnapRect::new(rect.x,rect.y,rect.w,rect.h);
+    let ok=unsafe {axia_grab_zone_session(zone,&raw)}!=0;
+    let preview=NATIVE_PREVIEW.with(|slot|slot.borrow().as_ref().map(|p|p.node.0));
+    if zone<0 {NATIVE_GRAB.with(|slot|*slot.borrow_mut()=None);}
+    serde_json::json!({"ok":ok,"node":preview})
+}
+
 pub(crate) fn begin_session_resize(owner:&crate::winmodel::Session, id:&str, plan:serde_json::Value, edges:i32)->bool {
     if !begin_resize(&plan,edges) { return false; }
     NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab { owner:owner.downgrade(),id:id.to_owned(),plan,edges }));
@@ -131,6 +233,7 @@ pub(crate) fn begin_session_move(owner:&crate::winmodel::Session, id:&str, plan:
 #[no_mangle]
 pub unsafe extern "C" fn axia_grab_finish_session(end:*const End)->i32 {
     let Some(end)=end.as_ref() else {return 0};
+    clear_native_preview();
     let Some(grab)=NATIVE_GRAB.with(|slot|slot.borrow_mut().take()) else {return 0};
     if grab.plan["node"].as_i64()!=Some(end.node as i64) || grab.edges!=end.edges {return 0;}
     let Some(mut owner)=grab.owner.upgrade() else {return 1;};
@@ -727,7 +830,7 @@ pub unsafe extern "C" fn grab_begin(node: i32, edges: i32, limits: *const Limits
         }
         state.script_off();
         let result=state.setup(node, edges, limits.read());
-        if result==0 {NATIVE_GRAB.with(|slot|slot.borrow_mut().take());}
+        if result==0 {NATIVE_GRAB.with(|slot|slot.borrow_mut().take());clear_native_preview();}
         result
     })
 }
@@ -792,6 +895,7 @@ pub unsafe extern "C" fn grab_restore() {
 pub unsafe extern "C" fn grab_cancel() {
     CONTROLLER.with(|state| state.borrow_mut().cancel());
     NATIVE_GRAB.with(|slot|slot.borrow_mut().take());
+    clear_native_preview();
 }
 /// # Safety
 /// Same UI-thread and readable-limits requirements as grab_begin.
@@ -812,6 +916,7 @@ pub unsafe extern "C" fn grab_script_begin(
             return -1;
         }
         NATIVE_GRAB.with(|slot|slot.borrow_mut().take());
+        clear_native_preview();
         state.script = Script {
             on: true,
             start: -1.0,
@@ -841,6 +946,64 @@ pub unsafe extern "C" fn grab_script_tick(now: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_preview_matches_theme_geometry_order_appearance_and_cleanup() {
+        use crate::runtime::native as scene;
+        use serde_json::json;
+        let root=scene::create(scene::VIEW);let outer=scene::create(scene::VIEW);let inner=scene::create(scene::VIEW);
+        assert!(scene::insert(root,outer,0));assert!(scene::insert(outer,inner,0));
+        let home=std::env::temp_dir().join(format!("axia-snap-preview-{}",std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let home=home.to_str().unwrap();
+        crate::settings::with(home,|s|s.command(&json!({"cmd":"initialize","text":"{\"mode\":\"dark\",\"accent\":\"azul\"}"})));
+        let mut owner=crate::winmodel::Session::default();
+        owner.debug_load(&[json!({"id":"w","app":"a","x":150,"y":100,"w":300,"h":200,"desktop":1})]);
+        let service=owner.desktop_service();
+        let facts=json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":800,"work":{"x":0,"y":28,"w":1000,"h":772}}],
+            "apps":{"a":{"minSize":[600,100]}},"snap":true,"resizeRevision":1});
+        service.borrow_mut().bind_settings(home);
+        service.borrow_mut().theme_facts(&facts,true);
+        service.borrow_mut().set_native_preview(true);
+        assert!(service.borrow_mut().frames.as_mut().unwrap().bind("w",inner,crate::window_frame::Plan::default(),false,false,false,false,false,true,true));
+        let plan=json!({"node":outer,"frame":{"x":150,"y":100,"w":300,"h":200},"opts":{}});
+        NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab {owner:owner.downgrade(),id:"w".into(),plan,edges:0}));
+        let raw=SnapRect::new(0.,28.,500.,772.);
+        assert_eq!(unsafe {axia_grab_zone_session(0,&raw)},1);
+        let preview=scene::first_child(root);assert_ne!(preview,outer);assert_eq!(scene::next_sibling(preview),outer);
+        assert_eq!(scene::test_box_style(preview),Some((6.,34.,588.,760.)),"the app minimum adjusts the preview width");
+        assert_eq!(scene::test_pointer_mode(preview),Some(1));
+        let expected=scene::create(scene::VIEW);
+        let style=crate::native_view::style::normalize(&json!({"position":"absolute","left":6,"top":34,"width":588,"height":760,
+            "borderRadius":8,"pointerEvents":"none","backgroundColor":"rgba(255,255,255,0.10)","border":"2px solid #0a84ff"}));
+        scene::set_style(expected,&crate::native_view::style::diff(&Default::default(),&style));
+        unsafe {let a=(*node_get(preview)).s;let b=(*node_get(expected)).s;
+            assert_eq!((a.bg,a.border_color,a.border_width,a.radius),(b.bg,b.border_color,b.border_width,b.radius));}
+        let sibling=scene::create(scene::VIEW);assert!(scene::insert(root,sibling,0));assert!(scene::insert(root,outer,0));
+        refresh_native_preview();assert_eq!(scene::next_sibling(preview),outer,"the preview stays immediately below its window");
+        crate::settings::with(home,|s|s.command(&json!({"cmd":"patch","patch":{"mode":"light","accent":"violeta"}})));
+        refresh_native_preview();
+        let light=crate::native_view::style::normalize(&json!({"position":"absolute","left":6,"top":34,"width":588,"height":760,
+            "borderRadius":8,"pointerEvents":"none","backgroundColor":"rgba(255,255,255,0.35)","border":"2px solid #bf5af2"}));
+        scene::set_style(expected,&crate::native_view::style::diff(&style,&light));
+        unsafe {let a=(*node_get(preview)).s;let b=(*node_get(expected)).s;
+            assert_eq!((a.bg,a.border_color,a.border_width,a.radius),(b.bg,b.border_color,b.border_width,b.radius));}
+        assert_eq!(unsafe {axia_grab_zone_session(-1,&raw)},1);assert!(!scene::exists(preview));
+        assert_eq!(unsafe {axia_grab_zone_session(1,&raw)},1);
+        let again=NATIVE_PREVIEW.with(|slot|slot.borrow().as_ref().unwrap().node.0);assert_ne!(again,outer);
+        service.borrow_mut().set_native_preview(false);
+        assert!(!scene::exists(again));assert_eq!(unsafe {axia_grab_zone_session(0,&raw)},0);
+        service.borrow_mut().set_native_preview(true);
+        assert_eq!(unsafe {axia_grab_zone_session(0,&raw)},1);
+        let cancelled=NATIVE_PREVIEW.with(|slot|slot.borrow().as_ref().unwrap().node.0);
+        unsafe {grab_cancel()};assert!(!scene::exists(cancelled));
+        NATIVE_GRAB.with(|slot| *slot.borrow_mut()=Some(NativeGrab {owner:owner.downgrade(),id:"w".into(),plan:json!({"node":outer}),edges:0}));
+        assert_eq!(unsafe {axia_grab_zone_session(0,&raw)},1);
+        let closed=NATIVE_PREVIEW.with(|slot|slot.borrow().as_ref().unwrap().node.0);
+        owner.call("close",&[json!({}),json!("w")]).unwrap();refresh_native_preview();
+        assert!(!scene::exists(closed),"closing the window removes its preview");
+        NATIVE_GRAB.with(|slot|*slot.borrow_mut()=None);
+        scene::destroy(expected);scene::destroy(root);let _=std::fs::remove_dir_all(home);
+    }
     #[test]
     fn session_move_end_matches_legacy_for_snap_detach_and_displays() {
         use serde_json::json;

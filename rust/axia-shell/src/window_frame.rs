@@ -222,6 +222,10 @@ impl Frames {
     }
     pub(crate) fn set_grip_owner(&mut self, owner:crate::winmodel::WeakSession) { self.grip_owner=Some(owner); }
     pub(crate) fn owns_grips(&self) -> bool { self.grip_owner.as_ref().and_then(|owner|owner.upgrade()).is_some() }
+    pub(crate) fn owns_geometry(&self, id:&str, outer:i32) -> bool {
+        self.frames.get(id).is_some_and(|frame| frame.native_geometry && Self::valid(frame.binding)
+            && scene::parent(frame.binding.node)==outer && scene::generation(outer).is_some())
+    }
     /// Prepare the same limits as the SDK, only when every linked frame is
     /// bound here. The adapter can fall back for external or stale bindings.
     pub(crate) fn resize_plan(&self, id:&str, facts:&crate::winmodel::Facts) -> Option<Value> {

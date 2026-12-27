@@ -373,9 +373,16 @@ static JSValue zone_data(JSContext *c, const void *arg) {
 }
 
 void js_wm_zone_flush(void) {
+    static int native_zone = 0;
     ZoneNotice z;
     if (!grab_zone_take(&z.zone, &z.r)) return;
-    call_wm("zone", zone_data, &z);
+    if (axia_grab_zone_session(z.zone, &z.r)) {
+        if (!native_zone) call_wm("nativeZone", zone_data, &z);
+        native_zone = 1;
+    } else {
+        native_zone = 0;
+        call_wm("zone", zone_data, &z);
+    }
 }
 
 static void call_wm(const char *type, JSValue (*build)(JSContext *, const void *), const void *arg) {

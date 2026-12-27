@@ -28,6 +28,7 @@ pub struct Service {
     theme_dirty: bool,
     pending_resize: Option<(String,Value)>,
     atomic_resize: bool,
+    native_preview: bool,
     pending_move: Option<(String,bool,Value)>,
 }
 
@@ -73,6 +74,7 @@ impl Service {
             theme_dirty: false,
             pending_resize: None,
             atomic_resize: false,
+            native_preview: false,
             pending_move: None,
         }
     }
@@ -280,6 +282,14 @@ impl Service {
         (planned_id==id && self.resize_plan(id).as_ref()==Some(&plan)).then_some(plan)
     }
     pub(crate) fn set_atomic_resize(&mut self, enabled:bool) { self.atomic_resize=enabled; }
+    pub(crate) fn set_native_preview(&mut self, enabled:bool) {
+        self.native_preview=enabled;
+        if !enabled {crate::runtime::window_grab::clear_native_preview();}
+    }
+    pub(crate) fn preview_home(&self, id:&str, node:i32) -> Option<&str> {
+        if !self.native_preview || !self.frames.as_ref()?.owns_geometry(id,node) {return None;}
+        self.settings.as_ref().map(|(home,_,_)|home.as_str())
+    }
     pub(crate) fn atomic_resize(&self) -> bool { self.atomic_resize }
     /// Consume and revalidate a press after focus has reached the compatibility mirror.
     pub(crate) fn take_checked_resize(&mut self, id:&str, stamp:&Value) -> Option<Value> {
@@ -365,6 +375,7 @@ impl Service {
         }
         self.animation.sync(crate::native_view::now_ms());
         if let Some(frames) = &mut self.frames { frames.paint(); }
+        crate::runtime::window_grab::refresh_native_preview();
         if !self.started {
             return Vec::new();
         }

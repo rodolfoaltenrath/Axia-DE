@@ -114,7 +114,7 @@ impl Facts {
     }
 
     /// The display containing a point, else the nearest one (runtime/index.js displayAt).
-    fn display_at(&self, x: f64, y: f64) -> Option<usize> {
+    pub(crate) fn display_at(&self, x: f64, y: f64) -> Option<usize> {
         let mut best = None;
         let mut dist = f64::INFINITY;
         for (i, d) in self.displays.iter().enumerate() {

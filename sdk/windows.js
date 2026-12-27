@@ -34,6 +34,7 @@ let area = { x: 0, y: 0, w: screen.width, h: screen.height };
 let chrome = { w: 0, h: 0 };
 // Themes opt in when they refresh configureWindows whenever their work area changes.
 let nativeSnap = false;
+let nativePreview = false;
 export const nativeFrameGeometry = createStore(false);
 // The display under the pointer: new windows open there.
 const pointer = { x: -1, y: -1 };
@@ -126,7 +127,7 @@ export function syncNativeSnapFacts() {
   try {
     const current = facts(), text = JSON.stringify(current);
     if (text !== nativeResizeFactsText) { nativeResizeFactsText = text; nativeResizeFactsRevision++; }
-    const reply = lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, atomicResize: typeof lord.windowList?.startFrameResize === 'function', nativeAssist: assistHookNative && !!assistHook && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: { ...current, resizeRevision: nativeResizeFactsRevision } }));
+    const reply = lord.nativeApps?.request(JSON.stringify({ cmd: 'shellSnapFacts', enabled: nativeSnap, nativePreview: nativePreview && !!lord.windowList?.frameSnapPreview?.(), atomicResize: typeof lord.windowList?.startFrameResize === 'function', nativeAssist: assistHookNative && !!assistHook && snapOn && assistOn, nativeOverview: assistHookNative && !!assistHook, facts: { ...current, resizeRevision: nativeResizeFactsRevision } }));
     nativeFrameGeometry.set(!!nativeSnap && reply?.ok === true && !!lord.windowList?.frameGeometry?.());
   } catch (e) { nativeFrameGeometry.set(false); /* old hosts keep the JS path */ }
 }
@@ -245,7 +246,7 @@ export const appMenus = createStore({});
 // used to open Linux app windows at the size they requested.
 // snap: true turns on window snapping (dragging a window to an edge of the screen, see "Snapping"
 // below); both desktop themes do. snapAssist: false keeps the snapping without Snap Assist.
-export function configureWindows({ apps, workArea, chrome: c, snap, snapAssist, nativeSnap: useNativeSnap }) {
+export function configureWindows({ apps, workArea, chrome: c, snap, snapAssist, nativeSnap: useNativeSnap, nativeSnapPreview }) {
   themeApps = apps;
   rebuild();
   if (typeof workArea === 'function') areaFn = workArea;
@@ -254,6 +255,7 @@ export function configureWindows({ apps, workArea, chrome: c, snap, snapAssist, 
   if (snap != null) snapOn = !!snap;
   if (snapAssist != null) assistOn = !!snapAssist;
   if (useNativeSnap != null) nativeSnap = !!useNativeSnap;
+  if (nativeSnapPreview != null) nativePreview = !!nativeSnapPreview;
   syncNativeSnapFacts();
 }
 
@@ -462,6 +464,7 @@ function showZone(d) {
 // under the pointer, the windows resized along a shared line, or the plain change).
 globalThis.__lordWm = (type, d) => {
   if (type === 'zone') { showZone(d); return; }
+  if (type === 'nativeZone') { if (snapPreview.get()) snapPreview.set(null); return; }
   if (type === 'nativeEnd') {
     if (grab?.node === d.node) { grab = null; if (snapPreview.get()) snapPreview.set(null); }
     globalThis.__lordNativeView?.();

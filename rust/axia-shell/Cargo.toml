@@ -13,6 +13,8 @@ display-confirm-test = []
 night-test = []
 # Isolated compositor tests only: injects disk-temperature samples.
 disk-watch-test = []
+# Isolated compositor tests only: simulate a session-owned snap-preview update.
+snap-preview-test = []
 
 [dependencies]
 axia-app-screenshots = { path = "../axia-app-screenshots" }
