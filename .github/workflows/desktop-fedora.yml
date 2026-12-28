@@ -129,7 +129,7 @@ jobs:
         if: matrix.gpu == 1
         env:
           AXIA_DOCK_OUTPUT: ${{ runner.temp }}/axia-dock
-        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test dock_runtime --test dock_preview_selection_runtime -- --ignored --nocapture
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test dock_runtime --test dock_preview_selection_runtime --test dock_preview_capture_runtime -- --ignored --nocapture
       - name: Rust native settings ownership and captures
         if: matrix.gpu == 1
         env:

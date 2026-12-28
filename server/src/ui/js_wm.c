@@ -187,6 +187,9 @@ extern void axia_dock_preview_reset(void);
 extern void axia_dock_preview_free(char *);
 extern int axia_dock_preview_due(uint32_t, int, uint64_t, double, int);
 extern void axia_dock_preview_finish(uint32_t, int, double, double, int);
+typedef struct { int32_t source, target, width, height, surface; } AxiaPreviewCapture;
+extern int axia_dock_preview_candidate(uint32_t, uint32_t, AxiaPreviewCapture *, uint32_t *);
+extern void axia_dock_preview_captured(uint32_t, uint32_t);
 static double preview_now(void) { struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return ts.tv_sec*1000.+ts.tv_nsec/1e6; }
 static JSValue f_preview(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
     (void)self;if (!argc) return JS_NULL;
@@ -213,19 +216,16 @@ static JSValue f_preview_size(JSContext *c,JSValueConst self,int argc,JSValueCon
     JS_SetPropertyUint32(c,out,1,JS_NewFloat64(c,h));
     return out;
 }
-static JSValue f_thumbnail(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
-    (void)self;uint32_t handle=0;int32_t source=0,target=0,w=0,h=0;
-    if (argc<5 || JS_ToUint32(c,&handle,argv[0]) || JS_ToInt32(c,&source,argv[1]) ||
-        JS_ToInt32(c,&target,argv[2]) || JS_ToInt32(c,&w,argv[3]) || JS_ToInt32(c,&h,argv[4])) return JS_FALSE;
+static int thumbnail_node(uint32_t handle,int32_t source,int32_t target,int32_t w,int32_t h) {
     Node *n=node_get(source), *dst=node_get(target);
-    if (!n || !dst || dst->type!=NODE_IMAGE || w<1 || h<1 || w>384 || h>256 || n->s.display_none) return JS_FALSE;
-    for (Node *p=dst;p;p=p->parent) if (p==n) return JS_FALSE; /* never capture our own preview */
+    if (!n || !dst || dst->type!=NODE_IMAGE || w<1 || h<1 || w>384 || h>256 || n->s.display_none) return 0;
+    for (Node *p=dst;p;p=p->parent) if (p==n) return 0; /* never capture our own preview */
     for (Node *p=n;p;p=p->parent) if (p->protect) {
-        if (dst->img) { image_release(dst->img);dst->img=NULL;dst->paint_dirty=1;dst->gen++;ui.dirty=1; } return JS_FALSE;
+        if (dst->img) { image_release(dst->img);dst->img=NULL;dst->paint_dirty=1;dst->gen++;ui.dirty=1; } return 0;
     }
     double now=preview_now();
     uint64_t sig=paint_preview_signature(n) ^ ((uint64_t)(unsigned)w<<48) ^ ((uint64_t)(unsigned)h<<32);
-    if (!axia_dock_preview_due(handle,source,sig,now,!dst->img)) return JS_FALSE;
+    if (!axia_dock_preview_due(handle,source,sig,now,!dst->img)) return 0;
     uint32_t *px=calloc((size_t)w*h,sizeof *px);
     int ok=0;
     if (px) {
@@ -237,24 +237,22 @@ static JSValue f_thumbnail(JSContext *c,JSValueConst self,int argc,JSValueConst 
         free(px);
     }
     double end=preview_now();axia_dock_preview_finish(handle,source,end-now,end,ok);
-    return JS_NewBool(c,ok);
+    return ok;
 }
 
 /* Capture the client's retained surface even when its frame is minimized/unmounted.
  * This never maps a window or sends a configure/frame callback to the client. */
-static JSValue f_thumbnail_surface(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
-    (void)self; uint32_t handle=0; int32_t sid=0,target=0,w=0,h=0; int sw=0,sh=0;
-    if (argc<5 || JS_ToUint32(c,&handle,argv[0]) || JS_ToInt32(c,&sid,argv[1]) ||
-        JS_ToInt32(c,&target,argv[2]) || JS_ToInt32(c,&w,argv[3]) || JS_ToInt32(c,&h,argv[4])) return JS_FALSE;
+static int thumbnail_surface(uint32_t handle,int32_t sid,int32_t target,int32_t w,int32_t h) {
+    int sw=0,sh=0;
     Node *dst=node_get(target);
-    if (!dst || dst->type!=NODE_IMAGE || sid<=0 || sid>=0x40000000 || w<1 || h<1 || w>384 || h>256) return JS_FALSE;
+    if (!dst || dst->type!=NODE_IMAGE || sid<=0 || sid>=0x40000000 || w<1 || h<1 || w>384 || h>256) return 0;
     if (!wl_preview_size(sid,&sw,&sh)) {
         if (dst->img) {image_release(dst->img);dst->img=NULL;dst->paint_dirty=1;dst->gen++;ui.dirty=1;}
-        return JS_FALSE;
+        return 0;
     }
     double now=preview_now();
     uint64_t sig=wl_preview_generation(sid)^((uint64_t)(unsigned)w<<48)^((uint64_t)(unsigned)h<<32);
-    if (!axia_dock_preview_due(handle,sid|0x40000000,sig,now,!dst->img)) return JS_FALSE;
+    if (!axia_dock_preview_due(handle,sid|0x40000000,sig,now,!dst->img)) return 0;
     uint32_t *px=calloc((size_t)w*h,sizeof *px); int ok=0;
     if (px) {
         Canvas canvas;canvas_init(&canvas,px,w,h,w);canvas_clear(&canvas,0);
@@ -268,7 +266,35 @@ static JSValue f_thumbnail_surface(JSContext *c,JSValueConst self,int argc,JSVal
         free(px);
     }
     double end=preview_now();axia_dock_preview_finish(handle,sid|0x40000000,end-now,end,ok);
-    return JS_NewBool(c,ok);
+    return ok;
+}
+
+static JSValue f_thumbnail_common(JSContext *c,int argc,JSValueConst *argv,int surface) {
+    uint32_t handle=0;int32_t source=0,target=0,w=0,h=0;
+    if (argc<5 || JS_ToUint32(c,&handle,argv[0]) || JS_ToInt32(c,&source,argv[1]) ||
+        JS_ToInt32(c,&target,argv[2]) || JS_ToInt32(c,&w,argv[3]) || JS_ToInt32(c,&h,argv[4])) return JS_FALSE;
+    return JS_NewBool(c,surface ? thumbnail_surface(handle,source,target,w,h) : thumbnail_node(handle,source,target,w,h));
+}
+static JSValue f_thumbnail(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+    (void)self;return f_thumbnail_common(c,argc,argv,0);
+}
+static JSValue f_thumbnail_surface(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+    (void)self;return f_thumbnail_common(c,argc,argv,1);
+}
+/* Rust chooses and rotates the current page; the compositor only paints the candidate. */
+static JSValue f_preview_capture(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+    (void)self;uint32_t handle=0;
+    if (!argc || JS_ToUint32(c,&handle,argv[0])) return JS_FALSE;
+    for (uint32_t offset=0;offset<4;offset++) {
+        AxiaPreviewCapture candidate;uint32_t index=0;
+        int available=axia_dock_preview_candidate(handle,offset,&candidate,&index);
+        if (available<0) break;
+        if (!available) continue;
+        int ok=candidate.surface ? thumbnail_surface(handle,candidate.source,candidate.target,candidate.width,candidate.height)
+                                 : thumbnail_node(handle,candidate.source,candidate.target,candidate.width,candidate.height);
+        if (ok) { axia_dock_preview_captured(handle,index);return JS_TRUE; }
+    }
+    return JS_FALSE;
 }
 
 static const JSCFunctionListEntry portal_funcs[] = {
@@ -290,6 +316,7 @@ static JSValue f_policy(JSContext *c, JSValueConst t, int argc, JSValueConst *ar
 
 static const JSCFunctionListEntry wm_funcs[] = {
     JS_CFUNC_DEF("preview", 1, f_preview),
+    JS_CFUNC_DEF("previewCapture", 1, f_preview_capture),
     JS_CFUNC_DEF("thumbnail", 5, f_thumbnail),
     JS_CFUNC_DEF("previewSize", 2, f_preview_size),
     JS_CFUNC_DEF("thumbnailSurface", 5, f_thumbnail_surface),

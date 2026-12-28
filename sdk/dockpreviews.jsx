@@ -49,13 +49,16 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
     const signature = out.open ? JSON.stringify(out) : 'closed';
     if (signature !== c.signature) { c.signature = signature; c.state = out; setState(out); }
     if (out.open && capture) {
-      // Round-robin; at most one capture per tick, with the real budget enforced in Rust.
-      for (let j = 0; j < out.cards.length; j++) {
-        const i = (c.cursor + j) % out.cards.length, card = out.cards[i];
-        const image = images.current.get(card.id);
-        const take = card.surface ? lord.wm.thumbnailSurface : lord.wm.thumbnail;
-        if (image && take && (card.surface || card.node) && take(c.id, card.surface || card.node, image.id, Math.ceil(card.imageWidth), Math.ceil(card.imageHeight))) {
-          c.cursor = (i + 1) % out.cards.length; break;
+      if (typeof lord.wm.previewCapture === 'function') lord.wm.previewCapture(c.id);
+      else {
+        // Older hosts keep the original round-robin adapter.
+        for (let j = 0; j < out.cards.length; j++) {
+          const i = (c.cursor + j) % out.cards.length, card = out.cards[i];
+          const image = images.current.get(card.id);
+          const take = card.surface ? lord.wm.thumbnailSurface : lord.wm.thumbnail;
+          if (image && take && (card.surface || card.node) && take(c.id, card.surface || card.node, image.id, Math.ceil(card.imageWidth), Math.ceil(card.imageHeight))) {
+            c.cursor = (i + 1) % out.cards.length; break;
+          }
         }
       }
     }
@@ -113,7 +116,11 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
           } }))),
     h(View, { style: { width: card.width, height: card.imageHeight, alignItems: 'center', justifyContent: 'center' } },
       Icon ? h(Icon, { size: 40 }) : null,
-      (card.node || card.surface) ? h(Image, { ref: (inst) => { if (inst) images.current.set(card.id, inst); else images.current.delete(card.id); },
+      (card.node || card.surface) ? h(Image, { ref: (inst) => {
+        if (typeof lord.wm.previewCapture === 'function') {
+          if (control.current.id) request({ op:'image', id:control.current.id, window:card.id, node:inst?.id || 0 });
+        } else if (inst) images.current.set(card.id, inst); else images.current.delete(card.id);
+      },
         style: { position: 'absolute', left: (card.width - card.imageWidth) / 2, top: 0, width: card.imageWidth, height: card.imageHeight, objectFit: 'contain', pointerEvents: 'none' } }) : null));
   })), state.pages > 1 ? h(View, { style: { height: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 } },
     h(View, { onClick: () => sync('page', { back: true }), style: { width: 28, height: 26, alignItems: 'center', justifyContent: 'center', cursor: 'pointer' } }, h(Text, { style: { color: theme.text } }, '‹')),

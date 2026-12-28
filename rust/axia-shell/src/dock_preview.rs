@@ -37,6 +37,9 @@ struct Preview {
     page: usize,
     anchor: Option<(f64, f64)>,
     signatures: HashMap<i32, u64>,
+    cards: Vec<Value>,
+    images: HashMap<String, i32>,
+    cursor: usize,
     next_capture: f64,
     interval: f64,
     cost: f64,
@@ -46,6 +49,8 @@ impl Preview {
         // Opening another app must not bypass a slow GPU's aggregate cooldown.
         *self = Self {
             activated: std::mem::take(&mut self.activated),
+            images: std::mem::take(&mut self.images),
+            cursor: self.cursor,
             next_capture: self.next_capture,
             interval: self.interval,
             cost: self.cost,
@@ -162,6 +167,7 @@ impl Preview {
                 card
             })
             .collect();
+        self.cards = cards.clone();
         let width = 16. + cards.iter().map(|c| c["width"].as_f64().unwrap() + 8.).sum::<f64>() - 8.;
         let tallest = cards.iter().map(|c| c["imageHeight"].as_f64().unwrap()).fold(0., f64::max);
         let height = 16. + tallest + 30. + if pages > 1 { 28. } else { 0. };
@@ -206,6 +212,24 @@ impl Preview {
         // after a late wake-up would bunch captures together instead of staying smooth.
         self.next_capture = now + period;
         true
+    }
+    fn bind_image(&mut self, input: &Value) {
+        let Some(id) = input["window"].as_str().filter(|id| !id.is_empty() && id.len() <= 512) else { return; };
+        let target = input["node"].as_i64().and_then(|v| i32::try_from(v).ok()).unwrap_or(0);
+        if target <= 0 { self.images.remove(id); }
+        else if self.images.contains_key(id) || self.images.len() < 128 { self.images.insert(id.to_owned(), target); }
+    }
+    fn candidate(&self, offset: usize) -> Option<(usize, Capture)> {
+        if !self.open || offset >= self.cards.len() { return None; }
+        let index = (self.cursor + offset) % self.cards.len();
+        let card = &self.cards[index];
+        if card["protected"] == true { return None; }
+        let target = *self.images.get(card["id"].as_str()?)?;
+        let raw_surface = card["surface"].as_i64().unwrap_or(0);
+        let surface = if raw_surface == 0 { None } else { Some(i32::try_from(raw_surface).ok().filter(|v| *v > 0 && *v < 0x40000000)?) };
+        let source = surface.or_else(|| card["node"].as_i64().and_then(|v| i32::try_from(v).ok()).filter(|v| *v > 0))?;
+        let dimension = |field: &str, max: f64| card[field].as_f64().filter(|v| v.is_finite() && *v > 0. && v.ceil() <= max).map(|v| v.ceil() as i32);
+        Some((index, Capture { source, target, width: dimension("imageWidth",384.)?, height: dimension("imageHeight",256.)?, surface: surface.is_some() as i32 }))
     }
     fn done(&mut self, cost: f64, now: f64) {
         self.cost = if self.cost == 0. {
@@ -263,12 +287,42 @@ fn request(v: Value, now: f64) -> Value {
             .map(|s| {
                 if v["op"] == "schedule" {
                     json!({"waitMs":s.wait(now)})
+                } else if v["op"] == "image" {
+                    s.bind_image(&v);
+                    json!({})
                 } else {
                     s.update(&v, now)
                 }
             })
             .unwrap_or(json!({"open":false,"pending":false}))
     })
+}
+
+/// A borrowed candidate for the compositor's synchronous capture call.
+#[repr(C)]
+pub struct Capture { source: i32, target: i32, width: i32, height: i32, surface: i32 }
+
+// -1 means the page is exhausted, 0 means skip this slot, 1 provides a candidate.
+#[no_mangle]
+pub unsafe extern "C" fn axia_dock_preview_candidate(id: u32, offset: u32, out: *mut Capture, index: *mut u32) -> i32 {
+    let (Some(out), Some(index)) = (out.as_mut(), index.as_mut()) else { return -1; };
+    STATES.with(|states| {
+        let states = states.borrow();
+        let Some(preview) = states.1.get(&id).filter(|p| p.open && (offset as usize) < p.cards.len()) else { return -1; };
+        let Some((at, capture)) = preview.candidate(offset as usize) else { return 0; };
+        *out = capture;
+        *index = at as u32;
+        1
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn axia_dock_preview_captured(id: u32, index: u32) {
+    STATES.with(|states| {
+        if let Some(preview) = states.borrow_mut().1.get_mut(&id).filter(|p| p.open && (index as usize) < p.cards.len()) {
+            preview.cursor = (index as usize + 1) % preview.cards.len();
+        }
+    });
 }
 #[no_mangle]
 pub extern "C" fn axia_dock_preview_reset() {
@@ -329,6 +383,40 @@ pub extern "C" fn axia_dock_preview_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn capture_selection_rotates_live_page_and_respects_binding_and_privacy() {
+        axia_dock_preview_reset();
+        let id = request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
+        let input = json!({"op":"poll","id":id,"key":"app:notes","inside":false,"aw":1000,"ah":700,
+            "windows":[{"id":"a","node":10,"width":200,"height":100},
+                {"id":"b","surface":20,"width":100,"height":200},
+                {"id":"private","node":30,"protected":true,"width":100,"height":100}]});
+        request(input.clone(),0.);
+        request(input,200.);
+        for (name,node) in [("a",101),("b",102),("private",103)] {
+            request(json!({"op":"image","id":id,"window":name,"node":node}),200.);
+        }
+        let get = |offset| {
+            let mut out = Capture {source:0,target:0,width:0,height:0,surface:0};
+            let mut index = 0;
+            let code = unsafe { axia_dock_preview_candidate(id,offset,&mut out,&mut index) };
+            (code,index,out)
+        };
+        let (code,index,first) = get(0);
+        assert_eq!((code,index,first.source,first.target,first.surface),(1,0,10,101,0));
+        assert!(first.width > 0 && first.width <= 384 && first.height > 0 && first.height <= 256);
+        axia_dock_preview_captured(id,index);
+        let (code,index,second) = get(0);
+        assert_eq!((code,index,second.source,second.target,second.surface),(1,1,20,102,1));
+        assert_eq!(get(1).0,0,"protected card must never become a candidate");
+        request(json!({"op":"image","id":id,"window":"b","node":0}),201.);
+        assert_eq!(get(0).0,0,"unmounted target is not captured");
+        assert_eq!(get(2).2.source,10,"rotation skips missing targets without losing the other card");
+        request(json!({"op":"dismiss","id":id}),202.);
+        assert_eq!(get(0).0,-1,"dismissed panels cannot capture");
+        request(json!({"op":"close","id":id}),203.);
+        assert_eq!(get(0).0,-1,"closed handles cannot capture");
+    }
     #[test]
     fn session_selection_follows_dock_identities_order_pip_and_limit() {
         let mut session = crate::winmodel::Session::default();
