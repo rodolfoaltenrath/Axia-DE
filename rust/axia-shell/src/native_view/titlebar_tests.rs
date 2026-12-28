@@ -3,6 +3,44 @@ use crate::runtime::native as scene;
 use serde_json::{json, Value};
 
 #[test]
+fn fallback_drag_moves_in_session_and_hands_off_when_facts_disappear() {
+    use super::NativeApp;
+    let root=scene::create(scene::VIEW);let outer=scene::create(scene::VIEW);let inner=scene::create(scene::VIEW);
+    assert!(scene::insert(root,outer,0));assert!(scene::insert(outer,inner,0));
+    let home=std::env::temp_dir().join(format!("axia-titlebar-fallback-{}",std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut owner=crate::winmodel::Session::default();
+    owner.debug_load(&[json!({"id":"probe","app":"probe","x":100,"y":100,"w":300,"h":200,"desktop":1})]);
+    let service=owner.desktop_service();
+    let facts=json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":800,"work":{"x":0,"y":28,"w":1000,"h":772}}],
+        "apps":{},"snap":true,"resizeRevision":1});
+    service.borrow_mut().bind_settings(home.to_str().unwrap());
+    service.borrow_mut().theme_facts(&facts,true);
+    assert!(service.borrow_mut().frames.as_mut().unwrap().bind("probe",inner,crate::window_frame::Plan::default(),false,false,false,false,false,true,true));
+    let mut title=TitleBar::with_session(owner.clone());
+    title.request(&json!({"cmd":"sync","args":{"id":"probe"}}));
+    let start=title.request(&json!({"cmd":"fallbackDrag","screenX":180,"screenY":130}));
+    assert_eq!(start["capture"],true);assert_eq!(start["effects"][0]["ok"],true);
+    let moved=title.request(&json!({"cmd":"pointerMove","screenX":200,"screenY":150}));
+    assert_eq!(moved["capture"],true);assert_eq!(moved["effects"][0]["kind"],"windowModel");
+    let frame=owner.reader().read().window("probe").unwrap().frame();
+    assert_eq!((frame.x,frame.y),(120.,120.));
+    service.borrow_mut().theme_facts(&facts,false);
+    let lost=title.request(&json!({"cmd":"pointerMove","screenX":220,"screenY":160}));
+    assert_eq!(lost["capture"],false);
+    assert_eq!(lost["effects"][0],json!({"kind":"winFallback","ok":false,"dx":80.,"dy":30.,"currentX":220.,"currentY":160.}));
+    assert_eq!(title.request(&json!({"cmd":"pointerMove","screenX":230,"screenY":170}))["capture"],false);
+    assert_eq!(title.request(&json!({"cmd":"fallbackDrag","screenX":180,"screenY":130}))["effects"][0]["ok"],false);
+    service.borrow_mut().theme_facts(&facts,true);
+    assert_eq!(title.request(&json!({"cmd":"fallbackDrag","screenX":180,"screenY":130}))["capture"],true);
+    title.request(&json!({"cmd":"sync","args":{"id":"other"}}));
+    assert_eq!(title.request(&json!({"cmd":"pointerMove","screenX":240,"screenY":180}))["capture"],false,"a rebound header cannot move the old window");
+    let frame=owner.reader().read().window("probe").unwrap().frame();assert_eq!((frame.x,frame.y),(120.,120.));
+    assert_eq!(title.request(&json!({"cmd":"dragEnd"}))["capture"],false);
+    scene::destroy(root);let _=std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn model_revisions_update_headers_without_facts_and_are_scoped_to_their_owner() {
     let mut a = crate::winmodel::Session::default();
     let mut b = crate::winmodel::Session::default();

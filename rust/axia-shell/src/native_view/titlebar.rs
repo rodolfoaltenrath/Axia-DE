@@ -24,7 +24,9 @@ pub struct TitleBar {
     last: Value,
     /// The window's id, from the last sync (an event carries only its action and pointer).
     id: Value,
+    fallback: Option<FallbackDrag>,
 }
+struct FallbackDrag { id:String, dx:f64, dy:f64 }
 
 fn merge(base: Value, over: &Value) -> Value {
     let mut out = base;
@@ -121,6 +123,40 @@ impl NativeApp for TitleBar {
         self.windows.as_ref().is_some_and(|(_, changes)| changes.pending())
     }
     fn request(&mut self, input: &Value) -> Value {
+        if input["cmd"]=="fallbackDrag" {
+            let x=input["screenX"].as_f64().filter(|x|x.is_finite());
+            let y=input["screenY"].as_f64().filter(|y|y.is_finite());
+            let id=self.id.as_str().map(str::to_owned);
+            let ready=match (&self.session,id.as_deref(),x,y) {
+                (Some(session),Some(id),Some(x),Some(y)) => {
+                    let service=session.desktop_service();let service=service.borrow();
+                    service.move_plan(id,false).filter(|plan|plan["node"].as_i64().is_some_and(|node|
+                        service.frames.as_ref().is_some_and(|frames|frames.owns_geometry(id,node as i32))))
+                        .and_then(|plan|crate::winmodel::Rect::from_value(&plan["frame"]))
+                        .map(|frame|FallbackDrag {id:id.to_owned(),dx:x-frame.x,dy:y-frame.y})
+                }
+                _ => None,
+            };
+            let ok=ready.is_some();self.fallback=ready;
+            return json!({"capture":ok,"effects":[{"kind":"winFallback","ok":ok,"x":x,"y":y}]});
+        }
+        if input["cmd"]=="pointerMove" {
+            let Some(drag)=self.fallback.as_ref() else {return json!({"capture":false})};
+            if self.id.as_str()!=Some(drag.id.as_str()) {self.fallback=None;return json!({"capture":false});}
+            let Some(session)=self.session.as_mut() else {self.fallback=None;return json!({"capture":false})};
+            if session.reader().read().window(&drag.id).is_none() {self.fallback=None;return json!({"capture":false});}
+            let Some(x)=input["screenX"].as_f64().filter(|x|x.is_finite()) else {return json!({"capture":true})};
+            let Some(y)=input["screenY"].as_f64().filter(|y|y.is_finite()) else {return json!({"capture":true})};
+            let facts=session.desktop_service().borrow().resize_facts();
+            if let Some(facts)=facts {
+                if let Ok(reply)=session.call("move",&[facts,json!(drag.id),json!(x-drag.dx),json!(y-drag.dy)]) {
+                    return json!({"capture":true,"effects":[{"kind":"windowModel","reply":reply}]});
+                }
+            }
+            let (dx,dy)=(drag.dx,drag.dy);self.fallback=None;
+            return json!({"capture":false,"effects":[{"kind":"winFallback","ok":false,"dx":dx,"dy":dy,"currentX":x,"currentY":y}]});
+        }
+        if input["cmd"]=="dragEnd" {self.fallback=None;return json!({"capture":false});}
         if let Some(session) = &mut self.session {
             let action = match (input["cmd"].as_str(), input["key"].as_str()) {
                 (Some("max"), _) | (Some("act"), Some("max")) => Some(WindowMenuAction::Zoom),

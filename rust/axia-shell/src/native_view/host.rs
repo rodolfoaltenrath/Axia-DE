@@ -1681,6 +1681,8 @@ impl Host {
         Map::from_iter([
             ("x".into(), json!(x - fx)),
             ("y".into(), json!(y - fy)),
+            ("screenX".into(), json!(x)),
+            ("screenY".into(), json!(y)),
             ("button".into(), json!(button)),
             ("shift".into(), json!(m & 1 != 0)),
             ("ctrl".into(), json!(m & 2 != 0)),

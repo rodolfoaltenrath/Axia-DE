@@ -4,7 +4,7 @@
 // (docs/WINDOWS.md), a maximized or snapped window coming loose at its own size as soon as it moves;
 // the JS drag below is only a fallback for when the C one can't start.
 import { View, addListener, wm, AppHost, appName, WindowShell, solidOver, appAppearance, NativeTitleBar } from '@lordos/sdk';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { NativeWindowMenu } from '../../../sdk/nativewindowmenu.js';
 
 const TITLE_H = 40;
@@ -17,7 +17,8 @@ const LIGHTS = [
 // leaving: the minimize effect is drawing it on its way to the Dock (natively, see index.jsx).
 
 export function Window({ win, app, t, focused, leaving = false }) {
-  const drag = useRef(null);
+  const stopDrag = useRef(null);
+  const mounted = useRef(false);
   const shared = appAppearance(t);
   const plan = win.app === 'files' && win.args?.nativeChrome ? win.args.nativeChrome : shared.chrome;
   const chrome = plan?.schema === 1 && Array.isArray(plan.buttons) ? plan : null;
@@ -25,13 +26,19 @@ export function Window({ win, app, t, focused, leaving = false }) {
   const geo = wm.frame(win);
   const fxs = leaving ? { pointerEvents: 'none' } : null;
 
-  useEffect(() => {
-    const offMove = addListener('pointermove', (e) => {
-      if (drag.current) wm.move(win.id, e.x - drag.current.dx, e.y - drag.current.dy);
-    });
-    const offUp = addListener('pointerup', () => { drag.current = null; });
-    return () => { offMove(); offUp(); };
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; stopDrag.current?.(); stopDrag.current = null; };
   }, [win.id]);
+  const fallback = (x, y, dx, dy, currentX, currentY) => {
+    if (!mounted.current) return;
+    stopDrag.current?.();
+    const offset = { dx: Number.isFinite(dx) ? dx : x - geo.x, dy: Number.isFinite(dy) ? dy : y - geo.y };
+    const offMove = addListener('pointermove', (e) => wm.move(win.id, e.x - offset.dx, e.y - offset.dy));
+    const offUp = addListener('pointerup', () => { stopDrag.current?.(); stopDrag.current = null; });
+    stopDrag.current = () => { offMove(); offUp(); };
+    if (Number.isFinite(currentX) && Number.isFinite(currentY)) wm.move(win.id, currentX - offset.dx, currentY - offset.dy);
+  };
 
   // Linux app that draws its own frame (GTK, Chromium and Firefox with their own bar): only the
   // content, with the theme's shadow (the session paints it, window_frame.rs; the style here is the app
@@ -58,7 +65,7 @@ export function Window({ win, app, t, focused, leaving = false }) {
       boxShadow: focused ? chrome?.shadowFocused || '0 24px 56px rgba(0,0,0,0.55)' : chrome?.shadowInactive || '0 10px 28px rgba(0,0,0,0.32)',
     }}>
       <NativeTitleBar id={win.id} fallbackTitle={appName(app) || ''} height={TITLE_H}
-        onDrag={(x, y) => { if (!wm.beginMove(win.id)) drag.current = { dx: x - geo.x, dy: y - geo.y }; }}
+        onDrag={() => wm.beginMove(win.id)} onFallback={fallback}
         onMax={() => wm.toggleMaximize(win.id)} onAct={(key) => LIGHTS.find((c) => c.key === key)?.act(win.id)} />
       <View style={{ height: 1, backgroundColor: app.transparent ? solidOver(t.separator, t.titleBg) : t.separator }} />
       <View style={{ flex: 1 }}><AppHost id={win.id} focused={focused} /></View>

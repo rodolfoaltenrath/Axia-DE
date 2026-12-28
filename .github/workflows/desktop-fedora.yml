@@ -213,7 +213,7 @@ jobs:
         env:
           AXIA_TITLEBAR_AXIA_OUTPUT: ${{ runner.temp }}/axia-titlebar/axia
           AXIA_TITLEBAR_ADWAITA_OUTPUT: ${{ runner.temp }}/axia-titlebar/adwaita
-        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test titlebar_runtime -- --ignored --nocapture
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test titlebar_runtime --test titlebar_fallback_runtime -- --ignored --nocapture
       - name: Rust Files integration and captures
         if: matrix.gpu == 1
         env:

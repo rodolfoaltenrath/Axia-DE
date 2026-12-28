@@ -88,6 +88,11 @@ static JSValue f_frame_snap_preview(JSContext *c, JSValueConst self, int argc, J
     AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
     return s ? JS_TRUE : JS_EXCEPTION;
 }
+static JSValue f_frame_fallback_move(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)argc; (void)argv;
+    AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
+    return s ? JS_TRUE : JS_EXCEPTION;
+}
 static JSValue f_frame_move_plan(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
     AxiaWindows *s = JS_GetOpaque2(c, self, list_class);
     if (!s) return JS_EXCEPTION;
@@ -182,6 +187,7 @@ void js_windows_register(JSContext *c, JSValue lord) {
     JS_SetPropertyStr(c, o, "frameOverviewInput", JS_NewCFunction(c, f_frame_overview_input, "frameOverviewInput", 0));
     JS_SetPropertyStr(c, o, "frameGeometry", JS_NewCFunction(c, f_frame_geometry, "frameGeometry", 0));
     JS_SetPropertyStr(c, o, "frameSnapPreview", JS_NewCFunction(c, f_frame_snap_preview, "frameSnapPreview", 0));
+    JS_SetPropertyStr(c, o, "frameFallbackMove", JS_NewCFunction(c, f_frame_fallback_move, "frameFallbackMove", 0));
     JS_SetPropertyStr(c, o, "frameMovePlan", JS_NewCFunction(c, f_frame_move_plan, "frameMovePlan", 2));
     JS_SetPropertyStr(c, o, "startFrameMove", JS_NewCFunction(c, f_start_frame_move, "startFrameMove", 3));
     JS_SetPropertyStr(c, o, "beginFrameMove", JS_NewCFunction(c, f_begin_frame_move, "beginFrameMove", 1));
