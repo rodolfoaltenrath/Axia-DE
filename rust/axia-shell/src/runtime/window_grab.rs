@@ -947,6 +947,7 @@ pub unsafe extern "C" fn grab_script_tick(now: f64) {
 mod tests {
     use super::*;
     #[test]
+    #[cfg_attr(miri, ignore = "uses a real settings profile on disk; exercised by native tests")]
     fn native_preview_matches_theme_geometry_order_appearance_and_cleanup() {
         use crate::runtime::native as scene;
         use serde_json::json;
@@ -1005,6 +1006,7 @@ mod tests {
         scene::destroy(expected);scene::destroy(root);let _=std::fs::remove_dir_all(home);
     }
     #[test]
+    #[cfg_attr(miri, ignore = "initializes session settings through the filesystem; exercised by native tests")]
     fn session_move_end_matches_legacy_for_snap_detach_and_displays() {
         use serde_json::json;
         let facts=json!({"displays":[
@@ -1044,6 +1046,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(miri, ignore = "initializes session settings through the filesystem; exercised by native tests")]
     fn session_move_end_opens_native_assist_after_publishing_window() {
         use serde_json::json;
         let facts=json!({"displays":[{"id":1,"x":0,"y":0,"w":1000,"h":800,"work":{"x":0,"y":28,"w":1000,"h":772}}],

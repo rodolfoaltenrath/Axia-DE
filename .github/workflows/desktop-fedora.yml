@@ -26,6 +26,8 @@ jobs:
           MIRIFLAGS: ${{ matrix.model == 'tree' && '-Zmiri-tree-borrows -Zmiri-strict-provenance' || '-Zmiri-strict-provenance' }}
         run: |
           cargo +nightly-2026-11-09 miri test --manifest-path rust/Cargo.toml --target-dir '${{ runner.temp }}/axia-runtime-miri' --locked --offline --lib runtime::
+          # These three window integration tests require a real settings profile.
+          MIRIFLAGS="$MIRIFLAGS -Zmiri-disable-isolation" cargo +nightly-2026-11-09 miri test --manifest-path rust/Cargo.toml --target-dir '${{ runner.temp }}/axia-runtime-miri' --locked --offline --lib runtime::window_grab::tests -- --ignored
   desktop:
     env:
       CARGO_BUILD_JOBS: '2'
