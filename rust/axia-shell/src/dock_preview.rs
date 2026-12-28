@@ -47,6 +47,9 @@ struct Preview {
     next_capture: f64,
     interval: f64,
     cost: f64,
+    last_poll: Option<Value>,
+    sources: HashMap<i32,u64>,
+    native_scheduler: bool,
 }
 impl Preview {
     fn clear_interaction(&mut self) {
@@ -232,6 +235,20 @@ impl Preview {
             && view["cards"].as_array().is_some_and(|cards| cards.len() == self.cards.len()
                 && cards.iter().zip(&self.cards).all(|(a,b)|a["id"].is_string() && a["id"]==b["id"]))
     }
+    fn remember(&mut self, v:&Value, out:&Value) {
+        if out["open"] != true && out["pending"] != true { self.last_poll=None; self.sources.clear(); return; }
+        let mut poll=v.clone();
+        poll["op"]=json!("poll");
+        self.last_poll=Some(poll);
+        if self.native_scheduler { self.remember_sources(); }
+    }
+    fn remember_sources(&mut self) {
+        self.sources.clear();
+        for window in self.last_poll.as_ref().and_then(|v|v["windows"].as_array()).into_iter().flatten() {
+            let Some(node)=window["node"].as_i64().and_then(|n|i32::try_from(n).ok()).filter(|n|*n>0) else {continue;};
+            if let Some(generation)=crate::runtime::native::generation(node) { self.sources.insert(node,generation); }
+        }
+    }
     fn candidate(&self, offset: usize) -> Option<(usize, Capture)> {
         if !self.open || offset >= self.cards.len() { return None; }
         let index = (self.cursor + offset) % self.cards.len();
@@ -313,6 +330,56 @@ pub(crate) fn native_dismiss_card(handle:u32, view:&Value, id:&str) -> bool {
         true
     })
 }
+pub(crate) fn native_start(handle:u32) -> bool {
+    STATES.with(|states| {
+        let mut states=states.borrow_mut();
+        let Some(preview)=states.1.get_mut(&handle).filter(|p|p.open && p.last_poll.is_some()) else { return false; };
+        preview.native_scheduler=true;
+        preview.remember_sources();
+        true
+    })
+}
+pub(crate) fn native_stop(handle:u32) {
+    let _=STATES.try_with(|states| {
+        if let Some(preview)=states.borrow_mut().1.get_mut(&handle) {preview.native_scheduler=false;preview.sources.clear();}
+    });
+}
+pub(crate) fn native_delay(handle:u32,now:f64) -> Option<f64> {
+    STATES.with(|states| states.borrow().1.get(&handle).filter(|p|p.native_scheduler && p.open).map(|p|p.wait(now)))
+}
+/// Advance grace time and retained dimensions without a JS timer. Stale source
+/// IDs ask the adapter for fresh bindings before another capture is attempted.
+pub(crate) fn native_tick(handle:u32, now:f64, fullscreen:bool) -> Option<(Value,bool)> {
+    STATES.with(|states| {
+        let mut states=states.borrow_mut();
+        let preview=states.1.get_mut(&handle).filter(|p|p.native_scheduler && p.open)?;
+        let mut poll=preview.last_poll.clone()?;
+        if fullscreen { poll["op"]=json!("dismiss"); }
+        let stale=preview.sources.iter().any(|(&node,&generation)|crate::runtime::native::generation(node)!=Some(generation));
+        if stale && !fullscreen { return Some((Value::Null,true)); }
+        if let Some(windows)=poll["windows"].as_array_mut() {
+            for window in windows {
+                let surface=window["surface"].as_i64().and_then(|n|i32::try_from(n).ok()).unwrap_or(0);
+                let node=window["node"].as_i64().and_then(|n|i32::try_from(n).ok()).unwrap_or(0);
+                let size=if surface>0 {surface_size(surface)} else {crate::runtime::native::frame(node).map(|r|(r.2 as f64,r.3 as f64))};
+                if let Some((w,h))=size.filter(|(w,h)|*w>0. && *h>0. && w.is_finite() && h.is_finite()) {
+                    window["width"]=json!(w);window["height"]=json!(h);
+                }
+            }
+        }
+        let out=preview.update(&poll,now);
+        preview.remember(&poll,&out);
+        Some((out,false))
+    })
+}
+#[cfg(not(test))]
+fn surface_size(id:i32) -> Option<(f64,f64)> {
+    extern "C" { fn wl_preview_size(id:i32,w:*mut i32,h:*mut i32)->i32; }
+    let (mut w,mut h)=(0,0);
+    (unsafe {wl_preview_size(id,&mut w,&mut h)} != 0).then_some((w as f64,h as f64))
+}
+#[cfg(test)]
+fn surface_size(_id:i32) -> Option<(f64,f64)> { None }
 fn request(v: Value, now: f64) -> Value {
     STATES.with(|states| {
         let mut states = states.borrow_mut();
@@ -340,7 +407,9 @@ fn request(v: Value, now: f64) -> Value {
                     s.bind_image(&v);
                     json!({})
                 } else {
-                    s.update(&v, now)
+                    let out=s.update(&v, now);
+                    s.remember(&v,&out);
+                    out
                 }
             })
             .unwrap_or(json!({"open":false,"pending":false}))
@@ -432,6 +501,30 @@ pub extern "C" fn axia_dock_preview_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_scheduler_tracks_leave_fullscreen_and_stale_sources() {
+        axia_dock_preview_reset();
+        let id=request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
+        let node=crate::runtime::native::create(crate::runtime::native::VIEW);
+        let input=json!({"op":"poll","id":id,"key":"app:notes","hoverKey":"app:notes","aw":1000,"ah":700,
+            "windows":[{"id":"notes#1","node":node,"width":200,"height":100}]});
+        request(input.clone(),0.);request(input.clone(),200.);
+        assert!(native_start(id));
+        assert!(native_delay(id,200.).is_some());
+        let mut leave=input.clone();leave["key"]=json!("");leave["hoverKey"]=json!("");
+        request(leave,250.);
+        assert_eq!(native_tick(id,549.,false).unwrap().0["open"],true);
+        assert_eq!(native_tick(id,551.,false).unwrap().0["open"],false);
+        assert!(native_delay(id,552.).is_none());
+        request(input.clone(),600.);request(input.clone(),750.);
+        assert!(native_start(id));
+        crate::runtime::native::destroy(node);
+        let (state,stale)=native_tick(id,751.,false).unwrap();
+        assert!(stale && state.is_null(),"a recycled source requests fresh bindings");
+        assert_eq!(native_tick(id,752.,true).unwrap().0["open"],false,"fullscreen dismisses even if a source is stale");
+        assert!(native_delay(id,753.).is_none());
+        request(json!({"op":"close","id":id}),754.);
+    }
     #[test]
     fn native_paging_rejects_stale_views_and_counts() {
         axia_dock_preview_reset();

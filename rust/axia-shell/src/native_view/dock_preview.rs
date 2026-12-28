@@ -12,7 +12,17 @@ pub(super) struct DockPreview {
     handle: u32,
     windows_revision: u64,
     catalog_revision: u64,
+    scheduling: bool,
 }
+
+#[cfg(not(test))]
+fn capture(handle:u32) { extern "C" { fn axia_dock_preview_capture(handle:u32)->i32; } unsafe {axia_dock_preview_capture(handle); } }
+#[cfg(test)]
+fn capture(_handle:u32) {}
+#[cfg(not(test))]
+fn fullscreen()->bool { extern "C" { fn wl_fullscreen_active()->i32; } unsafe {wl_fullscreen_active()!=0} }
+#[cfg(test)]
+fn fullscreen()->bool { false }
 
 impl DockPreview {
     pub(super) fn with_session(session:&Session) -> Self { Self { session:Some(session.downgrade()), ..Self::default() } }
@@ -85,22 +95,48 @@ impl DockPreview {
 }
 
 impl NativeApp for DockPreview {
+    fn refresh_ms(&self)->Option<f64> {
+        self.scheduling.then(||crate::dock_preview::native_delay(self.handle,super::host::now_ms())).flatten()
+    }
+    fn background_refresh_ms(&self)->Option<f64> { self.refresh_ms() }
     fn request(&mut self,input:&Value)->Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
-                self.handle=input["args"]["handle"].as_u64().and_then(|v|u32::try_from(v).ok()).unwrap_or(0);
+                let handle=input["args"]["handle"].as_u64().and_then(|v|u32::try_from(v).ok()).unwrap_or(0);
+                if self.scheduling && (handle!=self.handle || input["args"]["nativeScheduler"]!=true) {
+                    crate::dock_preview::native_stop(self.handle);self.scheduling=false;
+                }
+                self.handle=handle;
                 self.state=input["args"]["state"].clone();
                 if let Some(session)=self.session.as_ref().and_then(WeakSession::upgrade) {
                     self.windows_revision=session.reader().revision();
                     self.catalog_revision=session.catalog_reader().revision();
                 }
+                let mut effects=Vec::new();
+                if !self.scheduling && self.session.is_some() && input["args"]["nativeScheduler"]==true
+                    && crate::dock_preview::native_start(handle) {
+                    self.scheduling=true;
+                    effects.push(json!({"kind":"dockPreview","action":"scheduler"}));
+                }
+                if self.scheduling {
+                    if let Some((state,stale))=crate::dock_preview::native_tick(handle,super::host::now_ms(),fullscreen()) {
+                        if stale {effects.push(json!({"kind":"dockPreview","action":"refresh"}));}
+                        else {
+                            if state["open"]==true {capture(handle);}
+                            let mut shown=self.state.clone();
+                            if let Some(cards)=shown["cards"].as_array_mut() { for card in cards {if let Some(card)=card.as_object_mut(){card.remove("icon");}} }
+                            if state!=shown {effects.push(json!({"kind":"dockPreview","action":"nativeState","state":state}));}
+                        }
+                    } else {self.scheduling=false;effects.push(json!({"kind":"dockPreview","action":"schedulerStopped"}));}
+                }
                 let tree=Self::render(&input["args"]);
-                if tree==self.tree { return json!({"same":true}); }
+                if tree==self.tree { return json!({"same":true,"effects":effects}); }
                 self.tree=tree.clone();
-                json!({"tree":tree})
+                json!({"tree":tree,"effects":effects})
             }
             "focus" => self.focus(input["key"].as_str().unwrap_or("")).unwrap_or_else(||json!({"effects":[{"kind":"dockPreview","action":"focus","key":input["key"]}]})),
             "page" => self.page(input["key"]=="back").unwrap_or_else(||json!({"effects":[{"kind":"dockPreview","action":"page","key":input["key"]}]})),
+            "close" if input["key"].is_null() => {crate::dock_preview::native_stop(self.handle);self.scheduling=false;json!({})},
             "inside" | "close" => json!({"effects":[{"kind":"dockPreview","action":input["cmd"],"key":input["key"]}]}),
             _ => json!({}),
         }

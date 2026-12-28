@@ -282,9 +282,7 @@ static JSValue f_thumbnail_surface(JSContext *c,JSValueConst self,int argc,JSVal
     (void)self;return f_thumbnail_common(c,argc,argv,1);
 }
 /* Rust chooses and rotates the current page; the compositor only paints the candidate. */
-static JSValue f_preview_capture(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
-    (void)self;uint32_t handle=0;
-    if (!argc || JS_ToUint32(c,&handle,argv[0])) return JS_FALSE;
+int axia_dock_preview_capture(uint32_t handle) {
     for (uint32_t offset=0;offset<4;offset++) {
         AxiaPreviewCapture candidate;uint32_t index=0;
         int available=axia_dock_preview_candidate(handle,offset,&candidate,&index);
@@ -292,9 +290,14 @@ static JSValue f_preview_capture(JSContext *c,JSValueConst self,int argc,JSValue
         if (!available) continue;
         int ok=candidate.surface ? thumbnail_surface(handle,candidate.source,candidate.target,candidate.width,candidate.height)
                                  : thumbnail_node(handle,candidate.source,candidate.target,candidate.width,candidate.height);
-        if (ok) { axia_dock_preview_captured(handle,index);return JS_TRUE; }
+        if (ok) { axia_dock_preview_captured(handle,index);return 1; }
     }
-    return JS_FALSE;
+    return 0;
+}
+static JSValue f_preview_capture(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+    (void)self;uint32_t handle=0;
+    if (!argc || JS_ToUint32(c,&handle,argv[0])) return JS_FALSE;
+    return JS_NewBool(c,axia_dock_preview_capture(handle));
 }
 static JSValue f_preview_view(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
     (void)c;(void)self;(void)argc;(void)argv;return JS_TRUE;
@@ -321,6 +324,7 @@ static const JSCFunctionListEntry wm_funcs[] = {
     JS_CFUNC_DEF("preview", 1, f_preview),
     JS_CFUNC_DEF("previewCapture", 1, f_preview_capture),
     JS_CFUNC_DEF("previewView", 0, f_preview_view),
+    JS_CFUNC_DEF("previewNativeSchedule", 0, f_preview_view),
     JS_CFUNC_DEF("thumbnail", 5, f_thumbnail),
     JS_CFUNC_DEF("previewSize", 2, f_preview_size),
     JS_CFUNC_DEF("thumbnailSurface", 5, f_thumbnail_surface),

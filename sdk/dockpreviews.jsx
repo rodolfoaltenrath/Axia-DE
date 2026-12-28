@@ -13,6 +13,11 @@ import { syncNativeCatalog } from './nativecatalog.js';
 import { NativeView } from './nativeview.js';
 const request = (v) => lord.wm?.preview?.(JSON.stringify(v));
 const NATIVE_PREVIEW = { id:'shell:dock-preview', shell:true, fullTheme:true };
+function NativePreviewPanel({ onStop, ...props }) {
+  const stop=useRef(onStop); stop.current=onStop;
+  useEffect(() => () => stop.current?.(), []);
+  return h(NativeView, props);
+}
 export function useDockPreviews({ hit, anchor, area, position, disabled, theme }) {
   const all = useStore(windows);
   const [state, setState] = useState(null);
@@ -50,7 +55,7 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
     // Remaining hover time only schedules work; it does not change anything on screen.
     const signature = out.open ? JSON.stringify(out) : 'closed';
     if (signature !== c.signature) { c.signature = signature; c.state = out; setState(out); }
-    if (out.open && capture) {
+    if (out.open && capture && !c.nativeScheduler) {
       if (typeof lord.wm.previewCapture === 'function') lord.wm.previewCapture(c.id);
       else {
         // Older hosts keep the original round-robin adapter.
@@ -67,7 +72,9 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
     if (out.open || out.pending) {
       // Timing stays outside renderer state. A pointer departure can shorten an
       // already scheduled capture backoff, without delaying an earlier timer.
-      const delay = Math.max(1, Math.ceil(out.pending ? out.waitMs ?? 30 : firstOpen ? 10 : request({ op: 'schedule', id: c.id })?.waitMs ?? 1000 / 20));
+      const wait = request({ op: 'schedule', id: c.id })?.waitMs ?? 1000 / 20;
+      const delay = Math.max(1, Math.ceil(out.pending ? out.waitMs ?? 30 : firstOpen ? 10
+        : c.nativeScheduler && (hovered || c.inside) ? 1000 : wait));
       const deadline = lord.now() + delay;
       if (!c.timer || deadline < c.deadline - 1) {
         clearTimeout(c.timer); c.deadline = deadline;
@@ -121,17 +128,32 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
     else if (effect.action === 'close') close(effect.key);
     else if (effect.action === 'page') sync('page', { back:effect.key === 'back' });
     else if (effect.action === 'refresh') sync();
+    else if (effect.action === 'scheduler') {
+      const c=control.current;
+      c.nativeScheduler=true; clearTimeout(c.timer); c.timer=0; c.deadline=0; sync();
+    }
+    else if (effect.action === 'schedulerStopped') {
+      const c=control.current; c.nativeScheduler=false; clearTimeout(c.timer); c.timer=0; c.deadline=0; sync();
+    }
+    else if (effect.action === 'nativeState') {
+      const c=control.current, out=effect.state;
+      const signature=out?.open ? JSON.stringify(out) : 'closed';
+      if (signature!==c.signature) {c.signature=signature;c.state=out;setState(out);}
+      if (!out?.open) {c.nativeScheduler=false;clearTimeout(c.timer);c.timer=0;c.deadline=0;}
+    }
     else if (effect.action === 'nativeDismiss') {
       const c=control.current;
-      clearTimeout(c.timer); c.timer=0; c.deadline=0; c.signature='closed';
+      c.nativeScheduler=false; clearTimeout(c.timer); c.timer=0; c.deadline=0; c.signature='closed';
       c.state={ open:false, pending:false }; setState(c.state);
     }
     return true;
   };
   const native = nativeCards && nativeCards.every(Boolean);
-  const panel = !state?.open ? null : native ? h(Layer, { name:'popover' }, h(NativeView, {
+  const panel = !state?.open ? null : native ? h(Layer, { name:'popover' }, h(NativePreviewPanel, {
     manifest:NATIVE_PREVIEW, args:{ handle:control.current.id, state:{ ...state, cards:nativeCards },
-      theme:{ text:theme.text, textDim:theme.textDim, hover:theme.hover }, glass:dockGlass(theme), closeLabel:t('shell.window.close') },
+      theme:{ text:theme.text, textDim:theme.textDim, hover:theme.hover }, glass:dockGlass(theme), closeLabel:t('shell.window.close'),
+      nativeScheduler:typeof lord.wm.previewNativeSchedule==='function' },
+    onStop:() => { const c=control.current; if (c.nativeScheduler) {c.nativeScheduler=false;clearTimeout(c.timer);c.timer=0;c.deadline=0;if(c.id&&c.state?.open)sync();} },
     onEffect:onNativeEffect, style:{ position:'absolute', left:0, top:0, width:0, height:0 },
   })) : h(Layer, { name: 'popover' }, h(View, {
     onMouseEnter: () => inside(true), onMouseLeave: () => inside(false),
