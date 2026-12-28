@@ -9,6 +9,7 @@ import { Layer } from './layers.js';
 import { dockGlass } from './glass.js';
 import { ToolbarButton } from './controls.jsx';
 import { t } from './i18n.js';
+import { syncNativeCatalog } from './nativecatalog.js';
 const request = (v) => lord.wm?.preview?.(JSON.stringify(v));
 export function useDockPreviews({ hit, anchor, area, position, disabled, theme }) {
   const all = useStore(windows);
@@ -23,7 +24,17 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
     const hoverKey = p.hit && !p.hit.trash && !p.hit.launcher ? p.hit.id : '';
     const hovered = blocked ? '' : hoverKey;
     if (hovered) c.key = hovered;
-    const mine = p.all.filter((w) => dockIdOfWindow(w) === c.key && !w.pip).slice(-128).reverse();
+    let mine;
+    if (c.catalogReady && typeof lord.windowList?.dockPreviewSelection === 'function') {
+      try {
+        const ids = JSON.parse(lord.windowList.call('dockPreviewWindows', JSON.stringify([{}, c.key])));
+        if (Array.isArray(ids)) {
+          const byId = new Map(p.all.map(w => [w.id, w]));
+          if (ids.every(id => byId.has(id))) mine = ids.map(id => byId.get(id));
+        }
+      } catch (_) { /* Older hosts keep the compatibility selection. */ }
+    }
+    if (!mine) mine = p.all.filter((w) => dockIdOfWindow(w) === c.key && !w.pip).slice(-128).reverse();
     const out = request({ op: op === 'activate' ? op : blocked ? 'dismiss' : op, id: c.id, key: hovered, hoverKey, inside: c.inside,
       windows: mine.map((w) => {
         const node = w.protected ? 0 : wm.previewNode(w.id), surface = w.protected ? 0 : (w.args?.surface || 0);
@@ -61,7 +72,11 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
   };
   poll.current = sync;
   useEffect(() => {
-    const c = control.current; c.id = request({ op: 'create' })?.id; sync();
+    const c = control.current;
+    if (typeof lord.windowList?.dockPreviewSelection === 'function') {
+      try { syncNativeCatalog(); c.catalogReady = true; } catch (_) { c.catalogReady = false; }
+    }
+    c.id = request({ op: 'create' })?.id; sync();
     return () => { clearTimeout(c.timer); request({ op: 'close', id: c.id }); c.id = null; images.current.clear(); };
   }, []);
   useEffect(() => sync(), [hit?.id, disabled, all, position, area.x, area.y, area.w, area.h, anchor?.x, anchor?.y]);

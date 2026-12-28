@@ -1328,7 +1328,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       Linux ou copiar; `emojiBridge` recebe `pick`, `more` e `state`), mais a API pública `emoji`,
       `EmojiGrid` e `EmojiToneBar`. Cobertura: 10 testes da view e `emoji_panel_runtime.rs` (abre, digita
       "gato", escolhe, lembra nos recentes, copia, reabre nos recentes, Escape e clique fora fecham, com
-      captura clara e escura). Faltam as pré-visualizações da Dock (`dockpreviews.jsx`).
+      captura clara e escura). Nas pré-visualizações da Dock, a sessão agora seleciona as últimas 128
+      janelas por identidade do aplicativo, excluindo PiP e usando o catálogo sincronizado. Hosts antigos
+      ou catálogo indisponível conservam a seleção anterior. A apresentação, os nós de captura e a
+      coordenação dos timers continuam em `dockpreviews.jsx`; a migração da prévia permanece aberta.
 
 ## Fase 4: o tema
 
@@ -1484,6 +1487,7 @@ deve ficar na parte baixa das faixas. O prazo de calendário depende do ritmo de
 validação em hardware, que não é automatizável.
 
 ## Registro de progresso
+
 
 O coletor auxiliar de CPU de mídia foi migrado de `server/tests/media_cpu.py`
 para `cargo xtask media-cpu`. Ele amostra processos do usuário atual (ou do UID
@@ -1731,3 +1735,4 @@ mostraram.
 | 2026-12-27 | Moldura: validação e início atômicos do redimensionamento | Commit desta linha | A sessão retém os limites e as janelas ligadas após a pressão, publica o foco e valida os vínculos e revisões recebidos do espelho antes de iniciar o controlador. O efeito nativo não transporta mais o plano completo; hosts anteriores mantêm o protocolo antigo e dados alterados durante a publicação usam a reserva. Testes Rust cobrem a invalidação, os vínculos e a chamada com o controlador; a integração em claro e escuro cobre ausência de botão, janelas ligadas, prevenção de conclusão dupla e alterações reentrantes. Passaram 1.079 testes da shell (11 ignorados), nove contratos LPK e as integrações de bordas, barra de título, movimento e redimensionamento. Servidor compilado com GPU=1; falta teste físico. |
 | 2026-12-27 | Moldura: prévia de encaixe na cena Rust | Commit desta linha | A sessão calcula a área com os mesmos tamanhos mínimos e vizinhos e desenha a prévia imediatamente abaixo da janela, atualizando a aparência e removendo o nó ao sair da zona, cancelar ou fechar. O tema padrão opta pelo desenho nativo; hosts, temas ou vínculos incompatíveis mantêm a prévia React. Um recurso exclusivo de teste simula a zona no compositor: capturas nativas e anteriores coincidiram pixel a pixel em claro e escuro e o hit test passou através da prévia. Passaram 1.080 testes da shell (11 ignorados), nove contratos LPK, as integrações de Overview, geometria, movimento, redimensionamento e superfícies, e o encerramento instalado. Para o último, uma sobra ignorada do tema classic sem manifesto foi isolada e o manifesto gerado foi refeito temporariamente; ambos foram restaurados. Servidor normal compilado com GPU=1; capturas em `build/validation/native-snap-preview`. A prévia ainda usa o estado e a montagem de janela existentes; falta teste físico e medição de desempenho. |
 | 2026-12-27 | Moldura: reserva de arraste na barra nativa | Commit desta linha | Quando o controlador principal não inicia e há geometria sincronizada, a barra captura o ponteiro e move a janela pela sessão Rust. Se os fatos desaparecerem, transfere os deslocamentos ao caminho antigo sem salto; hosts anteriores e vínculos incompatíveis usam esse caminho desde o início. O tema não mantém mais ouvintes globais de movimento e soltura por janela em repouso: instala-os apenas para a reserva antiga e remove-os na soltura ou desmontagem. Testes Rust cobrem movimento, troca de proprietário e perda dos fatos; a integração em claro e escuro cobre a reserva nativa, a antiga, o host anterior, a passagem entre caminhos e a soltura. Passaram 1.081 testes da shell (11 ignorados), nove contratos LPK e as integrações de barra de título, bordas, movimento, Overview e superfícies. Servidor compilado com GPU=1; falta teste físico e medição de desempenho. |
+| 2026-12-27 | Dock: seleção das prévias na sessão Rust | Commit desta linha | A seleção das janelas por identidade da Dock, ordem e limite de 128 saiu do filtro JS e passou a usar o modelo e o catálogo da sessão; janelas PiP ficam de fora. O adaptador mantém a seleção anterior para hosts ou catálogos incompatíveis. Testes Rust cobrem aplicativos nativos, pacotes, Linux, identidades desconhecidas, ordem, PiP e limite; a integração compara o caminho nativo com o host anterior em claro e escuro, inclusive após fechar uma janela. Passaram 1.082 testes da shell (11 ignorados), as integrações da Dock e nove contratos LPK. Servidor compilado com GPU=1; a interface e a captura da prévia ainda dependem de JS, sem medição física de desempenho. |

@@ -1,4 +1,4 @@
-//! Dock hover policy and aggregate capture budget. No window-system objects live here.
+//! Dock hover policy, session window selection and aggregate capture budget.
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
@@ -8,6 +8,25 @@ use std::{
 const OPEN_MS: f64 = 140.;
 const LEAVE_MS: f64 = 300.;
 const CAPTURE_MS: f64 = 1000. / 20.;
+
+/// Select the same last 128 non-PiP windows as the Dock, newest first. Until
+/// the catalog has been synchronized, the compatibility host must select them.
+pub(crate) fn window_ids(state: &crate::winmodel::WindowState, metadata: &Value, key: &str) -> Option<Vec<String>> {
+    let registry = metadata["registry"].as_array()?;
+    let catalog = metadata["catalog"].as_array()?;
+    Some(state.windows().rev().filter(|window| {
+        if window.pip() { return false; }
+        let at = axia_native::windows::WindowRef { id:window.id(), app:window.id().split('#').next().unwrap_or_default(), title:window.title(), args:window.args() };
+        let identity = axia_native::windows::launcher_identity(&at, registry, catalog);
+        let dock = if identity.starts_with("linux:") { identity }
+            else {
+                let package = registry.iter().find(|app|app["id"] == identity)
+                    .is_some_and(|app|app["builtin"] != true && app["package"] == true);
+                crate::launcher::dock_model::typed_identity(&identity, package).unwrap_or(identity)
+            };
+        dock == key
+    }).take(128).map(|window|window.id().to_owned()).collect())
+}
 #[derive(Default)]
 struct Preview {
     key: String,
@@ -310,6 +329,45 @@ pub extern "C" fn axia_dock_preview_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_selection_follows_dock_identities_order_pip_and_limit() {
+        let mut session = crate::winmodel::Session::default();
+        let metadata = json!({"registry":[
+            {"id":"files"}, {"id":"notes"}, {"id":"pkg","package":true},
+            {"id":"isolated","isolated":true}, {"id":"panel","builtin":true}
+        ],"catalog":[
+            {"id":"desktop:org.Editor","kind":"linux","desktopId":"org.Editor","wmClass":"Edit"},
+            {"id":"desktop:other","kind":"linux","desktopId":"other","wmClass":"Edit"}
+        ]});
+        let mut windows:Vec<_> = (0..130).map(|i|json!({"id":format!("notes#{i}"),"app":"notes"})).collect();
+        windows.extend([
+            json!({"id":"notes#pip","app":"notes","pip":true}),
+            json!({"id":"files#1","app":"files"}),
+            json!({"id":"linux#1","app":"linux","args":{"appId":"EDIT"}}),
+            json!({"id":"linux#2","app":"linux","args":{"appId":"pkg","pkg":true}}),
+            json!({"id":"linux#3","app":"linux","args":{"appId":"isolated","pkg":true}}),
+            json!({"id":"linux#4","app":"linux","args":{"appId":"Unknown"}}),
+            json!({"id":"unknown#1","app":"unknown"}),
+            json!({"id":"panel#1","app":"panel"}),
+            // The JS adapter groups by the ID, even if an unusual model has a different app field.
+            json!({"id":"files#2","app":"notes"}),
+        ]);
+        session.debug_load(&windows);
+        let reader = session.reader();
+        let state = reader.read();
+        assert_eq!(window_ids(&state,&Value::Null,"app:files"),None);
+        let ids = window_ids(&state,&metadata,"app:notes").unwrap();
+        assert_eq!(ids.len(),128);
+        assert_eq!(ids.first().unwrap(),"notes#129");
+        assert_eq!(ids.last().unwrap(),"notes#2");
+        assert_eq!(window_ids(&state,&metadata,"app:files").unwrap(),["files#2","files#1"]);
+        assert_eq!(window_ids(&state,&metadata,"desktop:org.Editor").unwrap(),["linux#1"]);
+        assert_eq!(window_ids(&state,&metadata,"lpk:pkg").unwrap(),["linux#2"]);
+        assert_eq!(window_ids(&state,&metadata,"app:isolated").unwrap(),["linux#3"]);
+        assert_eq!(window_ids(&state,&metadata,"linux:Unknown").unwrap(),["linux#4"]);
+        assert_eq!(window_ids(&state,&metadata,"app:unknown").unwrap(),["unknown#1"]);
+        assert_eq!(window_ids(&state,&metadata,"app:panel").unwrap(),["panel#1"]);
+    }
     #[test]
     fn failed_capture_retries_with_existing_pixels_without_bypassing_the_cooldown() {
         let mut s = Preview {

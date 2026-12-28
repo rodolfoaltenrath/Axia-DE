@@ -178,6 +178,12 @@ pub unsafe extern "C" fn axia_windows_call(
         let op = CStr::from_ptr(op).to_str().map_err(|_| "windows: op is not UTF-8".to_string())?;
         let args: Value = serde_json::from_slice(std::slice::from_raw_parts(json.cast::<u8>(), len)).map_err(|e| format!("windows {op}: {e}"))?;
         let args = args.as_array().ok_or_else(|| format!("windows {op}: arguments are not a list"))?;
+        if op == "dockPreviewWindows" {
+            let key = args.get(1).and_then(Value::as_str).filter(|key|key.len() <= 1024).unwrap_or("");
+            let catalog = s.catalog_store();
+            let metadata = catalog.read();
+            return Ok(serde_json::to_string(&crate::dock_preview::window_ids(&s.reader().read(), &metadata, key)).unwrap());
+        }
         if op == "overview" {
             // what the Overview shows, from the session's own state: [facts, app or null]
             let app = args.get(1).and_then(Value::as_str);

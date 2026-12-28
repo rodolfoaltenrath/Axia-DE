@@ -60,6 +60,12 @@ fn typed(id: &Value, kind: &Value) -> Value {
     }
 }
 
+/// Apply the Dock's typed-ID validation to a launcher identity and classification.
+pub(crate) fn typed_identity(id: &str, package: bool) -> Option<String> {
+    let kind = if package { "lpk" } else { "app" };
+    typed(&json!(id), &json!(kind)).as_str().map(str::to_owned)
+}
+
 fn files_first(list: &mut Vec<Value>) {
     if let Some(i) = list.iter().position(|id| id == FIRST) {
         if i > 0 {
