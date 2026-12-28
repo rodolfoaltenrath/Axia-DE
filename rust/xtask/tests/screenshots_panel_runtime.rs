@@ -78,6 +78,7 @@ fn capture_panel_and_session_state_survive_close_and_late_recording_results() {
                     "staleCapture",
                     "recordingCapture",
                     "full",
+                    "autoCopied",
                     "window",
                     "area",
                     "recentPhoto",
@@ -170,7 +171,7 @@ async function run(){
  const fresh=wm.open('notes',{instance:'fresh',frame:{x:450,y:110,w:200,h:160}});wm.focus('screenshots');privacy();const freshPrivacy=await until(()=>wm.get(fresh).protected&&wm.get(source).protected,'fresh privacy target');
  deferImage=true;capture.full();await until(()=>imageRelease&&oldImage,'delayed image permission result');deferImage=false;capture.area();await until(()=>text('selector').includes('Drag to select an area')&&wm.get('screenshots#overlay'),'replacement selector');imageRelease();await until(()=>closed.filter(id=>id===oldImage).length===1,'old capture released');const staleCapture=!thumb()&&!!wm.get('screenshots#overlay')&&state().recent.length===0;key('Escape');await until(()=>!wm.get('screenshots#overlay'),'replacement selector cancelled');await showPane();
  failImageSave=true;capture.full();await until(()=>thumb()&&text('thumbnail').includes('Could not save'),'failed save thumbnail');const failedOutput=!text('thumbnail').includes('Copied')&&!thumb().args.path&&state().recent.length===0;await snapshot('.failed.png');await click('thumbnail','Could not save');await until(()=>windows.get().some(w=>w.app==='screenshots'&&w.id.startsWith('screenshots#edit')),'failed capture remains editable');await until(()=>!thumb(),'failed capture handed to editor');await closeCaptures();await showPane();
- await click('panel','Entire screen');const full=await until(()=>thumb()?.args.path&&savedPaths.some(r=>r.ok),'panel full capture');await closeCaptures();
+ await click('panel','Entire screen');const full=await until(()=>thumb()?.args.path&&savedPaths.some(r=>r.ok),'panel full capture');const autoCopied=lord.clipboard.state().kind==='image'&&!!lord.clipboard.imageData();await closeCaptures();
  await showPane();await click('panel','Window');await until(()=>text('selector').includes('Select a window'),'panel window selector');await sleep(120);const f=wm.frame(wm.get(fresh));pointer('move',f.x+f.w/2,f.y+f.h/2);pointer('down',f.x+f.w/2,f.y+f.h/2);pointer('up',f.x+f.w/2,f.y+f.h/2);key('Enter');await until(()=>thumb()?.args.path,'window saved');const window=crops.at(-1)?.slice(1).join(',')===[f.x,f.y,f.w,f.h].join(',');
  fs.write(@IMAGE@+'.window.png',fs.read(thumb().args.path,{binary:true}));const masked=!!fs.stat(@IMAGE@+'.window.png');await closeCaptures();
  await showPane();await click('panel','Selection');await until(()=>text('selector').includes('Drag to select an area'),'panel area selector');await sleep(120);pointer('down',80,100);pointer('move',280,260);pointer('up',280,260);key('Enter');await until(()=>thumb()?.args.path,'area saved');const area=crops.at(-1)?.slice(1).join(',')==='80,100,200,160';await closeCaptures();
@@ -185,7 +186,7 @@ async function run(){
  capture.record();await until(()=>badge()&&state().recording,'timed recording starts after prior cancellation');const timed=state().recording.id,timedRecording=timed>current;capture.record();__lordMedia(timed,'done',{ok:true,path:'/timer.mp4'});await until(()=>!state().recording&&!badge(),'timed recording complete');
  const micCleanup=!indicatorFacts().some(d=>d.kind==='microphone'),singleClose=[first,old,current,failed,timed].every(id=>closed.filter(h=>h===id).length===1),history=state().recent.length===7&&state().recent[0].path==='/timer.mp4'&&!state().recent.some(r=>r.path==='/must-not-appear.mp4');
  await showPane();scrollToRecent();await sleep(100);let saved=await snapshot();const sx=24+@PANELW@-40,sy=50+@PANELH@-40;lord.nativeViews.pointer('wheel',lord.nativeViews.hitTest(sx,sy),sx,sy,100);__lordNativeView();saved&&=await snapshot('.controls.png');
- console.log(kind+'-observation '+JSON.stringify({callbackScope,externalShortcut,stopPriority,refusalPolicy,privacyAction,terminalCleanup,nativeAppearance,preferences,panelKeys,persisted,privacy:privacyOk,freshPrivacy,failedOutput,staleCapture,recordingCapture,full,window,area,recentPhoto,recording,recentVideo,cancelledPending,lateDiscarded,timedCancel,timedRecording,micRetained,micCleanup,singleClose,history,saved,masked}));
+ console.log(kind+'-observation '+JSON.stringify({callbackScope,externalShortcut,stopPriority,refusalPolicy,privacyAction,terminalCleanup,nativeAppearance,preferences,panelKeys,persisted,privacy:privacyOk,freshPrivacy,failedOutput,staleCapture,recordingCapture,full,autoCopied,window,area,recentPhoto,recording,recentVideo,cancelledPending,lateDiscarded,timedCancel,timedRecording,micRetained,micCleanup,singleClose,history,saved,masked}));
 }
 setTimeout(()=>run().catch(async error=>{console.log('capture-policy failure '+String(error)+' stage '+stage);await snapshot();console.log(kind+'-observation '+JSON.stringify({error:String(error),stage,states,savedPaths,closed,stops,crops,texts:Object.fromEntries([...handles].map(([k])=>[k,text(k)])),windows:windows.get()}));}),100);
 "#;

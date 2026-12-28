@@ -74,6 +74,13 @@ async function finish(handle, thumbnail) {
     target = outputTarget('image');
     const result = await (target.clipboard ? media.copyImage(handle) : media.saveImage(handle, target.path));
     output = outputRequest({ op: 'complete', id: target.id, result });
+    // Keep the saved file and make the same capture immediately pasteable.
+    if (!target.clipboard && output.ok) {
+      try {
+        const copied = await media.copyImage(handle);
+        if (!copied?.ok) toast.set(tr('screenshots.copyError'));
+      } catch (_) { toast.set(tr('screenshots.copyError')); }
+    }
   } catch (error) {
     output = target ? outputRequest({ op: 'complete', id: target.id, result: { ok: false } }) : { ok: false };
     toast.set(errorText(error));

@@ -34,6 +34,7 @@
   "savedTo": "Guardada en {folder}",
   "copied": "Copiada al portapapeles",
   "saveError": "No se pudo guardar",
+  "copyError": "La captura se guardó, pero no se pudo copiar",
   "stop": "Detener",
   "undo": "Deshacer",
   "copy": "Copiar",

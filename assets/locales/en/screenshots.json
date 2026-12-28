@@ -34,6 +34,7 @@
   "savedTo": "Saved to {folder}",
   "copied": "Copied to the clipboard",
   "saveError": "Could not save",
+  "copyError": "The screenshot was saved, but could not be copied",
   "stop": "Stop",
   "undo": "Undo",
   "copy": "Copy",

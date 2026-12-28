@@ -34,6 +34,7 @@
   "savedTo": "Salva em {folder}",
   "copied": "Copiada para a área de transferência",
   "saveError": "Não foi possível salvar",
+  "copyError": "A captura foi salva, mas não foi possível copiá-la",
   "stop": "Parar",
   "undo": "Desfazer",
   "copy": "Copiar",
