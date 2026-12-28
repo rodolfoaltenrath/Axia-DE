@@ -50,7 +50,7 @@ fn launcher_is_native_and_reaches_the_end_of_large_catalogs() {
             }
             for count in ["initialCount", "tailCount"] {
                 let count = report[count].as_u64().unwrap();
-                let columns = ((width - 48) / 130).max(1) as u64;
+                let columns = ((width - 48) / 130).clamp(1, 7) as u64;
                 assert!(
                     count > 0 && count <= columns * 7,
                     "unbounded native rows: {report}"
@@ -58,14 +58,14 @@ fn launcher_is_native_and_reaches_the_end_of_large_catalogs() {
             }
             assert_eq!(report["initialTail"], false, "{report}");
             let row = report["firstRow"].as_array().unwrap();
-            assert_eq!(row.len(), ((width - 48) / 130).max(1) as usize, "{report}");
+            assert_eq!(row.len(), ((width - 48) / 130).clamp(1, 7) as usize, "{report}");
             if width == 1920 {
                 let left = row[0][0].as_f64().unwrap();
                 let last = row.last().unwrap();
                 let right = last[0].as_f64().unwrap() + last[2].as_f64().unwrap();
                 assert!(
-                    right - left > width as f64 * 0.85,
-                    "wide launcher stayed narrow: {report}"
+                    right - left <= 7. * 130. && ((left + right) / 2. - width as f64 / 2.).abs() < 5.,
+                    "wide launcher must stay compact and centered: {report}"
                 );
             }
             let rect = report["tailRect"].as_array().unwrap();
