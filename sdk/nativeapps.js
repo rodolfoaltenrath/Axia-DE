@@ -21,14 +21,18 @@ export function nativeApp(manifest) {
     });
   }
   if (manifest.nativeView === 'files') {
+    function FilesIcon({ size }) { return h(NativeView, { manifest: NATIVE_FILES, icon: size || 32 }); }
+    FilesIcon.axiaNativeIconId = manifest.id;
     return { ...manifest, system: true, native: true,
       Component: function FilesHost() { const { args } = useAppWindow(); return h(NativeView, { manifest: NATIVE_FILES, args }); },
-      Icon: function FilesIcon({ size }) { return h(NativeView, { manifest: NATIVE_FILES, icon: size || 32 }); } };
+      Icon: FilesIcon };
   }
   if (manifest.nativeView !== 'rust') throw new Error('Unsupported compiled app view: ' + manifest.id);
   for (const section of manifest.privacy || []) registerPrivacySection({ id: section.id, order: section.order,
     Component: function NativePrivacySection() { return h(NativeView, { manifest, args: { section: section.section } }); } });
+  function NativeAppIcon({ size }) { return h(NativeView, { manifest, icon: size || 32 }); }
+  NativeAppIcon.axiaNativeIconId = manifest.id;
   return { ...manifest, system: true, native: true,
     Component: function NativeAppHost() { const { args } = useAppWindow(); return h(NativeView, { manifest, args }); },
-    Icon: function NativeAppIcon({ size }) { return h(NativeView, { manifest, icon: size || 32 }); } };
+    Icon: NativeAppIcon };
 }

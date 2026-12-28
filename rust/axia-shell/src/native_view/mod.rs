@@ -30,6 +30,7 @@ mod control_center;
 mod control_center_live;
 mod network_panel;
 mod emoji_panel;
+mod dock_preview;
 mod overview;
 mod overview_backdrop;
 pub(crate) mod overview_placeholder;
@@ -169,6 +170,7 @@ pub(crate) fn app(id: &str) -> Option<Box<dyn NativeApp>> {
         crate::native_apps::editor::ID => Some(Box::new(crate::editor_app::App::default())),
         crate::native_apps::mail::ID => Some(Box::new(crate::mail_app::App::default())),
         "shell:tree" => Some(Box::new(tree::Tree::default())),
+        "shell:dock-preview" => Some(Box::new(dock_preview::DockPreview::default())),
         "shell:overview" => Some(Box::new(overview::Overview::default())),
         "shell:launcher" => Some(Box::new(launcher::LauncherView::default())),
         "shell:titlebar" => Some(Box::new(titlebar::TitleBar::default())),
@@ -384,6 +386,7 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
         return 0;
     }
     let mut host = Host::new(node, app, &assets, home.as_deref());
+    if id == "shell:dock-preview" { host.enable_preview_bindings(); }
     if native_locale && owner.is_some() { host.bind_session_clipboard(); }
     if native_locale && id == "settings" && facts["icon"].is_null() {
         if let Some(owner) = owner.as_ref() { host.bind_display_identify(owner); host.bind_display_apply(owner); host.bind_night_action(owner); }

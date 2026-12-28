@@ -10,7 +10,9 @@ import { dockGlass } from './glass.js';
 import { ToolbarButton } from './controls.jsx';
 import { t } from './i18n.js';
 import { syncNativeCatalog } from './nativecatalog.js';
+import { NativeView } from './nativeview.js';
 const request = (v) => lord.wm?.preview?.(JSON.stringify(v));
+const NATIVE_PREVIEW = { id:'shell:dock-preview', shell:true, fullTheme:true };
 export function useDockPreviews({ hit, anchor, area, position, disabled, theme }) {
   const all = useStore(windows);
   const [state, setState] = useState(null);
@@ -94,13 +96,43 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
     return () => { off(); keys(); };
   }, [state?.open]);
   const inside = (yes) => { control.current.inside = yes; sync(); };
-  const panel = !state?.open ? null : h(Layer, { name: 'popover' }, h(View, {
+  const focus = (id) => { sync('dismiss'); if (wm.get(id)) wm.focus(id); };
+  const close = (id) => {
+    const win = wm.get(id);
+    // Wayland closes asynchronously; an in-process guard may already be asking about unsaved work.
+    if (win && !wm.close(id) && !win.args?.surface) sync('dismiss');
+  };
+  const nativeCards = state?.open && typeof lord.wm.previewView === 'function' && typeof lord.wm.previewCapture === 'function'
+    ? state.cards.map(card => {
+      const win = all.find(w => w.id === card.id);
+      if (!win) return null;
+      const Icon = windowIcon(win, getApp);
+      const source = getApp(String(win.id).startsWith('linux#') ? win.args?.appId : win.id);
+      const icon = Icon?.nativeIcon || (source && Icon?.axiaNativeIconId === source.id ? { kind:'app', id:source.id, name:source.name } : null);
+      // Arbitrary third-party React icons have no equivalent native description.
+      if (!icon || !['app','image','letter'].includes(icon.kind)) return null;
+      return { ...card, icon };
+    }) : null;
+  const onNativeEffect = (effect) => {
+    if (effect.kind !== 'dockPreview') return false;
+    if (effect.action === 'inside') inside(!!effect.key);
+    else if (effect.action === 'focus') focus(effect.key);
+    else if (effect.action === 'close') close(effect.key);
+    else if (effect.action === 'page') sync('page', { back:effect.key === 'back' });
+    return true;
+  };
+  const native = nativeCards && nativeCards.every(Boolean);
+  const panel = !state?.open ? null : native ? h(Layer, { name:'popover' }, h(NativeView, {
+    manifest:NATIVE_PREVIEW, args:{ handle:control.current.id, state:{ ...state, cards:nativeCards },
+      theme:{ text:theme.text, textDim:theme.textDim, hover:theme.hover }, glass:dockGlass(theme), closeLabel:t('shell.window.close') },
+    onEffect:onNativeEffect, style:{ position:'absolute', left:0, top:0, width:0, height:0 },
+  })) : h(Layer, { name: 'popover' }, h(View, {
     onMouseEnter: () => inside(true), onMouseLeave: () => inside(false),
     style: { position: 'absolute', left: state.left, top: state.top, width: state.width, height: state.height,
       padding: 8, borderRadius: 16, ...dockGlass(theme), boxShadow: '0 8px 24px rgba(0,0,0,0.3)', direction: 'ltr' },
   }, h(View, { style: { flexDirection: 'row', gap: 8 } }, state.cards.map((card) => {
     const win = all.find((w) => w.id === card.id), Icon = win ? windowIcon(win, getApp) : null;
-    return h(View, { key: card.id, onClick: () => { sync('dismiss'); if (wm.get(card.id)) wm.focus(card.id); },
+    return h(View, { key: card.id, onClick: () => focus(card.id),
       style: { width: card.width, borderRadius: 10, overflow: 'hidden', cursor: 'pointer' } },
     h(View, { style: { height: 30, flexDirection: 'row', alignItems: 'center', paddingLeft: 6, gap: 4 } },
       h(Text, { style: { flex: 1, minWidth: 0, fontSize: 12, color: theme.text,
@@ -108,12 +140,7 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
       h(View, { onClick: (e) => e.stopPropagation(), style: { flexShrink: 0 } },
         h(ToolbarButton, { icon: '×', title: t('shell.window.close'), small: true,
           style: { width: 26, height: 26, borderRadius: 6 },
-          onClick: () => {
-            const win = wm.get(card.id);
-            // Wayland closes asynchronously: false means the request was sent,
-            // while an in-process guard may already be asking about unsaved work.
-            if (win && !wm.close(card.id) && !win.args?.surface) sync('dismiss');
-          } }))),
+          onClick: () => close(card.id) }))),
     h(View, { style: { width: card.width, height: card.imageHeight, alignItems: 'center', justifyContent: 'center' } },
       Icon ? h(Icon, { size: 40 }) : null,
       (card.node || card.surface) ? h(Image, { ref: (inst) => {

@@ -252,6 +252,8 @@ pub struct Host {
     facts: Value,
     render_epoch: u64,
     root: Vec<Mounted>,
+    preview_bindings: bool,
+    preview_images: HashMap<(u32, String), (i32, u64)>,
     targets: HashMap<i32, Target>,
     buttons: HashMap<i32, i32>,
     /// The nodes of the layered views (see `Mounted::layer`), for `owns`.
@@ -311,6 +313,9 @@ pub struct Host {
 }
 impl Drop for Host {
     fn drop(&mut self) {
+        for ((handle,window),(node,generation)) in self.preview_images.drain() {
+            crate::dock_preview::native_image(handle,&window,node,generation,false);
+        }
         let live = self.mount_alive();
         if live { crate::wayland::dnd_protocol::cancel_native_origin(self.mount); }
         let _ = self.app.request(&json!({"cmd":"close"}));
@@ -350,6 +355,8 @@ impl Host {
             facts: Value::Null,
             render_epoch: 0,
             root: Vec::new(),
+            preview_bindings: false,
+            preview_images: HashMap::new(),
             targets: HashMap::new(),
             buttons: HashMap::new(),
             portals: Vec::new(),
@@ -762,6 +769,7 @@ impl Host {
         let old = std::mem::take(&mut self.root);
         let tree = std::slice::from_ref(&reply["tree"]);
         self.root = self.reconcile(self.mount, old, tree);
+        if self.preview_bindings { self.bind_preview_images(); }
         self.index();
         let invalid_composition = if self.field != 0 {
             find(&mut self.root, self.field).is_none_or(|m| m.spec["secure"] == true)
@@ -777,6 +785,35 @@ impl Host {
             scene::insert(self.mount, self.ime_popup, 0);
         }
     }
+    fn bind_preview_images(&mut self) {
+        fn collect(nodes: &[Mounted], out: &mut HashMap<(u32,String),(i32,u64)>) {
+            for node in nodes {
+                if node.kind == Kind::Image {
+                    if let (Some(handle),Some(window),Some(generation)) = (
+                        node.spec["previewImage"]["handle"].as_u64().and_then(|v|u32::try_from(v).ok()).filter(|v|*v>0),
+                        node.spec["previewImage"]["window"].as_str().filter(|s|!s.is_empty() && s.len()<=512),
+                        scene::generation(node.node)) {
+                        out.insert((handle,window.to_owned()),(node.node,generation));
+                    }
+                }
+                collect(&node.children,out);
+            }
+        }
+        let mut next=HashMap::new();
+        collect(&self.root,&mut next);
+        for ((handle,window),&(node,generation)) in &self.preview_images {
+            if next.get(&(*handle,window.clone())) != Some(&(node,generation)) {
+                crate::dock_preview::native_image(*handle,window,node,generation,false);
+            }
+        }
+        for ((handle,window),&(node,generation)) in &next {
+            if self.preview_images.get(&(*handle,window.clone())) != Some(&(node,generation)) {
+                crate::dock_preview::native_image(*handle,window,node,generation,true);
+            }
+        }
+        self.preview_images=next;
+    }
+    pub(super) fn enable_preview_bindings(&mut self) { self.preview_bindings=true; }
     fn key_of(v: &Value, i: usize) -> String {
         match &v["key"] {
             Value::String(s) => s.clone(),
@@ -1009,6 +1046,7 @@ impl Host {
             }
             Kind::Image => {
                 m.style(0, style);
+                if self.preview_bindings { m.spec = json!({"previewImage":spec["previewImage"]}); }
                 let src = spec["src"].as_str().unwrap_or("").to_owned();
                 if src != m.image.0 {
                     if let Some(path) = self.resolve(&src) {

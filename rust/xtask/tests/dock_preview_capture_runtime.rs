@@ -10,11 +10,12 @@ fn rust_capture_rotation_matches_the_previous_adapter() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     for mode in ["light","dark"] {
         let mut pixels = Vec::new();
-        for variant in ["native","old"] {
+        let mut screenshots = Vec::new();
+        for variant in ["native","old","custom","nativeapp"] {
             let mut image = None;
             let report=ui::run_ui_with_capture(repo,"dock_preview_capture",&DRIVER.replace("@VARIANT@",variant),mode,1000,
                 &format!("dock-preview-capture-{variant}.png"),|path|image=Some(image::open(path).unwrap()));
-            for flag in ["opened","bothCaptured","refreshed","correctPath","saved"] {
+            for flag in ["opened","bothCaptured","refreshed","correctPath","nativeView","protectedHidden","restored","closed","paging","pageReturn","insideHeld","leftClosed","focusClick","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
             let image=image.unwrap();
@@ -27,8 +28,13 @@ fn rust_capture_rotation_matches_the_previous_adapter() {
             assert!(first[2]>180 && first[0]<80,"first window did not refresh to blue: {first:?} {report}");
             assert!(second[0]>180 && second[1]<80,"second window was not captured red: {second:?} {report}");
             pixels.push((first,second));
+            screenshots.push(image.to_rgba8());
         }
         assert_eq!(pixels[0],pixels[1],"{mode}: native capture changed preview pixels");
+        let different=screenshots[0].pixels().zip(screenshots[1].pixels()).filter(|(a,b)|a!=b).count();
+        eprintln!("{mode}: {different} differing pixels between preview renderers");
+        assert!(different <= (screenshots[0].width() as usize * screenshots[0].height() as usize) / 1000,
+            "{mode}: preview rendering diverged in {different} pixels");
     }
 }
 
@@ -41,20 +47,25 @@ import {settings} from '@ROOT@/sdk/settings.js';
 import {enableShellLayers} from '@ROOT@/sdk/layers.js';
 import {makeTheme} from '@ROOT@/themes/default/tokens.js';
 import {media} from '@ROOT@/sdk/media.js';
+import {nativeApp} from '@ROOT@/sdk/nativeapps.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const capability=typeof lord.wm.previewCapture==='function';
 if('@VARIANT@'==='old')lord.wm.previewCapture=undefined;
-let native=0,legacy=0,panel=null;const capture=lord.wm.previewCapture,thumbnail=lord.wm.thumbnail,preview=lord.wm.preview;
+let native=0,legacy=0,panel=null,mounts=0;const capture=lord.wm.previewCapture,thumbnail=lord.wm.thumbnail,preview=lord.wm.preview,mount=lord.nativeViews.mount;
+lord.nativeViews.mount=(node,app,...args)=>{const handle=mount(node,app,...args);if(app==='shell:dock-preview'&&handle)mounts++;return handle;};
 if(capture)lord.wm.previewCapture=(id)=>{const ok=capture(id);if(ok)native++;return ok;};
 lord.wm.thumbnail=(...args)=>{const ok=thumbnail(...args);if(ok)legacy++;return ok;};
 lord.wm.preview=(input)=>{const out=preview(input);if(out?.open)panel=out;return out;};
-configureWindows({apps:[{id:'notes',name:'Notes',Component:()=>null}],workArea:{x:0,y:28,w:1000,h:672}});
+const CustomIcon=({size})=>h(View,{style:{width:size,height:size,backgroundColor:'#884499'}});
+const app='@VARIANT@'==='nativeapp'?nativeApp({id:'notes',name:'Notes',nativeView:'rust'}):{id:'notes',name:'Notes',native:'@VARIANT@'==='custom',Component:()=>null,Icon:'@VARIANT@'==='custom'?CustomIcon:undefined};
+configureWindows({apps:[app],workArea:{x:0,y:28,w:1000,h:672}});
 settings.set({language:'en',nativeAppearance:'axia',effects:false,reduceMotion:true,mode:'@MODE@'});
 const first=wm.open('notes',{new:true}),second=wm.open('notes',{new:true});
-const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});let open=false,change;
+const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});let open=false,change,setHovered;
 function App(){const[color,set]=useState('#00d000');change=set;
- const p=useDockPreviews({hit:{id:'app:notes'},anchor:{x:500,y:620},area:{x:0,y:0,w:1000,h:700},position:'bottom',disabled:false,theme});open=p.open;
+ const[hit,setHit]=useState({id:'app:notes'});setHovered=setHit;
+ const p=useDockPreviews({hit,anchor:{x:500,y:620},area:{x:0,y:0,w:1000,h:700},position:'bottom',disabled:false,theme});open=p.open;
  return h(View,{style:{width:1000,height:700,backgroundColor:theme.windowBg}},
   h(View,{ref:wm.frameRef(first),style:{position:'absolute',left:10,top:50,width:160,height:100,backgroundColor:color}}),
   h(View,{ref:wm.frameRef(second),style:{position:'absolute',left:10,top:180,width:160,height:100,backgroundColor:'#d00000'}}),p.panel);}
@@ -63,10 +74,28 @@ async function run(){
  const opened=await until(()=>open), count=()=>native+legacy;
  const bothCaptured=await until(()=>count()>=2);change('#0000d0');
  const refreshed=await until(()=>count()>=3);await sleep(100);
- const correctPath=capability&&('@VARIANT@'==='native'?native>=3&&legacy===0:legacy>=3&&native===0);
- let x=panel.left+8;const points={};for(const card of panel.cards){points[card.id]=[Math.round(x+card.width/2),Math.round(panel.top+8+30+card.imageHeight/2)];x+=card.width+8;}
+ const correctPath=capability&&('@VARIANT@'==='old'?legacy>=3&&native===0:native>=3&&legacy===0);
+ let x=panel.left+8;const points={},buttons={};for(const card of panel.cards){points[card.id]=[Math.round(x+card.width/2),Math.round(panel.top+8+30+card.imageHeight/2)];buttons[card.id]=[Math.round(x+card.width-13),Math.round(panel.top+8+15)];x+=card.width+8;}
  const image=lord.media.screenshot('screenshots'),saved=await media.saveImage(image,@IMAGE@);media.close(image);
- console.log('dock_preview_capture-observation '+JSON.stringify({opened,bothCaptured,refreshed,correctPath,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy}));
+ const nativeView=('@VARIANT@'==='native'||'@VARIANT@'==='nativeapp')?mounts>0:mounts===0;
+ wm.setProtected(first,true);const protectedHidden=await until(()=>panel?.cards?.find(card=>card.id===first)?.protected===true);
+ await sleep(80);const beforeRestore=count();wm.setProtected(first,false);
+ const restored=await until(()=>panel?.cards?.find(card=>card.id===first)?.protected===false&&count()>beforeRestore);
+ const click=(x,y)=>{for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x,y),x,y,0);__lordEvent(type,target,x,y,0);globalThis.__lordNativeView();}};
+ const [bx,by]=buttons[second];click(bx,by);
+ const closed=await until(()=>!wm.get(second));
+ for(let i=0;i<4;i++)wm.open('notes',{new:true});
+ const pages=await until(()=>panel?.pages>1);await sleep(100);
+ let paging=false,pageReturn=false;
+ if(pages){let px=panel.left+panel.width/2,py=panel.top+panel.height-14;click(px+42,py);paging=await until(()=>panel?.page===1);
+  if(paging){px=panel.left+panel.width/2;py=panel.top+panel.height-14;click(px-42,py);pageReturn=await until(()=>panel?.page===0);}}
+ const move=(x,y)=>{const target=lord.nativeViews.pointer('move',lord.nativeViews.hitTest(x,y),x,y,0);__lordEvent('move',target,x,y,0);globalThis.__lordNativeView();};
+ move(panel.left+20,panel.top+20);await sleep(50);setHovered(null);await sleep(400);const insideHeld=open;
+ move(950,50);const leftClosed=await until(()=>!open);
+ setHovered({id:'app:notes'});const reopened=await until(()=>open&&panel?.cards?.length>1);let focusClick=false;
+ if(reopened){await sleep(80);const [a,b]=panel.cards,target=b.id;click(panel.left+8+a.width+8+b.width/2,panel.top+8+30+b.imageHeight/2);
+  focusClick=await until(()=>wm.focused()===target&&!open);}
+ console.log('dock_preview_capture-observation '+JSON.stringify({opened,bothCaptured,refreshed,correctPath,nativeView,protectedHidden,restored,closed,paging,pageReturn,insideHeld,leftClosed,focusClick,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy,mounts,panel}));
 }
 setTimeout(()=>run().catch(error=>console.error('dock preview capture: '+(error.stack||error))),200);
 "#;

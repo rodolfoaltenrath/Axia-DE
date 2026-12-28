@@ -296,6 +296,9 @@ static JSValue f_preview_capture(JSContext *c,JSValueConst self,int argc,JSValue
     }
     return JS_FALSE;
 }
+static JSValue f_preview_view(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+    (void)c;(void)self;(void)argc;(void)argv;return JS_TRUE;
+}
 
 static const JSCFunctionListEntry portal_funcs[] = {
     JS_CFUNC_DEF("pickResult", 2, f_portal_pick_result),
@@ -317,6 +320,7 @@ static JSValue f_policy(JSContext *c, JSValueConst t, int argc, JSValueConst *ar
 static const JSCFunctionListEntry wm_funcs[] = {
     JS_CFUNC_DEF("preview", 1, f_preview),
     JS_CFUNC_DEF("previewCapture", 1, f_preview_capture),
+    JS_CFUNC_DEF("previewView", 0, f_preview_view),
     JS_CFUNC_DEF("thumbnail", 5, f_thumbnail),
     JS_CFUNC_DEF("previewSize", 2, f_preview_size),
     JS_CFUNC_DEF("thumbnailSurface", 5, f_thumbnail_surface),

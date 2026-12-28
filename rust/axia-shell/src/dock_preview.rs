@@ -8,6 +8,8 @@ use std::{
 const OPEN_MS: f64 = 140.;
 const LEAVE_MS: f64 = 300.;
 const CAPTURE_MS: f64 = 1000. / 20.;
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ImageTarget { node: i32, generation: Option<u64> }
 
 /// Select the same last 128 non-PiP windows as the Dock, newest first. Until
 /// the catalog has been synchronized, the compatibility host must select them.
@@ -38,7 +40,7 @@ struct Preview {
     anchor: Option<(f64, f64)>,
     signatures: HashMap<i32, u64>,
     cards: Vec<Value>,
-    images: HashMap<String, i32>,
+    images: HashMap<String, ImageTarget>,
     cursor: usize,
     next_capture: f64,
     interval: f64,
@@ -217,7 +219,7 @@ impl Preview {
         let Some(id) = input["window"].as_str().filter(|id| !id.is_empty() && id.len() <= 512) else { return; };
         let target = input["node"].as_i64().and_then(|v| i32::try_from(v).ok()).unwrap_or(0);
         if target <= 0 { self.images.remove(id); }
-        else if self.images.contains_key(id) || self.images.len() < 128 { self.images.insert(id.to_owned(), target); }
+        else if self.images.contains_key(id) || self.images.len() < 128 { self.images.insert(id.to_owned(), ImageTarget { node:target, generation:None }); }
     }
     fn candidate(&self, offset: usize) -> Option<(usize, Capture)> {
         if !self.open || offset >= self.cards.len() { return None; }
@@ -225,11 +227,12 @@ impl Preview {
         let card = &self.cards[index];
         if card["protected"] == true { return None; }
         let target = *self.images.get(card["id"].as_str()?)?;
+        if target.generation.is_some_and(|generation| crate::runtime::native::generation(target.node) != Some(generation)) { return None; }
         let raw_surface = card["surface"].as_i64().unwrap_or(0);
         let surface = if raw_surface == 0 { None } else { Some(i32::try_from(raw_surface).ok().filter(|v| *v > 0 && *v < 0x40000000)?) };
         let source = surface.or_else(|| card["node"].as_i64().and_then(|v| i32::try_from(v).ok()).filter(|v| *v > 0))?;
         let dimension = |field: &str, max: f64| card[field].as_f64().filter(|v| v.is_finite() && *v > 0. && v.ceil() <= max).map(|v| v.ceil() as i32);
-        Some((index, Capture { source, target, width: dimension("imageWidth",384.)?, height: dimension("imageHeight",256.)?, surface: surface.is_some() as i32 }))
+        Some((index, Capture { source, target:target.node, width: dimension("imageWidth",384.)?, height: dimension("imageHeight",256.)?, surface: surface.is_some() as i32 }))
     }
     fn done(&mut self, cost: f64, now: f64) {
         self.cost = if self.cost == 0. {
@@ -264,6 +267,22 @@ impl Preview {
     }
 }
 thread_local! { static STATES: RefCell<(u32, HashMap<u32, Preview>)> = RefCell::new((0, HashMap::new())); }
+/// Native hosts bind a generation as well as a node ID so stale unmounts cannot
+/// remove a newer host's image after the compositor recycles an ID.
+pub(crate) fn native_image(handle: u32, window: &str, node: i32, generation: u64, bind: bool) {
+    let _ = STATES.try_with(|states| {
+        let mut states = states.borrow_mut();
+        let Some(preview) = states.1.get_mut(&handle) else { return; };
+        let target = ImageTarget { node, generation:Some(generation) };
+        if bind {
+            if !window.is_empty() && window.len() <= 512 && node > 0 && (preview.images.contains_key(window) || preview.images.len() < 128) {
+                preview.images.insert(window.to_owned(), target);
+            }
+        } else if preview.images.get(window) == Some(&target) {
+            preview.images.remove(window);
+        }
+    });
+}
 fn request(v: Value, now: f64) -> Value {
     STATES.with(|states| {
         let mut states = states.borrow_mut();
@@ -412,6 +431,20 @@ mod tests {
         request(json!({"op":"image","id":id,"window":"b","node":0}),201.);
         assert_eq!(get(0).0,0,"unmounted target is not captured");
         assert_eq!(get(2).2.source,10,"rotation skips missing targets without losing the other card");
+        let node=crate::runtime::native::create(crate::runtime::native::IMAGE);
+        let first_generation=crate::runtime::native::generation(node).unwrap();
+        native_image(id,"a",node,first_generation,true);
+        crate::runtime::native::destroy(node);
+        let recycled=crate::runtime::native::create(crate::runtime::native::IMAGE);
+        assert_eq!(recycled,node);
+        assert_eq!(get(2).0,0,"a stale binding cannot capture into a recycled node");
+        let second_generation=crate::runtime::native::generation(recycled).unwrap();
+        native_image(id,"a",recycled,second_generation,true);
+        native_image(id,"a",node,first_generation,false);
+        assert_eq!(get(2).0,1,"an old host cannot unbind a recycled node's new generation");
+        native_image(id,"a",recycled,second_generation,false);
+        assert_eq!(get(2).0,0,"unmount removes its own generation");
+        crate::runtime::native::destroy(recycled);
         request(json!({"op":"dismiss","id":id}),202.);
         assert_eq!(get(0).0,-1,"dismissed panels cannot capture");
         request(json!({"op":"close","id":id}),203.);
