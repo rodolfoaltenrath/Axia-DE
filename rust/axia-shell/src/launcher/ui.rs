@@ -26,11 +26,10 @@ fn scroll_node(m: &Menu, model: &AxiaLauncher, region: &str, style: Value) -> Va
     json!({"kind":"scroll","region":region,"key":format!("{region}:{}:{}",m.scroll_generation,model.generation),"style":style})
 }
 
-// Leave room at the display edges, then use every full column that fits.
-// Center the complete rows instead of leaving a partial column on one side.
+// Keep the grid compact on large displays while fitting narrower ones.
 fn grid_dimensions(area: &Value) -> (f64, usize) {
     let available = (number(area, "w", 1000., 1., 16384.) - 48.).max(1.);
-    let columns = ((available / 130.).floor() as usize).clamp(1, 32);
+    let columns = ((available / 130.).floor() as usize).clamp(1, 7);
     ((columns as f64 * 130.).min(available), columns)
 }
 
@@ -97,7 +96,7 @@ pub(super) fn render(m: &mut Menu, model: &mut AxiaLauncher) -> Value {
         cats.extend(model.categories.iter().map(|s| s.to_string()));
         children.push(events(view(json!({"marginTop":22,"flexDirection":"row","gap":6}),cats.iter().map(|c|events(view(json!({"paddingHorizontal":12,"paddingVertical":5,"borderRadius":14,"backgroundColor":if c==&m.category {"rgba(255,255,255,0.32)"}else{"rgba(255,255,255,0.1)"}}),vec![text(key(&if c.is_empty(){"shell.category.all".into()}else{format!("shell.category.{c}")}),json!({"fontSize":12,"fontWeight":600,"color":"#fff"}))]),json!({"onClick":["category",c]}))).collect()),json!({"onClick":["noop"]})));
     }
-    children.push(scroll_node(m,model,"grid",json!({"marginTop":if q.is_empty(){14}else{40},"height":number(&area,"h",700.,1.,16384.)-190.,"width":grid_dimensions(&area).0})));
+    children.push(scroll_node(m,model,"grid",json!({"marginTop":if q.is_empty(){14}else{40},"height":(number(&area,"h",700.,1.,16384.)-190.).clamp(1., 502.),"width":grid_dimensions(&area).0})));
     if let Some(p) = &m.popup {
         let id = string(p, "id");
         let d = &p["dock"];
@@ -115,4 +114,16 @@ pub(super) fn render(m: &mut Menu, model: &mut AxiaLauncher) -> Value {
     root["root"] = json!(true);
     root["events"] = json!({"onClick":["close"]});
     root
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn grid_fits_small_displays_and_limits_columns_on_large_ones() {
+        assert_eq!(grid_dimensions(&json!({"w": 1920})), (910., 7));
+        assert_eq!(grid_dimensions(&json!({"w": 440})), (390., 3));
+        assert_eq!(grid_dimensions(&json!({"w": 100})), (52., 1));
+    }
 }

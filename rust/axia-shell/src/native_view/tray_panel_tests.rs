@@ -161,11 +161,12 @@ fn a_right_click_shows_the_applications_menu_and_a_row_names_its_item_and_id() {
     let tile = node_with_text(mount, "Tile A");
     assert_ne!(tile, 0, "the icon is drawn");
     assert_eq!(node_with_text(popover, "Quit app"), 0, "no menu yet");
-    host.pointer("down", tile, 5., 6., 2);
-    host.pointer("up", tile, 5., 6., 2);
+    host.pointer("down", tile, 850., 106., 2);
+    host.pointer("up", tile, 850., 106., 2);
     let sent = |name: &str| log.borrow().iter().filter(|r| r["action"][0] == name).cloned().collect::<Vec<_>>();
     assert_eq!(sent("menu").len(), 1, "a right click asks for the menu");
-    assert!(sent("menu")[0]["screenX"].is_number(), "and says where");
+    assert_eq!(sent("menu")[0]["screenX"], 850., "the screen coordinate reaches the tray service");
+    assert_eq!(sent("menu")[0]["screenY"], 134.);
     let quit = node_with_text(popover, "Quit app");
     assert_ne!(quit, 0, "the menu is drawn in the popover layer");
     let row = scene::parent(quit);

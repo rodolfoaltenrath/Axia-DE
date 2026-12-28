@@ -808,6 +808,9 @@ struct Panel {
     previous: String,
 }
 thread_local! {static PANELS:RefCell<(u64,HashMap<u64,Panel>)>=RefCell::new((0,HashMap::new()));}
+fn screen_coordinate(value: &Value) -> i32 {
+    value.as_f64().filter(|v| v.is_finite()).unwrap_or(0.).round() as i32
+}
 // Icon widgets are described only while the tray is open. A single app takes
 // 56 × 56 pixels; larger collections wrap at five columns and scroll after four rows.
 fn popup(panel: &Panel, state: &State, theme: &Value) -> Value {
@@ -944,15 +947,15 @@ pub(crate) fn request(v: Value) -> Result<Value> {
             }
             "closeContext" => panel.menu_key = None,
             "activate" | "menu" => {
-                let x = v["screenX"].as_i64().unwrap_or(0) as i32;
-                let y = v["screenY"].as_i64().unwrap_or(0) as i32;
+                let x = screen_coordinate(&v["screenX"]);
+                let y = screen_coordinate(&v["screenY"]);
                 let c = if a[0] == "activate" && !s.items.iter().any(|i| i.id == key && i.only_menu)
                 {
                     Command::Activate(key.into(), x, y)
                 } else {
                     panel.menu_key = Some(key.into());
-                    panel.x = v["screenX"].as_i64().unwrap_or(0) as i32;
-                    panel.y = v["screenY"].as_i64().unwrap_or(0) as i32;
+                    panel.x = x;
+                    panel.y = y;
                     Command::Menu(key.into(), x, y)
                 };
                 let _ = service().tx.try_send(c);
@@ -1005,6 +1008,12 @@ pub unsafe extern "C" fn axia_tray_free(p: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn screen_coordinates_accept_fractional_and_negative_positions() {
+        assert_eq!(screen_coordinate(&json!(1702.5)), 1703);
+        assert_eq!(screen_coordinate(&json!(-180.25)), -180);
+        assert_eq!(screen_coordinate(&Value::Null), 0);
+    }
     #[test]
     fn validate_registration_paths() {
         assert_eq!(
