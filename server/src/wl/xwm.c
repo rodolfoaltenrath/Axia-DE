@@ -111,7 +111,10 @@ enum { SEL_CLIP, SEL_PRIM, NSEL };
 typedef struct {
     int owned;                          /* the window manager owns it in X (LordOS's selection) */
     unsigned owned_gen;
+    uint32_t owned_seq;                 /* request that most recently claimed the selection */
     unsigned x_gen;                     /* LordOS generation that belongs to an X app's copy */
+    unsigned start_gen;                 /* generation before the current import */
+    time_t progress;                    /* last reply or chunk */
     int stage;                          /* import: 0 idle, 1 TARGETS, 2 data, 3 INCR chunks */
     uint32_t owner, target;
     int image, latin1;
@@ -406,15 +409,22 @@ static int lord_has(int k) {
     return term_clipboard()[0] && !term_clipboard_sensitive();
 }
 
+static void sel_reset(Sel *s);
+
 /* LordOS's selection is offered to X only while an X window has the keyboard, and only if it is
  * newer than what an X app copied. */
 static void clip_sync(void) {
     for (int k = 0; k < NSEL; k++) {
         Sel *s = &X.sel[k];
         unsigned g = lord_gen(k);
+        /* Do not offer the previous clipboard while an X11 copy is still arriving.
+         * A newer native copy or a stalled source cancels the unfinished import. */
+        if (s->stage && (g != s->start_gen || time(NULL) - s->progress > 10)) sel_reset(s);
+        if (s->stage) continue;
         if (X.focus && lord_has(k) && g != s->x_gen) {
             if (!s->owned || s->owned_gen != g) {
                 set_owner(X.wmwin, sel_atom(k));
+                s->owned_seq = X.seq;
                 s->owned = 1;
                 s->owned_gen = g;
             }
@@ -436,7 +446,8 @@ static void sel_finish(int k) {
     size_t len = axia_native_acc_finish(s->payload, kind, s->latin1 != 0, origin);
     if (len) {
         wlx_native_changed(kind);
-        s->x_gen = lord_gen(k);
+        /* The owner may have exited while its last property was being read. */
+        s->x_gen = s->owner ? lord_gen(k) : 0;
         if (X.debug) fprintf(stderr, "xwm: %s copied %zu bytes (%s) from %s\n", k ? "PRIMARY" : "CLIPBOARD", len, s->image ? "image/png" : "text", origin);
     }
     sel_reset(s);
@@ -445,6 +456,7 @@ static void sel_finish(int k) {
 static void sel_reply(const uint8_t *r, size_t n, uint32_t k, uint32_t stage) {
     Sel *s = &X.sel[k];
     if (s->stage != (int)stage) return;                     /* a newer copy replaced it */
+    s->progress = time(NULL);
     if (!r || n < 32) { sel_reset(s); return; }
     int format = r[1];
     uint32_t type = x11_get32(r + 8);
@@ -479,6 +491,8 @@ static void sel_start(int k, uint32_t owner) {
     s->payload = axia_native_acc_new(k == SEL_PRIM);
     if (!s->payload) return;
     s->owner = owner;
+    s->start_gen = lord_gen(k);
+    s->progress = time(NULL);
     s->image = s->latin1 = 0;
     s->stage = 1;
     convert(sel_atom(k), AT(TARGETS), sel_prop(k), 0);
@@ -490,7 +504,7 @@ static void sel_owner_changed(const uint8_t *p) {
     if (k < 0 || owner == X.wmwin) return;
     Sel *s = &X.sel[k];
     s->owned = 0;
-    if (!owner) { s->x_gen = 0; return; }                  /* the X app that had it is gone */
+    if (!owner) { s->owner = 0; s->x_gen = 0; return; }                  /* the X app that had it is gone */
     s->x_gen = lord_gen(k);
     sel_start(k, owner);
 }
@@ -793,7 +807,13 @@ static void handle(const uint8_t *p, size_t n) {
     case X_FocusIn: on_focus_in(p); break;
     case X_SelectionNotify: sel_notify_event(p); break;
     case X_SelectionRequest: sel_request(p); break;
-    case X_SelectionClear: { int k = sel_index(x11_get32(p + 12)); if (k >= 0) X.sel[k].owned = 0; break; }
+    case X_SelectionClear: {
+        int k = sel_index(x11_get32(p + 12));
+        uint32_t seq = x11_seq_widen(X.seq, x11_get16(p + 2));
+        /* A clear generated before our latest claim cannot revoke that claim. */
+        if (k >= 0 && (int32_t)(seq - X.sel[k].owned_seq) >= 0) X.sel[k].owned = 0;
+        break;
+    }
     default: break;
     }
 }
