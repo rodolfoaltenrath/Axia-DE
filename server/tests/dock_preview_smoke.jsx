@@ -7,6 +7,10 @@ import { DEFAULT_TOKENS } from '../../sdk/theme.js';
 import { Dock } from '../../themes/default/components/Dock.jsx';
 import { dockPrefs, dockPoof } from '../../sdk/dock.js';
 import { settings } from '../../sdk/settings.js';
+// This fixture observes the compatibility renderer through its thumbnail calls.
+// The native renderer and its scheduler are exercised separately by
+// dock_preview_capture_runtime, including pixel and lifecycle checks.
+lord.wm.previewCapture = undefined;
 // a CSS colour as the engine stores it (Rust, rust/axia-shell/src/css_style.rs)
 const color = (c) => lord.css(JSON.stringify({ color: c })).color;
 const check = (value, message) => { if (!value) throw new Error('dock preview smoke: ' + message); };
@@ -266,7 +270,7 @@ async function run() {
   check(calls === 0, 'no capture work at rest');
   hoverStarted = lord.now();
   switchHover(true); await sleep(80); check(!latest.open, 'hover delay prevents accidental popup');
-  await sleep(600); check(latest.open && captures > 0, 'hover opens and captures real source');
+  check(await until(() => latest.open && captures > 0), 'hover opens and captures real source');
   console.log('dock preview timing: ' + JSON.stringify({ firstImageMs, pendingRequests }));
   check(pendingRequests <= 3, 'hover waits for its deadline without repeated polling');
   const before = captures, liveStart = lord.now(); await sleep(600);
