@@ -229,8 +229,10 @@ build/sysbus-live-test: tests/sysbus_live_test.rs build/hardware-start-dbus.o $(
 	$(RUSTC) --edition=2021 -C link-arg=build/hardware-start-dbus.o -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
 build/ppd-test: tests/ppd_test.rs build/hardware-start-dbus.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -C link-arg=build/hardware-start-dbus.o -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release
+# Fixtures include the compositor source but link only selected functions. GCC LTO can
+# merge those sections and retain unrelated, unavailable compositor backends.
 build/fullscreen-input-fixture.o: tests/fullscreen_input_fixture.c src/wl/wl.c $(HDR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -fPIC -ffunction-sections -fdata-sections -c -o $@ $<
 build/fullscreen-input-test: tests/fullscreen_input_test.rs build/fullscreen-input-fixture.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 -C link-arg=build/fullscreen-input-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-lwayland-server -C link-arg=-lm -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-Wl,--allow-multiple-definition -o $@ $<
 build/portal-files-test: tests/portal_files_test.c src/ui/portal_files.c src/ui/portal_files.h src/vault/dbus.c $(RUST_LIB)
@@ -270,7 +272,7 @@ test-wl-positioner: build/wl-positioner-test
 	./$<
 build/wl-positioner-fixture.o: tests/wl_positioner_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -fPIC -ffunction-sections -fdata-sections -c $< -o $@
 build/wl-positioner-test: tests/wl_positioner_protocol_test.rs build/wl-positioner-fixture.o build/wl-decoration-xdg.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-positioner-fixture.o -C link-arg=build/wl-decoration-xdg.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 
@@ -281,7 +283,7 @@ test-wl-decoration: build/wl-decoration-test
 	./$<
 build/wl-decoration-fixture.o: tests/wl_decoration_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -fPIC -ffunction-sections -fdata-sections -c $< -o $@
 build/wl-decoration-xdg.o: build/gen/xdg-shell-protocol.c
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -c $< -o $@
@@ -303,7 +305,7 @@ test-wl-presentation: build/wl-presentation-test
 	./$<
 build/wl-presentation-fixture.o: tests/wl_presentation_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -fPIC -ffunction-sections -fdata-sections -c $< -o $@
 build/wl-presentation-test: tests/wl_presentation_protocol_test.rs build/wl-presentation-fixture.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-presentation-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 
@@ -314,7 +316,7 @@ test-wl-fractional-scale: build/wl-fractional-scale-test
 	./$<
 build/wl-fractional-fixture.o: tests/wl_fractional_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -fPIC -ffunction-sections -fdata-sections -c $< -o $@
 build/wl-fractional-scale-test: tests/wl_fractional_scale_test.rs build/wl-fractional-fixture.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-fractional-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 
@@ -362,7 +364,7 @@ test-wl-viewport: build/wl-viewport-test
 	./$<
 build/wl-viewport-fixture.o: tests/wl_viewport_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -fPIC -ffunction-sections -fdata-sections -c $< -o $@
 build/wl-viewport-test: tests/wl_viewport_protocol_test.rs build/wl-viewport-fixture.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-viewport-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 # Tearing protocol, double-buffered hints and resource lifetime through a real socket.
@@ -372,7 +374,7 @@ test-wl-tearing: build/wl-tearing-test
 	./$<
 build/wl-tearing-fixture.o: tests/wl_tearing_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -fPIC -ffunction-sections -fdata-sections -c $< -o $@
 build/wl-tearing-test: tests/wl_tearing_protocol_test.rs build/wl-tearing-fixture.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-tearing-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 # Subsurface protocol and surface lifetime through a real Wayland socket.
@@ -382,7 +384,7 @@ test-wl-subsurface: build/wl-subsurface-test
 	./$<
 build/wl-subsurface-fixture.o: tests/wl_subsurface_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Dui=axia_sub_fixture_ui -Dnode_get=axia_sub_fixture_node_get -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Dui=axia_sub_fixture_ui -Dnode_get=axia_sub_fixture_node_get -fno-lto -fPIC -ffunction-sections -fdata-sections -c $< -o $@
 build/wl-subsurface-test: tests/wl_subsurface_protocol_test.rs build/wl-subsurface-fixture.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-subsurface-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 # Rust drives actual Wayland requests and the remaining C surface fixture.
@@ -392,7 +394,7 @@ test-wl-input-region: build/wl-input-region-test
 	./$<
 build/wl-region-surface-fixture.o: tests/wl_region_surface_fixture.c src/wl/wl.c $(HDR) $(WL_GEN)
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -ffunction-sections -fdata-sections -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fno-lto -fPIC -ffunction-sections -fdata-sections -c $< -o $@
 build/wl-input-region-test: tests/wl_region_protocol_test.rs build/wl-region-surface-fixture.o $(RUST_LIB)
 	$(RUSTC) --edition=2021 --test $< -C link-arg=build/wl-region-surface-fixture.o -C link-arg=$(abspath $(RUST_LIB)) -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-lwayland-server -C link-arg=-ldl -C link-arg=-lpthread -C link-arg=-lm -o $@
 test-rust:
