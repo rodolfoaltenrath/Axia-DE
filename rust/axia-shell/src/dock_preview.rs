@@ -37,6 +37,8 @@ struct Preview {
     left: Option<f64>,
     open: bool,
     page: usize,
+    pages: usize,
+    capacity: usize,
     anchor: Option<(f64, f64)>,
     signatures: HashMap<i32, u64>,
     cards: Vec<Value>,
@@ -144,6 +146,8 @@ impl Preview {
         let image_h = (card_w * 0.61).min((room_h - 72.).max(36.));
         let capacity = (((room_w - 16.) / (card_w + 8.)).floor() as usize).clamp(1, 4);
         let pages = all.len().div_ceil(capacity).max(1);
+        self.pages = pages;
+        self.capacity = capacity;
         if v["op"] == "page" {
             self.page = if v["back"].as_bool().unwrap_or(false) {
                 (self.page + pages - 1) % pages
@@ -221,6 +225,13 @@ impl Preview {
         if target <= 0 { self.images.remove(id); }
         else if self.images.contains_key(id) || self.images.len() < 128 { self.images.insert(id.to_owned(), ImageTarget { node:target, generation:None }); }
     }
+    /// A click must still describe the page that produced its scene nodes.
+    fn matches_view(&self, view: &Value) -> bool {
+        self.open && view["open"] == true && view["key"].as_str() == Some(self.key.as_str())
+            && view["page"].as_u64() == Some(self.page as u64) && view["pages"].as_u64() == Some(self.pages as u64)
+            && view["cards"].as_array().is_some_and(|cards| cards.len() == self.cards.len()
+                && cards.iter().zip(&self.cards).all(|(a,b)|a["id"].is_string() && a["id"]==b["id"]))
+    }
     fn candidate(&self, offset: usize) -> Option<(usize, Capture)> {
         if !self.open || offset >= self.cards.len() { return None; }
         let index = (self.cursor + offset) % self.cards.len();
@@ -282,6 +293,25 @@ pub(crate) fn native_image(handle: u32, window: &str, node: i32, generation: u64
             preview.images.remove(window);
         }
     });
+}
+/// Update only the page currently presented by this native host. The caller
+/// verifies that the session and catalog still describe the displayed data.
+pub(crate) fn native_page(handle:u32, view:&Value, back:bool, windows:usize) -> bool {
+    STATES.with(|states| {
+        let mut states=states.borrow_mut();
+        let Some(preview)=states.1.get_mut(&handle).filter(|p|p.matches_view(view) && p.capacity>0
+            && p.pages>1 && windows.div_ceil(p.capacity).max(1)==p.pages) else {return false;};
+        preview.page=if back {(preview.page+preview.pages-1)%preview.pages} else {(preview.page+1)%preview.pages};
+        true
+    })
+}
+pub(crate) fn native_dismiss_card(handle:u32, view:&Value, id:&str) -> bool {
+    STATES.with(|states| {
+        let mut states=states.borrow_mut();
+        let Some(preview)=states.1.get_mut(&handle).filter(|p|p.matches_view(view) && p.cards.iter().any(|card|card["id"]==id)) else {return false;};
+        preview.clear_interaction();
+        true
+    })
 }
 fn request(v: Value, now: f64) -> Value {
     STATES.with(|states| {
@@ -402,6 +432,29 @@ pub extern "C" fn axia_dock_preview_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_paging_rejects_stale_views_and_counts() {
+        axia_dock_preview_reset();
+        let id=request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
+        let windows:Vec<_>=(0..5).map(|n|json!({"id":format!("n{n}"),"width":200,"height":100})).collect();
+        let input=json!({"op":"poll","id":id,"key":"app:notes","aw":1000,"ah":700,"windows":windows});
+        request(input.clone(),0.);
+        let first=request(input.clone(),200.);
+        assert_eq!(first["pages"],2);
+        assert!(!native_page(id,&first,false,4),"the window count must still yield the displayed pages");
+        assert!(native_page(id,&first,false,5));
+        assert!(!native_page(id,&first,false,5),"a delayed click cannot reuse an old page");
+        let second=request(input.clone(),201.);
+        assert_eq!(second["page"],1);
+        assert!(!native_dismiss_card(id,&first,"n0"),"a stale page cannot dismiss the current one");
+        assert!(!native_dismiss_card(id,&second,"n0"),"a card from another page is not actionable");
+        assert!(native_page(id,&second,true,5));
+        let again=request(input,202.);
+        assert_eq!(again["page"],0);
+        assert!(native_dismiss_card(id,&again,"n0"));
+        assert!(!native_dismiss_card(id,&again,"n0"),"a dismissed preview is not actionable");
+        request(json!({"op":"close","id":id}),203.);
+    }
     #[test]
     fn capture_selection_rotates_live_page_and_respects_binding_and_privacy() {
         axia_dock_preview_reset();

@@ -1,7 +1,7 @@
 // Renderer binding: Rust owns hover state, grace time, layout, paging and capture budgets.
 import { createElement as h, useEffect, useRef, useState } from 'react';
 import { View, Text, Image, addListener } from '@lordos/runtime';
-import { windows, wm, windowTitle, getApp } from './windows.js';
+import { windows, wm, windowTitle, getApp, applyNativeWindowState } from './windows.js';
 import { dockIdOfWindow } from './dock.js';
 import { windowIcon } from './apps.js';
 import { useStore } from './store.js';
@@ -114,11 +114,18 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
       return { ...card, icon };
     }) : null;
   const onNativeEffect = (effect) => {
+    if (effect.kind === 'windowModel') { applyNativeWindowState(effect.reply); return true; }
     if (effect.kind !== 'dockPreview') return false;
     if (effect.action === 'inside') inside(!!effect.key);
     else if (effect.action === 'focus') focus(effect.key);
     else if (effect.action === 'close') close(effect.key);
     else if (effect.action === 'page') sync('page', { back:effect.key === 'back' });
+    else if (effect.action === 'refresh') sync();
+    else if (effect.action === 'nativeDismiss') {
+      const c=control.current;
+      clearTimeout(c.timer); c.timer=0; c.deadline=0; c.signature='closed';
+      c.state={ open:false, pending:false }; setState(c.state);
+    }
     return true;
   };
   const native = nativeCards && nativeCards.every(Boolean);
