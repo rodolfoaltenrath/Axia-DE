@@ -95,6 +95,7 @@ struct State {
     seats: Vec<Pin<Box<Seat>>>,
     gesture_clients: [*mut Client; 3],
     rest: [i32; 2],
+    wheel_client: *mut Client,
     touches: [Touch; MAX_TOUCH],
     frames: [*mut Client; MAX_TOUCH],
     nframe: usize,
@@ -106,7 +107,11 @@ impl State {
             self.nframe += 1;
         }
     }
-    fn wheel(&mut self, vertical: i32, horizontal: i32) -> ([i32; 2], [i32; 2]) {
+    fn wheel(&mut self, client: *mut Client, vertical: i32, horizontal: i32) -> ([i32; 2], [i32; 2]) {
+        if self.wheel_client != client {
+            self.rest = [0; 2];
+            self.wheel_client = client;
+        }
         let values = [vertical.wrapping_neg(), horizontal];
         let mut discrete = [0; 2];
         for a in 0..2 {
@@ -251,9 +256,13 @@ pub unsafe extern "C" fn wl_input_wheel120(vertical: i32, horizontal: i32) {
         return;
     }
     let time = now_ms();
-    let (values, discrete) = STATE.with(|s| s.borrow_mut().wheel(vertical, horizontal));
-    for p in pointers(wl_resource_get_client(f)) {
+    let client = wl_resource_get_client(f);
+    let (values, discrete) = STATE.with(|s| s.borrow_mut().wheel(client, vertical, horizontal));
+    for p in pointers(client) {
         let version = wl_resource_get_version(p);
+        if (5..8).contains(&version) && discrete == [0, 0] {
+            continue;
+        }
         if version >= 5 {
             wl_resource_post_event(p, 6, 0u32);
         }
@@ -261,12 +270,23 @@ pub unsafe extern "C" fn wl_input_wheel120(vertical: i32, horizontal: i32) {
             if values[a] == 0 {
                 continue;
             }
+            // Versions 5–7 cannot represent fractional wheel steps. Sending
+            // fractional axis events without axis_discrete makes some clients
+            // drop or double-count them; deliver a complete notch together.
+            if (5..8).contains(&version) && discrete[a] == 0 {
+                continue;
+            }
             if version >= 8 {
                 wl_resource_post_event(p, 9, a as u32, values[a]);
             } else if version >= 5 && discrete[a] != 0 {
                 wl_resource_post_event(p, 8, a as u32, discrete[a]);
             }
-            wl_resource_post_event(p, 4, time, a as u32, fixed(values[a] as f64 / 12.));
+            let distance = if (5..8).contains(&version) {
+                discrete[a] as f64 * 10.
+            } else {
+                values[a] as f64 / 12.
+            };
+            wl_resource_post_event(p, 4, time, a as u32, fixed(distance));
         }
         if version >= 5 {
             wl_resource_post_event(p, 5);
@@ -688,12 +708,13 @@ mod tests {
     #[test]
     fn wheel_remainders_and_fixed_rounding() {
         let mut s = State::default();
-        assert_eq!(s.wheel(60, 70), ([-60, 70], [0, 0]));
-        assert_eq!(s.wheel(60, 50), ([-60, 50], [-1, 1]));
+        let client = 1usize as *mut Client;
+        assert_eq!(s.wheel(client, 60, 70), ([-60, 70], [0, 0]));
+        assert_eq!(s.wheel(client, 60, 50), ([-60, 50], [-1, 1]));
         assert_eq!(s.rest, [0; 2]);
-        assert_eq!(s.wheel(-239, -239), ([239, -239], [1, -1]));
+        assert_eq!(s.wheel(client, -239, -239), ([239, -239], [1, -1]));
         assert_eq!(s.rest, [119, -119]);
-        assert_eq!(s.wheel(119, 119), ([-119, 119], [0, 0]));
+        assert_eq!(s.wheel(client, 119, 119), ([-119, 119], [0, 0]));
         for n in -1024..=1024 {
             assert_eq!(fixed(n as f64 / 256.), n);
         }

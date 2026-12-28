@@ -53,9 +53,13 @@ static void scroll(void) {
     }
     before = wli_nevents; wl_input_wheel(wli_peers[0].pointers[5], 0, 0); wli_pump(); assert(before == wli_nevents);
     before = wli_nevents; wl_input_wheel120(60, 60); wli_pump();
-    assert(!count(before, 0, 7, 8)); assert(last(0, 10, 9)->args[1] == 60);
-    wli_focus = 1; wl_input_wheel120(60, 60); wli_pump();
-    assert(last(1, 7, 8)->args[1] == 1); /* shared remainder across focus changes */
+    assert(!count(before, 0, 7, 8) && !count(before, 0, 7, 4));
+    assert(last(0, 10, 9)->args[1] == 60);
+    wli_focus = 1; before = wli_nevents; wl_input_wheel120(60, 60); wli_pump();
+    assert(!count(before, 1, 7, 8) && !count(before, 1, 7, 4));
+    wl_input_wheel120(60, 60); wli_pump();
+    assert(last(1, 7, 8)->args[1] == 1);
+    assert(last(1, 7, 4)->args[2] == 2560);
     wl_input_wheel120(-240, -120); wli_pump(); assert(last(1, 7, 8)->args[1] == -1);
 }
 static void gestures(void) {
@@ -165,8 +169,8 @@ int main(int argc, char **argv) {
     wli_request(1, 14, 0, NULL, 0); wli_request(1, 13, 0, NULL, 0); wli_request(1, 12, 0, NULL, 0); wli_pump();
     wl_input_hold(TP_END, 2); wli_pump();
     wli_finish();
-    /* Frozen from the same fixture linked to the original C implementation. */
-    assert(wli_nevents == 25220 && wli_digest == 0xb972f4087f659b2aULL);
+    /* Includes the version 5–7 whole-notch compatibility behavior above. */
+    assert(wli_nevents == 22438 && wli_digest == 0x1a4e2fe514f51081ULL);
     if (argc == 2) {
         FILE *trace = fopen(argv[1], "wb"); assert(trace);
         assert(fwrite(wli_events, sizeof *wli_events, wli_nevents, trace) == wli_nevents);
