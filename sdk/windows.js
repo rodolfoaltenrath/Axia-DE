@@ -306,14 +306,33 @@ function placeFacts(appId, frame) {
 // by axia-server with no JS per frame; on release __lordWm('end') arrives and the new geometry is saved.
 const frameNodes = new Map();         // window id → { node, inset }
 const frameRefs = new Map();
+const frameBindingListeners = new Set();
+let pendingFrameBindings = null;
+// Frame refs can attach after the window model was published; batch their changes
+// after the current commit so a preview can bind a late or replaced scene node.
+function notifyFrameBinding(id) {
+  if (!frameBindingListeners.size) return;
+  if (pendingFrameBindings) { pendingFrameBindings.add(id); return; }
+  pendingFrameBindings = new Set([id]);
+  queueMicrotask(() => {
+    const changed = pendingFrameBindings; pendingFrameBindings = null;
+    for (const listener of frameBindingListeners) listener(changed);
+  });
+}
+export function onPreviewFrameBindings(listener) {
+  frameBindingListeners.add(listener);
+  return () => frameBindingListeners.delete(listener);
+}
 let grab = null;
 function frameRef(id, inset = 0) {
   const key = `${id}\u0000${inset}`;
   let fn = frameRefs.get(key);
   if (!fn) {
     fn = (inst) => {
+      const old = frameNodes.get(id)?.node || 0;
       if (inst && inst.id) frameNodes.set(id, { node: inst.id, inset });
       else if (frameNodes.get(id)?.inset === inset) frameNodes.delete(id);
+      if ((frameNodes.get(id)?.node || 0) !== old) notifyFrameBinding(id);
     };
     frameRefs.set(key, fn);
   }

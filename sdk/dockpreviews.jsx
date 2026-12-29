@@ -1,7 +1,7 @@
 // Renderer binding: Rust owns hover state, grace time, layout, paging and capture budgets.
 import { createElement as h, useEffect, useRef, useState } from 'react';
 import { View, Text, Image, addListener } from '@lordos/runtime';
-import { windows, wm, windowTitle, getApp, applyNativeWindowState } from './windows.js';
+import { windows, wm, windowTitle, getApp, applyNativeWindowState, onPreviewFrameBindings } from './windows.js';
 import { dockIdOfWindow } from './dock.js';
 import { windowIcon } from './apps.js';
 import { useStore } from './store.js';
@@ -69,12 +69,11 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
         }
       }
     }
-    if (out.open || out.pending) {
+    if ((out.open || out.pending) && !(out.open && c.nativeScheduler)) {
       // Timing stays outside renderer state. A pointer departure can shorten an
       // already scheduled capture backoff, without delaying an earlier timer.
       const wait = request({ op: 'schedule', id: c.id })?.waitMs ?? 1000 / 20;
-      const delay = Math.max(1, Math.ceil(out.pending ? out.waitMs ?? 30 : firstOpen ? 10
-        : c.nativeScheduler && (hovered || c.inside) ? 1000 : wait));
+      const delay = Math.max(1, Math.ceil(out.pending ? out.waitMs ?? 30 : firstOpen ? 10 : wait));
       const deadline = lord.now() + delay;
       if (!c.timer || deadline < c.deadline - 1) {
         clearTimeout(c.timer); c.deadline = deadline;
@@ -89,7 +88,10 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
       try { syncNativeCatalog(); c.catalogReady = true; } catch (_) { c.catalogReady = false; }
     }
     c.id = request({ op: 'create' })?.id; sync();
-    return () => { clearTimeout(c.timer); request({ op: 'close', id: c.id }); c.id = null; images.current.clear(); };
+    const stopBindings = onPreviewFrameBindings(ids => {
+      if (c.state?.open && c.state.cards.some(card => ids.has(card.id))) poll.current?.();
+    });
+    return () => { stopBindings(); clearTimeout(c.timer); request({ op: 'close', id: c.id }); c.id = null; images.current.clear(); };
   }, []);
   useEffect(() => sync(), [hit?.id, disabled, all, position, area.x, area.y, area.w, area.h, anchor?.x, anchor?.y]);
   useEffect(() => {
