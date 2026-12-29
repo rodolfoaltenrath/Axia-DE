@@ -27,7 +27,7 @@ const hasKeyboard = () => (native() ? lord.input.hasKeyboard() : true);
 let lifted = null;          // the window moved out of the way
 let liftAsked = 0;          // the height it was asked for: an app with a minimum size may keep its own
 let nativeLift;
-let nativePlace;
+let nativePlace, nativePlaceDisplays = false;
 let replanTimer = 0;
 let nativeReplan = null, nativeReplanPending = 0, nativeReplanSequence = 0, replanDeadline = 0;
 let nativeCheck = null, checkSequence = 0;
@@ -116,17 +116,22 @@ function boxFor(w) {
 
 function sessionPlacement() {
   if (nativePlace === undefined) {
-    try { nativePlace=!!JSON.parse(lord.windowList.call('oskPlaceNative', JSON.stringify([{}, {cmd:'capabilities'}])))?.result?.supported; }
+    try { const caps=JSON.parse(lord.windowList.call('oskPlaceNative', JSON.stringify([{}, {cmd:'capabilities'}])))?.result;
+      nativePlace=!!caps?.supported; nativePlaceDisplays=!!caps?.residentDisplayFacts; }
     catch (_) { nativePlace=false; }
   }
   if (!nativePlace) return null;
-  const displays=(screen.displays || []).map(d=>({id:d.id,x:d.x,y:d.y,w:d.w,h:d.h,main:!!d.main,work:workAreaOf(d)}));
   const menus=appMenus.get(), menuWindows=Object.keys(menus).filter(id=>menus[id]?.length);
   const localActive=textFieldActive();
-  const reply=JSON.parse(lord.windowList.call('oskPlaceNative',JSON.stringify([{displays},
-    {shellKeyboard:shellHasKeyboard(),localActive,caret:localActive ? textFieldCaret() : null,chrome:windowChrome(),menuWindows}])));
+  const input={shellKeyboard:shellHasKeyboard(),localActive,caret:localActive ? textFieldCaret() : null,chrome:windowChrome(),menuWindows};
+  const call=(facts)=>JSON.parse(lord.windowList.call('oskPlaceNative',JSON.stringify([facts,input])));
+  let reply=nativePlaceDisplays ? call({}) : null;
+  if (!reply || reply.result?.needDisplayFacts) {
+    const displays=(screen.displays || []).map(d=>({id:d.id,x:d.x,y:d.y,w:d.w,h:d.h,main:!!d.main,work:workAreaOf(d)}));
+    reply=call({displays});
+  }
   if (reply.state) applyNativeWindowState(reply);
-  return reply.result?.unsupported ? null : reply.result;
+  return reply.result?.unsupported || reply.result?.needDisplayFacts ? null : reply.result;
 }
 
 // Keeps the field in view: the window moves or shrinks, or if there is no window the keyboard goes to

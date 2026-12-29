@@ -234,6 +234,21 @@ impl Service {
         self.assist_facts(facts);
     }
     pub(crate) fn has_frame_geometry(&self) -> bool { self.frames.is_some() && self.geometry_facts.read().is_some() }
+    /// The theme's work areas are safe to reuse only while their display topology
+    /// still matches the compositor's physical source.
+    pub(crate) fn current_display_facts(&self) -> Option<Value> {
+        let cached=self.geometry_facts.read();
+        let facts=cached.as_ref()?;
+        let displays=facts["displays"].as_array()?;
+        let source=crate::native_view::services::displays::reader();
+        let physical=source.read();
+        if physical.is_empty() || physical.len()!=displays.len() { return None; }
+        for (a,b) in displays.iter().zip(physical.iter()) {
+            if a["id"]!=b["id"] || (a["main"]==true)!=(b["main"]==true) ||
+                ["x","y","w","h"].into_iter().any(|key|a[key].as_f64()!=b[key].as_f64()) { return None; }
+        }
+        Some(facts.clone())
+    }
     pub(crate) fn resize_plan(&self, id:&str) -> Option<Value> {
         let (source,facts)=self.theme_facts.as_ref()?;
         if source["displays"].as_array()?.len()!=facts.grab_areas().len() { return None; }

@@ -1389,9 +1389,13 @@ impl Session {
     /// Decide and apply keyboard avoidance using the current window model. Theme
     /// display areas, chrome and local caret still come from the session adapter.
     fn osk_place(&mut self, facts_value: &Value, input: &Value) -> Result<Value, String> {
-        if input["cmd"]=="capabilities" { return Ok(json!({"result":{"supported":true}})); }
+        if input["cmd"]=="capabilities" { return Ok(json!({"result":{"supported":true,"residentDisplayFacts":true}})); }
+        let resident=if facts_value["displays"].as_array().is_none_or(Vec::is_empty) {
+            self.core.desktops.borrow().as_ref().and_then(|service|service.borrow().current_display_facts())
+        } else {None};
+        let facts_value=resident.as_ref().unwrap_or(facts_value);
         let facts=Facts::from_value(facts_value);
-        if facts.main().is_none() { return Ok(json!({"result":{"unsupported":true}})); }
+        if facts.main().is_none() { return Ok(json!({"result":{"needDisplayFacts":true}})); }
         let focused=self.reader().read().focused_window().map(str::to_owned);
         let target=if input["shellKeyboard"]==true { None } else { focused.as_deref() };
         let mut reply=self.osk_lift(facts_value,&json!({"cmd":"reconcile","window":target,"localActive":input["localActive"]}))?;
@@ -1429,7 +1433,7 @@ impl Session {
                 else { reply=applied; }
             }
         }
-        reply["result"]=json!({"dock":plan["dock"],"box":bounds.to_value(),"moved":moved,"cleared":cleared});
+        reply["result"]=json!({"dock":plan["dock"],"box":bounds.to_value(),"moved":moved,"cleared":cleared,"residentDisplays":resident.is_some()});
         Ok(reply)
     }
 

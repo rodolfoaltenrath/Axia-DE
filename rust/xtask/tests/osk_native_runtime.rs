@@ -381,9 +381,9 @@ setTimeout(()=>run().catch(e=>console.error('osk checks: '+(e.stack||e))),100);
 #[ignore = "requires built axia-server and npm ci"]
 fn keyboard_window_lift_uses_session_and_restores_user_geometry() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-    for variant in ["native","lift","compat"] {
+    for variant in ["native","place","lift","compat"] {
         let report=ui::run_ui(repo,"osk_window_lift",&LIFT_DRIVER.replace("@LIFT@",variant),"light",640,"osk-window-lift.png");
-        for flag in ["opened","lifted","restored","manualMove","focusChange","staleMirror","displaySize","routing","saved"] {
+        for flag in ["opened","lifted","restored","manualMove","focusChange","staleMirror","displaySize","routing","geometryRouting","saved"] {
             assert_eq!(report[flag],true,"{variant}/{flag}: {report}");
         }
     }
@@ -396,9 +396,16 @@ import {noteTextField} from '@ROOT@/sdk/textfocus.js';
 import {wm,registerBuiltinApp} from '@ROOT@/sdk/windows.js';
 import {osk,oskState} from '@ROOT@/sdk/osk.js';
 import {media} from '@ROOT@/sdk/media.js';
-const call=lord.windowList.call;
-lord.windowList.call=(op,raw)=>{if(op==='oskPlaceNative'&&'@LIFT@'!=='native')throw Error('old host');
- if(op==='oskLiftNative'&&'@LIFT@'==='compat')throw Error('old host');return call.call(lord.windowList,op,raw);};
+const call=lord.windowList.call;let resident=0,supplied=0,needs=0,forceFallback=false;
+lord.windowList.call=(op,raw)=>{if(op==='oskPlaceNative'&&'@LIFT@'!=='native'&&'@LIFT@'!=='place')throw Error('old host');
+ if(op==='oskLiftNative'&&'@LIFT@'==='compat')throw Error('old host');
+ if(op==='oskPlaceNative') {const [facts,input]=JSON.parse(raw);
+  if(input.cmd!=='capabilities'&&forceFallback&&!facts.displays){forceFallback=false;needs++;return JSON.stringify({result:{needDisplayFacts:true}});}
+  const rawReply=call.call(lord.windowList,op,raw),reply=JSON.parse(rawReply);
+  if(input.cmd==='capabilities'&&'@LIFT@'==='place'){delete reply.result.residentDisplayFacts;return JSON.stringify(reply);}
+  if(input.cmd!=='capabilities'){if(facts.displays)supplied++;if(reply.result?.residentDisplays)resident++;if(reply.result?.needDisplayFacts)needs++;}
+  return rawReply;
+ }return call.call(lord.windowList,op,raw);};
 let plans=0;const request=lord.launcher.request;lord.launcher.request=raw=>{if(JSON.parse(raw).cmd==='avoidPlacement')plans++;return request.call(lord.launcher,raw);};
 let lifts=0,drops=0;const lift=wm.liftForKeyboard,drop=wm.dropFromKeyboard;
 wm.liftForKeyboard=(...args)=>{lifts++;return lift(...args);};wm.dropFromKeyboard=(...args)=>{drops++;return drop(...args);};
@@ -408,20 +415,24 @@ const id=wm.open('sample',{frame:{x:30,y:200,w:500,h:400}});
 noteTextField('ime',()=>({y:650,h:20}));
 const show=()=>oskState.set({visible:true,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
 async function run(){
- const opened=!!id&&wm.get(id)?.y===200;show();if('@LIFT@'==='native')oskState.set({box:{x:0,y:0,w:1,h:1}});const focused=wm.focused;
- if('@LIFT@'==='native')wm.focused=()=>null;osk.reposition();wm.focused=focused;
+ const nativePlace='@LIFT@'==='native'||'@LIFT@'==='place';
+ const opened=!!id&&wm.get(id)?.y===200;show();if(nativePlace)oskState.set({box:{x:0,y:0,w:1,h:1}});const focused=wm.focused;
+ if(nativePlace)wm.focused=()=>null;osk.reposition();wm.focused=focused;
  const moved=wm.get(id),lifted=moved?.y<200&&moved.oskFrame?.y===200;
- const staleMirror='@LIFT@'!=='native'||lifted;
- const displaySize='@LIFT@'!=='native'||(oskState.get().box?.w===640&&oskState.get().box?.h===700);
+ const staleMirror=!nativePlace||lifted;
+ const displaySize=!nativePlace||(oskState.get().box?.w===640&&oskState.get().box?.h===700);
  osk.hide();const restored=wm.get(id)?.y===200&&!wm.get(id)?.oskFrame;
  show();osk.reposition();wm.move(id,50,100);osk.hide();const manualMove=wm.get(id)?.y===100&&!wm.get(id)?.oskFrame;
  wm.setFrame(id,{x:30,y:200,w:500,h:400});show();osk.reposition();
  const other=wm.open('other',{frame:{x:40,y:100,w:400,h:400}});osk.reposition();
  const focusChange=!!other&&wm.get(id)?.y===200&&!wm.get(id)?.oskFrame&&wm.get(other)?.oskFrame?.y===100;
- const routing='@LIFT@'==='native'?lifts===0&&drops===0&&plans===0:'@LIFT@'==='lift'?lifts===0&&drops===0&&plans>0:lifts>0&&drops>0&&plans>0;
+ const routing=nativePlace?lifts===0&&drops===0&&plans===0:'@LIFT@'==='lift'?lifts===0&&drops===0&&plans>0:lifts>0&&drops>0&&plans>0;
+ let geometryRouting=true;
+ if('@LIFT@'==='native'){const before=supplied;forceFallback=true;osk.reposition();geometryRouting=resident>0&&!forceFallback&&supplied>before&&needs>0;}
+ else if('@LIFT@'==='place')geometryRouting=supplied>0&&resident===0;
  osk.hide();noteTextField('ime',null);
  const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);
- console.log('osk_window_lift-observation '+JSON.stringify({opened,lifted,restored,manualMove,focusChange,staleMirror,displaySize,routing,lifts,drops,plans,saved:!!saved?.ok}));
+ console.log('osk_window_lift-observation '+JSON.stringify({opened,lifted,restored,manualMove,focusChange,staleMirror,displaySize,routing,geometryRouting,resident,supplied,needs,lifts,drops,plans,saved:!!saved?.ok}));
 }
 run().catch(e=>console.error('osk window lift: '+(e.stack||e)));
 "#;

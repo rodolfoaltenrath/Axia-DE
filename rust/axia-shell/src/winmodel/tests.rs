@@ -473,6 +473,37 @@ fn session_keyboard_placement_uses_the_window_display_on_a_negative_monitor() {
     assert_eq!(window(&mut s,"a")["y"],30);
     assert_eq!(window(&mut s,"a")["h"],214);
 }
+
+#[test]
+fn keyboard_placement_reuses_work_areas_only_for_the_current_physical_topology() {
+    let source=crate::native_view::services::displays::reader();
+    let old=source.read().clone();
+    let mirror=*crate::native_view::services::displays::mirror_reader().read();
+    let mut theme=facts();
+    crate::native_view::services::displays::update(&json!({"displays":theme["displays"]})).unwrap();
+    let mut s=Session::default();
+    s.desktop_service().borrow_mut().theme_facts(&theme,true);
+    let place=|s:&mut Session,facts:Value|s.call("oskPlaceNative",&[facts,json!({"localActive":false})]).unwrap()["result"].clone();
+    let resident=place(&mut s,json!({}));
+    assert_eq!(resident["residentDisplays"],true);
+    assert_eq!(resident["box"]["w"],1280);
+    let revision=s.reader().revision();
+    theme["displays"][0]["w"]=json!(1100);
+    theme["displays"][0]["work"]["w"]=json!(1100);
+    crate::native_view::services::displays::update(&json!({"displays":theme["displays"]})).unwrap();
+    assert_eq!(place(&mut s,json!({}))["needDisplayFacts"],true);
+    assert_eq!(s.reader().revision(),revision);
+    let fallback=place(&mut s,theme.clone());
+    assert_eq!(fallback["residentDisplays"],false);
+    assert_eq!(fallback["box"]["w"],1100);
+    s.desktop_service().borrow_mut().theme_facts(&theme,true);
+    let synced=place(&mut s,json!({}));
+    assert_eq!(synced["residentDisplays"],true);
+    assert_eq!(synced["box"]["w"],1100);
+    s.desktop_service().borrow_mut().theme_facts(&json!({"displays":[]}),false);
+    assert_eq!(place(&mut s,json!({}))["needDisplayFacts"],true);
+    crate::native_view::services::displays::update(&json!({"displays":old,"mirror":mirror})).unwrap();
+}
 fn state(s: &mut Session) -> Value {
     op(s, "state", json!([]))["state"].clone()
 }
