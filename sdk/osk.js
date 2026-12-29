@@ -9,7 +9,7 @@
 // The native panel queues keys in Rust; older hosts use lord.input.tap. Both use the same restricted
 // path as a physical key. Nothing here keeps what is typed, offers suggestions or remembers
 // keys; the panel is `protected`, so it is black in screenshots and recordings.
-import { addListener, displayFor, mainDisplay, onCommit, shellHasKeyboard } from '@lordos/runtime';
+import { addListener, displayFor, mainDisplay, onCommit, screen, shellHasKeyboard } from '@lordos/runtime';
 import { createStore } from './store.js';
 import { settings } from './settings.js';
 import { keyboard } from './keyboard.js';
@@ -35,10 +35,21 @@ const checks = new Map();
 let nativeFields, legacyLinux = null, legacyApp = null;
 function fieldRequest(input) {
   if (nativeFields === undefined) {
-    try { nativeFields = !!JSON.parse(lord.windowList.call('oskFields', JSON.stringify([{}, {cmd:'status'}])))?.result; }
-    catch (_) { nativeFields = false; }
+    try { nativeFields = JSON.parse(lord.windowList.call('oskFieldsNative', JSON.stringify([{}, {cmd:'status'}])))?.result ? 2 : 0; }
+    catch (_) {
+      try { nativeFields = JSON.parse(lord.windowList.call('oskFields', JSON.stringify([{}, {cmd:'status'}])))?.result ? 1 : 0; }
+      catch (_) { nativeFields = 0; }
+    }
   }
-  if (nativeFields) return JSON.parse(lord.windowList.call('oskFields', JSON.stringify([{}, input]))).result;
+  if (nativeFields === 2) {
+    const displays=input.on ? (screen.displays || []).map(d=>({id:d.id,x:d.x,y:d.y,w:d.w,h:d.h,main:!!d.main,work:workAreaOf(d)})) : [];
+    return JSON.parse(lord.windowList.call('oskFieldsNative', JSON.stringify([{displays}, input]))).result;
+  }
+  if (input.cmd === 'linux' || input.cmd === 'app') {
+    const focused=wm.focused(), id=input.cmd === 'linux' ? input.id : focused;
+    input={...input, focused, focusedApp:input.cmd === 'app' && input.on ? appOfWindow(focused) : null, ...hintFor(id,input.y,input.h)};
+  } else if (input.cmd === 'focus') input={...input, focused:wm.focused()};
+  if (nativeFields === 1) return JSON.parse(lord.windowList.call('oskFields', JSON.stringify([{}, input]))).result;
   if (input.cmd === 'status') return { remote:legacyLinux || legacyApp };
   if (input.cmd === 'focus') {
     let cleared=0;
@@ -231,12 +242,11 @@ export const osk = {
   nextLayout() { keyboard.next(); setTimeout(refreshLabels, 0); },
   // Hints from elsewhere. id: the window; rect: field position in it, y < 0 when unknown.
   linuxField(id, on, y, h) {
-    const result=fieldRequest({cmd:'linux', focused:wm.focused(), on, ...hintFor(id,y,h)});
+    const result=fieldRequest({cmd:'linux', id, on, y, h});
     if (!result.ignored) { if (result.moved) replan(); else fieldChanged(); }
   },
   appField(app, on, y, h) {
-    const id = wm.focused();
-    const result=fieldRequest({cmd:'app', focused:id, focusedApp:on ? appOfWindow(id) : null, app, on, ...hintFor(id,y,h)});
+    const result=fieldRequest({cmd:'app', app, on, y, h});
     if (!result.ignored) { if (result.moved) replan(); else fieldChanged(); }
   },
 };
@@ -254,7 +264,7 @@ export function startOsk() {
   settings.subscribe(() => { if (oskState.get().visible) setTimeout(refreshLabels, 0); });
   // the field's window changed: a focus hint belongs to the window that gave it
   windows.subscribe(() => {
-    const {cleared}=fieldRequest({cmd:'focus', focused:wm.focused()});
+    const {cleared}=fieldRequest({cmd:'focus'});
     for (let i=0; i<cleared; i++) fieldChanged();
   });
   // ❖⌃K: for whoever does have a keyboard and needs this one (a hand that can't hold keys, a pointer)

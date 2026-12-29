@@ -1386,6 +1386,29 @@ impl Session {
     pub fn reader(&self) -> Reader<WindowState> { self.core.state.reader() }
 
     pub fn call(&mut self, op: &str, args: &[Value]) -> Result<Value, String> {
+        if op == "oskFieldsNative" {
+            let mut input=args.get(1).cloned().filter(Value::is_object).ok_or("invalid keyboard field request")?;
+            let reader=self.reader();
+            let state=reader.read();
+            let focused=state.focused_window();
+            let window=focused.and_then(|id|state.window(id));
+            let focused_app=window.as_ref().map(|window| {
+                if truthy(&window.args()["pkg"]) { window.args()["appId"].clone() }
+                else { json!(window.id().split('#').next().unwrap_or("")) }
+            }).unwrap_or(Value::Null);
+            let frame=window.as_ref().map(|window| {
+                let frame=window.frame();
+                if window.maximized() {
+                    let facts=Facts::from_value(args.first().unwrap_or(&Value::Null));
+                    facts.work(facts.display_for(frame)).unwrap_or(frame)
+                } else {frame}
+            });
+            input["focused"]=json!(focused);
+            input["focusedApp"]=focused_app;
+            input["fw"]=frame.map_or(Value::Null,|frame|num(frame.w));
+            input["fh"]=frame.map_or(Value::Null,|frame|num(frame.h));
+            return self.core.osk_fields.borrow_mut().request(&input).map(|result|json!({"result":result}));
+        }
         if op == "oskFields" {
             return self.core.osk_fields.borrow_mut().request(args.get(1).unwrap_or(&Value::Null)).map(|result|json!({"result":result}));
         }

@@ -359,6 +359,32 @@ fn keyboard_hints_belong_to_the_session_and_not_the_window_snapshot() {
     assert_eq!(call(&mut same_session,json!({"cmd":"focus","focused":null}))["cleared"],1);
     assert!(call(&mut session,json!({"cmd":"status"}))["remote"].is_null());
 }
+
+#[test]
+fn keyboard_field_facts_come_from_focused_window_and_current_work_area() {
+    let mut s=session(json!([
+        {"id":"linux#1","desktop":1,"x":20,"y":80,"w":600,"h":500,"args":{"pkg":true,"appId":"notes"}},
+        {"id":"linux#2","desktop":1,"x":10,"y":30,"w":700,"h":600,"maximized":true,"args":{"pkg":true,"appId":"mail"}}
+    ]),json!([1]),1);
+    let call=|s:&mut Session,input:Value|s.call("oskFieldsNative",&[facts(),input]).unwrap()["result"].clone();
+    let spoof=json!({"cmd":"linux","id":"linux#1","focused":"linux#1","on":true,"y":300,"h":20,"fw":1,"fh":1});
+    assert_eq!(call(&mut s,spoof)["ignored"],true);
+    let other=json!({"cmd":"app","app":"notes","focused":"linux#1","focusedApp":"notes","on":true});
+    assert_eq!(call(&mut s,other)["ignored"],true);
+    let own=json!({"cmd":"app","app":"mail","focused":"linux#1","focusedApp":"notes","on":true,"y":300,"h":20,"fw":1,"fh":1});
+    assert_eq!(call(&mut s,own)["ignored"],false);
+    let first=call(&mut s,json!({"cmd":"status"}))["remote"].clone();
+    assert_eq!(first["id"],"linux#2");
+    let facts_value=facts();
+    assert_eq!(first["fw"],facts_value["displays"][0]["work"]["w"]);
+    assert_eq!(first["fh"],facts_value["displays"][0]["work"]["h"]);
+    op(&mut s,"focus",json!(["linux#1"]));
+    assert_eq!(call(&mut s,json!({"cmd":"focus","focused":"linux#2"}))["cleared"],1);
+    let own=json!({"cmd":"linux","id":"linux#1","on":true,"y":150,"h":15});
+    assert_eq!(call(&mut s,own)["ignored"],false);
+    let second=call(&mut s,json!({"cmd":"status"}))["remote"].clone();
+    assert_eq!((second["fw"].clone(),second["fh"].clone()),(json!(600),json!(500)));
+}
 fn state(s: &mut Session) -> Value {
     op(s, "state", json!([]))["state"].clone()
 }
