@@ -39,7 +39,7 @@ fn media(paper: &str) -> Option<&'static str> {
 
 pub(super) fn request(input: &Value) -> Result<Value, &'static str> {
     match input["cmd"].as_str().unwrap_or("") {
-        "capabilities" => Ok(json!({"supported":true})),
+        "capabilities" => Ok(json!({"supported":true,"nativeOptions":true})),
         "defaultPaper" => {
             let region = input["region"].as_str().unwrap_or("").split('_').nth(1).unwrap_or("");
             let letter = ["US", "CA", "MX", "PH", "CO", "VE", "CL", "CR", "GT", "PR", "SV", "NI", "PA", "DO"].contains(&region);

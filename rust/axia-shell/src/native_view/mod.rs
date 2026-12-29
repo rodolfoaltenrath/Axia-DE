@@ -31,6 +31,7 @@ mod control_center_live;
 mod network_panel;
 mod emoji_panel;
 mod osk_panel;
+mod print_options;
 mod dock_preview;
 mod overview;
 mod overview_backdrop;
@@ -173,6 +174,7 @@ pub(crate) fn app(id: &str) -> Option<Box<dyn NativeApp>> {
         "shell:tree" => Some(Box::new(tree::Tree::default())),
         "shell:dock-preview" => Some(Box::new(dock_preview::DockPreview::default())),
         "shell:osk" => Some(Box::new(osk_panel::Panel::default())),
+        "shell:print-options" => Some(Box::new(print_options::Options::default())),
         "shell:overview" => Some(Box::new(overview::Overview::default())),
         "shell:launcher" => Some(Box::new(launcher::LauncherView::default())),
         "shell:titlebar" => Some(Box::new(titlebar::TitleBar::default())),

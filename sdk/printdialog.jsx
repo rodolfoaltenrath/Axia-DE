@@ -10,9 +10,11 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions } from './printmodel.js';
+import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
+const NATIVE_OPTIONS = { id:'shell:print-options', shell:true };
 
 function stateLabel(p) {
   if (!p) return '';
@@ -141,6 +143,20 @@ function Dialog({ req }) {
   }
 
   const destOptions = [...(printers || []).map((p) => ({ id: p.name, label: p.info || p.name, sub: stateLabel(p) })), { id: PDF_DEST, label: t('print.saveAsPdf'), sub: '' }];
+  const setters = {dest:setDest, copies:v=>setCopies(Number(v)), range:setRange, pagesText:setPagesText,
+    color:setColor, duplex:setDuplex, paper:setPaper};
+  const effect = (event) => {
+    if (event.kind !== 'printOption') return false;
+    if (event.field === 'cancel') finish(null);
+    else if (event.field === 'go') go();
+    else setters[event.field]?.(event.value);
+    return true;
+  };
+  const names = Object.fromEntries(['printer','searching','stopped','printing','rejecting','idle','saveAsPdf','copies','pages',
+    'range','color','colorOn','bw','bwOnly','duplex','oneSided','longEdge','shortEdge','paper','badPages','cancel','sending','save','print']
+    .map(key=>[key,t(`print.${['stopped','printing','rejecting','idle'].includes(key) ? `state.${key}` : key}`)]));
+  names.allPages=t('print.allPages', {count:n});
+  for (const key of PAPERS) names[key]=t(`print.paper.${key}`);
   return (
     <View style={{ position: 'absolute', ...mainBox(), backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: 720, borderRadius: 14, backgroundColor: th.windowBg, border: `1px solid ${th.separator}`, boxShadow: '0 20px 50px rgba(0,0,0,0.5)', overflow: 'hidden' }}>
@@ -152,7 +168,8 @@ function Dialog({ req }) {
           <View style={{ backgroundColor: th.mode === 'dark' ? 'rgba(0,0,0,0.2)' : 'rgba(0,0,0,0.04)' }}>
             <Preview doc={doc} pages={pages} th={th} />
           </View>
-          <View style={{ flex: 1, padding: 14, gap: 6 }}>
+          {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={{theme:th,names,printers,dest,copies,range,pagesText,
+            color,duplex,paper,hasColor,hasDuplex,badPages,error,busy}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
             <Row th={th} label={t('print.printer')}>
               <View style={{ flex: 1, height: 120, borderRadius: 7, border: `1px solid ${th.separator}`, backgroundColor: th.inputBg }}>
                 <ScrollView style={{ flex: 1 }}>
@@ -195,7 +212,7 @@ function Dialog({ req }) {
               <Button label={t('print.cancel')} onClick={() => finish(null)} />
               <Button primary label={busy ? t('print.sending') : dest === PDF_DEST ? t('print.save') : t('print.print')} onClick={go} />
             </View>
-          </View>
+          </View>}
         </View>
       </View>
     </View>

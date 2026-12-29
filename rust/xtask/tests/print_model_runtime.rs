@@ -6,10 +6,13 @@
 #[ignore = "requires built axia-server and npm ci"]
 fn print_dialog_model_keeps_ranges_capabilities_and_submission_options() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-    for variant in ["native", "compat"] {
-        let report=ui::run_ui(repo,"print_model",&DRIVER.replace("@VARIANT@",variant),"light",640,"print-model.png");
-        for flag in ["paper","ranges","capabilities","options","dialog","routing","saved"] {
-            assert_eq!(report[flag],true,"{variant}/{flag}: {report}");
+    for mode in ["light", "dark"] {
+        for variant in ["native", "previous", "compat"] {
+            let driver=DRIVER.replace("@VARIANT@",variant).replace("@MODE@",mode);
+            let report=ui::run_ui(repo,"print_model",&driver,mode,1000,&format!("print-model-{variant}.png"));
+            for flag in ["paper","ranges","capabilities","options","dialog","controls","routing","saved"] {
+                assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
+            }
         }
     }
 }
@@ -22,14 +25,22 @@ import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
 import {print,printRequest} from '@ROOT@/sdk/print.js';
 import {pdf} from '@ROOT@/sdk/pdf.js';
 import {media} from '@ROOT@/sdk/media.js';
+import {t} from '@ROOT@/sdk/i18n.js';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
 const original=lord.launcher.request,calls=[],inputs=[];
 lord.launcher.request=raw=>{const input=JSON.parse(raw);if(input.op==='printDialog'){
  calls.push(input.cmd);inputs.push(input);if('@VARIANT@'==='compat')return {error:'unknown operation'};
+ const result=original.call(lord.launcher,raw);if('@VARIANT@'==='previous'&&input.cmd==='capabilities')return {...result,nativeOptions:false};return result;
  }return original.call(lord.launcher,raw);};
-let printerCalls=0,openedDocs=0;
-print.printers=async()=>{printerCalls++;return {printers:[{name:'Office',color:false,sides:['one-sided']}],default:'Office'};};
+let printerCalls=0,openedDocs=0,submitted=null,answer=null,handle=0;
+const mount=lord.nativeViews.mount;
+lord.nativeViews.mount=(node,id,...rest)=>{const result=mount(node,id,...rest);if(id==='shell:print-options')handle=result;return result;};
+print.printers=async()=>{printerCalls++;return {printers:[{name:'Office',color:false,sides:['one-sided']},
+ {name:'ColorPrinter',color:true,sides:['one-sided','two-sided-long-edge']}],default:'Office'};};
 pdf.open=async()=>{openedDocs++;return {info:{pages:3,sizes:[[595,842],[595,842],[595,842]]},render:async()=>{throw Error('no preview needed');},close(){}};};
-render(h(View,{style:{width:640,height:700,backgroundColor:'#eee'}},h(PrintDialog)));
+print.submit=async(printer,source,options)=>{submitted={printer,source,options};return {job:42};};
+render(h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:false})},h(View,{style:{width:1000,height:700,backgroundColor:'#eee'}},h(PrintDialog))));
 async function run(){
  const paper=defaultPaper('en_US')==='letter'&&defaultPaper('pt_BR')==='a4'&&defaultPaper('es_MX')==='letter';
  const base={range:'some',pagesText:'1-3, 2, 7-12',count:8,printer:{colorModes:['color'],sides:['one-sided','two-sided-long-edge']},
@@ -43,15 +54,35 @@ async function run(){
  const options=plan.options.name==='Report'&&plan.options.copies===2&&plan.options.color==='color'
   &&plan.options.media==='na_letter_8.5x11in'&&plan.options.pages===base.pagesText&&plan.options.sides===base.duplex
   &&mono.options.color==='monochrome'&&!('pages' in mono.options)&&!('sides' in mono.options)&&pdf.options.media==='iso_a5_148x210mm';
- const routing='@VARIANT@'==='native'?calls.filter(c=>c==='plan').length>5&&calls.filter(c=>c==='capabilities').length===1:
+ const routing='@VARIANT@'!=='compat'?calls.filter(c=>c==='plan').length>5&&calls.filter(c=>c==='capabilities').length===1:
   same(calls,['capabilities']);
- printRequest.set({source:{title:'From dialog',path:'/tmp/example.pdf'},resolve() {}});
+ printRequest.set({source:{title:'From dialog',path:'/tmp/example.pdf'},resolve(value) {answer=value;}});
  for(let i=0;i<100&&!(printerCalls===1&&openedDocs===1&&('@VARIANT@'==='compat'||inputs.some(i=>i.cmd==='plan'&&i.count===3&&i.printer?.name==='Office')));i++)
   await new Promise(resolve=>setTimeout(resolve,30));
  const dialog=!!printRequest.get()&&printerCalls===1&&openedDocs===1&&('@VARIANT@'==='compat'||inputs.some(i=>i.cmd==='plan'&&i.count===3&&i.title==='From dialog'&&i.printer?.name==='Office'));
- printRequest.set(null);
+ for(let i=0;i<100&&'@VARIANT@'==='native'&&!handle;i++)await new Promise(resolve=>setTimeout(resolve,30));
+ await new Promise(resolve=>setTimeout(resolve,80));
  const id=lord.media.screenshot('screenshots'),saved=await media.saveImage(id,@IMAGE@);media.close(id);
- console.log('print_model-observation '+JSON.stringify({paper,ranges,capabilities,options,dialog,routing,saved:!!saved?.ok}));
+ let controls='@VARIANT@'!=='native'&&!handle;
+ if('@VARIANT@'==='native'){
+  const sleep=()=>new Promise(resolve=>setTimeout(resolve,40));
+  const click=async label=>{for(let i=0;i<75&&!lord.nativeViews.findText(handle,label);i++)await sleep();
+   const node=lord.nativeViews.findText(handle,label);if(!node)throw Error('missing control '+label);
+   const [x,y,w,h]=lord.getLayout(node);if(!(w>0&&h>0))throw Error('control has no layout '+label);
+   for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x+w/2,y+h/2),x+w/2,y+h/2,0);__lordEvent(type,target,x+w/2,y+h/2,0);}globalThis.__lordNativeView();await sleep();};
+  for(let i=0;i<75&&!handle;i++)await sleep();
+  await click(t('print.saveAsPdf'));await click('ColorPrinter');
+  await click(t('print.bw'));await click(t('print.longEdge'));
+  await click(t('print.range'));
+  await click('1-3, 5');
+  for(const ch of '2-3'){if(!lord.nativeViews.key(ch,ch,0))throw Error('native page field did not accept '+ch);globalThis.__lordNativeView();await sleep();}
+  await click('+');await click(t('print.print'));
+  for(let i=0;i<75&&!answer;i++)await sleep();
+  controls=answer?.job===42&&submitted?.printer==='ColorPrinter'&&submitted?.options?.pages==='2-3'&&submitted?.options?.copies===2
+   &&submitted?.options?.color==='monochrome'&&submitted?.options?.sides==='two-sided-long-edge';
+ }
+ printRequest.set(null);
+ console.log('print_model-observation '+JSON.stringify({paper,ranges,capabilities,options,dialog,controls,routing,saved:!!saved?.ok}));
 }
 run().catch(e=>console.error('print model: '+(e.stack||e)));
 "#;
