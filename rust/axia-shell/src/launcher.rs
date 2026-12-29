@@ -3,6 +3,7 @@
 mod session;
 pub(crate) mod dock_model;
 pub(crate) mod osk_model;
+mod print_model;
 mod shortcut_profile;
 pub(crate) mod powerbox;
 pub(crate) mod session_model;
@@ -305,6 +306,7 @@ impl AxiaLauncher {
             "assignedDisplay" => Ok(json!({"index":crate::window_policy::assigned_display(&args["value"],args["displays"].as_array().map(Vec::as_slice).unwrap_or(&[]))})),
             "dock" => dock_model::request(args),
             "osk" => osk_model::request(args),
+            "printDialog" => print_model::request(args),
             "shortcutProfile" => shortcut_profile::request(args),
             "smart" => smart_model::request(args),
             "session" => session_model::request(args),

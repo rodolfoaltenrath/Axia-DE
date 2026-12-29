@@ -1,0 +1,43 @@
+// Print-dialog decisions are shared with the native model. Older hosts keep the
+// original calculation until they can provide the printDialog launcher operation.
+const MEDIA = { a4: 'iso_a4_210x297mm', letter: 'na_letter_8.5x11in', legal: 'na_legal_8.5x14in', a5: 'iso_a5_148x210mm' };
+const LETTER = new Set(['US', 'CA', 'MX', 'PH', 'CO', 'VE', 'CL', 'CR', 'GT', 'PR', 'SV', 'NI', 'PA', 'DO']);
+let native;
+function request(cmd, input = {}) {
+  if (native === undefined) {
+    try { native = !!lord.launcher.request(JSON.stringify({ op:'printDialog', cmd:'capabilities' }))?.supported; }
+    catch (_) { native = false; }
+  }
+  if (!native) return null;
+  const result=lord.launcher.request(JSON.stringify({ op:'printDialog', cmd, ...input }));
+  if (result?.error) throw new Error(`printDialog: ${result.error}`);
+  return result;
+}
+export function defaultPaper(region) {
+  return request('defaultPaper',{region})?.paper || (LETTER.has(String(region || '').split('_')[1] || '') ? 'letter' : 'a4');
+}
+function pagesFor(s, n) {
+  const out = [];
+  for (const part of String(s).split(',')) {
+    const m = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(part);
+    if (!m) { if (part.trim()) return null; continue; }
+    const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+    if (a < 1 || b < a) return null;
+    for (let p = a; p <= Math.min(b, n); p++) out.push(p - 1);
+  }
+  return out;
+}
+export function printPlan(input) {
+  const nativePlan=request('plan',input);
+  if (nativePlan) return nativePlan;
+  const { range, pagesText, count, printer, title, copies, color, paper, duplex }=input;
+  const pages=range === 'some' ? pagesFor(pagesText, count) : null;
+  const badPages=range === 'some' && (!pages || !pages.length);
+  const hasColor=printer ? printer.color || (printer.colorModes || []).includes('color') : true;
+  const hasDuplex=!!printer && (printer.sides || []).some((s) => s.startsWith('two-sided'));
+  const options={name:title || '', copies, color:hasColor ? color : 'monochrome', media:MEDIA[paper]};
+  if (pages) options.pages=pagesText;
+  if (hasDuplex) options.sides=duplex;
+  return {pages,badPages,hasColor,hasDuplex,options};
+}
+export const PAPERS = Object.keys(MEDIA);

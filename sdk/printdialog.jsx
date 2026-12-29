@@ -10,23 +10,9 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
+import { defaultPaper, printPlan, PAPERS } from './printmodel.js';
 
-const MEDIA = { a4: 'iso_a4_210x297mm', letter: 'na_letter_8.5x11in', legal: 'na_legal_8.5x14in', a5: 'iso_a5_148x210mm' };
 const PDF_DEST = '\u0000pdf';
-// countries that use letter paper
-const LETTER = new Set(['US', 'CA', 'MX', 'PH', 'CO', 'VE', 'CL', 'CR', 'GT', 'PR', 'SV', 'NI', 'PA', 'DO']);                 // «Save as PDF» (not a CUPS queue)
-
-function parsePages(s, n) {
-  const out = [];
-  for (const part of String(s).split(',')) {
-    const m = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(part);
-    if (!m) { if (part.trim()) return null; continue; }
-    const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
-    if (a < 1 || b < a) return null;
-    for (let p = a; p <= Math.min(b, n); p++) out.push(p - 1);
-  }
-  return out;
-}
 
 function stateLabel(p) {
   if (!p) return '';
@@ -86,7 +72,7 @@ function Dialog({ req }) {
   const [pagesText, setPagesText] = useState('');
   const [color, setColor] = useState('color');
   const [duplex, setDuplex] = useState('one-sided');
-  const [paper, setPaper] = useState(() => (LETTER.has(String(locale.get().region || '').split('_')[1] || '') ? 'letter' : 'a4'));
+  const [paper, setPaper] = useState(() => defaultPaper(locale.get().region));
   const [doc, setDoc] = useState(null);
   const [blob, setBlob] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -128,10 +114,8 @@ function Dialog({ req }) {
 
   const printer = printers?.find((p) => p.name === dest);
   const n = doc?.info.pages || 0;
-  const pages = range === 'some' ? parsePages(pagesText, n) : null;
-  const badPages = range === 'some' && (!pages || !pages.length);
-  const hasColor = printer ? printer.color || (printer.colorModes || []).includes('color') : true;
-  const hasDuplex = printer && (printer.sides || []).some((s) => s.startsWith('two-sided'));
+  const { pages, badPages, hasColor, hasDuplex, options } = printPlan({ range, pagesText, count:n,
+    printer, title:src.title || '', copies, color, duplex, paper });
 
   async function go() {
     if (!doc || busy || badPages) return;
@@ -148,10 +132,7 @@ function Dialog({ req }) {
         finish({ saved: out });
         return;
       }
-      const opts = { name: src.title || '', copies, color: hasColor ? color : 'monochrome', media: MEDIA[paper] };
-      if (pages) opts.pages = pagesText;
-      if (hasDuplex) opts.sides = duplex;
-      const r = await print.submit(dest, blob || src.path, opts);
+      const r = await print.submit(dest, blob || src.path, options);
       finish({ job: r.job, printer: dest });
     } catch (e) {
       setBusy(false);
@@ -205,7 +186,7 @@ function Dialog({ req }) {
               </Row>
             )}
             <Row th={th} label={t('print.paper')}>
-              <Segmented value={paper} onChange={setPaper} options={Object.keys(MEDIA).map((k) => [k, t(`print.paper.${k}`)])} />
+              <Segmented value={paper} onChange={setPaper} options={PAPERS.map((k) => [k, t(`print.paper.${k}`)])} />
             </Row>
             <View style={{ flex: 1 }} />
             {error ? <Text style={{ fontSize: 12, color: '#ff453a' }}>{error}</Text> : null}
