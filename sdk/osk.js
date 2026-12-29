@@ -34,18 +34,24 @@ let nativeCheck = null, checkSequence = 0;
 const checks = new Map();
 
 // Hosts predating the session-owned field service retain their former local hints.
-let nativeFields, legacyLinux = null, legacyApp = null;
+let nativeFields, nativeFieldDisplays = false, legacyLinux = null, legacyApp = null;
 function fieldRequest(input) {
   if (nativeFields === undefined) {
-    try { nativeFields = JSON.parse(lord.windowList.call('oskFieldsNative', JSON.stringify([{}, {cmd:'status'}])))?.result ? 2 : 0; }
+    try { const status=JSON.parse(lord.windowList.call('oskFieldsNative', JSON.stringify([{}, {cmd:'status'}])))?.result;
+      nativeFields = status ? 2 : 0; nativeFieldDisplays=!!status?.residentDisplayFacts; }
     catch (_) {
       try { nativeFields = JSON.parse(lord.windowList.call('oskFields', JSON.stringify([{}, {cmd:'status'}])))?.result ? 1 : 0; }
       catch (_) { nativeFields = 0; }
     }
   }
   if (nativeFields === 2) {
-    const displays=input.on ? (screen.displays || []).map(d=>({id:d.id,x:d.x,y:d.y,w:d.w,h:d.h,main:!!d.main,work:workAreaOf(d)})) : [];
-    return JSON.parse(lord.windowList.call('oskFieldsNative', JSON.stringify([{displays}, input]))).result;
+    const call=(facts)=>JSON.parse(lord.windowList.call('oskFieldsNative', JSON.stringify([facts,input]))).result;
+    let result=nativeFieldDisplays || !input.on ? call({}) : null;
+    if (!result || result.needDisplayFacts) {
+      const displays=(screen.displays || []).map(d=>({id:d.id,x:d.x,y:d.y,w:d.w,h:d.h,main:!!d.main,work:workAreaOf(d)}));
+      result=call({displays});
+    }
+    return result;
   }
   if (input.cmd === 'linux' || input.cmd === 'app') {
     const focused=wm.focused(), id=input.cmd === 'linux' ? input.id : focused;
@@ -292,11 +298,11 @@ export const osk = {
   // Hints from elsewhere. id: the window; rect: field position in it, y < 0 when unknown.
   linuxField(id, on, y, h) {
     const result=fieldRequest({cmd:'linux', id, on, y, h});
-    if (!result.ignored) { if (result.moved) replan(); else fieldChanged(); }
+    if (!result.ignored && !result.needDisplayFacts) { if (result.moved) replan(); else fieldChanged(); }
   },
   appField(app, on, y, h) {
     const result=fieldRequest({cmd:'app', app, on, y, h});
-    if (!result.ignored) { if (result.moved) replan(); else fieldChanged(); }
+    if (!result.ignored && !result.needDisplayFacts) { if (result.moved) replan(); else fieldChanged(); }
   },
 };
 

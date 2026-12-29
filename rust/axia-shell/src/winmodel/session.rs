@@ -1494,6 +1494,14 @@ impl Session {
             let state=reader.read();
             let focused=state.focused_window();
             let window=focused.and_then(|id|state.window(id));
+            let supplied=args.first().unwrap_or(&Value::Null);
+            let needs_area=input["on"]==true && window.as_ref().is_some_and(|window|window.maximized());
+            let resident=if needs_area && supplied["displays"].as_array().is_none_or(Vec::is_empty) {
+                self.core.desktops.borrow().as_ref().and_then(|service|service.borrow().current_display_facts())
+            } else {None};
+            if needs_area && supplied["displays"].as_array().is_none_or(Vec::is_empty) && resident.is_none() {
+                return Ok(json!({"result":{"needDisplayFacts":true}}));
+            }
             let focused_app=window.as_ref().map(|window| {
                 if truthy(&window.args()["pkg"]) { window.args()["appId"].clone() }
                 else { json!(window.id().split('#').next().unwrap_or("")) }
@@ -1501,7 +1509,7 @@ impl Session {
             let frame=window.as_ref().map(|window| {
                 let frame=window.frame();
                 if window.maximized() {
-                    let facts=Facts::from_value(args.first().unwrap_or(&Value::Null));
+                    let facts=Facts::from_value(resident.as_ref().unwrap_or(supplied));
                     facts.work(facts.display_for(frame)).unwrap_or(frame)
                 } else {frame}
             });
@@ -1509,7 +1517,10 @@ impl Session {
             input["focusedApp"]=focused_app;
             input["fw"]=frame.map_or(Value::Null,|frame|num(frame.w));
             input["fh"]=frame.map_or(Value::Null,|frame|num(frame.h));
-            return self.core.osk_fields.borrow_mut().request(&input).map(|result|json!({"result":result}));
+            return self.core.osk_fields.borrow_mut().request(&input).map(|mut result|{
+                if input["cmd"]=="status" { result["residentDisplayFacts"]=json!(true); }
+                json!({"result":result})
+            });
         }
         if op == "oskFields" {
             return self.core.osk_fields.borrow_mut().request(args.get(1).unwrap_or(&Value::Null)).map(|result|json!({"result":result}));

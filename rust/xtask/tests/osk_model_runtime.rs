@@ -26,9 +26,9 @@ fn complete_placement_matches_the_previous_path() {
 #[ignore = "requires built axia-server and npm ci"]
 fn remote_fields_follow_focused_windows_in_native_and_previous_hosts() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-    for variant in ["native","service","compat"] {
+    for variant in ["native","previous","service","compat"] {
         let report=ui::run_ui(repo,"osk_fields",&FIELDS_DRIVER.replace("@FIELDS@",variant),"light",640,"osk-fields.png");
-        for flag in ["refused","app","priority","fallback","focus","staleMirror","routing","saved"] {
+        for flag in ["refused","app","priority","fallback","focus","staleMirror","routing","displayRouting","saved"] {
             assert_eq!(report[flag],true,"{variant}/{flag}: {report}");
         }
     }
@@ -41,32 +41,42 @@ import {enableShellLayers} from '@ROOT@/sdk/layers.js';
 import {wm,windows} from '@ROOT@/sdk/windows.js';
 import {osk,oskState,startOsk} from '@ROOT@/sdk/osk.js';
 import {media} from '@ROOT@/sdk/media.js';
-let focused='linux#1',update,lastRemote,nativeCalls=0,oldCalls=0;const win={id:'linux#1',args:{pkg:true,appId:'notes'},minimized:false};
+let focused='linux#1',update,lastRemote,nativeCalls=0,oldCalls=0,empty=0,supplied=0,needs=0,forceFallback=false;
+const nativeHost=['native','previous'].includes('@FIELDS@'),win={id:'linux#1',args:{pkg:true,appId:'notes'},minimized:false};
 const frame={x:0,y:30,w:600,h:500};wm.focused=()=>focused;wm.get=id=>id===win.id?win:null;wm.frame=()=>frame;
 wm.liftForKeyboard=()=>{};wm.dropFromKeyboard=()=>{};windows.subscribe=fn=>{update=fn;return ()=>{};};
 const call=lord.windowList.call,request=lord.launcher.request;
 lord.windowList.call=(op,raw)=>{if(op==='oskLiftNative'||op==='oskPlaceNative')throw Error('field test uses a fixed frame');
- if(op==='oskFieldsNative'){nativeCalls++;if('@FIELDS@'!=='native')throw Error('old host');}
+ if(op==='oskFieldsNative'){nativeCalls++;if(!nativeHost)throw Error('old host');
+  const [facts,input]=JSON.parse(raw);
+  if(input.on){if(facts.displays?.length)supplied++;else empty++;
+   if(forceFallback&&!facts.displays?.length){forceFallback=false;needs++;return JSON.stringify({result:{needDisplayFacts:true}});}}
+  const result=call.call(lord.windowList,op,raw);
+  if('@FIELDS@'==='previous'&&input.cmd==='status'){const data=JSON.parse(result);delete data.result.residentDisplayFacts;return JSON.stringify(data);}
+  return result;}
  if(op==='oskFields'){oldCalls++;if('@FIELDS@'==='compat')throw Error('old host');}return call.call(lord.windowList,op,raw);};
 lord.launcher.request=raw=>{const data=JSON.parse(raw);if(data.cmd==='avoidPlacement')lastRemote=data.remote;return request.call(lord.launcher,raw);};
-if('@FIELDS@'==='native')call.call(lord.windowList,'open',JSON.stringify([{}, {app:'linux',instance:1,args:{pkg:true,appId:'notes'},frame}]));
+if(nativeHost)call.call(lord.windowList,'open',JSON.stringify([{}, {app:'linux',instance:1,args:{pkg:true,appId:'notes'},frame}]));
 enableShellLayers();render(h(View,{style:{width:640,height:700,backgroundColor:'#eee'}}));startOsk();
 oskState.set({visible:true,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
 const current=()=>{lastRemote=undefined;osk.reposition();return lastRemote;};
 async function run(){
  osk.linuxField('linux#2',true,10,20);osk.appField('other',true,10,20);const refused=current()===null;
- if('@FIELDS@'==='native')focused='stale';osk.appField('notes',true,100,20);focused='linux#1';
+ if(nativeHost)focused='stale';osk.appField('notes',true,100,20);focused='linux#1';
  const a=current(),app=a?.id==='linux#1'&&a.y===100&&a.fw===600&&a.fh===500;
- const staleMirror='@FIELDS@'!=='native'||app;
+ const staleMirror=!nativeHost||app;
  osk.linuxField('linux#1',true,200,10);const l=current(),priority=l?.y===200;
  osk.linuxField('linux#1',true,210,10);const moved=current()?.y===210;
  osk.linuxField('linux#1',false,0,0);const fallback=moved&&current()?.y===100;
  osk.linuxField('linux#1',true,220,10);
- if('@FIELDS@'==='native')call.call(lord.windowList,'open',JSON.stringify([{}, {app:'linux',instance:2,args:{pkg:true,appId:'mail'},frame}]));
+ if(nativeHost)call.call(lord.windowList,'open',JSON.stringify([{}, {app:'linux',instance:2,args:{pkg:true,appId:'mail'},frame}]));
  focused='linux#2';update();const focus=current()===null;
- const routing='@FIELDS@'==='native'?nativeCalls>6&&oldCalls===0:'@FIELDS@'==='service'?nativeCalls===1&&oldCalls>6:nativeCalls===1&&oldCalls===1;
+ const routing=nativeHost?nativeCalls>6&&oldCalls===0:'@FIELDS@'==='service'?nativeCalls===1&&oldCalls>6:nativeCalls===1&&oldCalls===1;
+ let displayRouting=true;
+ if('@FIELDS@'==='native'){const before=supplied;forceFallback=true;osk.linuxField('linux#2',true,230,10);displayRouting=empty>0&&!forceFallback&&needs===1&&supplied>before;}
+ else if('@FIELDS@'==='previous')displayRouting=supplied>0&&empty===0;
  osk.hide();const id=lord.media.screenshot('screenshots'),saved=await media.saveImage(id,@IMAGE@);media.close(id);
- console.log('osk_fields-observation '+JSON.stringify({refused,app,priority,fallback,focus,staleMirror,routing,nativeCalls,oldCalls,saved:!!saved?.ok}));
+ console.log('osk_fields-observation '+JSON.stringify({refused,app,priority,fallback,focus,staleMirror,routing,displayRouting,nativeCalls,oldCalls,saved:!!saved?.ok}));
 }
 run().catch(e=>console.error('osk fields: '+(e.stack||e)));
 "#;

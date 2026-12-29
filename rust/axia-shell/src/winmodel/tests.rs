@@ -387,6 +387,36 @@ fn keyboard_field_facts_come_from_focused_window_and_current_work_area() {
 }
 
 #[test]
+fn keyboard_fields_reuse_current_work_areas_and_retry_without_mutation() {
+    let source=crate::native_view::services::displays::reader();
+    let old=source.read().clone();
+    let mirror=*crate::native_view::services::displays::mirror_reader().read();
+    let mut theme=facts();
+    crate::native_view::services::displays::update(&json!({"displays":theme["displays"]})).unwrap();
+    let mut s=session(json!([{"id":"linux#1","desktop":1,"x":10,"y":30,"w":700,"h":600,"maximized":true}]),json!([1]),1);
+    s.desktop_service().borrow_mut().theme_facts(&theme,true);
+    let call=|s:&mut Session,facts:Value,input:Value|s.call("oskFieldsNative",&[facts,input]).unwrap()["result"].clone();
+    let hint=|y|json!({"cmd":"linux","id":"linux#1","on":true,"y":y,"h":20});
+    assert_eq!(call(&mut s,json!({}),json!({"cmd":"status"}))["residentDisplayFacts"],true);
+    assert_eq!(call(&mut s,json!({}),hint(100))["ignored"],false);
+    let initial=call(&mut s,json!({}),json!({"cmd":"status"}))["remote"].clone();
+    assert_eq!(initial["fw"],theme["displays"][0]["work"]["w"]);
+    theme["displays"][0]["w"]=json!(1100);
+    theme["displays"][0]["work"]["w"]=json!(1100);
+    crate::native_view::services::displays::update(&json!({"displays":theme["displays"]})).unwrap();
+    assert_eq!(call(&mut s,json!({}),hint(200))["needDisplayFacts"],true);
+    assert_eq!(call(&mut s,json!({}),json!({"cmd":"status"}))["remote"],initial);
+    assert_eq!(call(&mut s,theme.clone(),hint(200))["ignored"],false);
+    let fallback=call(&mut s,json!({}),json!({"cmd":"status"}))["remote"].clone();
+    assert_eq!((fallback["y"].clone(),fallback["fw"].clone()),(json!(200),json!(1100)));
+    assert_eq!(call(&mut s,json!({}),json!({"cmd":"linux","id":"linux#1","on":false}))["ignored"],false);
+    assert!(call(&mut s,json!({}),json!({"cmd":"status"}))["remote"].is_null());
+    s.desktop_service().borrow_mut().theme_facts(&theme,true);
+    assert_eq!(call(&mut s,json!({}),hint(300))["ignored"],false);
+    crate::native_view::services::displays::update(&json!({"displays":old,"mirror":mirror})).unwrap();
+}
+
+#[test]
 fn keyboard_lift_validates_current_window_restores_and_respects_user_moves() {
     let mut s=session(json!([
         {"id":"a","desktop":1,"x":100,"y":200,"w":600,"h":500},
