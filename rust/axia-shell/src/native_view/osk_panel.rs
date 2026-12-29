@@ -7,11 +7,12 @@ use serde_json::{json, Value};
 #[derive(Default)]
 pub(super) struct Panel {
     args: Value, tree: Value, down: String, painted_down: String, armed: String,
-    repeat: Option<(Value, f64)>, avoid_at: Option<f64>, avoid_tail: Option<f64>,
+    repeat: Option<(Value, f64)>, avoid_at: Option<f64>, avoid_tail: Option<f64>, replan_at: Option<(f64,u64)>,
 }
 const HOLD_MS: f64 = 420.;
 const REPEAT_MS: f64 = 70.;
 const AVOID_MS: f64 = 60.;
+const REPLAN_MS: f64 = 80.;
 impl Panel {
     fn press(&mut self, key: &Value, now: f64) {
         self.down = key["id"].as_str().unwrap_or("").to_owned();
@@ -68,8 +69,18 @@ impl Panel {
         if self.avoid_at.is_none() {self.avoid_tail=None;}
         true
     }
+    fn schedule_replan(&mut self, now: f64, token: u64, delay: f64) {
+        let delay=if delay.is_finite() {delay.clamp(1.,REPLAN_MS)} else {REPLAN_MS};
+        let deadline=self.replan_at.map_or(now+delay, |(deadline,_)| deadline.min(now+delay));
+        self.replan_at=Some((deadline,token));
+    }
+    fn replan_due(&mut self, now: f64) -> Option<u64> {
+        let (deadline,token)=self.replan_at?;
+        if now < deadline {return None;}
+        self.replan_at=None; Some(token)
+    }
     fn delay(&self, now: f64) -> Option<f64> {
-        [self.repeat.as_ref().map(|(_, deadline)| *deadline),self.avoid_at].into_iter().flatten()
+        [self.repeat.as_ref().map(|(_, deadline)| *deadline),self.avoid_at,self.replan_at.map(|(deadline,_)|deadline)].into_iter().flatten()
             .map(|deadline| (deadline-now).max(1.)).reduce(f64::min)
     }
 }
@@ -159,6 +170,7 @@ impl NativeApp for Panel {
             "sync" => {
                 if input["args"]["nativeRepeat"] != true { self.repeat = None; }
                 if input["args"]["nativeAvoid"] != true { self.avoid_at = None; self.avoid_tail = None; }
+                if input["args"]["nativeReplan"] != true { self.replan_at = None; }
                 let now=super::host::now_ms();
                 let repeat=self.repeat_due(now);
                 let mut effects=repeat.map_or_else(Vec::new,|key| {
@@ -166,6 +178,7 @@ impl NativeApp for Panel {
                     else { vec![json!({"kind":"osk","action":"repeat","key":key})] }
                 });
                 if self.avoid_due(now) { effects.push(json!({"kind":"osk","action":"avoid","pending":self.avoid_at.is_some()})); }
+                if let Some(token)=self.replan_due(now) { effects.push(json!({"kind":"osk","action":"replan","token":token})); }
                 if input["args"] == self.args && self.painted_down == self.down && !self.tree.is_null() {
                     return json!({"same":true,"effects":effects});
                 }
@@ -173,6 +186,14 @@ impl NativeApp for Panel {
                 self.painted_down=self.down.clone();
                 self.tree=render(&self.args,&self.down);
                 json!({"tree":self.tree,"effects":effects})
+            }
+            "replan" => {
+                if self.args["nativeReplan"] == true {
+                    if let Some(token)=input["key"].as_u64().filter(|n|*n>0) {
+                        self.schedule_replan(super::host::now_ms(),token,input["rest"][0].as_f64().unwrap_or(REPLAN_MS));
+                    }
+                }
+                json!({})
             }
             "down" => {
                 self.press(&input["key"],super::host::now_ms());
@@ -204,6 +225,23 @@ impl NativeApp for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn commit_replanning_coalesces_and_keeps_other_deadlines() {
+        let mut panel=Panel::default();
+        panel.schedule_replan(100.,1,80.);panel.schedule_replan(150.,2,80.);
+        assert_eq!(panel.delay(150.),Some(30.));
+        panel.schedule_avoid(150.);
+        assert_eq!(panel.delay(150.),Some(30.));
+        assert_eq!(panel.replan_due(179.),None);
+        assert_eq!(panel.replan_due(180.),Some(2));
+        assert_eq!(panel.replan_due(180.),None);
+        assert_eq!(panel.delay(180.),Some(30.));
+        panel.schedule_replan(181.,3,80.);
+        assert!(panel.avoid_due(210.));
+        assert_eq!(panel.delay(210.),Some(51.));
+        assert_eq!(panel.replan_due(261.),Some(3));
+        assert_eq!(panel.delay(261.),None);
+    }
     #[test]
     fn native_frame_uses_the_same_panel_geometry_and_dock_corners() {
         let labels=osk_model::request(&json!({"cmd":"fallbackLabels"})).unwrap();

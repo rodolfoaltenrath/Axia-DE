@@ -29,6 +29,7 @@ let appField = null;        // the same for an isolated app's field
 let lifted = null;          // the window moved out of the way
 let liftAsked = 0;          // the height it was asked for: an app with a minimum size may keep its own
 let replanTimer = 0;
+let nativeReplan = null, nativeReplanPending = 0, nativeReplanSequence = 0, replanDeadline = 0;
 
 const remoteField = () => linux || appField;
 const hintFor = (id, y, h) => {
@@ -99,9 +100,45 @@ function avoid() {
 // The field may have moved: a row appeared above it, its window changed, the app gave a new place.
 // avoid() decides again from where it is now, at most once in REPLAN_MS and only with the panel open.
 const REPLAN_MS = 80;
+function remainingReplan() { return Math.max(1, replanDeadline - lord.now()); }
+function fallbackReplan() {
+  replanTimer = setTimeout(() => { replanTimer = 0; replanDeadline = 0; avoid(); }, remainingReplan());
+}
+function scheduleNativeReplan() {
+  if (!nativeReplan) return false;
+  const token = ++nativeReplanSequence;
+  if (!nativeReplan(token, remainingReplan())) return false;
+  nativeReplanPending = token;
+  return true;
+}
 function replan() {
-  if (replanTimer || !oskState.get().visible) return;
-  replanTimer = setTimeout(() => { replanTimer = 0; avoid(); }, REPLAN_MS);
+  if (!oskState.get().visible || nativeReplanPending || replanTimer) return;
+  replanDeadline = lord.now() + REPLAN_MS;
+  if (!scheduleNativeReplan()) fallbackReplan();
+}
+// A pending check follows the newest mount. Tokens discard late effects from
+// a replaced view; transfer preserves the deadline, including on unmount.
+export function registerNativeOskReplan(schedule) {
+  const pending = !!nativeReplanPending || !!replanTimer;
+  nativeReplan = schedule;
+  if (pending) {
+    if (scheduleNativeReplan()) { clearTimeout(replanTimer); replanTimer = 0; }
+    else {
+      nativeReplanPending = 0;
+      if (!replanTimer && oskState.get().visible) fallbackReplan();
+    }
+  }
+  return () => {
+    if (nativeReplan !== schedule) return;
+    nativeReplan = null;
+    if (nativeReplanPending && oskState.get().visible && !replanTimer) fallbackReplan();
+    nativeReplanPending = 0;
+  };
+}
+function nativeReplanned(token) {
+  if (!token || token !== nativeReplanPending) return;
+  nativeReplanPending = 0; replanDeadline = 0;
+  avoid();
 }
 
 function show() {
@@ -151,6 +188,7 @@ export const osk = {
   },
   nativeTapped: afterTap,
   reposition: avoid,
+  nativeReplanned,
   nextLayout() { keyboard.next(); setTimeout(refreshLabels, 0); },
   // Hints from elsewhere. id: the window; rect: field position in it, y < 0 when unknown.
   linuxField(id, on, y, h) {

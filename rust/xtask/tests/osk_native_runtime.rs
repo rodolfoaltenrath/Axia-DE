@@ -269,3 +269,51 @@ async function run(){const mounted=await until(()=>handle&&lord.nativeViews.find
  console.log('osk_frame-observation '+JSON.stringify({mounted,bottom,top,bottomFrames,topFrames,saved:!!saved?.ok,topSaved:!!topSaved?.ok}));}
 setTimeout(()=>run().catch(e=>console.error('osk frame: '+(e.stack||e))),200);
 "#;
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn native_commit_replanning_coalesces_and_survives_remount() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for variant in ["native","compat"] {
+        let report=ui::run_ui(repo,"osk_replan",&REPLAN_DRIVER.replace("@REPLAN@",variant),"light",640,"osk-replan.png");
+        for flag in ["mounted","raised","coalesced","lowered","staleIgnored","saved"] {
+            assert_eq!(report[flag],true,"{variant}/{flag}: {report}");
+        }
+    }
+}
+const REPLAN_DRIVER: &str = r#"
+import {createElement as h,useState} from 'react';
+import {render,View,Text} from '@lordos/runtime';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+import {enableShellLayers} from '@ROOT@/sdk/layers.js';
+import {noteTextField} from '@ROOT@/sdk/textfocus.js';
+import {osk,oskState,startOsk} from '@ROOT@/sdk/osk.js';
+import {OskPanel} from '@ROOT@/sdk/osk.jsx';
+import {fallbackLabels} from '@ROOT@/sdk/oskmodel.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(f){for(let i=0;i<200;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(10);}return false;}
+let handle=0,caret=100,commit,remount,tracking=false,timers=0;const tokens=[];
+const mount=lord.nativeViews.mount,action=lord.nativeViews.action,request=lord.launcher.request,timeout=globalThis.setTimeout;
+if('@REPLAN@'==='compat')lord.launcher.request=raw=>{const r=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...r,nativeReplan:false}:r;};
+lord.nativeViews.mount=(node,id,...rest)=>{const h=mount(node,id,...rest);if(id==='shell:osk')handle=h;return h;};
+lord.nativeViews.action=(h,spec)=>{if(tracking&&spec.action?.[0]==='replan')tokens.push(spec.action[1]);return action(h,spec);};
+globalThis.setTimeout=(fn,ms,...args)=>{if(tracking&&ms>70&&ms<=80)timers++;return timeout(fn,ms,...args);};
+function App(){const [n,setN]=useState(0),[epoch,setEpoch]=useState(0);commit=()=>setN(n=>n+1);remount=()=>setEpoch(n=>n+1);
+ return h(ThemeProvider,{tokens:makeTheme({mode:'light',accent:'#3489bd',effects:false})},h(View,{style:{width:640,height:700,backgroundColor:'#ddd'}},h(Text,null,String(n)),h(OskPanel,{key:epoch})));}
+enableShellLayers();noteTextField('ime',()=>({y:caret,h:20}));startOsk();render(h(App));
+oskState.set({visible:true,labels:fallbackLabels(),page:0,shift:0,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
+async function run(){const mounted=await until(()=>handle>0&&lord.nativeViews.findText(handle,'q'));await sleep(450);
+ tracking=true;caret=580;for(let i=0;i<5;i++){commit();await sleep(8);}
+ const coalesced='@REPLAN@'==='native'?timers===0&&tokens.length===1:timers===1&&tokens.length===0;
+ const raised=await until(()=>oskState.get().dock==='top');
+ tracking=false;await sleep(220);tracking=true;caret=100;const oldCount=tokens.length;commit();await sleep(20);
+ const oldToken=tokens.at(-1);remount();
+ if('@REPLAN@'==='native')await until(()=>tokens.length>oldCount+1);
+ if('@REPLAN@'==='native')osk.nativeReplanned(oldToken);
+ const staleIgnored=oskState.get().dock==='top';const lowered=await until(()=>oskState.get().dock==='bottom');tracking=false;noteTextField('ime',null);
+ const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);
+ console.log('osk_replan-observation '+JSON.stringify({mounted,raised,coalesced,lowered,staleIgnored,saved:!!saved?.ok}));}
+setTimeout(()=>run().catch(e=>console.error('osk replan: '+(e.stack||e))),200);
+"#;
