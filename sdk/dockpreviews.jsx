@@ -10,7 +10,7 @@ import { dockGlass } from './glass.js';
 import { ToolbarButton } from './controls.jsx';
 import { t } from './i18n.js';
 import { syncNativeCatalog } from './nativecatalog.js';
-import { NativeView } from './nativeview.js';
+import { NativeView, onPreviewHover } from './nativeview.js';
 const request = (v) => lord.wm?.preview?.(JSON.stringify(v));
 const NATIVE_PREVIEW = { id:'shell:dock-preview', shell:true, fullTheme:true };
 function NativePreviewPanel({ onStop, ...props }) {
@@ -69,7 +69,8 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
         }
       }
     }
-    if ((out.open || out.pending) && !(out.open && c.nativeScheduler)) {
+    const nativeHover = out.pending && typeof lord.wm.previewHoverTake === 'function' && request({ op:'hoverArm', id:c.id })?.armed;
+    if ((out.open || out.pending) && !nativeHover && !(out.open && c.nativeScheduler)) {
       // Timing stays outside renderer state. A pointer departure can shorten an
       // already scheduled capture backoff, without delaying an earlier timer.
       const wait = request({ op: 'schedule', id: c.id })?.waitMs ?? 1000 / 20;
@@ -87,11 +88,13 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
     if (typeof lord.windowList?.dockPreviewSelection === 'function') {
       try { syncNativeCatalog(); c.catalogReady = true; } catch (_) { c.catalogReady = false; }
     }
-    c.id = request({ op: 'create' })?.id; sync();
+    c.id = request({ op: 'create' })?.id;
+    const stopHover = onPreviewHover(c.id, () => poll.current?.('poll', {}, true));
+    sync();
     const stopBindings = onPreviewFrameBindings(ids => {
       if (c.state?.open && c.state.cards.some(card => ids.has(card.id))) poll.current?.();
     });
-    return () => { stopBindings(); clearTimeout(c.timer); request({ op: 'close', id: c.id }); c.id = null; images.current.clear(); };
+    return () => { stopHover(); stopBindings(); clearTimeout(c.timer); request({ op: 'close', id: c.id }); c.id = null; images.current.clear(); };
   }, []);
   useEffect(() => sync(), [hit?.id, disabled, all, position, area.x, area.y, area.w, area.h, anchor?.x, anchor?.y]);
   useEffect(() => {

@@ -15,7 +15,7 @@ fn rust_capture_rotation_matches_the_previous_adapter() {
             let mut image = None;
             let report=ui::run_ui_with_capture(repo,"dock_preview_capture",&DRIVER.replace("@VARIANT@",variant),mode,1000,
                 &format!("dock-preview-capture-{variant}.png"),|path|image=Some(image::open(path).unwrap()));
-            for flag in ["opened","bothCaptured","refreshed","correctPath","quiet","resizeChanged","resizeRestored","unbound","rebound","fallbackResumed","nativeView","protectedHidden","restored","guardKept","closed","paging","pageReturn","insideHeld","leftClosed","focusClick","nativeActions","saved"] {
+            for flag in ["opened","hoverTiming","bothCaptured","refreshed","correctPath","quiet","resizeChanged","resizeRestored","unbound","rebound","fallbackResumed","nativeView","protectedHidden","restored","guardKept","closed","paging","pageReturn","insideHeld","leftClosed","focusClick","nativeActions","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
             let image=image.unwrap();
@@ -51,15 +51,15 @@ import {nativeApp} from '@ROOT@/sdk/nativeapps.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn();}
 const capability=typeof lord.wm.previewCapture==='function';
-if('@VARIANT@'==='old')lord.wm.previewCapture=undefined;
+if('@VARIANT@'==='old'){lord.wm.previewCapture=undefined;lord.wm.previewHoverTake=undefined;}
 if('@VARIANT@'==='native')lord.wm.previewNativeSchedule=undefined;
 const scheduled='@VARIANT@'==='scheduled'||'@VARIANT@'==='nativeapp';
-let native=0,legacy=0,panel=null,mounts=0,pageOps=0,focusCalls=0,pollCount=0;const capture=lord.wm.previewCapture,thumbnail=lord.wm.thumbnail,preview=lord.wm.preview,view=lord.wm.previewView,mount=lord.nativeViews.mount,take=lord.nativeViews.take;
+let native=0,legacy=0,panel=null,mounts=0,pageOps=0,focusCalls=0,pollCount=0,hoverArms=0,pendingSchedules=0,lastPending=false;const capture=lord.wm.previewCapture,thumbnail=lord.wm.thumbnail,preview=lord.wm.preview,view=lord.wm.previewView,mount=lord.nativeViews.mount,take=lord.nativeViews.take;
 lord.nativeViews.take=(...args)=>{const effects=take(...args);for(const effect of effects||[])if(effect.kind==='dockPreview'&&effect.action==='nativeState'&&effect.state?.open)panel=effect.state;return effects;};
 lord.nativeViews.mount=(node,app,...args)=>{const handle=mount(node,app,...args);if(app==='shell:dock-preview'&&handle)mounts++;return handle;};
 if(capture)lord.wm.previewCapture=(id)=>{const ok=capture(id);if(ok)native++;return ok;};
 lord.wm.thumbnail=(...args)=>{const ok=thumbnail(...args);if(ok)legacy++;return ok;};
-lord.wm.preview=(input)=>{const op=JSON.parse(input).op;if(op==='page')pageOps++;if(op==='poll')pollCount++;const out=preview(input);if(out?.open)panel=out;return out;};
+lord.wm.preview=(input)=>{const op=JSON.parse(input).op;if(op==='page')pageOps++;if(op==='poll')pollCount++;if(op==='hoverArm')hoverArms++;if(op==='schedule'&&lastPending)pendingSchedules++;const out=preview(input);if(op==='poll')lastPending=!!out?.pending;if(out?.open)panel=out;return out;};
 const CustomIcon=({size})=>h(View,{style:{width:size,height:size,backgroundColor:'#884499'}});
 const app='@VARIANT@'==='nativeapp'?nativeApp({id:'notes',name:'Notes',nativeView:'rust'}):{id:'notes',name:'Notes',native:'@VARIANT@'==='custom',Component:()=>null,Icon:'@VARIANT@'==='custom'?CustomIcon:undefined};
 configureWindows({apps:[app],workArea:{x:0,y:28,w:1000,h:672}});
@@ -67,14 +67,16 @@ settings.set({language:'en',nativeAppearance:'axia',effects:false,reduceMotion:t
 const first=wm.open('notes',{new:true}),second=wm.open('notes',{new:true});
 const theme=makeTheme({mode:'@MODE@',accent:'azul',effects:false});let open=false,change,setHovered,setSize,setBound;
 function App(){const[color,set]=useState('#00d000');change=set;const[size,setFrameSize]=useState(160);setSize=setFrameSize;const[bound,setFrameBound]=useState(true);setBound=setFrameBound;
- const[hit,setHit]=useState({id:'app:notes'});setHovered=setHit;
+ const[hit,setHit]=useState(null);setHovered=setHit;
  const p=useDockPreviews({hit,anchor:{x:500,y:620},area:{x:0,y:0,w:1000,h:700},position:'bottom',disabled:false,theme});open=p.open;
  return h(View,{style:{width:1000,height:700,backgroundColor:theme.windowBg}},
   bound?h(View,{ref:wm.frameRef(first),style:{position:'absolute',left:10,top:50,width:size,height:100,backgroundColor:color}}):null,
   h(View,{ref:wm.frameRef(second),style:{position:'absolute',left:10,top:180,width:160,height:100,backgroundColor:'#d00000'}}),p.panel);}
 enableShellLayers();render(h(App));
 async function run(){
- const opened=await until(()=>open), count=()=>native+legacy;
+ setHovered({id:'app:notes'});await sleep(45);const notEarly=!open;setHovered(null);await sleep(180);const cancelled=!open;
+ setHovered({id:'app:notes'});
+ const opened=await until(()=>open), hoverTiming=notEarly&&cancelled&&('@VARIANT@'==='old'?hoverArms===0&&pendingSchedules>0:hoverArms>0&&pendingSchedules===0), count=()=>native+legacy;
  const bothCaptured=scheduled?(await sleep(400),true):await until(()=>count()>=2);change('#0000d0');
  const refreshed=scheduled?(await sleep(400),true):await until(()=>count()>=3);await sleep(100);
  const correctPath=capability&&(scheduled?native<=1&&legacy===0:('@VARIANT@'==='old'?legacy>=3&&native===0:native>=3&&legacy===0));
@@ -114,7 +116,7 @@ async function run(){
  if(reopened){await sleep(80);const [a,b]=panel.cards,target=b.id;click(panel.left+8+a.width+8+b.width/2,panel.top+8+30+b.imageHeight/2);
   focusClick=await until(()=>wm.focused()===target&&!open);}
  const nativeActions=('@VARIANT@'==='native'||scheduled)?pageOps===0&&focusCalls===0:pageOps===2&&focusCalls===1;
- console.log('dock_preview_capture-observation '+JSON.stringify({opened,bothCaptured,refreshed,correctPath,quiet,resizeChanged,resizeRestored,unbound,rebound,fallbackResumed,nativeView,protectedHidden,restored,guardKept,closed,paging,pageReturn,insideHeld,leftClosed,focusClick,nativeActions,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy,mounts,pageOps,focusCalls,panel}));
+ console.log('dock_preview_capture-observation '+JSON.stringify({opened,hoverTiming,bothCaptured,refreshed,correctPath,quiet,resizeChanged,resizeRestored,unbound,rebound,fallbackResumed,nativeView,protectedHidden,restored,guardKept,closed,paging,pageReturn,insideHeld,leftClosed,focusClick,nativeActions,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy,mounts,pageOps,focusCalls,panel}));
 }
 setTimeout(()=>run().catch(error=>console.error('dock preview capture: '+(error.stack||error))),200);
 "#;

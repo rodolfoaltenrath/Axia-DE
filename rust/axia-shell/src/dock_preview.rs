@@ -50,6 +50,8 @@ struct Preview {
     last_poll: Option<Value>,
     sources: HashMap<i32,u64>,
     native_scheduler: bool,
+    hover_armed: bool,
+    hover_ready: bool,
 }
 impl Preview {
     fn clear_interaction(&mut self) {
@@ -347,6 +349,32 @@ pub(crate) fn native_stop(handle:u32) {
 pub(crate) fn native_delay(handle:u32,now:f64) -> Option<f64> {
     STATES.with(|states| states.borrow().1.get(&handle).filter(|p|p.native_scheduler && p.open).map(|p|p.wait(now)))
 }
+/// The deadline only wakes the adapter, which rechecks the current pointer and
+/// window bindings before opening. Never retain stale JS facts as an action.
+pub(crate) fn hover_tick(now:f64) {
+    STATES.with(|states| for preview in states.borrow_mut().1.values_mut() {
+        if preview.hover_armed && now >= preview.since + OPEN_MS {
+            preview.hover_armed=false;
+            preview.hover_ready=true;
+        }
+    });
+}
+pub(crate) fn hover_delay(now:f64) -> Option<f64> {
+    STATES.with(|states| states.borrow().1.values().filter(|p|p.hover_armed)
+        .map(|p|(p.since+OPEN_MS-now).max(0.)).reduce(f64::min))
+}
+pub(crate) fn hover_pending() -> bool {
+    STATES.with(|states| states.borrow().1.values().any(|p|p.hover_ready))
+}
+#[no_mangle]
+pub extern "C" fn axia_dock_preview_hover_take() -> u32 {
+    STATES.with(|states| {
+        let mut states=states.borrow_mut();
+        let Some((&id,preview))=states.1.iter_mut().find(|(_,p)|p.hover_ready) else {return 0;};
+        preview.hover_ready=false;
+        id
+    })
+}
 /// Advance grace time and retained dimensions without a JS timer. Stale source
 /// IDs ask the adapter for fresh bindings before another capture is attempted.
 pub(crate) fn native_tick(handle:u32, now:f64, fullscreen:bool) -> Option<(Value,bool)> {
@@ -403,10 +431,17 @@ fn request(v: Value, now: f64) -> Value {
             .map(|s| {
                 if v["op"] == "schedule" {
                     json!({"waitMs":s.wait(now)})
+                } else if v["op"] == "hoverArm" {
+                    let armed=!s.open && !s.key.is_empty() && s.last_poll.is_some();
+                    s.hover_armed=armed;
+                    s.hover_ready=false;
+                    json!({"armed":armed})
                 } else if v["op"] == "image" {
                     s.bind_image(&v);
                     json!({})
                 } else {
+                    s.hover_armed=false;
+                    s.hover_ready=false;
                     let out=s.update(&v, now);
                     s.remember(&v,&out);
                     out
@@ -501,6 +536,37 @@ pub extern "C" fn axia_dock_preview_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_hover_deadlines_are_one_shot_and_cancel_stale_work() {
+        axia_dock_preview_reset();
+        let id=request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
+        let other=request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
+        let input=json!({"op":"poll","id":id,"key":"app:notes","aw":1000,"ah":700,
+            "windows":[{"id":"notes#1","width":200,"height":100}]});
+        assert_eq!(request(json!({"op":"hoverArm","id":id}),0.)["armed"],false);
+        assert_eq!(request(input.clone(),10.)["pending"],true);
+        assert_eq!(request(json!({"op":"hoverArm","id":id}),10.)["armed"],true);
+        assert_eq!(hover_delay(100.),Some(50.));
+        hover_tick(149.); assert!(!hover_pending());
+        hover_tick(150.); assert!(hover_pending());
+        assert_eq!(axia_dock_preview_hover_take(),id);
+        assert_eq!(axia_dock_preview_hover_take(),0);
+        assert_eq!(request(input.clone(),150.)["open"],true);
+        assert_eq!(request(json!({"op":"hoverArm","id":id}),150.)["armed"],false);
+        request(json!({"op":"dismiss","id":id}),200.);
+        request(input.clone(),201.); request(json!({"op":"hoverArm","id":id}),201.);
+        request(json!({"op":"dismiss","id":id}),250.);
+        hover_tick(500.); assert!(!hover_pending());
+        let mut second=input.clone(); second["id"]=json!(other);
+        request(input.clone(),501.); request(json!({"op":"hoverArm","id":id}),501.);
+        request(second,502.); request(json!({"op":"hoverArm","id":other}),502.);
+        hover_tick(642.); assert!(hover_pending());
+        request(json!({"op":"close","id":id}),643.);
+        assert_eq!(axia_dock_preview_hover_take(),other);
+        assert_eq!(axia_dock_preview_hover_take(),0);
+        request(json!({"op":"close","id":other}),644.);
+        assert_eq!(hover_delay(644.),None);
+    }
     #[test]
     fn native_scheduler_tracks_leave_fullscreen_and_stale_sources() {
         axia_dock_preview_reset();

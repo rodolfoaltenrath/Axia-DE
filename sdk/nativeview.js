@@ -62,6 +62,11 @@ const screenFacts = {
 const preferenceFacts = createFactsStore([settings], () => settings.get(), () => settings.get());
 
 const runners = new Map();          // handle → runs one effect
+const previewHoverRunners = new Map();
+export function onPreviewHover(handle, run) {
+  previewHoverRunners.set(handle, run);
+  return () => previewHoverRunners.delete(handle);
+}
 // A shell component that runs the effects of its own view (the title bar): returns the way to stop.
 export function addRunner(handle, run) { runners.set(handle, run); return () => runners.delete(handle); }
 let drainingServices = false;
@@ -70,6 +75,7 @@ globalThis.__lordNativeView = () => {
     refreshPowerbox();
     drainingServices = true;
     try {
+      for (let n = 0, id; n < 8 && (id = lord.wm?.previewHoverTake?.()); n++) previewHoverRunners.get(id)?.();
       for (let n = 0, list; n < 64 && (list = lord.nativeApps?.takeServices?.()); n++)
         for (const effect of list) {
           if (effect.kind === 'settingsState') settingsBridge.perform?.(effect);
