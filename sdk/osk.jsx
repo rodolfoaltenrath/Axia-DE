@@ -12,7 +12,7 @@ import { shellTokens, useTheme } from './theme.js';
 import { t as tr } from './i18n.js';
 import { keyboard } from './keyboard.js';
 import { osk, oskState, registerNativeOskChecks, registerNativeOskReplan } from './osk.js';
-import { KEY, letterRows, loginLift, nativeKeyboardAvoid, nativeKeyboardChecks, nativeKeyboardFrame, nativeKeyboardPanel, nativeKeyboardReplan, nativeKeyboardRepeat, nativeKeyboardTap, panelLayout, punctuation, symbolRows } from './oskmodel.js';
+import { KEY, letterRows, loginLift, nativeKeyboardActions, nativeKeyboardAvoid, nativeKeyboardChecks, nativeKeyboardFrame, nativeKeyboardPanel, nativeKeyboardReplan, nativeKeyboardRepeat, nativeKeyboardTap, panelLayout, punctuation, symbolRows } from './oskmodel.js';
 import { NativeView } from './nativeview.js';
 
 const HOLD_MS = 420, REPEAT_MS = 70;
@@ -53,7 +53,7 @@ function Key({ flex = 1, h, radius, label, icon, onPress, repeat, tone, c, size 
 }
 
 const NATIVE_OSK = { id: 'shell:osk', shell: true };
-function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
+function NativeKeys({ st, size, colors, radius, font, small, onShift, lastShift }) {
   const held = useRef({ id: '', timer: 0, avoidPending: false }), handle = useRef(0);
   useEffect(() => {
     if (!nativeKeyboardReplan()) return undefined;
@@ -82,19 +82,20 @@ function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
         if (!event.sentNative) run(key);
         if (!nativeKeyboardRepeat()) held.current.timer = setTimeout(() => { held.current.timer = setInterval(() => run(key), REPEAT_MS); }, HOLD_MS);
       }
-    } else if (event.action === 'nativeTap') { held.current.avoidPending = nativeKeyboardAvoid(); osk.nativeTapped(held.current.avoidPending); }
+    } else if (event.action === 'nativeTap') { held.current.avoidPending = nativeKeyboardAvoid(); osk.nativeTapped(held.current.avoidPending, event.state); }
+    else if (event.action === 'state') { lastShift.current = event.state.lastShift; osk.nativeState(event.state); }
     else if (event.action === 'avoid') { held.current.avoidPending = !!event.pending; osk.reposition(); }
     else if (event.action === 'replan') osk.nativeReplanned(event.token);
     else if (event.action === 'check') osk.nativeChecked(event.token);
     else if (event.action === 'repeat') { if (nativeKeyboardRepeat() && held.current.id === key.id) run(key); }
     else if (event.action === 'leave') { if (held.current.id === key) { stop(); held.current.id = ''; } }
     else if (event.action === 'up') stop();
-    else if (event.action === 'click') { if (held.current.id === key.id && !key.repeat && !event.sentNative) run(key); held.current.id = ''; }
+    else if (event.action === 'click') { if (held.current.id === key.id && !key.repeat && !event.sentNative && !event.handledNative) run(key); held.current.id = ''; }
     return true;
   };
   const layouts = keyboard.configured();
   return <NativeView manifest={NATIVE_OSK} protected handleRef={handle} onEffect={effect} args={{ labels:st.labels, page:st.page, shift:st.shift,
-    size, colors, radius, font, small, nativeRepeat:nativeKeyboardRepeat(), nativeTap:nativeKeyboardTap(), nativeAvoid:nativeKeyboardAvoid(), nativeReplan:nativeKeyboardReplan(), nativeChecks:nativeKeyboardChecks(), nativeFrame:nativeKeyboardFrame(), dock:st.dock, layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
+    size, colors, radius, font, small, lastShift:lastShift.current, nativeActions:nativeKeyboardActions(), nativeRepeat:nativeKeyboardRepeat(), nativeTap:nativeKeyboardTap(), nativeAvoid:nativeKeyboardAvoid(), nativeReplan:nativeKeyboardReplan(), nativeChecks:nativeKeyboardChecks(), nativeFrame:nativeKeyboardFrame(), dock:st.dock, layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
     names:{ tab:tr('shell.osk.tab'), esc:tr('shell.osk.esc'), space:tr('shell.osk.space'), return:tr('shell.osk.return') } }} />;
 }
 
@@ -124,7 +125,7 @@ export function OskPanel() {
       ...(nativeKeyboardFrame() ? null : { padding:s.pad, borderTopLeftRadius:18, borderTopRightRadius:18,
         borderBottomLeftRadius:st.dock === 'top' ? 18 : 0, borderBottomRightRadius:st.dock === 'top' ? 18 : 0,
         backgroundColor:c.panel, border:`1px solid ${t.separator}`, boxShadow:'0 -6px 24px rgba(0,0,0,0.28)' }) }}>
-      <NativeKeys st={st} size={s} colors={c} radius={radius} font={K.size} small={small.size} onShift={pressShift} />
+      <NativeKeys st={st} size={s} colors={c} radius={radius} font={K.size} small={small.size} onShift={pressShift} lastShift={lastShift} />
     </View>
   );
   const rows = onLetters ? letterRows(st.labels, st.shift) : symbolRows(st.labels, st.page);

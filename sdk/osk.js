@@ -174,8 +174,8 @@ function close() {
 }
 
 // Used after either the SDK or the native panel queues a tap.
-function afterTap(scheduled = false) {
-  const next = keyboardTransition(oskState.get(), 'key');
+function afterTap(scheduled = false, state = null) {
+  const next = state || keyboardTransition(oskState.get(), 'key');
   if (next.shift !== oskState.get().shift) oskState.set((s) => ({ ...s, shift: next.shift }));
   if (!scheduled) setTimeout(avoid, 60);
 }
@@ -205,6 +205,7 @@ export const osk = {
     afterTap();                           // the caret may have moved to another line
   },
   nativeTapped: afterTap,
+  nativeState(state) { oskState.set((s) => s.shift === state.shift && s.page === state.page ? s : { ...s, shift:state.shift, page:state.page }); },
   reposition: avoid,
   nativeReplanned,
   nativeChecked,

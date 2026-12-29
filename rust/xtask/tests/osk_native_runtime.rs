@@ -114,9 +114,9 @@ setTimeout(()=>run().catch(e=>console.error('osk legacy: '+(e.stack||e))),100);
 #[ignore = "requires built axia-server and npm ci"]
 fn native_keys_enter_the_focused_field_without_the_js_tap_bridge() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-    for (mode, variant) in [("light","native"), ("dark","native"), ("light","compat")] {
+    for (mode, variant) in [("light","native"), ("dark","native"), ("light","compat"), ("light","legacyActions")] {
         let report = ui::run_ui(repo, "osk_native_tap", &DIRECT_DRIVER.replace("@AVOID@",variant), mode, 640, "osk-native-tap.png");
-        for flag in ["mounted", "typed", "avoidScheduling", "shift", "altgr", "repeat", "backspace", "cancel", "remountAvoid", "unmounted", "bridgeUnused", "saved"] {
+        for flag in ["mounted", "typed", "avoidScheduling", "shift", "altgr", "repeat", "backspace", "cancel", "remountAvoid", "unmounted", "bridgeUnused", "controlBridge", "saved"] {
             assert_eq!(report[flag], true, "{mode}/{variant}/{flag}: {report}");
         }
     }
@@ -134,8 +134,8 @@ import {fallbackLabels} from '@ROOT@/sdk/oskmodel.js';
 import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f){for(let i=0;i<150;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(20);}return false;}
-let handle=0,value='',tapCalls=0,remount,avoidCalls=0,trackingAvoid=false,avoidTimers=0;const mount=lord.nativeViews.mount,tap=lord.input.tap;
-const request=lord.launcher.request;if('@AVOID@'==='compat')lord.launcher.request=raw=>{const r=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...r,nativeAvoid:false}:r;};
+let handle=0,value='',tapCalls=0,transitionCalls=0,remount,avoidCalls=0,trackingAvoid=false,avoidTimers=0;const mount=lord.nativeViews.mount,tap=lord.input.tap;
+const request=lord.launcher.request;lord.launcher.request=raw=>{const cmd=JSON.parse(raw).cmd;if(cmd==='transition')transitionCalls++;const r=request.call(lord.launcher,raw);return cmd==='constants'?{...r,...('@AVOID@'==='compat'?{nativeAvoid:false}:{}),...('@AVOID@'==='legacyActions'?{nativeActions:false}:{})}:r;};
 const timeout=globalThis.setTimeout;globalThis.setTimeout=(fn,ms,...args)=>{if(trackingAvoid&&ms===60)avoidTimers++;return timeout(fn,ms,...args);};
 const reposition=osk.reposition;osk.reposition=()=>{avoidCalls++;return reposition();};
 lord.nativeViews.mount=(node,id,...rest)=>{const result=mount(node,id,...rest);if(id==='shell:osk')handle=result;return result;};
@@ -150,7 +150,12 @@ async function click(label){const [x,y]=point(label);event('down',x,y);event('up
 async function run(){
  const mounted=await until(()=>handle>0&&node('q')&&textFieldActive());trackingAvoid=true;await click('q');trackingAvoid=false;const typed=await until(()=>value==='q');
  const avoidScheduling='@AVOID@'==='compat'?avoidTimers===1&&avoidCalls===0:avoidTimers===0&&avoidCalls>0;
- await click('⇧');await until(()=>node('Q'));await click('Q');const shift=await until(()=>value==='qQ'&&oskState.get().shift===0);
+ await click('⇧');await until(()=>node('Q'));await click('Q');const released=await until(()=>value==='qQ'&&oskState.get().shift===0);
+ await click('?123');const firstPage=await until(()=>oskState.get().page===1&&node('1/2'));
+ await click('1/2');const secondPage=await until(()=>oskState.get().page===2&&node('ABC'));
+ await click('ABC');const letters=await until(()=>oskState.get().page===0&&node('q'));
+ await sleep(450);await click('⇧');await click('⇧');const caps=oskState.get().shift===2;
+ await click('⇪');const shift=released&&firstPage&&secondPage&&letters&&caps&&oskState.get().shift===0;
  // A layout without AltGr must reject level 2 exactly like lord.input.tap;
  // a dead-key follow-up is still queued separately, as in the old SDK.
  const us=lord.keyboard.set('us','')===true,jsRejected=tap.call(lord.input,16,2)===false;
@@ -168,7 +173,8 @@ async function run(){
  const priorAvoid=avoidCalls;event('down',qx,qy);event('up',qx,qy);await sleep(10);remount();await sleep(180);const remountAvoid='@AVOID@'==='compat'||avoidCalls>priorAvoid;await until(()=>node('space'));
  const [ux,uy]=point('space');event('down',ux,uy);await sleep(100);osk.hide();await sleep(150);const final=value;await sleep(500);const unmounted=value===final&&stopped;event('up',ux,uy);
  const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);lord.input.tap=tap;
- console.log('osk_native_tap-observation '+JSON.stringify({mounted,typed,avoidScheduling,shift,altgr,repeat,backspace,cancel,remountAvoid,unmounted,bridgeUnused:tapCalls===0,saved:!!saved?.ok}));
+ const controlBridge='@AVOID@'==='legacyActions'?transitionCalls>0:transitionCalls===0;
+ console.log('osk_native_tap-observation '+JSON.stringify({mounted,typed,avoidScheduling,shift,altgr,repeat,backspace,cancel,remountAvoid,unmounted,controlBridge,transitionCalls,bridgeUnused:tapCalls===0,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(e=>console.error('osk native tap: '+(e.stack||e))),200);
 "#;

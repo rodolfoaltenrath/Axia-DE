@@ -280,7 +280,7 @@ fn avoid_placement(input: &Value) -> Result<Value, &'static str> {
 
 /// Reduce keyboard actions using the caller's current state. The adapter remains the
 /// observable store while the native model owns transitions and double-tap policy.
-fn transition(input: &Value) -> Result<Value, &'static str> {
+pub(crate) fn transition(input: &Value) -> Result<Value, &'static str> {
     let shift = input["shift"].as_i64().unwrap_or(0);
     let page = input["page"].as_i64().unwrap_or(0);
     let last = input["lastShift"].as_f64().unwrap_or(0.);
@@ -309,7 +309,7 @@ fn login_lift(input: &Value) -> Result<Value, &'static str> {
 pub(crate) fn request(input: &Value) -> Result<Value, &'static str> {
     let labels = &input["labels"];
     Ok(match input["cmd"].as_str().unwrap_or("") {
-        "constants" => json!({"topGap": 30, "nativePanel": true, "nativeRepeat": true, "nativeTap": true, "nativeAvoid": true, "nativeFrame": true, "nativeGeometry": true, "nativeReplan": true, "nativePlacement": true, "nativeChecks": true}),
+        "constants" => json!({"topGap": 30, "nativePanel": true, "nativeRepeat": true, "nativeTap": true, "nativeAvoid": true, "nativeFrame": true, "nativeGeometry": true, "nativeReplan": true, "nativePlacement": true, "nativeChecks": true, "nativeActions": true}),
         "transition" => transition(input)?,
         "loginLift" => login_lift(input)?,
         "fallbackLabels" => fallback_labels(),

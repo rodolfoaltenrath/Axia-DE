@@ -118,10 +118,10 @@ export function loginLift(visible, fieldBottom, displayHeight) {
   return visible ? Math.max(0, fieldBottom + 20 - (displayHeight - panelSize({ w:displayHeight * 2, h:displayHeight }).height)) : 0;
 }
 
-let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false, nativeFrame = false, nativeGeometry = false, nativeReplan = false, nativePlacement = false, nativeChecks = false;
+let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false, nativeFrame = false, nativeGeometry = false, nativeReplan = false, nativePlacement = false, nativeChecks = false, nativeActions = false;
 export function nativeKeyboardPanel() {
   if (nativePanel === undefined) {
-    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; nativeFrame = caps?.nativeFrame === true; nativeGeometry = caps?.nativeGeometry === true; nativeReplan = caps?.nativeReplan === true; nativePlacement = caps?.nativePlacement === true; nativeChecks = caps?.nativeChecks === true; }
+    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; nativeFrame = caps?.nativeFrame === true; nativeGeometry = caps?.nativeGeometry === true; nativeReplan = caps?.nativeReplan === true; nativePlacement = caps?.nativePlacement === true; nativeChecks = caps?.nativeChecks === true; nativeActions = caps?.nativeActions === true; }
     catch (_) { nativePanel = false; }
   }
   return nativePanel;
@@ -142,3 +142,5 @@ export function nativeKeyboardReplan() { return nativeKeyboardPanel() && nativeR
 export function nativeKeyboardPlacement() { return nativeKeyboardPanel() && nativePlacement; }
 
 export function nativeKeyboardChecks() { return nativeKeyboardPanel() && nativeChecks; }
+
+export function nativeKeyboardActions() { return nativeKeyboardPanel() && nativeActions; }

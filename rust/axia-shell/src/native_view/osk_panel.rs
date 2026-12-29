@@ -8,13 +8,35 @@ use serde_json::{json, Value};
 pub(super) struct Panel {
     args: Value, tree: Value, down: String, painted_down: String, armed: String,
     repeat: Option<(Value, f64)>, avoid_at: Option<f64>, avoid_tail: Option<f64>, replan_at: Option<(f64,u64)>,
-    checks: Vec<(f64,u64)>,
+    checks: Vec<(f64,u64)>, last_shift: f64, actions_ready: bool, state_dirty: bool,
 }
 const HOLD_MS: f64 = 420.;
 const REPEAT_MS: f64 = 70.;
 const AVOID_MS: f64 = 60.;
 const REPLAN_MS: f64 = 80.;
 impl Panel {
+    fn transition(&mut self, event: &str, value: Value, now: f64) -> Option<Value> {
+        if self.args["nativeActions"] != true { return None; }
+        let next=osk_model::transition(&json!({"shift":self.args["shift"],"page":self.args["page"],
+            "lastShift":self.last_shift,"event":event,"value":value,"now":now})).ok()?;
+        self.last_shift=next["lastShift"].as_f64().unwrap_or(0.);
+        self.state_dirty |= self.args["shift"] != next["shift"] || self.args["page"] != next["page"];
+        self.args["shift"]=next["shift"].clone();self.args["page"]=next["page"].clone();
+        Some(next)
+    }
+    fn control(&mut self, id: &str, now: f64) -> Option<Value> {
+        let page=self.args["page"].as_i64().unwrap_or(0);
+        match id {
+            "shift" => self.transition("shift",Value::Null,now),
+            "page" => self.transition("page",json!(if page==0 {1} else {0}),now),
+            "symbols" => self.transition("page",json!(if page==1 {2} else {1}),now),
+            _ => None,
+        }
+    }
+    fn tapped(&mut self, now: f64) -> Value {
+        let state=self.transition("key",Value::Null,now);
+        json!({"kind":"osk","action":"nativeTap","state":state})
+    }
     fn press(&mut self, key: &Value, now: f64) {
         self.down = key["id"].as_str().unwrap_or("").to_owned();
         self.armed = self.down.clone();
@@ -179,6 +201,10 @@ impl NativeApp for Panel {
     fn request(&mut self,input:&Value)->Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
+                if input["args"]["nativeActions"] == true && !self.actions_ready {
+                    self.last_shift=input["args"]["lastShift"].as_f64().unwrap_or(0.);
+                    self.actions_ready=true;
+                } else if input["args"]["nativeActions"] != true { self.actions_ready=false; }
                 if input["args"]["nativeRepeat"] != true { self.repeat = None; }
                 if input["args"]["nativeAvoid"] != true { self.avoid_at = None; self.avoid_tail = None; }
                 if input["args"]["nativeReplan"] != true { self.replan_at = None; }
@@ -186,16 +212,17 @@ impl NativeApp for Panel {
                 let now=super::host::now_ms();
                 let repeat=self.repeat_due(now);
                 let mut effects=repeat.map_or_else(Vec::new,|key| {
-                    if self.send_native_key(&key,now) { vec![json!({"kind":"osk","action":"nativeTap"})] }
+                    if self.send_native_key(&key,now) { vec![self.tapped(now)] }
                     else { vec![json!({"kind":"osk","action":"repeat","key":key})] }
                 });
                 if self.avoid_due(now) { effects.push(json!({"kind":"osk","action":"avoid","pending":self.avoid_at.is_some()})); }
                 if let Some(token)=self.replan_due(now) { effects.push(json!({"kind":"osk","action":"replan","token":token})); }
                 effects.extend(self.checks_due(now).into_iter().map(|token|json!({"kind":"osk","action":"check","token":token})));
-                if input["args"] == self.args && self.painted_down == self.down && !self.tree.is_null() {
+                if input["args"] == self.args && self.painted_down == self.down && !self.tree.is_null() && !self.state_dirty {
                     return json!({"same":true,"effects":effects});
                 }
                 self.args=input["args"].clone();
+                self.state_dirty=false;
                 self.painted_down=self.down.clone();
                 self.tree=render(&self.args,&self.down);
                 json!({"tree":self.tree,"effects":effects})
@@ -221,7 +248,7 @@ impl NativeApp for Panel {
                 if self.args["nativeRepeat"] != true { self.repeat = None; }
                 let sent=input["key"]["repeat"]==true && self.send_native_key(&input["key"],super::host::now_ms());
                 let mut effects=vec![json!({"kind":"osk","action":"down","key":input["key"],"sentNative":sent})];
-                if sent { effects.push(json!({"kind":"osk","action":"nativeTap"})); }
+                if sent { effects.push(self.tapped(super::host::now_ms())); }
                 json!({"effects":effects})
             }
             "up" | "leave" => {
@@ -232,10 +259,14 @@ impl NativeApp for Panel {
             }
             "click" => {
                 let id=input["key"]["id"].as_str().unwrap_or("");
-                let sent=!id.is_empty() && self.armed==id && input["key"]["repeat"]!=true && self.send_native_key(&input["key"],super::host::now_ms());
+                let activated=!id.is_empty() && self.armed==id && input["key"]["repeat"]!=true;
+                let sent=activated && self.send_native_key(&input["key"],super::host::now_ms());
+                let state=if activated { self.control(id,super::host::now_ms()) } else { None };
                 self.armed.clear();
-                let mut effects=vec![json!({"kind":"osk","action":"click","key":input["key"],"sentNative":sent})];
-                if sent { effects.push(json!({"kind":"osk","action":"nativeTap"})); }
+                let mut effects=Vec::new();
+                if let Some(state)=&state { effects.push(json!({"kind":"osk","action":"state","state":state})); }
+                effects.push(json!({"kind":"osk","action":"click","key":input["key"],"sentNative":sent,"handledNative":state.is_some()}));
+                if sent { effects.push(self.tapped(super::host::now_ms())); }
                 json!({"effects":effects})
             },
             _ => json!({}),
@@ -246,6 +277,32 @@ impl NativeApp for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn controls_and_native_taps_reduce_keyboard_state_without_losing_armed_checks() {
+        let mut panel=Panel::default();
+        panel.args=json!({"nativeActions":true,"shift":0,"page":0});
+        assert_eq!(panel.control("shift",500.).unwrap(),json!({"shift":1,"page":0,"lastShift":500.}));
+        assert!(panel.state_dirty);
+        assert_eq!(panel.tapped(550.)["state"]["shift"],0);
+        assert_eq!(panel.control("shift",800.).unwrap()["shift"],2);
+        assert_eq!(panel.tapped(810.)["state"]["shift"],2);
+        assert_eq!(panel.control("page",820.).unwrap(),json!({"shift":0,"page":1,"lastShift":800.}));
+        assert_eq!(panel.control("symbols",830.).unwrap()["page"],2);
+        assert_eq!(panel.control("page",840.).unwrap()["page"],0);
+        assert!(panel.control("hide",850.).is_none());
+        panel.args["nativeActions"]=json!(false);
+        assert!(panel.control("shift",900.).is_none());
+        assert!(panel.tapped(900.)["state"].is_null());
+        panel.args["nativeActions"]=json!(true);
+        let key=action("shift",Value::Null,false);
+        let unarmed=panel.request(&json!({"cmd":"click","key":key}));
+        assert_eq!(unarmed["effects"][0]["handledNative"],false);
+        panel.request(&json!({"cmd":"down","key":key}));
+        let armed=panel.request(&json!({"cmd":"click","key":key}));
+        assert_eq!(armed["effects"][0]["action"],"state");
+        assert_eq!(armed["effects"][1]["handledNative"],true);
+        assert_eq!(panel.request(&json!({"cmd":"click","key":key}))["effects"][0]["handledNative"],false);
+    }
     #[test]
     fn independent_checks_share_wakeups_without_losing_order() {
         let mut panel=Panel::default();
