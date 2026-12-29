@@ -4,7 +4,51 @@ use super::NativeApp;
 use serde_json::{json, Value};
 
 #[derive(Default)]
-pub(super) struct Options { args: Value, tree: Value }
+pub(super) struct Options { args: Value, tree: Value, state: Value }
+
+const FIELDS: [&str; 7] = ["dest", "copies", "range", "pagesText", "color", "duplex", "paper"];
+impl Options {
+    fn sync_args(&mut self, input: &Value) -> Value {
+        let mut args=input.clone();
+        if args["owned"]!=true { self.state=Value::Null; return args; }
+        if !self.state.is_object() {
+            self.state=json!({});
+            for field in FIELDS { self.state[field]=args[field].clone(); }
+        } else if self.state["dest"].is_null() && args["printers"].is_array() && args["dest"].is_string() {
+            // The first printer response chooses its default before the list is interactive.
+            self.state["dest"]=args["dest"].clone();
+        }
+        for field in FIELDS { args[field]=self.state[field].clone(); }
+        let printer=args["printers"].as_array().and_then(|list|list.iter().find(|p|p["name"]==args["dest"])).cloned().unwrap_or(Value::Null);
+        let plan=crate::launcher::print_model::request(&json!({"cmd":"plan","range":args["range"],"pagesText":args["pagesText"],
+            "count":args["count"],"printer":printer,"copies":args["copies"],"paper":args["paper"],"color":args["color"],
+            "duplex":args["duplex"],"title":args["title"]})).unwrap_or(Value::Null);
+        for field in ["hasColor","hasDuplex","badPages"] { args[field]=plan[field].clone(); }
+        args
+    }
+    fn set_owned(&mut self, field: &str, value: &Value) -> Value {
+        let value=match field {
+            "dest" => {
+                let Some(id)=value.as_str() else { return json!({}); };
+                if id!="\0pdf" && !self.args["printers"].as_array().is_some_and(|ps|ps.iter().any(|p|p["name"]==id)) { return json!({}); }
+                json!(id)
+            }
+            "copies" => {
+                let Some(value)=value.as_str().and_then(|v|v.parse::<i64>().ok()) else {return json!({});};
+                json!(value.clamp(1,99))
+            }
+            "range" if matches!(value.as_str(),Some("all" | "some")) => value.clone(),
+            "color" if matches!(value.as_str(),Some("color" | "monochrome")) => value.clone(),
+            "duplex" if matches!(value.as_str(),Some("one-sided" | "two-sided-long-edge" | "two-sided-short-edge")) => value.clone(),
+            "paper" if matches!(value.as_str(),Some("a4" | "letter" | "legal" | "a5")) => value.clone(),
+            "pagesText" if value.is_string() => value.clone(),
+            _ => return json!({}),
+        };
+        if self.state[field]==value { return json!({}); }
+        self.state[field]=value;
+        json!({"effect":{"kind":"printOptionState","state":self.state}})
+    }
+}
 
 fn text(label: &Value, color: &Value, size: i32) -> Value {
     json!({"kind":"text","label":label,"style":{"fontSize":size,"color":color,"whiteSpace":"nowrap","overflow":"hidden"}})
@@ -114,22 +158,50 @@ mod tests {
         assert_eq!(view.request(&json!({"cmd":"go"}))["effect"]["field"],"go");
         assert!(view.request(&json!({"cmd":"set","key":"unexpected","rest":["x"]}))["effect"].is_null());
     }
+    #[test]
+    fn owned_options_ignore_stale_mirrors_and_deliver_the_latest_snapshot() {
+        let mut view=Options::default();
+        let mut args=json!({"owned":true,"printers":null,"dest":null,"copies":1,"range":"all","pagesText":"","color":"color","duplex":"one-sided","paper":"a4","count":5});
+        view.request(&json!({"cmd":"sync","args":args}));
+        args["printers"]=json!([{"name":"Office","color":true,"sides":["two-sided-long-edge"]}]);
+        view.request(&json!({"cmd":"sync","args":args}));
+        args["dest"]=json!("Office");
+        view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(view.state["dest"],"Office");
+        assert_eq!(view.args["hasDuplex"],true);
+        assert_eq!(view.request(&json!({"cmd":"set","key":"range","rest":["some"]}))["effect"]["state"]["range"],"some");
+        view.request(&json!({"cmd":"pages","value":"2-3"}));
+        view.request(&json!({"cmd":"set","key":"copies","rest":["2"]}));
+        view.request(&json!({"cmd":"set","key":"paper","rest":["legal"]}));
+        // An older JS render cannot replace a newer selection.
+        view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!((view.args["range"].clone(),view.args["pagesText"].clone(),view.args["copies"].clone(),view.args["paper"].clone()),
+            (json!("some"),json!("2-3"),json!(2),json!("legal")));
+        assert_eq!(view.args["badPages"],false);
+        assert!(view.request(&json!({"cmd":"set","key":"dest","rest":["unknown"]}))["effect"].is_null());
+        assert!(view.request(&json!({"cmd":"set","key":"paper","rest":["unknown"]}))["effect"].is_null());
+        let sent=view.request(&json!({"cmd":"go"}));
+        assert_eq!(sent["effect"]["state"],view.state);
+        assert_eq!(sent["effect"]["state"]["pagesText"],"2-3");
+    }
 }
 impl NativeApp for Options {
     fn request(&mut self, input: &Value) -> Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
-                if input["args"]==self.args && !self.tree.is_null() {return json!({"same":true});}
-                self.args=input["args"].clone(); self.tree=render(&self.args);
+                let args=self.sync_args(&input["args"]);
+                if args==self.args && !self.tree.is_null() {return json!({"same":true});}
+                self.args=args; self.tree=render(&self.args);
                 json!({"tree":self.tree})
             }
             "set" => {
                 let field=input["key"].as_str().unwrap_or("");
                 if !matches!(field,"dest"|"copies"|"range"|"color"|"duplex"|"paper") {return json!({});}
+                if self.state.is_object() {return self.set_owned(field,&input["rest"][0]);}
                 json!({"effect":{"kind":"printOption","field":field,"value":input["rest"][0]}})
             }
-            "pages" => json!({"effect":{"kind":"printOption","field":"pagesText","value":input["value"]}}),
-            "cancel" | "go" => json!({"effect":{"kind":"printOption","field":input["cmd"]}}),
+            "pages" => if self.state.is_object() {self.set_owned("pagesText",&input["value"])} else {json!({"effect":{"kind":"printOption","field":"pagesText","value":input["value"]}})},
+            "cancel" | "go" => json!({"effect":{"kind":"printOption","field":input["cmd"],"state":self.state}}),
             _ => json!({})
         }
     }

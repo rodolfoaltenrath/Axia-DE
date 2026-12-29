@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -119,11 +119,13 @@ function Dialog({ req }) {
   const { pages, badPages, hasColor, hasDuplex, options } = printPlan({ range, pagesText, count:n,
     printer, title:src.title || '', copies, color, duplex, paper });
 
-  async function go() {
-    if (!doc || busy || badPages) return;
+  async function go(state = null) {
+    const target=state?.dest ?? dest;
+    const plan=state ? printPlan({ ...state, count:n, printer:printers?.find(p=>p.name===target), title:src.title || '' }) : {badPages,options};
+    if (!doc || busy || plan.badPages) return;
     setBusy(true);
     try {
-      if (dest === PDF_DEST) {
+      if (target === PDF_DEST) {
         const dir = `${lord.fs.home()}/${['Documentos', 'Documents'].find((d) => { try { return lord.fs.stat(d).dir; } catch (e) { return false; } }) || ''}`.replace(/\/$/, '');
         const base = String(src.title || t('print.untitled')).replace(/\.[^.]+$/, '').replace(/[/\\\u0000-\u001f]/g, '_').slice(0, 80) || 'pdf';
         let name = `${base}.pdf`;
@@ -134,8 +136,8 @@ function Dialog({ req }) {
         finish({ saved: out });
         return;
       }
-      const r = await print.submit(dest, blob || src.path, options);
-      finish({ job: r.job, printer: dest });
+      const r = await print.submit(target, blob || src.path, plan.options);
+      finish({ job: r.job, printer: target });
     } catch (e) {
       setBusy(false);
       setError(e.code === 'bad-pages' ? t('print.badPages') : t('print.failed', { error: e.message }));
@@ -146,9 +148,13 @@ function Dialog({ req }) {
   const setters = {dest:setDest, copies:v=>setCopies(Number(v)), range:setRange, pagesText:setPagesText,
     color:setColor, duplex:setDuplex, paper:setPaper};
   const effect = (event) => {
+    if (event.kind === 'printOptionState') {
+      for (const [key,value] of Object.entries(event.state || {})) setters[key]?.(value);
+      return true;
+    }
     if (event.kind !== 'printOption') return false;
     if (event.field === 'cancel') finish(null);
-    else if (event.field === 'go') go();
+    else if (event.field === 'go') go(event.state);
     else setters[event.field]?.(event.value);
     return true;
   };
@@ -169,7 +175,7 @@ function Dialog({ req }) {
             <Preview doc={doc} pages={pages} th={th} />
           </View>
           {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={{theme:th,names,printers,dest,copies,range,pagesText,
-            color,duplex,paper,hasColor,hasDuplex,badPages,error,busy}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
+            color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),count:n,title:src.title || ''}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
             <Row th={th} label={t('print.printer')}>
               <View style={{ flex: 1, height: 120, borderRadius: 7, border: `1px solid ${th.separator}`, backgroundColor: th.inputBg }}>
                 <ScrollView style={{ flex: 1 }}>
@@ -210,7 +216,7 @@ function Dialog({ req }) {
             {badPages ? <Text style={{ fontSize: 12, color: '#ff9f0a' }}>{t('print.badPages')}</Text> : null}
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
               <Button label={t('print.cancel')} onClick={() => finish(null)} />
-              <Button primary label={busy ? t('print.sending') : dest === PDF_DEST ? t('print.save') : t('print.print')} onClick={go} />
+              <Button primary label={busy ? t('print.sending') : dest === PDF_DEST ? t('print.save') : t('print.print')} onClick={() => go()} />
             </View>
           </View>}
         </View>

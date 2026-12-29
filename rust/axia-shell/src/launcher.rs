@@ -3,7 +3,7 @@
 mod session;
 pub(crate) mod dock_model;
 pub(crate) mod osk_model;
-mod print_model;
+pub(crate) mod print_model;
 mod shortcut_profile;
 pub(crate) mod powerbox;
 pub(crate) mod session_model;

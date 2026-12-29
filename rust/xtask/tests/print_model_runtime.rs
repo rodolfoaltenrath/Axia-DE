@@ -7,10 +7,10 @@
 fn print_dialog_model_keeps_ranges_capabilities_and_submission_options() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     for mode in ["light", "dark"] {
-        for variant in ["native", "previous", "compat"] {
+        for variant in ["native", "panel", "previous", "compat"] {
             let driver=DRIVER.replace("@VARIANT@",variant).replace("@MODE@",mode);
             let report=ui::run_ui(repo,"print_model",&driver,mode,1000,&format!("print-model-{variant}.png"));
-            for flag in ["paper","ranges","capabilities","options","dialog","controls","routing","saved"] {
+            for flag in ["paper","ranges","capabilities","options","dialog","controls","stateRouting","routing","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
         }
@@ -31,11 +31,17 @@ import {makeTheme} from '@ROOT@/themes/default/tokens.js';
 const original=lord.launcher.request,calls=[],inputs=[];
 lord.launcher.request=raw=>{const input=JSON.parse(raw);if(input.op==='printDialog'){
  calls.push(input.cmd);inputs.push(input);if('@VARIANT@'==='compat')return {error:'unknown operation'};
- const result=original.call(lord.launcher,raw);if('@VARIANT@'==='previous'&&input.cmd==='capabilities')return {...result,nativeOptions:false};return result;
+ const result=original.call(lord.launcher,raw);
+ if(input.cmd==='capabilities'&&'@VARIANT@'==='previous')return {...result,nativeOptions:false,nativeOptionState:false};
+ if(input.cmd==='capabilities'&&'@VARIANT@'==='panel')return {...result,nativeOptionState:false};return result;
  }return original.call(lord.launcher,raw);};
-let printerCalls=0,openedDocs=0,submitted=null,answer=null,handle=0;
+let printerCalls=0,openedDocs=0,submitted=null,answer=null,handle=0,lastFacts='';
 const mount=lord.nativeViews.mount;
-lord.nativeViews.mount=(node,id,...rest)=>{const result=mount(node,id,...rest);if(id==='shell:print-options')handle=result;return result;};
+lord.nativeViews.mount=(node,id,...rest)=>{const result=mount(node,id,...rest);if(id==='shell:print-options'){handle=result;lastFacts=rest[0];}return result;};
+const facts=lord.nativeViews.facts;
+lord.nativeViews.facts=(h,raw)=>{if(h===handle)lastFacts=raw;return facts(h,raw);};
+const take=lord.nativeViews.take,events=[];
+lord.nativeViews.take=h=>{const list=take(h);if(h===handle)for(const event of list||[])events.push(event);return list;};
 print.printers=async()=>{printerCalls++;return {printers:[{name:'Office',color:false,sides:['one-sided']},
  {name:'ColorPrinter',color:true,sides:['one-sided','two-sided-long-edge']}],default:'Office'};};
 pdf.open=async()=>{openedDocs++;return {info:{pages:3,sizes:[[595,842],[595,842],[595,842]]},render:async()=>{throw Error('no preview needed');},close(){}};};
@@ -60,11 +66,12 @@ async function run(){
  for(let i=0;i<100&&!(printerCalls===1&&openedDocs===1&&('@VARIANT@'==='compat'||inputs.some(i=>i.cmd==='plan'&&i.count===3&&i.printer?.name==='Office')));i++)
   await new Promise(resolve=>setTimeout(resolve,30));
  const dialog=!!printRequest.get()&&printerCalls===1&&openedDocs===1&&('@VARIANT@'==='compat'||inputs.some(i=>i.cmd==='plan'&&i.count===3&&i.title==='From dialog'&&i.printer?.name==='Office'));
- for(let i=0;i<100&&'@VARIANT@'==='native'&&!handle;i++)await new Promise(resolve=>setTimeout(resolve,30));
+ const nativePanel=['native','panel'].includes('@VARIANT@');
+ for(let i=0;i<100&&nativePanel&&!handle;i++)await new Promise(resolve=>setTimeout(resolve,30));
  await new Promise(resolve=>setTimeout(resolve,80));
  const id=lord.media.screenshot('screenshots'),saved=await media.saveImage(id,@IMAGE@);media.close(id);
- let controls='@VARIANT@'!=='native'&&!handle;
- if('@VARIANT@'==='native'){
+ let controls=!nativePanel&&!handle;
+ if(nativePanel){
   const sleep=()=>new Promise(resolve=>setTimeout(resolve,40));
   const click=async label=>{for(let i=0;i<75&&!lord.nativeViews.findText(handle,label);i++)await sleep();
    const node=lord.nativeViews.findText(handle,label);if(!node)throw Error('missing control '+label);
@@ -76,13 +83,22 @@ async function run(){
   await click(t('print.range'));
   await click('1-3, 5');
   for(const ch of '2-3'){if(!lord.nativeViews.key(ch,ch,0))throw Error('native page field did not accept '+ch);globalThis.__lordNativeView();await sleep();}
-  await click('+');await click(t('print.print'));
+  await click('+');
+  if('@VARIANT@'==='native'){
+   const stale=lastFacts;
+   lord.nativeViews.action(handle,{action:['set','paper','legal']});
+   lord.nativeViews.facts(handle,stale);
+  }
+  await click(t('print.print'));
   for(let i=0;i<75&&!answer;i++)await sleep();
   controls=answer?.job===42&&submitted?.printer==='ColorPrinter'&&submitted?.options?.pages==='2-3'&&submitted?.options?.copies===2
-   &&submitted?.options?.color==='monochrome'&&submitted?.options?.sides==='two-sided-long-edge';
+   &&submitted?.options?.color==='monochrome'&&submitted?.options?.sides==='two-sided-long-edge'
+   &&('@VARIANT@'!=='native'||submitted?.options?.media==='na_legal_8.5x14in');
  }
+ const stateRouting=!nativePanel||('@VARIANT@'==='native'?events.some(e=>e.kind==='printOptionState')&&!events.some(e=>e.kind==='printOption'&&['range','copies','paper','pagesText'].includes(e.field)):
+  events.some(e=>e.kind==='printOption'&&e.field==='range')&&!events.some(e=>e.kind==='printOptionState'));
  printRequest.set(null);
- console.log('print_model-observation '+JSON.stringify({paper,ranges,capabilities,options,dialog,controls,routing,saved:!!saved?.ok}));
+ console.log('print_model-observation '+JSON.stringify({paper,ranges,capabilities,options,dialog,controls,stateRouting,routing,saved:!!saved?.ok}));
 }
 run().catch(e=>console.error('print model: '+(e.stack||e)));
 "#;
