@@ -12,7 +12,7 @@ import { shellTokens, useTheme } from './theme.js';
 import { t as tr } from './i18n.js';
 import { keyboard } from './keyboard.js';
 import { osk, oskState } from './osk.js';
-import { KEY, TOP_GAP, letterRows, loginLift, nativeKeyboardPanel, nativeKeyboardRepeat, panelSize, punctuation, symbolRows } from './oskmodel.js';
+import { KEY, TOP_GAP, letterRows, loginLift, nativeKeyboardPanel, nativeKeyboardRepeat, nativeKeyboardTap, panelSize, punctuation, symbolRows } from './oskmodel.js';
 import { NativeView } from './nativeview.js';
 
 const HOLD_MS = 420, REPEAT_MS = 70;
@@ -71,18 +71,19 @@ function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
     if (event.action === 'down') {
       stop(); held.current.id = key.id;
       if (key.repeat) {
-        run(key);
+        if (!event.sentNative) run(key);
         if (!nativeKeyboardRepeat()) held.current.timer = setTimeout(() => { held.current.timer = setInterval(() => run(key), REPEAT_MS); }, HOLD_MS);
       }
-    } else if (event.action === 'repeat') { if (nativeKeyboardRepeat() && held.current.id === key.id) run(key); }
+    } else if (event.action === 'nativeTap') osk.nativeTapped();
+    else if (event.action === 'repeat') { if (nativeKeyboardRepeat() && held.current.id === key.id) run(key); }
     else if (event.action === 'leave') { if (held.current.id === key) { stop(); held.current.id = ''; } }
     else if (event.action === 'up') stop();
-    else if (event.action === 'click') { if (held.current.id === key.id && !key.repeat) run(key); held.current.id = ''; }
+    else if (event.action === 'click') { if (held.current.id === key.id && !key.repeat && !event.sentNative) run(key); held.current.id = ''; }
     return true;
   };
   const layouts = keyboard.configured();
   return <NativeView manifest={NATIVE_OSK} protected onEffect={effect} args={{ labels:st.labels, page:st.page, shift:st.shift,
-    size, colors, radius, font, small, nativeRepeat:nativeKeyboardRepeat(), layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
+    size, colors, radius, font, small, nativeRepeat:nativeKeyboardRepeat(), nativeTap:nativeKeyboardTap(), layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
     names:{ tab:tr('shell.osk.tab'), esc:tr('shell.osk.esc'), space:tr('shell.osk.space'), return:tr('shell.osk.return') } }} />;
 }
 

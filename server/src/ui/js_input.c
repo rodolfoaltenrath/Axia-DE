@@ -112,9 +112,7 @@ static JSValue f_tap(JSContext *c, JSValueConst this, int argc, JSValueConst *ar
     int32_t code = 0, level = 0;
     if (argc < 1 || JS_ToInt32(c, &code, argv[0])) return JS_FALSE;
     if (argc > 1 && JS_ToInt32(c, &level, argv[1])) return JS_FALSE;
-    /* without a third level Right Alt is plain Alt: that would be a shortcut */
-    if ((level & OSK_LEVEL_ALTGR) && !kb_has_altgr()) return JS_FALSE;
-    return JS_NewBool(c, osk_push(code, level));
+    return JS_NewBool(c, osk_push_layout(code, level));
 }
 
 void js_input_flush(void) {

@@ -1,12 +1,12 @@
-//! Protected on-screen keyboard rows. The SDK retains window avoidance and
-//! delivery of taps; layout and retained scene nodes are native.
+//! Protected on-screen keyboard rows and tap delivery. The SDK retains window
+//! avoidance and the observable state used by older clients.
 use super::NativeApp;
 use crate::launcher::osk_model;
 use serde_json::{json, Value};
 
 #[derive(Default)]
 pub(super) struct Panel {
-    args: Value, tree: Value, down: String, painted_down: String,
+    args: Value, tree: Value, down: String, painted_down: String, armed: String,
     repeat: Option<(Value, f64)>,
 }
 const HOLD_MS: f64 = 420.;
@@ -14,6 +14,7 @@ const REPEAT_MS: f64 = 70.;
 impl Panel {
     fn press(&mut self, key: &Value, now: f64) {
         self.down = key["id"].as_str().unwrap_or("").to_owned();
+        self.armed = self.down.clone();
         self.repeat = match (self.down.as_str(), key["repeat"] == true) {
             ("space", true) => Some((action("space", json!({"code":57}), true), now + HOLD_MS)),
             ("backspace", true) => Some((action("backspace", json!({"code":14}), true), now + HOLD_MS)),
@@ -28,6 +29,31 @@ impl Panel {
         if now < *deadline { return None; }
         *deadline = now + REPEAT_MS; // Never replay a backlog after a delayed frame.
         Some(key.clone())
+    }
+    fn native_key(key: &Value) -> Option<(i32, i32, Option<i32>)> {
+        let id=key["id"].as_str()?;
+        if !(id.starts_with("key:") || matches!(id, "comma" | "dot" | "space" | "backspace" | "return")) {return None;}
+        let data=&key["data"];
+        let code=i32::try_from(data["code"].as_i64()?).ok()?;
+        if matches!(id, "space" | "backspace" | "return") && code != match id {"space"=>57,"backspace"=>14,_=>28} {return None;}
+        let level=i32::try_from(data["level"].as_i64().unwrap_or(0)).ok()?;
+        if crate::onscreen_keyboard::osk_key_allowed(code)==0 || crate::onscreen_keyboard::osk_level_valid(level)==0 { return None; }
+        let after=match data.get("after") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let code=i32::try_from(v.as_i64()?).ok()?;
+                if code!=57 {return None;}
+                Some(code)
+            }
+        };
+        Some((code,level,after))
+    }
+    fn send_native_key(&self, key: &Value) -> bool {
+        if self.args["nativeTap"] != true {return false;}
+        let Some((code,level,after))=Self::native_key(key) else {return false;};
+        crate::onscreen_keyboard::osk_push_layout(code,level);
+        if let Some(after)=after {crate::onscreen_keyboard::osk_push_layout(after,0);}
+        true
     }
     fn delay(&self, now: f64) -> Option<f64> {
         self.repeat.as_ref().map(|(_, deadline)| (deadline - now).max(1.))
@@ -108,7 +134,10 @@ impl NativeApp for Panel {
             "sync" => {
                 if input["args"]["nativeRepeat"] != true { self.repeat = None; }
                 let repeat=self.repeat_due(super::host::now_ms());
-                let effects=repeat.map_or_else(Vec::new,|key|vec![json!({"kind":"osk","action":"repeat","key":key})]);
+                let effects=repeat.map_or_else(Vec::new,|key| {
+                    if self.send_native_key(&key) { vec![json!({"kind":"osk","action":"nativeTap"})] }
+                    else { vec![json!({"kind":"osk","action":"repeat","key":key})] }
+                });
                 if input["args"] == self.args && self.painted_down == self.down && !self.tree.is_null() {
                     return json!({"same":true,"effects":effects});
                 }
@@ -120,10 +149,25 @@ impl NativeApp for Panel {
             "down" => {
                 self.press(&input["key"],super::host::now_ms());
                 if self.args["nativeRepeat"] != true { self.repeat = None; }
-                json!({"effects":[{"kind":"osk","action":"down","key":input["key"]}]})
+                let sent=input["key"]["repeat"]==true && self.send_native_key(&input["key"]);
+                let mut effects=vec![json!({"kind":"osk","action":"down","key":input["key"],"sentNative":sent})];
+                if sent { effects.push(json!({"kind":"osk","action":"nativeTap"})); }
+                json!({"effects":effects})
             }
-            "up" | "leave" => {self.release(input["key"].as_str().unwrap_or(""));json!({"effects":[{"kind":"osk","action":input["cmd"],"key":input["key"]}]})}
-            "click" => json!({"effects":[{"kind":"osk","action":"click","key":input["key"]}]}),
+            "up" | "leave" => {
+                let id=input["key"].as_str().unwrap_or("");
+                self.release(id);
+                if input["cmd"]=="leave" && self.armed==id {self.armed.clear();}
+                json!({"effects":[{"kind":"osk","action":input["cmd"],"key":input["key"]}]})
+            }
+            "click" => {
+                let id=input["key"]["id"].as_str().unwrap_or("");
+                let sent=!id.is_empty() && self.armed==id && input["key"]["repeat"]!=true && self.send_native_key(&input["key"]);
+                self.armed.clear();
+                let mut effects=vec![json!({"kind":"osk","action":"click","key":input["key"],"sentNative":sent})];
+                if sent { effects.push(json!({"kind":"osk","action":"nativeTap"})); }
+                json!({"effects":effects})
+            },
             _ => json!({}),
         }
     }
@@ -132,6 +176,15 @@ impl NativeApp for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_taps_accept_only_allowed_codes_levels_and_dead_key_followups() {
+        assert_eq!(Panel::native_key(&action("key:0:0",json!({"code":27,"level":2,"after":57}),false)),Some((27,2,Some(57))));
+        for data in [json!({"code":125}),json!({"code":30,"level":4}),json!({"code":30,"after":125}),json!({"code":2147483648_i64})] {
+            assert_eq!(Panel::native_key(&action("key:0:0",data,false)),None);
+        }
+        assert_eq!(Panel::native_key(&action("shift",json!({"code":30}),false)),None);
+        assert_eq!(Panel::native_key(&action("space",json!({"code":30}),true)),None);
+    }
     #[test]
     fn repeat_deadlines_are_bounded_and_cancelled_on_release_or_departure() {
         let mut panel=Panel::default();

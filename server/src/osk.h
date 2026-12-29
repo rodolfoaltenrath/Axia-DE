@@ -26,6 +26,8 @@ int osk_level_valid(int level);
 
 /* 1 if it fits, 0 if the code or level is refused or the queue is full. */
 int osk_push(int code, int level);
+/* Apply the active XKB layout's AltGr restriction before queuing a tap. */
+int osk_push_layout(int code, int level);
 int osk_pop(OskTap *t);
 void osk_clear(void);
 

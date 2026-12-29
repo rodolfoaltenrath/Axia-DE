@@ -68,6 +68,13 @@ pub extern "C" fn osk_level_valid(level: c_int) -> c_int {
 pub extern "C" fn osk_push(code: c_int, level: c_int) -> c_int {
     QUEUE.lock().unwrap().push(code, level) as c_int
 }
+/// Queue a tap only if the active XKB layout can supply AltGr. Without a
+/// third level Right Alt is ordinary Alt and could trigger a shortcut.
+#[no_mangle]
+pub extern "C" fn osk_push_layout(code: c_int, level: c_int) -> c_int {
+    if level & 2 != 0 && crate::keyboard::kb_has_altgr() == 0 { return 0; }
+    osk_push(code, level)
+}
 /// # Safety
 /// When the queue is nonempty, `out` must point to writable, aligned OskTap storage.
 #[no_mangle]

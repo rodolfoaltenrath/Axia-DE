@@ -9,6 +9,7 @@ extern "C" {
     fn osk_key_allowed(code: c_int) -> c_int;
     fn osk_level_valid(level: c_int) -> c_int;
     fn osk_push(code: c_int, level: c_int) -> c_int;
+    fn osk_push_layout(code: c_int, level: c_int) -> c_int;
     fn osk_pop(tap: *mut Tap) -> c_int;
     fn osk_clear();
     fn kb_set(layout: *const c_char, variants: *const c_char) -> c_int;
@@ -36,6 +37,11 @@ fn main() {
             kb_label(30, 1, label.as_mut_ptr(), label.len());
             assert_eq!(CStr::from_ptr(label.as_ptr()).to_bytes(), b"A");
             kb_labels_end();
+            assert_eq!(osk_push_layout(30, 2), 0, "US has no AltGr level");
+            assert_eq!(osk_pop(&mut tap), 0);
+            assert_eq!(osk_push_layout(30, 1), 1);
+            assert_eq!(osk_pop(&mut tap), 1);
+            assert_eq!(tap, Tap {code:30, level:1});
         } else { eprintln!("OSK XKB labels skipped: xkb-data unavailable"); }
     }
     println!("osk-ffi-test: ok");

@@ -31,7 +31,7 @@ import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f){for(let i=0;i<150;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(20);}return false;}
 const taps=[];let handle=0, outside=0, underlay=0, inputValue='';const mount=lord.nativeViews.mount,tap=lord.input.tap;
-const request=lord.launcher.request;if('@VARIANT@'==='compat')lord.launcher.request=raw=>{const result=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...result,nativeRepeat:false}:result;};
+const request=lord.launcher.request;lord.launcher.request=raw=>{const result=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...result,nativeTap:false,...('@VARIANT@'==='compat'?{nativeRepeat:false}:{})}:result;};
 const timeout=globalThis.setTimeout,interval=globalThis.setInterval;let tracking=false,repeatTimers=0;
 globalThis.setTimeout=(fn,ms,...args)=>{if(tracking&&ms===420)repeatTimers++;return timeout(fn,ms,...args);};
 globalThis.setInterval=(fn,ms,...args)=>{if(tracking&&ms===70)repeatTimers++;return interval(fn,ms,...args);};
@@ -108,4 +108,62 @@ async function run(){await sleep(400);const focused=textFieldActive();event('dow
  const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);
  lord.input.tap=tap;console.log('osk_legacy-observation '+JSON.stringify({legacy:mounts===0,focused,typed,repeat,keptFocus,actions,lift,saved:!!saved?.ok}));}
 setTimeout(()=>run().catch(e=>console.error('osk legacy: '+(e.stack||e))),100);
+"#;
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn native_keys_enter_the_focused_field_without_the_js_tap_bridge() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light", "dark"] {
+        let report = ui::run_ui(repo, "osk_native_tap", DIRECT_DRIVER, mode, 640, "osk-native-tap.png");
+        for flag in ["mounted", "typed", "shift", "altgr", "repeat", "backspace", "cancel", "unmounted", "bridgeUnused", "saved"] {
+            assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
+        }
+    }
+}
+const DIRECT_DRIVER: &str = r#"
+import {createElement as h,useState} from 'react';
+import {render,View} from '@lordos/runtime';
+import {TextInput} from '@ROOT@/sdk/components.jsx';
+import {textFieldActive} from '@ROOT@/sdk/textfocus.js';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+import {osk,oskState} from '@ROOT@/sdk/osk.js';
+import {OskPanel} from '@ROOT@/sdk/osk.jsx';
+import {fallbackLabels} from '@ROOT@/sdk/oskmodel.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(f){for(let i=0;i<150;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(20);}return false;}
+let handle=0,value='',tapCalls=0;const mount=lord.nativeViews.mount,tap=lord.input.tap;
+lord.nativeViews.mount=(node,id,...rest)=>{const result=mount(node,id,...rest);if(id==='shell:osk')handle=result;return result;};
+lord.input.tap=(...args)=>{tapCalls++;return tap(...args);};
+function App(){const [text,setText]=useState('');return h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:false})},
+ h(View,{style:{width:640,height:700,backgroundColor:'#cccccc'}},h(View,{style:{width:240,height:40}},h(TextInput,{value:text,onChange:v=>{value=v;setText(v);},autoFocus:true})),h(OskPanel)));}
+render(h(App));oskState.set({visible:true,labels:fallbackLabels(),page:0,shift:0,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
+const node=label=>lord.nativeViews.findText(handle,label);
+const point=label=>{const [x,y,w,h]=lord.getLayout(node(label));return [x+w/2,y+h/2];};
+function event(kind,x,y){const target=lord.nativeViews.pointer(kind,lord.nativeViews.hitTest(x,y),x,y,0);__lordEvent(kind,target,x,y,0);globalThis.__lordNativeView?.();}
+async function click(label){const [x,y]=point(label);event('down',x,y);event('up',x,y);await sleep(100);}
+async function run(){
+ const mounted=await until(()=>handle>0&&node('q')&&textFieldActive());await click('q');const typed=await until(()=>value==='q');
+ await click('⇧');await until(()=>node('Q'));await click('Q');const shift=await until(()=>value==='qQ'&&oskState.get().shift===0);
+ // A layout without AltGr must reject level 2 exactly like lord.input.tap;
+ // a dead-key follow-up is still queued separately, as in the old SDK.
+ const us=lord.keyboard.set('us','')===true,jsRejected=tap.call(lord.input,16,2)===false;
+ const synth=(cmd,key)=>{lord.nativeViews.action(handle,{action:[cmd,key]});globalThis.__lordNativeView?.();};
+ const fake={id:'key:0:0',data:{code:16,level:2},repeat:false},old=value;
+ synth('down',fake);synth('up',fake.id);synth('click',fake);await sleep(120);const unchanged=value===old;
+ const dead={...fake,data:{...fake.data,after:57}};synth('down',dead);synth('up',dead.id);synth('click',dead);
+ const followed=await until(()=>value===old+' ');const latam=lord.keyboard.set('latam','')===true;
+ synth('down',fake);synth('up',fake.id);synth('click',fake);const accepted=await until(()=>value===old+' @');
+ const altgr=us&&jsRejected&&unchanged&&followed&&latam&&accepted;
+ const [sx,sy]=point('space');event('down',sx,sy);await sleep(600);event('up',sx,sy);await sleep(160);
+ const repeat=value.startsWith('qQ')&&value.length>=5;const stable=value;await sleep(170);const stopped=value===stable;
+ const [bx,by]=point('⌫');event('down',bx,by);await sleep(80);event('up',bx,by);const backspace=await until(()=>value.length===stable.length-1);
+ const before=value,[qx,qy]=point('q');event('move',qx,qy);event('down',qx,qy);event('move',630,30);event('move',qx,qy);event('up',qx,qy);await sleep(120);const cancel=value===before;
+ event('down',sx,sy);await sleep(100);osk.hide();await sleep(150);const final=value;await sleep(500);const unmounted=value===final&&stopped;event('up',sx,sy);
+ const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);lord.input.tap=tap;
+ console.log('osk_native_tap-observation '+JSON.stringify({mounted,typed,shift,altgr,repeat,backspace,cancel,unmounted,bridgeUnused:tapCalls===0,saved:!!saved?.ok}));
+}
+setTimeout(()=>run().catch(e=>console.error('osk native tap: '+(e.stack||e))),200);
 "#;

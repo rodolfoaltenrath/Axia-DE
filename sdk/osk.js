@@ -6,8 +6,8 @@
 // this process (textfocus.js), a Linux app (zwp_text_input_v3, sdk/wayland.js) and an isolated app (a
 // broker hint, sdk/privacy.js). A hint from an app is only obeyed for the window in front.
 //
-// Keys go through lord.input.tap, which exists only in this process and the login screen's, down the
-// same path as a physical key. Nothing here keeps what is typed, offers suggestions or remembers
+// The native panel queues keys in Rust; older hosts use lord.input.tap. Both use the same restricted
+// path as a physical key. Nothing here keeps what is typed, offers suggestions or remembers
 // keys; the panel is `protected`, so it is black in screenshots and recordings.
 import { addListener, displayFor, mainDisplay, onCommit, shellHasKeyboard } from '@lordos/runtime';
 import { createStore } from './store.js';
@@ -118,6 +118,13 @@ function close() {
   oskState.set((s) => ({ ...s, ...CLOSED }));
 }
 
+// Used after either the SDK or the native panel queues a tap.
+function afterTap() {
+  const next = keyboardTransition(oskState.get(), 'key');
+  if (next.shift !== oskState.get().shift) oskState.set((s) => ({ ...s, shift: next.shift }));
+  setTimeout(avoid, 60);
+}
+
 // Open, it stays open until it's closed by hand; a field only moves it.
 function fieldChanged() {
   if (oskState.get().visible) show();
@@ -140,10 +147,9 @@ export const osk = {
     if (!native()) return;
     lord.input.tap(k.code, k.level || 0);
     if (k.after) lord.input.tap(k.after, 0);
-    const next = keyboardTransition(oskState.get(), 'key');
-    if (next.shift !== oskState.get().shift) oskState.set((s) => ({ ...s, shift: next.shift }));
-    setTimeout(avoid, 60);                 // the caret may have moved to another line
+    afterTap();                           // the caret may have moved to another line
   },
+  nativeTapped: afterTap,
   nextLayout() { keyboard.next(); setTimeout(refreshLabels, 0); },
   // Hints from elsewhere. id: the window; rect: field position in it, y < 0 when unknown.
   linuxField(id, on, y, h) {
