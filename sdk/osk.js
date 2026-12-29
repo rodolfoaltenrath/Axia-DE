@@ -13,7 +13,7 @@ import { addListener, displayFor, mainDisplay, onCommit, screen, shellHasKeyboar
 import { createStore } from './store.js';
 import { settings } from './settings.js';
 import { keyboard } from './keyboard.js';
-import { wm, windows, workAreaOf, windowChrome, appIdOf, appMenus } from './windows.js';
+import { wm, windows, workAreaOf, windowChrome, appIdOf, appMenus, windowModelFacts, applyNativeWindowState } from './windows.js';
 import { shellLayers } from './layers.js';
 import { onTextField, textFieldActive, textFieldCaret } from './textfocus.js';
 import { avoidPlacement, fallbackLabels, keyboardTransition } from './oskmodel.js';
@@ -26,6 +26,7 @@ const hasKeyboard = () => (native() ? lord.input.hasKeyboard() : true);
 
 let lifted = null;          // the window moved out of the way
 let liftAsked = 0;          // the height it was asked for: an app with a minimum size may keep its own
+let nativeLift;
 let replanTimer = 0;
 let nativeReplan = null, nativeReplanPending = 0, nativeReplanSequence = 0, replanDeadline = 0;
 let nativeCheck = null, checkSequence = 0;
@@ -78,7 +79,19 @@ const refreshLabels = () => {
   oskState.set((s) => ({ ...s, labels: labels || fallbackLabels() }));
 };
 
+function windowLift(input) {
+  if (nativeLift === undefined) {
+    try { nativeLift=!!JSON.parse(lord.windowList.call('oskLiftNative', JSON.stringify([{}, {cmd:'state'}])))?.result; }
+    catch (_) { nativeLift=false; }
+  }
+  if (!nativeLift) return null;
+  const facts=input.cmd === 'apply' ? windowModelFacts() : {};
+  const reply=JSON.parse(lord.windowList.call('oskLiftNative', JSON.stringify([facts,input])));
+  if (reply.state) applyNativeWindowState(reply);
+  return reply.result;
+}
 function dropLift() {
+  if (windowLift({cmd:'drop'})) return;
   if (lifted) wm.dropFromKeyboard(lifted);
   lifted = null;
   liftAsked = 0;
@@ -105,20 +118,26 @@ function boxFor(w) {
 function avoid() {
   if (!oskState.get().visible || !shellLayers()) return;
   const w = fieldWindow();
-  if (lifted && lifted !== w?.id) dropLift();
+  const owned=windowLift({cmd:'reconcile',window:w?.id,localActive:textFieldActive()});
+  if (!owned && lifted && lifted !== w?.id) dropLift();
   let r = remoteField();
-  if (lifted && !r && !textFieldActive() && !String(lifted).startsWith('linux#')) { dropLift(); r = remoteField(); }
+  if (!owned && lifted && !r && !textFieldActive() && !String(lifted).startsWith('linux#')) { dropLift(); r = remoteField(); }
   const box = boxFor(w);
   const frame = w ? wm.frame(w) : null;
   const area = w ? workAreaOf(displayFor(frame)) : null;
   const plan = avoidPlacement({ box, frame, area, remote:r, caret:r ? null : textFieldCaret(),
-    contentTop:r && w ? contentTop(w) : 0, fieldActive:textFieldActive() || !!r, windowId:w?.id, lifted, liftAsked });
+    contentTop:r && w ? contentTop(w) : 0, fieldActive:textFieldActive() || !!r, windowId:w?.id,
+    lifted:owned ? owned.window : lifted, liftAsked:owned ? owned.asked : liftAsked });
   if (plan.frame && w) {
-    lifted = w.id;
-    liftAsked = plan.frame.h;
-    if (plan.frame.y !== frame.y || plan.frame.h !== frame.h) {
-      wm.liftForKeyboard(w.id, plan.frame);
-      scheduleCheck(400);                  // did it take the size?
+    if (owned) {
+      const result=windowLift({cmd:'apply',window:w.id,frame,desired:plan.frame});
+      if (result.stale) replan(); else if (result.moved) scheduleCheck(400);
+    } else {
+      lifted = w.id; liftAsked = plan.frame.h;
+      if (plan.frame.y !== frame.y || plan.frame.h !== frame.h) {
+        wm.liftForKeyboard(w.id, plan.frame);
+        scheduleCheck(400);                // did it take the size?
+      }
     }
   }
   if (plan.dock !== oskState.get().dock || oskState.get().box?.x !== box.x) oskState.set((s) => ({ ...s, dock: plan.dock, box }));

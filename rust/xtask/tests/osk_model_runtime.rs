@@ -45,7 +45,8 @@ let focused='linux#1',update,lastRemote,nativeCalls=0,oldCalls=0;const win={id:'
 const frame={x:0,y:30,w:600,h:500};wm.focused=()=>focused;wm.get=id=>id===win.id?win:null;wm.frame=()=>frame;
 wm.liftForKeyboard=()=>{};wm.dropFromKeyboard=()=>{};windows.subscribe=fn=>{update=fn;return ()=>{};};
 const call=lord.windowList.call,request=lord.launcher.request;
-lord.windowList.call=(op,raw)=>{if(op==='oskFieldsNative'){nativeCalls++;if('@FIELDS@'!=='native')throw Error('old host');}
+lord.windowList.call=(op,raw)=>{if(op==='oskLiftNative')throw Error('field test uses a fixed frame');
+ if(op==='oskFieldsNative'){nativeCalls++;if('@FIELDS@'!=='native')throw Error('old host');}
  if(op==='oskFields'){oldCalls++;if('@FIELDS@'==='compat')throw Error('old host');}return call.call(lord.windowList,op,raw);};
 lord.launcher.request=raw=>{const data=JSON.parse(raw);if(data.cmd==='avoidPlacement')lastRemote=data.remote;return request.call(lord.launcher,raw);};
 if('@FIELDS@'==='native')call.call(lord.windowList,'open',JSON.stringify([{}, {app:'linux',instance:1,args:{pkg:true,appId:'notes'},frame}]));

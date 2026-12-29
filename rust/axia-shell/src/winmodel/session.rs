@@ -1050,6 +1050,7 @@ struct SessionCore {
     clock: std::cell::RefCell<Option<crate::native_view::services::clock::Scheduler>>,
     trash: std::cell::RefCell<Option<crate::native_view::services::trash::Watcher>>,
     osk_fields: std::cell::RefCell<crate::osk_fields::Fields>,
+    osk_lift: std::cell::RefCell<crate::osk_fields::Lift>,
     resident: std::cell::Cell<bool>,
     effects: std::cell::RefCell<Vec<Value>>,
 }
@@ -1385,7 +1386,56 @@ impl Session {
     }
     pub fn reader(&self) -> Reader<WindowState> { self.core.state.reader() }
 
+    fn osk_lift(&mut self, facts_value: &Value, input: &Value) -> Result<Value, String> {
+        let command=input["cmd"].as_str().unwrap_or("");
+        if command=="state" {
+            let lift=self.core.osk_lift.borrow();
+            return Ok(json!({"result":{"window":lift.window,"asked":lift.asked}}));
+        }
+        if command=="drop" || command=="reconcile" {
+            let current=self.core.osk_lift.borrow().window.clone();
+            let focused=self.reader().read().focused_window().map(str::to_owned);
+            let target=input["window"].as_str().filter(|id|Some(*id)==focused.as_deref());
+            let remote=self.core.osk_fields.borrow_mut().request(&json!({"cmd":"status"}))?["remote"].is_object();
+            let drop=command=="drop" || current.as_deref().is_some_and(|id|
+                Some(id)!=target || (!remote && input["localActive"]!=true && !id.starts_with("linux#")));
+            let mut reply=json!({});
+            if drop {
+                *self.core.osk_lift.borrow_mut()=Default::default();
+                if let Some(id)=current { reply=self.call("dropFromKeyboard",&[facts_value.clone(),json!(id)])?; }
+            }
+            let lift=self.core.osk_lift.borrow();
+            reply["result"]=json!({"window":lift.window,"asked":lift.asked});
+            return Ok(reply);
+        }
+        if command=="apply" {
+            let id=input["window"].as_str().ok_or("missing keyboard window")?;
+            let expected=Rect::from_value(&input["frame"]).ok_or("invalid keyboard frame")?;
+            let desired=Rect::from_value(&input["desired"]).ok_or("invalid keyboard target")?;
+            let facts=Facts::from_value(facts_value);
+            let reader=self.reader(); let state=reader.read();
+            let window=state.focused_window().filter(|focused|*focused==id).and_then(|id|state.window(id));
+            let actual=window.as_ref().map(|window| {
+                let frame=window.frame();
+                if window.maximized() { facts.work(facts.display_for(frame)).unwrap_or(frame) } else {frame}
+            });
+            if actual!=Some(expected) || desired.x!=expected.x || desired.w!=expected.w {
+                return Ok(json!({"result":{"stale":true}}));
+            }
+            drop(state);
+            let mut lift=self.core.osk_lift.borrow_mut();
+            lift.window=Some(id.to_owned()); lift.asked=desired.h;
+            drop(lift);
+            let moved=desired.y!=expected.y || desired.h!=expected.h;
+            let mut reply=if moved {self.call("liftForKeyboard",&[facts_value.clone(),json!(id),desired.to_value()])?} else {json!({})};
+            reply["result"]=json!({"stale":false,"moved":moved});
+            return Ok(reply);
+        }
+        Err("unknown keyboard window command".into())
+    }
+
     pub fn call(&mut self, op: &str, args: &[Value]) -> Result<Value, String> {
+        if op == "oskLiftNative" { return self.osk_lift(args.first().unwrap_or(&Value::Null),args.get(1).unwrap_or(&Value::Null)); }
         if op == "oskFieldsNative" {
             let mut input=args.get(1).cloned().filter(Value::is_object).ok_or("invalid keyboard field request")?;
             let reader=self.reader();

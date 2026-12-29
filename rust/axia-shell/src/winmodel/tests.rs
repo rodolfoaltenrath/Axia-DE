@@ -385,6 +385,37 @@ fn keyboard_field_facts_come_from_focused_window_and_current_work_area() {
     let second=call(&mut s,json!({"cmd":"status"}))["remote"].clone();
     assert_eq!((second["fw"].clone(),second["fh"].clone()),(json!(600),json!(500)));
 }
+
+#[test]
+fn keyboard_lift_validates_current_window_restores_and_respects_user_moves() {
+    let mut s=session(json!([
+        {"id":"a","desktop":1,"x":100,"y":200,"w":600,"h":500},
+        {"id":"b","desktop":1,"x":200,"y":150,"w":400,"h":400}
+    ]),json!([1]),1);
+    let call=|s:&mut Session,input:Value|s.call("oskLiftNative",&[facts(),input]).unwrap();
+    let apply=|id,frame:Value,desired:Value|json!({"cmd":"apply","window":id,"frame":frame,"desired":desired});
+    let original=json!({"x":200,"y":150,"w":400,"h":400});
+    let target=json!({"x":200,"y":30,"w":400,"h":300});
+    assert_eq!(call(&mut s,apply("a",original.clone(),target.clone()))["result"]["stale"],true);
+    let stale=json!({"x":200,"y":151,"w":400,"h":400});
+    assert_eq!(call(&mut s,apply("b",stale,target.clone()))["result"]["stale"],true);
+    let wrong_width=json!({"x":200,"y":30,"w":399,"h":300});
+    assert_eq!(call(&mut s,apply("b",original.clone(),wrong_width))["result"]["stale"],true);
+    assert!(call(&mut s,json!({"cmd":"state"}))["result"]["window"].is_null());
+    let lifted=call(&mut s,apply("b",original.clone(),target.clone()));
+    assert_eq!(lifted["result"]["moved"],true);
+    assert_eq!(window(&mut s,"b")["oskFrame"]["y"],150);
+    assert_eq!(call(&mut s,json!({"cmd":"state"}))["result"]["asked"],300.);
+    assert_eq!(call(&mut s,json!({"cmd":"reconcile","window":"b","localActive":true}))["result"]["window"],"b");
+    call(&mut s,json!({"cmd":"drop"}));
+    assert_eq!(window(&mut s,"b")["y"],150);
+    call(&mut s,apply("b",original.clone(),target));
+    op(&mut s,"move",json!(["b",240,180]));
+    call(&mut s,json!({"cmd":"drop"}));
+    assert_eq!(window(&mut s,"b")["y"],180);
+    op(&mut s,"focus",json!(["a"]));
+    assert_eq!(call(&mut s,apply("b",original.clone(),original))["result"]["stale"],true);
+}
 fn state(s: &mut Session) -> Value {
     op(s, "state", json!([]))["state"].clone()
 }

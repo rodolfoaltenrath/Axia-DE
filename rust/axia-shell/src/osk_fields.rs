@@ -4,6 +4,9 @@ use serde_json::{json, Value};
 #[derive(Default)]
 pub(crate) struct Fields { linux: Option<Value>, app: Option<Value> }
 
+#[derive(Default)]
+pub(crate) struct Lift { pub window: Option<String>, pub asked: f64 }
+
 impl Fields {
     pub(crate) fn request(&mut self, input: &Value) -> Result<Value, String> {
         match input["cmd"].as_str().unwrap_or("") {

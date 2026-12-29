@@ -352,6 +352,7 @@ async function until(f){for(let i=0;i<200;i++){globalThis.__lordNativeView?.();i
 let handle=0,remount,lifts=0,tracking=false,jsChecks=0;const scheduled=[];
 const mount=lord.nativeViews.mount,action=lord.nativeViews.action,request=lord.launcher.request,timeout=globalThis.setTimeout;
 if('@CHECKS@'==='compat')lord.launcher.request=raw=>{const r=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...r,nativeChecks:false}:r;};
+const windowCall=lord.windowList.call;lord.windowList.call=(op,raw)=>{if(op==='oskLiftNative')throw Error('window test uses legacy fake');return windowCall.call(lord.windowList,op,raw);};
 lord.nativeViews.mount=(node,id,...rest)=>{const h=mount(node,id,...rest);if(id==='shell:osk')handle=h;return h;};
 lord.nativeViews.action=(h,spec)=>{if(tracking&&spec.action?.[0]==='check')scheduled.push([spec.action[1],spec.action[2]]);return action(h,spec);};
 globalThis.setTimeout=(fn,ms,...args)=>{if(tracking&&((ms>30&&ms<=40)||(ms>380&&ms<=400)))jsChecks++;return timeout(fn,ms,...args);};
@@ -374,4 +375,48 @@ async function run(){const mounted=await until(()=>handle>0&&lord.nativeViews.fi
  const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);
  console.log('osk_checks-observation '+JSON.stringify({mounted,opening,resizeScheduled,remounted,staleIgnored,resizeVerified,reopened,routing,jsChecks,scheduled,saved:!!saved?.ok}));}
 setTimeout(()=>run().catch(e=>console.error('osk checks: '+(e.stack||e))),100);
+"#;
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn keyboard_window_lift_uses_session_and_restores_user_geometry() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for variant in ["native","compat"] {
+        let report=ui::run_ui(repo,"osk_window_lift",&LIFT_DRIVER.replace("@LIFT@",variant),"light",640,"osk-window-lift.png");
+        for flag in ["opened","lifted","restored","manualMove","focusChange","routing","saved"] {
+            assert_eq!(report[flag],true,"{variant}/{flag}: {report}");
+        }
+    }
+}
+const LIFT_DRIVER: &str = r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {enableShellLayers} from '@ROOT@/sdk/layers.js';
+import {noteTextField} from '@ROOT@/sdk/textfocus.js';
+import {wm,registerBuiltinApp} from '@ROOT@/sdk/windows.js';
+import {osk,oskState} from '@ROOT@/sdk/osk.js';
+import {media} from '@ROOT@/sdk/media.js';
+const call=lord.windowList.call;
+if('@LIFT@'==='compat')lord.windowList.call=(op,raw)=>{if(op==='oskLiftNative')throw Error('old host');return call.call(lord.windowList,op,raw);};
+let lifts=0,drops=0;const lift=wm.liftForKeyboard,drop=wm.dropFromKeyboard;
+wm.liftForKeyboard=(...args)=>{lifts++;return lift(...args);};wm.dropFromKeyboard=(...args)=>{drops++;return drop(...args);};
+enableShellLayers();render(h(View,{style:{width:640,height:700,backgroundColor:'#ddd'}}));
+registerBuiltinApp({id:'sample'});registerBuiltinApp({id:'other'});
+const id=wm.open('sample',{frame:{x:30,y:200,w:500,h:400}});
+noteTextField('ime',()=>({y:650,h:20}));
+const show=()=>oskState.set({visible:true,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
+async function run(){
+ const opened=!!id&&wm.get(id)?.y===200;show();osk.reposition();
+ const moved=wm.get(id),lifted=moved?.y<200&&moved.oskFrame?.y===200;
+ osk.hide();const restored=wm.get(id)?.y===200&&!wm.get(id)?.oskFrame;
+ show();osk.reposition();wm.move(id,50,100);osk.hide();const manualMove=wm.get(id)?.y===100&&!wm.get(id)?.oskFrame;
+ wm.setFrame(id,{x:30,y:200,w:500,h:400});show();osk.reposition();
+ const other=wm.open('other',{frame:{x:40,y:100,w:400,h:400}});osk.reposition();
+ const focusChange=!!other&&wm.get(id)?.y===200&&!wm.get(id)?.oskFrame;
+ const routing='@LIFT@'==='native'?lifts===0&&drops===0:lifts>0&&drops>0;
+ osk.hide();noteTextField('ime',null);
+ const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);
+ console.log('osk_window_lift-observation '+JSON.stringify({opened,lifted,restored,manualMove,focusChange,routing,lifts,drops,saved:!!saved?.ok}));
+}
+run().catch(e=>console.error('osk window lift: '+(e.stack||e)));
 "#;
