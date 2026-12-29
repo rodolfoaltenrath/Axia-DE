@@ -119,10 +119,10 @@ function close() {
 }
 
 // Used after either the SDK or the native panel queues a tap.
-function afterTap() {
+function afterTap(scheduled = false) {
   const next = keyboardTransition(oskState.get(), 'key');
   if (next.shift !== oskState.get().shift) oskState.set((s) => ({ ...s, shift: next.shift }));
-  setTimeout(avoid, 60);
+  if (!scheduled) setTimeout(avoid, 60);
 }
 
 // Open, it stays open until it's closed by hand; a field only moves it.
@@ -150,6 +150,7 @@ export const osk = {
     afterTap();                           // the caret may have moved to another line
   },
   nativeTapped: afterTap,
+  reposition: avoid,
   nextLayout() { keyboard.next(); setTimeout(refreshLabels, 0); },
   // Hints from elsewhere. id: the window; rect: field position in it, y < 0 when unknown.
   linuxField(id, on, y, h) {

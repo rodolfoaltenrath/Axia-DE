@@ -114,10 +114,10 @@ setTimeout(()=>run().catch(e=>console.error('osk legacy: '+(e.stack||e))),100);
 #[ignore = "requires built axia-server and npm ci"]
 fn native_keys_enter_the_focused_field_without_the_js_tap_bridge() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-    for mode in ["light", "dark"] {
-        let report = ui::run_ui(repo, "osk_native_tap", DIRECT_DRIVER, mode, 640, "osk-native-tap.png");
-        for flag in ["mounted", "typed", "shift", "altgr", "repeat", "backspace", "cancel", "unmounted", "bridgeUnused", "saved"] {
-            assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
+    for (mode, variant) in [("light","native"), ("dark","native"), ("light","compat")] {
+        let report = ui::run_ui(repo, "osk_native_tap", &DIRECT_DRIVER.replace("@AVOID@",variant), mode, 640, "osk-native-tap.png");
+        for flag in ["mounted", "typed", "avoidScheduling", "shift", "altgr", "repeat", "backspace", "cancel", "remountAvoid", "unmounted", "bridgeUnused", "saved"] {
+            assert_eq!(report[flag], true, "{mode}/{variant}/{flag}: {report}");
         }
     }
 }
@@ -134,18 +134,22 @@ import {fallbackLabels} from '@ROOT@/sdk/oskmodel.js';
 import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f){for(let i=0;i<150;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(20);}return false;}
-let handle=0,value='',tapCalls=0;const mount=lord.nativeViews.mount,tap=lord.input.tap;
+let handle=0,value='',tapCalls=0,remount,avoidCalls=0,trackingAvoid=false,avoidTimers=0;const mount=lord.nativeViews.mount,tap=lord.input.tap;
+const request=lord.launcher.request;if('@AVOID@'==='compat')lord.launcher.request=raw=>{const r=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...r,nativeAvoid:false}:r;};
+const timeout=globalThis.setTimeout;globalThis.setTimeout=(fn,ms,...args)=>{if(trackingAvoid&&ms===60)avoidTimers++;return timeout(fn,ms,...args);};
+const reposition=osk.reposition;osk.reposition=()=>{avoidCalls++;return reposition();};
 lord.nativeViews.mount=(node,id,...rest)=>{const result=mount(node,id,...rest);if(id==='shell:osk')handle=result;return result;};
 lord.input.tap=(...args)=>{tapCalls++;return tap(...args);};
-function App(){const [text,setText]=useState('');return h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:false})},
- h(View,{style:{width:640,height:700,backgroundColor:'#cccccc'}},h(View,{style:{width:240,height:40}},h(TextInput,{value:text,onChange:v=>{value=v;setText(v);},autoFocus:true})),h(OskPanel)));}
+function App(){const [text,setText]=useState(''),[epoch,setEpoch]=useState(0);remount=()=>setEpoch(n=>n+1);return h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:false})},
+ h(View,{style:{width:640,height:700,backgroundColor:'#cccccc'}},h(View,{style:{width:240,height:40}},h(TextInput,{value:text,onChange:v=>{value=v;setText(v);},autoFocus:true})),h(OskPanel,{key:epoch})));}
 render(h(App));oskState.set({visible:true,labels:fallbackLabels(),page:0,shift:0,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
 const node=label=>lord.nativeViews.findText(handle,label);
 const point=label=>{const [x,y,w,h]=lord.getLayout(node(label));return [x+w/2,y+h/2];};
 function event(kind,x,y){const target=lord.nativeViews.pointer(kind,lord.nativeViews.hitTest(x,y),x,y,0);__lordEvent(kind,target,x,y,0);globalThis.__lordNativeView?.();}
 async function click(label){const [x,y]=point(label);event('down',x,y);event('up',x,y);await sleep(100);}
 async function run(){
- const mounted=await until(()=>handle>0&&node('q')&&textFieldActive());await click('q');const typed=await until(()=>value==='q');
+ const mounted=await until(()=>handle>0&&node('q')&&textFieldActive());trackingAvoid=true;await click('q');trackingAvoid=false;const typed=await until(()=>value==='q');
+ const avoidScheduling='@AVOID@'==='compat'?avoidTimers===1&&avoidCalls===0:avoidTimers===0&&avoidCalls>0;
  await click('⇧');await until(()=>node('Q'));await click('Q');const shift=await until(()=>value==='qQ'&&oskState.get().shift===0);
  // A layout without AltGr must reject level 2 exactly like lord.input.tap;
  // a dead-key follow-up is still queued separately, as in the old SDK.
@@ -161,9 +165,54 @@ async function run(){
  const repeat=value.startsWith('qQ')&&value.length>=5;const stable=value;await sleep(170);const stopped=value===stable;
  const [bx,by]=point('⌫');event('down',bx,by);await sleep(80);event('up',bx,by);const backspace=await until(()=>value.length===stable.length-1);
  const before=value,[qx,qy]=point('q');event('move',qx,qy);event('down',qx,qy);event('move',630,30);event('move',qx,qy);event('up',qx,qy);await sleep(120);const cancel=value===before;
- event('down',sx,sy);await sleep(100);osk.hide();await sleep(150);const final=value;await sleep(500);const unmounted=value===final&&stopped;event('up',sx,sy);
+ const priorAvoid=avoidCalls;event('down',qx,qy);event('up',qx,qy);await sleep(10);remount();await sleep(180);const remountAvoid='@AVOID@'==='compat'||avoidCalls>priorAvoid;await until(()=>node('space'));
+ const [ux,uy]=point('space');event('down',ux,uy);await sleep(100);osk.hide();await sleep(150);const final=value;await sleep(500);const unmounted=value===final&&stopped;event('up',ux,uy);
  const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);lord.input.tap=tap;
- console.log('osk_native_tap-observation '+JSON.stringify({mounted,typed,shift,altgr,repeat,backspace,cancel,unmounted,bridgeUnused:tapCalls===0,saved:!!saved?.ok}));
+ console.log('osk_native_tap-observation '+JSON.stringify({mounted,typed,avoidScheduling,shift,altgr,repeat,backspace,cancel,remountAvoid,unmounted,bridgeUnused:tapCalls===0,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(e=>console.error('osk native tap: '+(e.stack||e))),200);
+"#;
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn native_caret_deadline_repositions_the_panel_after_fast_typing() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let report = ui::run_ui(repo, "osk_avoid", AVOID_DRIVER, "light", 640, "osk-avoid.png");
+    for flag in ["mounted", "raised", "lowered", "trailing", "noJsTimer", "saved"] {
+        assert_eq!(report[flag], true, "{flag}: {report}");
+    }
+}
+const AVOID_DRIVER: &str = r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+import {enableShellLayers} from '@ROOT@/sdk/layers.js';
+import {noteTextField} from '@ROOT@/sdk/textfocus.js';
+import {osk,oskState} from '@ROOT@/sdk/osk.js';
+import {OskPanel} from '@ROOT@/sdk/osk.jsx';
+import {fallbackLabels} from '@ROOT@/sdk/oskmodel.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(f){for(let i=0;i<200;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(5);}return false;}
+let handle=0,caret=580,checks=0,timers=0,tracking=false;const mount=lord.nativeViews.mount,timeout=globalThis.setTimeout,position=osk.reposition;
+lord.nativeViews.mount=(node,id,...rest)=>{const h=mount(node,id,...rest);if(id==='shell:osk')handle=h;return h;};
+globalThis.setTimeout=(fn,ms,...args)=>{if(tracking&&ms===60)timers++;return timeout(fn,ms,...args);};
+osk.reposition=()=>{checks++;return position();};
+enableShellLayers();noteTextField('ime',()=>({y:caret,h:20}));
+render(h(ThemeProvider,{tokens:makeTheme({mode:'light',accent:'#3489bd',effects:false})},h(View,{style:{width:640,height:700,backgroundColor:'#ddd'}},h(OskPanel))));
+oskState.set({visible:true,labels:fallbackLabels(),page:0,shift:0,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
+function click(){const node=lord.nativeViews.findText(handle,'q'),[x,y,w,h]=lord.getLayout(node),px=x+w/2,py=y+h/2;
+ for(const kind of ['down','up']){const target=lord.nativeViews.pointer(kind,lord.nativeViews.hitTest(px,py),px,py,0);__lordEvent(kind,target,px,py,0);globalThis.__lordNativeView?.();}}
+async function run(){
+ const mounted=await until(()=>handle>0&&lord.nativeViews.findText(handle,'q'));await sleep(100);tracking=true;
+ click();const raised=await until(()=>oskState.get().dock==='top');await sleep(50);
+ caret=100;click();const lowered=await until(()=>oskState.get().dock==='bottom');await sleep(50);
+ caret=580;const initial=checks;click();await sleep(40);caret=100;click();
+ const first=await until(()=>checks>initial);caret=580;const trailing=first&&await until(()=>oskState.get().dock==='top');
+ tracking=false;const noJsTimer=timers===0;noteTextField('ime',null);
+ const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);
+ console.log('osk_avoid-observation '+JSON.stringify({mounted,raised,lowered,trailing,noJsTimer,saved:!!saved?.ok}));
+}
+setTimeout(()=>run().catch(e=>console.error('osk avoid: '+(e.stack||e))),200);
 "#;

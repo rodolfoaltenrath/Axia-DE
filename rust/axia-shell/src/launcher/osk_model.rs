@@ -271,7 +271,7 @@ fn login_lift(input: &Value) -> Result<Value, &'static str> {
 pub(crate) fn request(input: &Value) -> Result<Value, &'static str> {
     let labels = &input["labels"];
     Ok(match input["cmd"].as_str().unwrap_or("") {
-        "constants" => json!({"topGap": 30, "nativePanel": true, "nativeRepeat": true, "nativeTap": true}),
+        "constants" => json!({"topGap": 30, "nativePanel": true, "nativeRepeat": true, "nativeTap": true, "nativeAvoid": true}),
         "transition" => transition(input)?,
         "loginLift" => login_lift(input)?,
         "fallbackLabels" => fallback_labels(),

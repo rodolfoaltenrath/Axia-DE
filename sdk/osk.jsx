@@ -12,7 +12,7 @@ import { shellTokens, useTheme } from './theme.js';
 import { t as tr } from './i18n.js';
 import { keyboard } from './keyboard.js';
 import { osk, oskState } from './osk.js';
-import { KEY, TOP_GAP, letterRows, loginLift, nativeKeyboardPanel, nativeKeyboardRepeat, nativeKeyboardTap, panelSize, punctuation, symbolRows } from './oskmodel.js';
+import { KEY, TOP_GAP, letterRows, loginLift, nativeKeyboardAvoid, nativeKeyboardPanel, nativeKeyboardRepeat, nativeKeyboardTap, panelSize, punctuation, symbolRows } from './oskmodel.js';
 import { NativeView } from './nativeview.js';
 
 const HOLD_MS = 420, REPEAT_MS = 70;
@@ -54,9 +54,9 @@ function Key({ flex = 1, h, radius, label, icon, onPress, repeat, tone, c, size 
 
 const NATIVE_OSK = { id: 'shell:osk', shell: true };
 function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
-  const held = useRef({ id: '', timer: 0 });
+  const held = useRef({ id: '', timer: 0, avoidPending: false });
   const stop = () => { clearTimeout(held.current.timer); clearInterval(held.current.timer); held.current.timer = 0; };
-  useEffect(() => { const off = addListener('pointerup', stop); return () => { off(); stop(); held.current.id = ''; }; }, []);
+  useEffect(() => { const off = addListener('pointerup', stop); return () => { off(); stop(); held.current.id = ''; if (held.current.avoidPending && oskState.get().visible) setTimeout(osk.reposition, 60); held.current.avoidPending = false; }; }, []);
   const run = (key) => {
     if (key.id === 'shift') onShift();
     else if (key.id === 'symbols') osk.setPage(st.page === 1 ? 2 : 1);
@@ -74,7 +74,8 @@ function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
         if (!event.sentNative) run(key);
         if (!nativeKeyboardRepeat()) held.current.timer = setTimeout(() => { held.current.timer = setInterval(() => run(key), REPEAT_MS); }, HOLD_MS);
       }
-    } else if (event.action === 'nativeTap') osk.nativeTapped();
+    } else if (event.action === 'nativeTap') { held.current.avoidPending = nativeKeyboardAvoid(); osk.nativeTapped(held.current.avoidPending); }
+    else if (event.action === 'avoid') { held.current.avoidPending = !!event.pending; osk.reposition(); }
     else if (event.action === 'repeat') { if (nativeKeyboardRepeat() && held.current.id === key.id) run(key); }
     else if (event.action === 'leave') { if (held.current.id === key) { stop(); held.current.id = ''; } }
     else if (event.action === 'up') stop();
@@ -83,7 +84,7 @@ function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
   };
   const layouts = keyboard.configured();
   return <NativeView manifest={NATIVE_OSK} protected onEffect={effect} args={{ labels:st.labels, page:st.page, shift:st.shift,
-    size, colors, radius, font, small, nativeRepeat:nativeKeyboardRepeat(), nativeTap:nativeKeyboardTap(), layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
+    size, colors, radius, font, small, nativeRepeat:nativeKeyboardRepeat(), nativeTap:nativeKeyboardTap(), nativeAvoid:nativeKeyboardAvoid(), layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
     names:{ tab:tr('shell.osk.tab'), esc:tr('shell.osk.esc'), space:tr('shell.osk.space'), return:tr('shell.osk.return') } }} />;
 }
 

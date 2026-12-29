@@ -7,10 +7,11 @@ use serde_json::{json, Value};
 #[derive(Default)]
 pub(super) struct Panel {
     args: Value, tree: Value, down: String, painted_down: String, armed: String,
-    repeat: Option<(Value, f64)>,
+    repeat: Option<(Value, f64)>, avoid_at: Option<f64>, avoid_tail: Option<f64>,
 }
 const HOLD_MS: f64 = 420.;
 const REPEAT_MS: f64 = 70.;
+const AVOID_MS: f64 = 60.;
 impl Panel {
     fn press(&mut self, key: &Value, now: f64) {
         self.down = key["id"].as_str().unwrap_or("").to_owned();
@@ -48,15 +49,28 @@ impl Panel {
         };
         Some((code,level,after))
     }
-    fn send_native_key(&self, key: &Value) -> bool {
+    fn send_native_key(&mut self, key: &Value, now: f64) -> bool {
         if self.args["nativeTap"] != true {return false;}
         let Some((code,level,after))=Self::native_key(key) else {return false;};
         crate::onscreen_keyboard::osk_push_layout(code,level);
         if let Some(after)=after {crate::onscreen_keyboard::osk_push_layout(after,0);}
+        if self.args["nativeAvoid"] == true { self.schedule_avoid(now); }
+        true
+    }
+    fn schedule_avoid(&mut self, now: f64) {
+        let deadline=now + AVOID_MS;
+        self.avoid_at=Some(self.avoid_at.map_or(deadline,|old|old.min(deadline)));
+        self.avoid_tail=Some(deadline);
+    }
+    fn avoid_due(&mut self, now: f64) -> bool {
+        if !self.avoid_at.is_some_and(|deadline| now >= deadline) { return false; }
+        self.avoid_at=self.avoid_tail.filter(|tail| *tail > now);
+        if self.avoid_at.is_none() {self.avoid_tail=None;}
         true
     }
     fn delay(&self, now: f64) -> Option<f64> {
-        self.repeat.as_ref().map(|(_, deadline)| (deadline - now).max(1.))
+        [self.repeat.as_ref().map(|(_, deadline)| *deadline),self.avoid_at].into_iter().flatten()
+            .map(|deadline| (deadline-now).max(1.)).reduce(f64::min)
     }
 }
 
@@ -133,11 +147,14 @@ impl NativeApp for Panel {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
                 if input["args"]["nativeRepeat"] != true { self.repeat = None; }
-                let repeat=self.repeat_due(super::host::now_ms());
-                let effects=repeat.map_or_else(Vec::new,|key| {
-                    if self.send_native_key(&key) { vec![json!({"kind":"osk","action":"nativeTap"})] }
+                if input["args"]["nativeAvoid"] != true { self.avoid_at = None; self.avoid_tail = None; }
+                let now=super::host::now_ms();
+                let repeat=self.repeat_due(now);
+                let mut effects=repeat.map_or_else(Vec::new,|key| {
+                    if self.send_native_key(&key,now) { vec![json!({"kind":"osk","action":"nativeTap"})] }
                     else { vec![json!({"kind":"osk","action":"repeat","key":key})] }
                 });
+                if self.avoid_due(now) { effects.push(json!({"kind":"osk","action":"avoid","pending":self.avoid_at.is_some()})); }
                 if input["args"] == self.args && self.painted_down == self.down && !self.tree.is_null() {
                     return json!({"same":true,"effects":effects});
                 }
@@ -149,7 +166,7 @@ impl NativeApp for Panel {
             "down" => {
                 self.press(&input["key"],super::host::now_ms());
                 if self.args["nativeRepeat"] != true { self.repeat = None; }
-                let sent=input["key"]["repeat"]==true && self.send_native_key(&input["key"]);
+                let sent=input["key"]["repeat"]==true && self.send_native_key(&input["key"],super::host::now_ms());
                 let mut effects=vec![json!({"kind":"osk","action":"down","key":input["key"],"sentNative":sent})];
                 if sent { effects.push(json!({"kind":"osk","action":"nativeTap"})); }
                 json!({"effects":effects})
@@ -162,7 +179,7 @@ impl NativeApp for Panel {
             }
             "click" => {
                 let id=input["key"]["id"].as_str().unwrap_or("");
-                let sent=!id.is_empty() && self.armed==id && input["key"]["repeat"]!=true && self.send_native_key(&input["key"]);
+                let sent=!id.is_empty() && self.armed==id && input["key"]["repeat"]!=true && self.send_native_key(&input["key"],super::host::now_ms());
                 self.armed.clear();
                 let mut effects=vec![json!({"kind":"osk","action":"click","key":input["key"],"sentNative":sent})];
                 if sent { effects.push(json!({"kind":"osk","action":"nativeTap"})); }
@@ -176,6 +193,25 @@ impl NativeApp for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn caret_check_is_coalesced_without_delaying_repeat_or_starving_input() {
+        let mut panel=Panel::default();
+        panel.schedule_avoid(100.);
+        panel.schedule_avoid(140.);
+        assert_eq!(panel.delay(140.),Some(20.));
+        assert!(!panel.avoid_due(159.));
+        assert!(panel.avoid_due(160.));
+        assert!(!panel.avoid_due(160.));
+        assert_eq!(panel.delay(160.),Some(40.));
+        assert!(panel.avoid_due(200.),"the last tap gets its own settled check");
+        panel.press(&action("space",json!({"code":57}),true),200.);
+        panel.schedule_avoid(200.);
+        assert_eq!(panel.delay(200.),Some(60.));
+        assert!(panel.avoid_due(260.));
+        assert_eq!(panel.delay(260.),Some(360.));
+        assert!(panel.repeat_due(620.).is_some());
+        assert_eq!(panel.delay(620.),Some(70.));
+    }
     #[test]
     fn native_taps_accept_only_allowed_codes_levels_and_dead_key_followups() {
         assert_eq!(Panel::native_key(&action("key:0:0",json!({"code":27,"level":2,"after":57}),false)),Some((27,2,Some(57))));
