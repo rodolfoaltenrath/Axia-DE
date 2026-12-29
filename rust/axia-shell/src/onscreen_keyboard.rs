@@ -202,3 +202,102 @@ mod tests {
         assert_eq!(osk_chassis_portable(30), 0);
     }
 }
+
+#[cfg(test)]
+mod ffi_regression_tests {
+    use super::*;
+    use crate::keyboard::{self, KeyInfo};
+
+    #[test]
+    fn devices_tap_queue_and_real_xkb_labels_through_server_entry_points() {
+        const BITS: usize = c_ulong::BITS as usize;
+        let mut keys = [0 as c_ulong; 12];
+        let mut full = |clear: Option<usize>| {
+            keys.fill(0);
+            for code in 1..=83 { keys[code / BITS] |= (1 as c_ulong) << (code % BITS); }
+            if let Some(code) = clear { keys[code / BITS] &= !((1 as c_ulong) << (code % BITS)); }
+            keys
+        };
+        unsafe {
+            let all = full(None);
+            for name in [c"USB Keyboard".as_ptr(), c"".as_ptr(), std::ptr::null()] {
+                assert_eq!(osk_full_keyboard(all.as_ptr(), all.len(), name), 1);
+            }
+            assert_eq!(osk_full_keyboard(all.as_ptr(), all.len(), c"Yubico YubiKey OTP+FIDO+CCID".as_ptr()), 0);
+            for missing in [16, 42] {
+                let partial = full(Some(missing));
+                assert_eq!(osk_full_keyboard(partial.as_ptr(), partial.len(), c"incomplete".as_ptr()), 0);
+            }
+            let mut media = [0 as c_ulong; 12];
+            for code in [116, 115] { media[code / BITS] |= (1 as c_ulong) << (code % BITS); }
+            assert_eq!(osk_full_keyboard(media.as_ptr(), media.len(), c"Power Button".as_ptr()), 0);
+            assert_eq!(osk_full_keyboard(all.as_ptr(), 0, c"short".as_ptr()), 0);
+        }
+        for (bus, portable, typed, expected) in [(3,0,0,1),(5,0,0,1),(0x11,0,0,0),(0x11,0,1,1),(0x11,1,0,1)] {
+            assert_eq!(osk_keyboard_counts(bus, portable, typed), expected);
+        }
+        for chassis in [9,10,31] { assert_eq!(osk_chassis_portable(chassis), 1); }
+        for chassis in [0,1,3,30] { assert_eq!(osk_chassis_portable(chassis), 0); }
+        for code in [30,44,2,57,28,14,15,1,105,108,86,39] { assert_eq!(osk_key_allowed(code), 1, "{code}"); }
+        for code in [0,-1,125,126,29,97,56,100,42,54,59,88,99,116,111,164,272,100000] { assert_eq!(osk_key_allowed(code), 0, "{code}"); }
+        for (level, allowed) in [(0,1),(3,1),(4,0),(-1,0)] { assert_eq!(osk_level_valid(level), allowed); }
+        unsafe {
+            let mut tap = Tap::default();
+            osk_clear();
+            assert_eq!(osk_pop(&mut tap), 0);
+            assert_eq!(osk_push(125, 0), 0);
+            assert_eq!(osk_push(30, 4), 0);
+            assert_eq!(osk_pop(&mut tap), 0);
+            for i in 0..QUEUE_MAX { assert_eq!(osk_push(30 + (i % 3) as i32, 1), 1); }
+            assert_eq!(osk_push(30, 0), 0);
+            for i in 0..QUEUE_MAX {
+                assert_eq!(osk_pop(&mut tap), 1);
+                assert_eq!(tap, Tap { code: 30 + (i % 3) as i32, level: 1 });
+            }
+            assert_eq!(osk_pop(&mut tap), 0);
+            for _ in 0..QUEUE_MAX * 3 {
+                assert_eq!(osk_push(48, 0), 1);
+                assert_eq!(osk_pop(&mut tap), 1);
+                assert_eq!(tap, Tap { code: 48, level: 0 });
+            }
+            assert_eq!(osk_push(46, 0), 1);
+            osk_clear();
+            assert_eq!(osk_pop(&mut tap), 0);
+
+            // Match the former C fixture's optional dependency on installed XKB data.
+            if keyboard::kb_set(c"us".as_ptr(), c"".as_ptr()) != 0 || keyboard::kb_labels_begin() == 0 {
+                eprintln!("OSK XKB labels skipped: xkb-data unavailable");
+                return;
+            }
+            fn label(code: i32, level: i32) -> String {
+                let mut out = [0i8; 32];
+                unsafe { keyboard::kb_label(code, level, out.as_mut_ptr(), out.len()); }
+                unsafe { CStr::from_ptr(out.as_ptr()) }.to_str().unwrap().to_owned()
+            }
+            assert_eq!(label(30,0), "a");
+            assert_eq!(label(30,1), "A");
+            assert_eq!(label(3,1), "@");
+            assert_eq!(label(57,0), " ");
+            assert_eq!(label(28,0), "");
+            assert_eq!(label(30,9), "");
+            assert_eq!(keyboard::kb_has_altgr(), 0);
+            keyboard::kb_labels_end();
+            assert_eq!(keyboard::kb_set(c"latam".as_ptr(), c"".as_ptr()), 0);
+            assert_eq!(keyboard::kb_labels_begin(), 1);
+            assert_eq!(keyboard::kb_has_altgr(), 1);
+            assert_eq!(label(39,0), "ñ");
+            assert_eq!(label(26,0), "dead:´");
+            assert_eq!(label(16,2), "@");
+            keyboard::kb_labels_end();
+            assert_eq!(keyboard::kb_set(c"us,ara".as_ptr(), c"".as_ptr()), 0);
+            keyboard::kb_set_group(1);
+            assert_eq!(keyboard::kb_labels_begin(), 1);
+            assert_eq!(label(35,0), "ا");
+            keyboard::kb_labels_end();
+            let mut key = KeyInfo::default();
+            keyboard::kb_key(35, 1, &mut key);
+            assert_eq!((key.shift, key.altgr), (0,0));
+            keyboard::kb_key(35, 0, &mut key);
+        }
+    }
+}

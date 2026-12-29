@@ -288,6 +288,8 @@ Validation:
   below. Running `server/build/glass-renderer-test` passed all 128 frozen legacy-C
   pixel hashes, covering serial/threaded, cold/cached rendering. The frame
   pipeline's 61 C ABI checks and existing shortcut regressions still pass.
+  The OSK test target was later migrated to the Rust shell test suite and
+  `make -C server build/osk-ffi-test`; see `rust/axia-shell/src/onscreen_keyboard.rs`.
 - A temporary differential harness linked renamed baseline keyboard/OSK objects
   beside the Rust archive. All 1,508,278 comparisons passed: nine real
   layout/variant combinations, two group selections, randomized key/repeat/reset

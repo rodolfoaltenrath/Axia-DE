@@ -735,12 +735,11 @@ build/fsops-test: tests/fsops_test.c src/fsops.h
 build/tp-test: tests/tp_test.c src/tp/tp.h ../tests/touchpad-sim/gestures.c ../tests/touchpad-sim/gestures.h $(RUST_LIB)
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/tp_test.c ../tests/touchpad-sim/gestures.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
-# the on-screen keyboard: devices, allowed keys, the queue and XKB labels
-test: build/osk-test
-build/osk-test: tests/osk_test.c src/osk.h src/keyboard.h $(RUST_LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/osk_test.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm -lxkbcommon
-	./$@ || (rm -f $@; exit 1)
-
+# On-screen keyboard policy is covered by test-rust; also link its production ABI.
+test: build/osk-ffi-test
+build/osk-ffi-test: tests/osk_ffi_test.rs src/osk.h src/keyboard.h $(RUST_LIB)
+	$(RUSTC) --edition=2021 -C link-arg=-Wl,--allow-multiple-definition -o $@ $< -L native=$(abspath $(RUST_TARGET_DIR))/release -l xkbcommon
+	./$@ || { rm -f $@; exit 1; }
 build/ime-test: tests/ime_test.c src/ime.h src/keyboard.h $(RUST_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -std=c11 -o $@ tests/ime_test.c $(RUST_LIB) $(RUST_NATIVE_LIBS) -ldl -lpthread -lm
 build/bidi-test: tests/bidi_test.c src/ui/bidi.c src/ui/unicode.c $(HDR)
