@@ -1730,6 +1730,10 @@ impl Host {
     }
     /// Some(mount) when the event is this view's: JS then sees it on the mount node.
     pub fn pointer(&mut self, kind: &str, target: i32, x: f32, y: f32, button: i32) -> Option<i32> {
+        if kind == "move" {
+            let inside = self.owns(target);
+            if self.app.pointer_moved(inside) { self.sync(); }
+        }
         // A pointer press can move a custom editor's caret without changing the
         // host's field id. Discard the old composition before moving it, but
         // keep the hit target alive until the pointer event has been delivered.

@@ -11,11 +11,11 @@ fn rust_capture_rotation_matches_the_previous_adapter() {
     for mode in ["light","dark"] {
         let mut pixels = Vec::new();
         let mut screenshots = Vec::new();
-        for variant in ["native","old","custom","nativeapp","scheduled"] {
+        for variant in ["native","old","custom","nativeapp","scheduled","scheduled-old-inside"] {
             let mut image = None;
             let report=ui::run_ui_with_capture(repo,"dock_preview_capture",&DRIVER.replace("@VARIANT@",variant),mode,1000,
                 &format!("dock-preview-capture-{variant}.png"),|path|image=Some(image::open(path).unwrap()));
-            for flag in ["opened","hoverTiming","bothCaptured","refreshed","correctPath","quiet","resizeChanged","resizeRestored","unbound","rebound","fallbackResumed","nativeView","protectedHidden","restored","guardKept","closed","paging","pageReturn","insideHeld","leftClosed","focusClick","nativeActions","saved"] {
+            for flag in ["opened","hoverTiming","bothCaptured","refreshed","correctPath","quiet","resizeChanged","resizeRestored","unbound","rebound","fallbackResumed","nativeView","protectedHidden","restored","guardKept","closed","paging","pageReturn","nativeInside","insideHeld","insideFallback","leftClosed","focusClick","nativeActions","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
             let image=image.unwrap();
@@ -53,7 +53,9 @@ async function until(fn){for(let i=0;i<150&&!fn();i++)await sleep(20);return!!fn
 const capability=typeof lord.wm.previewCapture==='function';
 if('@VARIANT@'==='old'){lord.wm.previewCapture=undefined;lord.wm.previewHoverTake=undefined;}
 if('@VARIANT@'==='native')lord.wm.previewNativeSchedule=undefined;
-const scheduled='@VARIANT@'==='scheduled'||'@VARIANT@'==='nativeapp';
+if('@VARIANT@'==='scheduled-old-inside')lord.wm.previewNativeInside=undefined;
+const scheduled='@VARIANT@'==='scheduled'||'@VARIANT@'==='nativeapp'||'@VARIANT@'==='scheduled-old-inside';
+const nativeInsideSupported=scheduled&&'@VARIANT@'!=='scheduled-old-inside';
 let native=0,legacy=0,panel=null,mounts=0,pageOps=0,focusCalls=0,pollCount=0,hoverArms=0,pendingSchedules=0,lastPending=false;const capture=lord.wm.previewCapture,thumbnail=lord.wm.thumbnail,preview=lord.wm.preview,view=lord.wm.previewView,mount=lord.nativeViews.mount,take=lord.nativeViews.take;
 lord.nativeViews.take=(...args)=>{const effects=take(...args);for(const effect of effects||[])if(effect.kind==='dockPreview'&&effect.action==='nativeState'&&effect.state?.open)panel=effect.state;return effects;};
 lord.nativeViews.mount=(node,app,...args)=>{const handle=mount(node,app,...args);if(app==='shell:dock-preview'&&handle)mounts++;return handle;};
@@ -108,15 +110,20 @@ async function run(){
   if(paging){await sleep(100);px=panel.left+panel.width/2;py=panel.top+panel.height-14;click(px-42,py);pageReturn=await until(()=>panel?.page===0);}}
  const move=(x,y)=>{const target=lord.nativeViews.pointer('move',lord.nativeViews.hitTest(x,y),x,y,0);__lordEvent('move',target,x,y,0);globalThis.__lordNativeView();};
  await sleep(100);
- move(panel.left+20,panel.top+20);await sleep(50);setHovered(null);await sleep(100);const insidePolls=pollCount;
+ const beforeInside=pollCount;move(panel.left+20,panel.top+20);await sleep(50);const nativeInside=nativeInsideSupported?pollCount===beforeInside:pollCount>beforeInside;
+ setHovered(null);await sleep(100);const insidePolls=pollCount;
  await sleep(1250);const insideHeld=open&&(!scheduled||pollCount===insidePolls);
+ let insideFallback=true;
+ if(nativeInsideSupported){const beforeMounts=mounts;lord.wm.previewView=undefined;setSize(159);await sleep(550);insideFallback=open;
+  lord.wm.previewView=view;setSize(160);insideFallback=insideFallback&&await until(()=>mounts>beforeMounts);
+  move(panel.left+20,panel.top+20);await sleep(80);}
  const leftAt=lord.now();move(950,50);const leftClosed=await until(()=>!open)&&lord.now()-leftAt<800;
  setHovered({id:'app:notes'});const reopened=await until(()=>open&&panel?.cards?.length>1);let focusClick=false;
  const focus=wm.focus;wm.focus=id=>{focusCalls++;return focus(id);};
  if(reopened){await sleep(80);const [a,b]=panel.cards,target=b.id;click(panel.left+8+a.width+8+b.width/2,panel.top+8+30+b.imageHeight/2);
   focusClick=await until(()=>wm.focused()===target&&!open);}
  const nativeActions=('@VARIANT@'==='native'||scheduled)?pageOps===0&&focusCalls===0:pageOps===2&&focusCalls===1;
- console.log('dock_preview_capture-observation '+JSON.stringify({opened,hoverTiming,bothCaptured,refreshed,correctPath,quiet,resizeChanged,resizeRestored,unbound,rebound,fallbackResumed,nativeView,protectedHidden,restored,guardKept,closed,paging,pageReturn,insideHeld,leftClosed,focusClick,nativeActions,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy,mounts,pageOps,focusCalls,panel}));
+ console.log('dock_preview_capture-observation '+JSON.stringify({opened,hoverTiming,bothCaptured,refreshed,correctPath,quiet,resizeChanged,resizeRestored,unbound,rebound,fallbackResumed,nativeView,protectedHidden,restored,guardKept,closed,paging,pageReturn,nativeInside,insideHeld,insideFallback,leftClosed,focusClick,nativeActions,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy,mounts,pageOps,focusCalls,panel}));
 }
 setTimeout(()=>run().catch(error=>console.error('dock preview capture: '+(error.stack||error))),200);
 "#;

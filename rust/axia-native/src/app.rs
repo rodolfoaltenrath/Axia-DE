@@ -50,6 +50,9 @@ pub trait NativeApp {
         None
     }
     fn request(&mut self, input: &Value) -> Value;
+    /// Observe whether a pointer move is over this view, even after remounting.
+    /// Return true when the host should reconcile the app's state and deadline.
+    fn pointer_moved(&mut self, _inside: bool) -> bool { false }
     /// Whether the scene model consumes profile preferences. Only these views
     /// subscribe; presentation-only views do not wake for unrelated edits.
     fn uses_preferences(&self) -> bool { false }

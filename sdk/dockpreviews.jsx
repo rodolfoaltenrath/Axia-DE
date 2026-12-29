@@ -42,7 +42,8 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
       } catch (_) { /* Older hosts keep the compatibility selection. */ }
     }
     if (!mine) mine = p.all.filter((w) => dockIdOfWindow(w) === c.key && !w.pip).slice(-128).reverse();
-    const out = request({ op: op === 'activate' ? op : blocked ? 'dismiss' : op, id: c.id, key: hovered, hoverKey, inside: c.inside,
+    const out = request({ op: op === 'activate' ? op : blocked ? 'dismiss' : op, id: c.id, key: hovered, hoverKey,
+      inside: c.nativeScheduler && typeof lord.wm.previewNativeInside === 'function' ? null : c.inside,
       windows: mine.map((w) => {
         const node = w.protected ? 0 : wm.previewNode(w.id), surface = w.protected ? 0 : (w.args?.surface || 0);
         const [width, height] = lord.wm.previewSize?.(node, surface) || [w.w, w.h];
@@ -138,17 +139,18 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
       c.nativeScheduler=true; clearTimeout(c.timer); c.timer=0; c.deadline=0; sync();
     }
     else if (effect.action === 'schedulerStopped') {
-      const c=control.current; c.nativeScheduler=false; clearTimeout(c.timer); c.timer=0; c.deadline=0; sync();
+      const c=control.current; if(typeof lord.wm.previewNativeInside==='function')c.inside=!!request({op:'insideState',id:c.id})?.inside;
+      c.nativeScheduler=false; clearTimeout(c.timer); c.timer=0; c.deadline=0; sync();
     }
     else if (effect.action === 'nativeState') {
       const c=control.current, out=effect.state;
       const signature=out?.open ? JSON.stringify(out) : 'closed';
       if (signature!==c.signature) {c.signature=signature;c.state=out;setState(out);}
-      if (!out?.open) {c.nativeScheduler=false;clearTimeout(c.timer);c.timer=0;c.deadline=0;}
+      if (!out?.open) {c.inside=false;c.nativeScheduler=false;clearTimeout(c.timer);c.timer=0;c.deadline=0;}
     }
     else if (effect.action === 'nativeDismiss') {
       const c=control.current;
-      c.nativeScheduler=false; clearTimeout(c.timer); c.timer=0; c.deadline=0; c.signature='closed';
+      c.inside=false; c.nativeScheduler=false; clearTimeout(c.timer); c.timer=0; c.deadline=0; c.signature='closed';
       c.state={ open:false, pending:false }; setState(c.state);
     }
     return true;
@@ -157,8 +159,8 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
   const panel = !state?.open ? null : native ? h(Layer, { name:'popover' }, h(NativePreviewPanel, {
     manifest:NATIVE_PREVIEW, args:{ handle:control.current.id, state:{ ...state, cards:nativeCards },
       theme:{ text:theme.text, textDim:theme.textDim, hover:theme.hover }, glass:dockGlass(theme), closeLabel:t('shell.window.close'),
-      nativeScheduler:typeof lord.wm.previewNativeSchedule==='function' },
-    onStop:() => { const c=control.current; if (c.nativeScheduler) {c.nativeScheduler=false;clearTimeout(c.timer);c.timer=0;c.deadline=0;if(c.id&&c.state?.open)sync();} },
+      nativeScheduler:typeof lord.wm.previewNativeSchedule==='function', nativeInside:typeof lord.wm.previewNativeInside==='function' },
+    onStop:() => { const c=control.current; if (c.nativeScheduler) {if(typeof lord.wm.previewNativeInside==='function')c.inside=!!request({op:'insideState',id:c.id})?.inside;c.nativeScheduler=false;clearTimeout(c.timer);c.timer=0;c.deadline=0;if(c.id&&c.state?.open)sync();} },
     onEffect:onNativeEffect, style:{ position:'absolute', left:0, top:0, width:0, height:0 },
   })) : h(Layer, { name: 'popover' }, h(View, {
     onMouseEnter: () => inside(true), onMouseLeave: () => inside(false),

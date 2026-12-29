@@ -349,6 +349,20 @@ pub(crate) fn native_stop(handle:u32) {
 pub(crate) fn native_delay(handle:u32,now:f64) -> Option<f64> {
     STATES.with(|states| states.borrow().1.get(&handle).filter(|p|p.native_scheduler && p.open).map(|p|p.wait(now)))
 }
+/// The native panel owns its hover while it schedules its own lifetime.
+pub(crate) fn native_inside(handle:u32, inside:bool, now:f64) -> Option<bool> {
+    STATES.with(|states| {
+        let mut states=states.borrow_mut();
+        let preview=states.1.get_mut(&handle).filter(|p|p.native_scheduler && p.open)?;
+        let poll=preview.last_poll.as_ref()?;
+        if (poll["inside"]==true)==inside {return Some(false);}
+        let mut poll=poll.clone();
+        poll["inside"]=json!(inside);
+        let out=preview.update(&poll,now);
+        preview.remember(&poll,&out);
+        Some(true)
+    })
+}
 /// The deadline only wakes the adapter, which rechecks the current pointer and
 /// window bindings before opening. Never retain stale JS facts as an action.
 pub(crate) fn hover_tick(now:f64) {
@@ -436,12 +450,18 @@ fn request(v: Value, now: f64) -> Value {
                     s.hover_armed=armed;
                     s.hover_ready=false;
                     json!({"armed":armed})
+                } else if v["op"] == "insideState" {
+                    json!({"inside":s.last_poll.as_ref().is_some_and(|poll|poll["inside"]==true)})
                 } else if v["op"] == "image" {
                     s.bind_image(&v);
                     json!({})
                 } else {
                     s.hover_armed=false;
                     s.hover_ready=false;
+                    let mut v=v;
+                    if s.native_scheduler && v["inside"].is_null() {
+                        v["inside"]=json!(s.last_poll.as_ref().is_some_and(|poll|poll["inside"]==true));
+                    }
                     let out=s.update(&v, now);
                     s.remember(&v,&out);
                     out
@@ -536,6 +556,31 @@ pub extern "C" fn axia_dock_preview_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_panel_hover_survives_polls_and_transfers_to_the_legacy_host() {
+        axia_dock_preview_reset();
+        let id=request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
+        let mut input=json!({"op":"poll","id":id,"key":"app:notes","hoverKey":"app:notes","inside":false,
+            "aw":1000,"ah":700,"windows":[{"id":"notes#1","width":200,"height":100}]});
+        request(input.clone(),0.);request(input.clone(),200.);
+        assert!(native_start(id));
+        assert_eq!(native_inside(id,true,210.),Some(true));
+        assert_eq!(native_inside(id,true,211.),Some(false));
+        input["key"]=json!("");input["hoverKey"]=json!("");input["inside"]=Value::Null;
+        assert_eq!(request(input.clone(),220.)["open"],true);
+        assert_eq!(native_tick(id,1000.,false).unwrap().0["open"],true);
+        assert_eq!(request(json!({"op":"insideState","id":id}),1000.)["inside"],true);
+        native_stop(id);
+        assert_eq!(native_inside(id,false,1001.),None);
+        assert_eq!(request(json!({"op":"insideState","id":id}),1001.)["inside"],true);
+        input["inside"]=json!(true);
+        assert_eq!(request(input.clone(),1500.)["open"],true);
+        input["inside"]=json!(false);
+        assert_eq!(request(input.clone(),1501.)["open"],true);
+        assert_eq!(request(input,1802.)["open"],false);
+        assert_eq!(native_inside(id,true,1803.),None);
+        request(json!({"op":"close","id":id}),1804.);
+    }
     #[test]
     fn native_hover_deadlines_are_one_shot_and_cancel_stale_work() {
         axia_dock_preview_reset();

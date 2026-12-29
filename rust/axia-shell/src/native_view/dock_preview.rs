@@ -13,6 +13,7 @@ pub(super) struct DockPreview {
     windows_revision: u64,
     catalog_revision: u64,
     scheduling: bool,
+    native_inside: bool,
 }
 
 #[cfg(not(test))]
@@ -95,6 +96,10 @@ impl DockPreview {
 }
 
 impl NativeApp for DockPreview {
+    fn pointer_moved(&mut self, inside:bool)->bool {
+        self.scheduling && self.native_inside &&
+            crate::dock_preview::native_inside(self.handle,inside,super::host::now_ms())==Some(true)
+    }
     fn refresh_ms(&self)->Option<f64> {
         self.scheduling.then(||crate::dock_preview::native_delay(self.handle,super::host::now_ms())).flatten()
     }
@@ -107,6 +112,7 @@ impl NativeApp for DockPreview {
                     crate::dock_preview::native_stop(self.handle);self.scheduling=false;
                 }
                 self.handle=handle;
+                self.native_inside=input["args"]["nativeInside"]==true;
                 self.state=input["args"]["state"].clone();
                 if let Some(session)=self.session.as_ref().and_then(WeakSession::upgrade) {
                     self.windows_revision=session.reader().revision();
@@ -137,6 +143,8 @@ impl NativeApp for DockPreview {
             "focus" => self.focus(input["key"].as_str().unwrap_or("")).unwrap_or_else(||json!({"effects":[{"kind":"dockPreview","action":"focus","key":input["key"]}]})),
             "page" => self.page(input["key"]=="back").unwrap_or_else(||json!({"effects":[{"kind":"dockPreview","action":"page","key":input["key"]}]})),
             "close" if input["key"].is_null() => {crate::dock_preview::native_stop(self.handle);self.scheduling=false;json!({})},
+            "inside" if self.scheduling && self.native_inside &&
+                crate::dock_preview::native_inside(self.handle,input["key"]==true,super::host::now_ms()).is_some() => json!({}),
             "inside" | "close" => json!({"effects":[{"kind":"dockPreview","action":input["cmd"],"key":input["key"]}]}),
             _ => json!({}),
         }
@@ -153,6 +161,29 @@ mod tests {
         let result=serde_json::from_slice(unsafe { std::ffi::CStr::from_ptr(output).to_bytes() }).unwrap();
         unsafe { crate::dock_preview::axia_dock_preview_free(output); }
         result
+    }
+    #[test]
+    fn panel_pointer_stays_native_only_when_the_adapter_supports_it() {
+        crate::dock_preview::axia_dock_preview_reset();
+        let session=Session::default();
+        let now=super::super::host::now_ms();
+        let handle=preview_request(json!({"op":"create"}),now)["id"].as_u64().unwrap();
+        let poll=json!({"op":"poll","id":handle,"key":"app:notes","inside":false,"aw":1000,"ah":700,
+            "windows":[{"id":"notes#1","width":200,"height":100}]});
+        preview_request(poll.clone(),now-200.);
+        let state=preview_request(poll,now);
+        let mut view=DockPreview::with_session(&session);
+        view.request(&json!({"cmd":"sync","args":{"handle":handle,"state":state,"nativeScheduler":true,"nativeInside":true}}));
+        assert_eq!(view.request(&json!({"cmd":"inside","key":true})),json!({}));
+        assert_eq!(preview_request(json!({"op":"insideState","id":handle}),now)["inside"],true);
+        assert!(view.pointer_moved(false),"a first move outside after remount must update hover");
+        assert!(!view.pointer_moved(false),"unchanged pointer state must not reconcile");
+        assert!(view.pointer_moved(true));
+        assert_eq!(view.request(&json!({"cmd":"inside","key":false})),json!({}));
+        assert_eq!(preview_request(json!({"op":"insideState","id":handle}),now)["inside"],false);
+        view.native_inside=false;
+        assert_eq!(view.request(&json!({"cmd":"inside","key":true}))["effects"][0]["action"],"inside");
+        preview_request(json!({"op":"close","id":handle}),now);
     }
     #[test]
     fn native_focus_revalidates_the_session_and_publishes_the_model() {

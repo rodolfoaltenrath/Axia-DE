@@ -329,6 +329,7 @@ static const JSCFunctionListEntry wm_funcs[] = {
     JS_CFUNC_DEF("previewCapture", 1, f_preview_capture),
     JS_CFUNC_DEF("previewView", 0, f_preview_view),
     JS_CFUNC_DEF("previewNativeSchedule", 0, f_preview_view),
+    JS_CFUNC_DEF("previewNativeInside", 0, f_preview_view),
     JS_CFUNC_DEF("previewHoverTake", 0, f_preview_hover_take),
     JS_CFUNC_DEF("thumbnail", 5, f_thumbnail),
     JS_CFUNC_DEF("previewSize", 2, f_preview_size),
