@@ -240,10 +240,40 @@ fn plan_avoid(input: &Value) -> Value {
     json!({"dock": "bottom", "frameY": area_y, "frameH": fh.min(height)})
 }
 
+/// Reduce keyboard actions using the caller's current state. The adapter remains the
+/// observable store while the native model owns transitions and double-tap policy.
+fn transition(input: &Value) -> Result<Value, &'static str> {
+    let shift = input["shift"].as_i64().unwrap_or(0);
+    let page = input["page"].as_i64().unwrap_or(0);
+    let last = input["lastShift"].as_f64().unwrap_or(0.);
+    Ok(match input["event"].as_str().unwrap_or("") {
+        "shift" => {
+            let now = input["now"].as_f64().ok_or("invalid shift time")?;
+            let next = if shift == 2 { 0 } else if now - last < 400. { 2 } else if shift != 0 { 0 } else { 1 };
+            json!({"shift":next,"page":page,"lastShift":now})
+        }
+        "setShift" => json!({"shift":input["value"].as_i64().ok_or("invalid shift")?,"page":page,"lastShift":last}),
+        "page" => json!({"shift":0,"page":input["value"].as_i64().ok_or("invalid page")?,"lastShift":last}),
+        "key" => json!({"shift":if shift == 1 {0} else {shift},"page":page,"lastShift":last}),
+        _ => return Err("unknown osk transition"),
+    })
+}
+
+/// Amount by which the login column must rise above a visible keyboard.
+fn login_lift(input: &Value) -> Result<Value, &'static str> {
+    if input["visible"] != true { return Ok(json!(0)); }
+    let bottom = input["fieldBottom"].as_f64().ok_or("invalid field bottom")?;
+    let height = input["displayHeight"].as_f64().ok_or("invalid display height")?;
+    let keyboard = panel_size(height * 2., height)["height"].as_f64().unwrap();
+    Ok(json!((bottom + 20. - (height - keyboard)).max(0.)))
+}
+
 pub(super) fn request(input: &Value) -> Result<Value, &'static str> {
     let labels = &input["labels"];
     Ok(match input["cmd"].as_str().unwrap_or("") {
         "constants" => json!({"topGap": 30}),
+        "transition" => transition(input)?,
+        "loginLift" => login_lift(input)?,
         "fallbackLabels" => fallback_labels(),
         "keyFor" => key_for(labels, input["ch"].as_str().unwrap_or("")).unwrap_or(Value::Null),
         "letterRows" => letter_rows(labels, input["shift"].as_i64().unwrap_or(0)),

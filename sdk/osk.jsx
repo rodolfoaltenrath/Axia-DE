@@ -12,9 +12,9 @@ import { shellTokens, useTheme } from './theme.js';
 import { t as tr } from './i18n.js';
 import { keyboard } from './keyboard.js';
 import { osk, oskState } from './osk.js';
-import { KEY, TOP_GAP, letterRows, panelSize, punctuation, symbolRows } from './oskmodel.js';
+import { KEY, TOP_GAP, letterRows, loginLift, panelSize, punctuation, symbolRows } from './oskmodel.js';
 
-const HOLD_MS = 420, REPEAT_MS = 70, CAPS_MS = 400;
+const HOLD_MS = 420, REPEAT_MS = 70;
 
 // A small keyboard, drawn (it doesn't depend on a font having ⌨).
 export function OskIcon({ color, size = 16 }) {
@@ -74,10 +74,7 @@ export function OskPanel() {
   const rows = onLetters ? letterRows(st.labels, st.shift) : symbolRows(st.labels, st.page);
   const [comma, dot] = punctuation(st.labels);
   const pressShift = () => {
-    const now = lord.now();
-    const caps = now - lastShift.current < CAPS_MS;
-    lastShift.current = now;
-    osk.setShift(st.shift === 2 ? 0 : caps ? 2 : st.shift ? 0 : 1);
+    lastShift.current = osk.shift(lastShift.current, lord.now());
   };
   const shiftKey = onLetters
     ? <Key {...K} flex={1.45} tone={st.shift ? 'accent' : 'side'} label={st.shift === 2 ? '⇪' : '⇧'} onPress={pressShift} />
@@ -121,6 +118,5 @@ export function OskStatus({ color, height }) {
 // The greeter asks how much its column must rise so the password stays above the keyboard.
 export function oskLift(fieldBottom, displayHeight) {
   const st = oskState.get();
-  if (!st.visible) return 0;
-  return Math.max(0, fieldBottom + 20 - (displayHeight - panelSize({ w: displayHeight * 2, h: displayHeight }).height));
+  return st.visible ? loginLift(true, fieldBottom, displayHeight) : 0;
 }

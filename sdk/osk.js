@@ -16,7 +16,7 @@ import { keyboard } from './keyboard.js';
 import { wm, windows, workAreaOf, windowChrome, appIdOf, appMenus } from './windows.js';
 import { shellLayers } from './layers.js';
 import { onTextField, textFieldActive, textFieldCaret } from './textfocus.js';
-import { TOP_GAP, caretOnScreen, fallbackLabels, panelSize, planAvoid } from './oskmodel.js';
+import { TOP_GAP, caretOnScreen, fallbackLabels, keyboardTransition, panelSize, planAvoid } from './oskmodel.js';
 
 const CLOSED = { visible: false, dock: 'bottom', page: 0, shift: 0, box: null };
 export const oskState = createStore({ ...CLOSED, hasKeyboard: true, labels: null });
@@ -128,14 +128,20 @@ export const osk = {
   show,
   hide: close,
   toggle() { if (oskState.get().visible) osk.hide(); else osk.show(); },
-  setPage: (page) => oskState.set((s) => ({ ...s, page, shift: 0 })),
-  setShift: (shift) => oskState.set((s) => ({ ...s, shift })),
+  setPage: (page) => oskState.set((s) => { const next = keyboardTransition(s, 'page', page); return { ...s, page: next.page, shift: next.shift }; }),
+  setShift: (shift) => oskState.set((s) => ({ ...s, shift: keyboardTransition(s, 'setShift', shift).shift })),
+  shift(lastShift, now) {
+    const next = keyboardTransition({ ...oskState.get(), lastShift }, 'shift', undefined, now);
+    oskState.set((s) => ({ ...s, page: next.page, shift: next.shift }));
+    return next.lastShift;
+  },
   // A key of the panel. Shift for one key lets go after it; a level comes from the layout.
   press(k) {
     if (!native()) return;
     lord.input.tap(k.code, k.level || 0);
     if (k.after) lord.input.tap(k.after, 0);
-    if (oskState.get().shift === 1) oskState.set((s) => ({ ...s, shift: 0 }));
+    const next = keyboardTransition(oskState.get(), 'key');
+    if (next.shift !== oskState.get().shift) oskState.set((s) => ({ ...s, shift: next.shift }));
     setTimeout(avoid, 60);                 // the caret may have moved to another line
   },
   nextLayout() { keyboard.next(); setTimeout(refreshLabels, 0); },

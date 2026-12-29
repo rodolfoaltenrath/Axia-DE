@@ -100,3 +100,23 @@ fn placement_handles_window_limits_refusals_and_stale_field_hints() {
     assert_eq!(caret_on_screen(&json!({"y":-1,"h":34,"fw":880,"fh":700}), &full, 0.), Value::Null);
     assert_eq!(caret_on_screen(&hint, &Value::Null, 0.), Value::Null);
 }
+
+#[test]
+fn shift_pages_and_login_lift_follow_the_existing_keyboard_policy() {
+    let run = |shift, page, last, event, value, now| transition(&json!({
+        "shift":shift,"page":page,"lastShift":last,"event":event,"value":value,"now":now
+    })).unwrap();
+    assert_eq!(run(0,0,0,"shift",Value::Null,500), json!({"shift":1,"page":0,"lastShift":500.}));
+    assert_eq!(run(1,0,500,"shift",Value::Null,899), json!({"shift":2,"page":0,"lastShift":899.}));
+    assert_eq!(run(1,0,500,"shift",Value::Null,900), json!({"shift":0,"page":0,"lastShift":900.}));
+    assert_eq!(run(2,0,500,"shift",Value::Null,600)["shift"], 0);
+    assert_eq!(run(1,0,500,"key",Value::Null,0)["shift"], 0);
+    assert_eq!(run(2,0,500,"key",Value::Null,0)["shift"], 2);
+    assert_eq!(run(2,0,500,"page",json!(1),0), json!({"shift":0,"page":1,"lastShift":500.}));
+    assert_eq!(run(0,1,500,"setShift",json!(2),0)["shift"], 2);
+    assert!(transition(&json!({"event":"shift"})).is_err());
+    assert!(transition(&json!({"event":"unknown"})).is_err());
+    assert_eq!(login_lift(&json!({"visible":false})).unwrap(), json!(0));
+    assert_eq!(login_lift(&json!({"visible":true,"fieldBottom":600,"displayHeight":800})).unwrap(), json!(140.));
+    assert_eq!(login_lift(&json!({"visible":true,"fieldBottom":300,"displayHeight":800})).unwrap(), json!(0.));
+}

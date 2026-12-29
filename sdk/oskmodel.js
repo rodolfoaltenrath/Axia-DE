@@ -75,3 +75,7 @@ export function planAvoid({ caret, frame, area, top, panelBottom = 0, minHeight 
   if (r.frameY !== undefined) out.frame = { ...frame, y: r.frameY, ...(r.frameH !== undefined ? { h: r.frameH } : null) };
   return out;
 }
+
+// Keyboard action policy is shared with the native model; the caller owns the store.
+export const keyboardTransition = (state, event, value, now) => request('transition', { shift: state.shift, page: state.page, lastShift: state.lastShift, event, value, now });
+export const loginLift = (visible, fieldBottom, displayHeight) => request('loginLift', { visible, fieldBottom, displayHeight });
