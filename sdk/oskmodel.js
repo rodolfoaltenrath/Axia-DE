@@ -1,4 +1,4 @@
-// oskmodel.js — the on-screen keyboard's logic with nothing on screen (server/tests/osk_model_test.mjs).
+// oskmodel.js — the on-screen keyboard's logic with nothing on screen (rust/axia-shell/src/launcher/osk_model_tests.rs).
 // The logic is Rust (rust/axia-shell/src/launcher/osk_model.rs, reached through the launcher bridge);
 // this adapter keeps the public API and the order of the fields of the objects it returns.
 //

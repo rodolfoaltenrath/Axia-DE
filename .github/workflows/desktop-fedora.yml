@@ -132,6 +132,9 @@ jobs:
         env:
           AXIA_DOCK_OUTPUT: ${{ runner.temp }}/axia-dock
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test dock_runtime --test dock_preview_selection_runtime --test dock_preview_capture_runtime -- --ignored --nocapture
+      - name: On-screen keyboard SDK compatibility
+        if: matrix.gpu == 1
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test osk_model_runtime -- --ignored --nocapture
       - name: Rust native settings ownership and captures
         if: matrix.gpu == 1
         env:

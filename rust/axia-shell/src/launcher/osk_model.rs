@@ -313,3 +313,7 @@ mod tests {
         assert_eq!(caret_on_screen(&hint, &Value::Null, 0.), Value::Null);
     }
 }
+
+#[cfg(test)]
+#[path = "osk_model_tests.rs"]
+mod compatibility_tests;
