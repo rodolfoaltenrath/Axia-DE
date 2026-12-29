@@ -192,6 +192,12 @@ extern int axia_dock_preview_candidate(uint32_t, uint32_t, AxiaPreviewCapture *,
 extern void axia_dock_preview_captured(uint32_t, uint32_t);
 extern uint32_t axia_dock_preview_hover_take(void);
 extern uint32_t axia_dock_preview_outside(double, double);
+extern uint32_t axia_dock_preview_escape(void);
+static JSValue f_preview_escape(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+    (void)self;(void)argc;(void)argv;JSValue out=JS_NewArray(c);
+    for(uint32_t i=0,id;i<8 && (id=axia_dock_preview_escape());i++) JS_SetPropertyUint32(c,out,i,JS_NewUint32(c,id));
+    return out;
+}
 static JSValue f_preview_outside(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
     (void)self;double x=0,y=0;
     if(argc<2 || JS_ToFloat64(c,&x,argv[0]) || JS_ToFloat64(c,&y,argv[1])) return JS_EXCEPTION;
@@ -339,6 +345,7 @@ static const JSCFunctionListEntry wm_funcs[] = {
     JS_CFUNC_DEF("previewNativeSchedule", 0, f_preview_view),
     JS_CFUNC_DEF("previewNativeInside", 0, f_preview_view),
     JS_CFUNC_DEF("previewOutside", 2, f_preview_outside),
+    JS_CFUNC_DEF("previewEscape", 0, f_preview_escape),
     JS_CFUNC_DEF("previewHoverTake", 0, f_preview_hover_take),
     JS_CFUNC_DEF("thumbnail", 5, f_thumbnail),
     JS_CFUNC_DEF("previewSize", 2, f_preview_size),

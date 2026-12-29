@@ -124,7 +124,7 @@ impl NativeApp for DockPreview {
                     self.scheduling=true;
                     effects.push(json!({"kind":"dockPreview","action":"scheduler"}));
                 }
-                if self.scheduling {crate::dock_preview::native_outside_enabled(handle,input["args"]["nativeOutside"]==true);}
+                if self.scheduling {crate::dock_preview::native_dismiss_enabled(handle,input["args"]["nativeOutside"]==true,input["args"]["nativeEscape"]==true);}
                 if self.scheduling {
                     if let Some((state,stale))=crate::dock_preview::native_tick(handle,super::host::now_ms(),fullscreen()) {
                         if stale {effects.push(json!({"kind":"dockPreview","action":"refresh"}));}

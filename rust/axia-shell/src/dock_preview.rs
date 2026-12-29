@@ -53,6 +53,7 @@ struct Preview {
     hover_armed: bool,
     hover_ready: bool,
     native_outside: bool,
+    native_escape: bool,
     bounds: Option<(f64,f64,f64,f64)>,
 }
 impl Preview {
@@ -352,10 +353,21 @@ pub(crate) fn native_stop(handle:u32) {
         if let Some(preview)=states.borrow_mut().1.get_mut(&handle) {preview.native_scheduler=false;preview.sources.clear();}
     });
 }
-pub(crate) fn native_outside_enabled(handle:u32, enabled:bool) {
+pub(crate) fn native_dismiss_enabled(handle:u32, outside:bool, escape:bool) {
     STATES.with(|states| if let Some(preview)=states.borrow_mut().1.get_mut(&handle) {
-        preview.native_outside=enabled && preview.native_scheduler;
+        preview.native_outside=outside && preview.native_scheduler;
+        preview.native_escape=escape && preview.native_scheduler;
     });
+}
+/// Dismiss one eligible panel without consuming Escape for other listeners.
+#[no_mangle]
+pub extern "C" fn axia_dock_preview_escape()->u32 {
+    STATES.with(|states| {
+        let mut states=states.borrow_mut();
+        let Some((&id,preview))=states.1.iter_mut().find(|(_,p)|p.open && p.native_scheduler && p.native_escape) else {return 0;};
+        preview.clear_interaction();
+        id
+    })
 }
 /// A press is outside the displayed rectangle, including its exclusive right
 /// and bottom edges. Return one dismissed handle; the caller drains all eight.
@@ -581,6 +593,24 @@ pub extern "C" fn axia_dock_preview_finish(
 mod tests {
     use super::*;
     #[test]
+    fn native_escape_only_dismisses_opted_in_live_panels() {
+        axia_dock_preview_reset();
+        let first=request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
+        let second=request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
+        let input=json!({"op":"poll","id":first,"key":"app:notes","aw":1000,"ah":700,
+            "windows":[{"id":"notes#1","width":200,"height":100}]});
+        let mut other=input.clone();other["id"]=json!(second);
+        for poll in [&input,&other] {request(poll.clone(),0.);request(poll.clone(),200.);}
+        assert!(native_start(first));assert!(native_start(second));
+        native_dismiss_enabled(first,true,false);native_dismiss_enabled(second,false,true);
+        assert_eq!(axia_dock_preview_escape(),second);
+        assert_eq!(axia_dock_preview_escape(),0,"older adapters retain their Escape listener");
+        native_dismiss_enabled(first,true,true);native_stop(first);
+        assert_eq!(axia_dock_preview_escape(),0,"an unmounted host cannot dismiss");
+        request(json!({"op":"close","id":first}),201.);
+        request(json!({"op":"close","id":second}),201.);
+    }
+    #[test]
     fn native_outside_respects_displayed_bounds_capability_and_lifetime() {
         axia_dock_preview_reset();
         let id=request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
@@ -591,14 +621,14 @@ mod tests {
             state["width"].as_f64().unwrap(),state["height"].as_f64().unwrap());
         assert!(native_start(id));
         assert_eq!(axia_dock_preview_outside(x-1.,y),0,"older adapters retain their listener");
-        native_outside_enabled(id,true);
+        native_dismiss_enabled(id,true,false);
         assert_eq!(axia_dock_preview_outside(x,y),0,"top-left is inside");
         assert_eq!(axia_dock_preview_outside(x+w-0.01,y+h-0.01),0,"bottom-right interior is inside");
         assert_eq!(axia_dock_preview_outside(f64::NAN,y),0);
         assert_eq!(axia_dock_preview_outside(x+w,y),id,"the right edge is outside");
         assert_eq!(axia_dock_preview_outside(x+w,y),0,"a click dismisses each preview only once");
         request(input.clone(),300.);request(input,500.);assert!(native_start(id));
-        native_outside_enabled(id,true);native_stop(id);
+        native_dismiss_enabled(id,true,false);native_stop(id);
         assert_eq!(axia_dock_preview_outside(x,y+h),0,"unmounted native hosts cannot dismiss");
         request(json!({"op":"close","id":id}),501.);
     }

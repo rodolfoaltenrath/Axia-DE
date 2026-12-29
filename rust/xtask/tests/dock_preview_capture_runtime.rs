@@ -11,11 +11,11 @@ fn rust_capture_rotation_matches_the_previous_adapter() {
     for mode in ["light","dark"] {
         let mut pixels = Vec::new();
         let mut screenshots = Vec::new();
-        for variant in ["native","old","custom","nativeapp","scheduled","scheduled-old-inside","scheduled-old-outside"] {
+        for variant in ["native","old","custom","nativeapp","scheduled","scheduled-old-inside","scheduled-old-outside","scheduled-old-escape"] {
             let mut image = None;
             let report=ui::run_ui_with_capture(repo,"dock_preview_capture",&DRIVER.replace("@VARIANT@",variant),mode,1000,
                 &format!("dock-preview-capture-{variant}.png"),|path|image=Some(image::open(path).unwrap()));
-            for flag in ["opened","hoverTiming","bothCaptured","refreshed","correctPath","quiet","resizeChanged","resizeRestored","unbound","rebound","fallbackResumed","nativeView","protectedHidden","restored","guardKept","closed","paging","pageReturn","nativeInside","insideHeld","insideFallback","leftClosed","focusClick","outsideClick","nativeActions","saved"] {
+            for flag in ["opened","hoverTiming","bothCaptured","refreshed","correctPath","quiet","resizeChanged","resizeRestored","unbound","rebound","fallbackResumed","nativeView","protectedHidden","restored","guardKept","closed","paging","pageReturn","nativeInside","insideHeld","insideFallback","leftClosed","focusClick","outsideClick","escapeKey","nativeActions","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
             let image=image.unwrap();
@@ -40,7 +40,7 @@ fn rust_capture_rotation_matches_the_previous_adapter() {
 
 const DRIVER:&str=r#"
 import {createElement as h,useState} from 'react';
-import {render,View} from '@lordos/runtime';
+import {render,View,addListener,setKeyFilter} from '@lordos/runtime';
 import {configureWindows,wm} from '@ROOT@/sdk/windows.js';
 import {useDockPreviews} from '@ROOT@/sdk/dockpreviews.jsx';
 import {settings} from '@ROOT@/sdk/settings.js';
@@ -55,9 +55,11 @@ if('@VARIANT@'==='old'){lord.wm.previewCapture=undefined;lord.wm.previewHoverTak
 if('@VARIANT@'==='native')lord.wm.previewNativeSchedule=undefined;
 if('@VARIANT@'==='scheduled-old-inside')lord.wm.previewNativeInside=undefined;
 if('@VARIANT@'==='scheduled-old-outside')lord.wm.previewOutside=undefined;
-const scheduled=['scheduled','nativeapp','scheduled-old-inside','scheduled-old-outside'].includes('@VARIANT@');
+if('@VARIANT@'==='scheduled-old-escape')lord.wm.previewEscape=undefined;
+const scheduled=['scheduled','nativeapp','scheduled-old-inside','scheduled-old-outside','scheduled-old-escape'].includes('@VARIANT@');
 const nativeInsideSupported=scheduled&&'@VARIANT@'!=='scheduled-old-inside';
 const nativeOutsideSupported=scheduled&&'@VARIANT@'!=='scheduled-old-outside';
+const nativeEscapeSupported=scheduled&&'@VARIANT@'!=='scheduled-old-escape';
 let native=0,legacy=0,panel=null,mounts=0,pageOps=0,focusCalls=0,pollCount=0,dismissOps=0,hoverArms=0,pendingSchedules=0,lastPending=false;const capture=lord.wm.previewCapture,thumbnail=lord.wm.thumbnail,preview=lord.wm.preview,view=lord.wm.previewView,mount=lord.nativeViews.mount,take=lord.nativeViews.take;
 lord.nativeViews.take=(...args)=>{const effects=take(...args);for(const effect of effects||[])if(effect.kind==='dockPreview'&&effect.action==='nativeState'&&effect.state?.open)panel=effect.state;return effects;};
 lord.nativeViews.mount=(node,app,...args)=>{const handle=mount(node,app,...args);if(app==='shell:dock-preview'&&handle)mounts++;return handle;};
@@ -130,8 +132,14 @@ async function run(){
  click(960,45);await sleep(40);const keptFocus=open;
  const beforeDismiss=dismissOps;click(800,50);const outsideClosed=await until(()=>!open);
  const outsideClick=outsideOpen&&insideClick&&keptFocus&&outsideClosed&&(nativeOutsideSupported?dismissOps===beforeDismiss:dismissOps>beforeDismiss);
+ setHovered(null);await sleep(50);setHovered({id:'app:notes'});const escapeOpen=await until(()=>open);await sleep(100);
+ let keyListeners=0;const offKey=addListener('keydown',e=>{if(e.key==='Escape')keyListeners++;});
+ setKeyFilter(()=>true);__lordKey(1,1,'Escape','','Escape',0);await sleep(40);const filtered=open&&keyListeners===0;setKeyFilter(null);
+ __lordKey(1,0,'Escape','','Escape',0);await sleep(40);const released=open;
+ const beforeEscape=dismissOps;__lordKey(1,1,'Escape','','Escape',0);const escapeClosed=await until(()=>!open);offKey();
+ const escapeKey=escapeOpen&&filtered&&released&&escapeClosed&&keyListeners===1&&(nativeEscapeSupported?dismissOps===beforeEscape:dismissOps>beforeEscape);
  const nativeActions=('@VARIANT@'==='native'||scheduled)?pageOps===0&&focusCalls===0:pageOps===2&&focusCalls===1;
- console.log('dock_preview_capture-observation '+JSON.stringify({opened,hoverTiming,bothCaptured,refreshed,correctPath,quiet,resizeChanged,resizeRestored,unbound,rebound,fallbackResumed,nativeView,protectedHidden,restored,guardKept,closed,paging,pageReturn,nativeInside,insideHeld,insideFallback,leftClosed,focusClick,outsideClick,nativeActions,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy,mounts,pageOps,focusCalls,panel}));
+ console.log('dock_preview_capture-observation '+JSON.stringify({opened,hoverTiming,bothCaptured,refreshed,correctPath,quiet,resizeChanged,resizeRestored,unbound,rebound,fallbackResumed,nativeView,protectedHidden,restored,guardKept,closed,paging,pageReturn,nativeInside,insideHeld,insideFallback,leftClosed,focusClick,outsideClick,escapeKey,nativeActions,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy,mounts,pageOps,focusCalls,panel}));
 }
 setTimeout(()=>run().catch(error=>console.error('dock preview capture: '+(error.stack||error))),200);
 "#;
