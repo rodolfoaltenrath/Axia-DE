@@ -1386,6 +1386,53 @@ impl Session {
     }
     pub fn reader(&self) -> Reader<WindowState> { self.core.state.reader() }
 
+    /// Decide and apply keyboard avoidance using the current window model. Theme
+    /// display areas, chrome and local caret still come from the session adapter.
+    fn osk_place(&mut self, facts_value: &Value, input: &Value) -> Result<Value, String> {
+        if input["cmd"]=="capabilities" { return Ok(json!({"result":{"supported":true}})); }
+        let facts=Facts::from_value(facts_value);
+        if facts.main().is_none() { return Ok(json!({"result":{"unsupported":true}})); }
+        let focused=self.reader().read().focused_window().map(str::to_owned);
+        let target=if input["shellKeyboard"]==true { None } else { focused.as_deref() };
+        let mut reply=self.osk_lift(facts_value,&json!({"cmd":"reconcile","window":target,"localActive":input["localActive"]}))?;
+        let owned=reply["result"].clone();
+        let cleared=self.core.osk_fields.borrow_mut().request(&json!({"cmd":"focus","focused":focused}))?["cleared"].as_u64().unwrap_or(0);
+        let remote=self.core.osk_fields.borrow_mut().request(&json!({"cmd":"status"}))?["remote"].clone();
+        let reader=self.reader(); let state=reader.read();
+        let window=target.and_then(|id|state.window(id));
+        let frame=window.as_ref().map(|window| {
+            let frame=window.frame();
+            if window.maximized() { facts.work(facts.display_for(frame)).unwrap_or(frame) } else {frame}
+        });
+        let display=frame.and_then(|frame|facts.display_for(frame)).or_else(||facts.main()).unwrap();
+        let bounds=facts.displays[display].b;
+        let area=frame.map(|_|facts.displays[display].work.to_value());
+        let id=window.as_ref().map(|window|window.id().to_owned());
+        let menu=id.as_ref().is_some_and(|id|input["menuWindows"].as_array().is_some_and(|ids|ids.iter().any(|value|value.as_str()==Some(id))));
+        let content_top=window.as_ref().map_or(0.,|window| {
+            if truthy(&window.args()["csd"]) {0.} else {
+                input["chrome"]["h"].as_f64().unwrap_or(0.) + if menu {input["chrome"]["menu"].as_f64().unwrap_or(0.)} else {0.}
+            }
+        });
+        let plan=crate::launcher::osk_model::avoid_placement(&json!({"box":bounds.to_value(),"frame":frame.map(Rect::to_value),
+            "area":area,"remote":remote,"caret":input["caret"],"contentTop":content_top,
+            "fieldActive":input["localActive"]==true || remote.is_object(),"windowId":id,
+            "lifted":owned["window"],"liftAsked":owned["asked"]})).map_err(str::to_owned)?;
+        drop(state);
+        let mut moved=false;
+        if let (Some(id),Some(frame),Some(y))=(id,frame,plan["frameY"].as_f64()) {
+            let desired=Rect {y,h:plan["frameH"].as_f64().unwrap_or(frame.h),..frame};
+            let applied=self.osk_lift(facts_value,&json!({"cmd":"apply","window":id,"frame":frame.to_value(),"desired":desired.to_value()}))?;
+            moved=applied["result"]["moved"]==true;
+            if applied["state"].is_object() {
+                if reply["state"].is_object() { reply=self.call("resync",&[facts_value.clone()])?; }
+                else { reply=applied; }
+            }
+        }
+        reply["result"]=json!({"dock":plan["dock"],"box":bounds.to_value(),"moved":moved,"cleared":cleared});
+        Ok(reply)
+    }
+
     fn osk_lift(&mut self, facts_value: &Value, input: &Value) -> Result<Value, String> {
         let command=input["cmd"].as_str().unwrap_or("");
         if command=="state" {
@@ -1435,6 +1482,7 @@ impl Session {
     }
 
     pub fn call(&mut self, op: &str, args: &[Value]) -> Result<Value, String> {
+        if op == "oskPlaceNative" { return self.osk_place(args.first().unwrap_or(&Value::Null),args.get(1).unwrap_or(&Value::Null)); }
         if op == "oskLiftNative" { return self.osk_lift(args.first().unwrap_or(&Value::Null),args.get(1).unwrap_or(&Value::Null)); }
         if op == "oskFieldsNative" {
             let mut input=args.get(1).cloned().filter(Value::is_object).ok_or("invalid keyboard field request")?;

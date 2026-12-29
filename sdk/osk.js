@@ -27,6 +27,7 @@ const hasKeyboard = () => (native() ? lord.input.hasKeyboard() : true);
 let lifted = null;          // the window moved out of the way
 let liftAsked = 0;          // the height it was asked for: an app with a minimum size may keep its own
 let nativeLift;
+let nativePlace;
 let replanTimer = 0;
 let nativeReplan = null, nativeReplanPending = 0, nativeReplanSequence = 0, replanDeadline = 0;
 let nativeCheck = null, checkSequence = 0;
@@ -113,10 +114,34 @@ function boxFor(w) {
   return { x: d.x, y: d.y, w: d.w, h: d.h };
 }
 
+function sessionPlacement() {
+  if (nativePlace === undefined) {
+    try { nativePlace=!!JSON.parse(lord.windowList.call('oskPlaceNative', JSON.stringify([{}, {cmd:'capabilities'}])))?.result?.supported; }
+    catch (_) { nativePlace=false; }
+  }
+  if (!nativePlace) return null;
+  const displays=(screen.displays || []).map(d=>({id:d.id,x:d.x,y:d.y,w:d.w,h:d.h,main:!!d.main,work:workAreaOf(d)}));
+  const menus=appMenus.get(), menuWindows=Object.keys(menus).filter(id=>menus[id]?.length);
+  const localActive=textFieldActive();
+  const reply=JSON.parse(lord.windowList.call('oskPlaceNative',JSON.stringify([{displays},
+    {shellKeyboard:shellHasKeyboard(),localActive,caret:localActive ? textFieldCaret() : null,chrome:windowChrome(),menuWindows}])));
+  if (reply.state) applyNativeWindowState(reply);
+  return reply.result?.unsupported ? null : reply.result;
+}
+
 // Keeps the field in view: the window moves or shrinks, or if there is no window the keyboard goes to
 // the top of the display. The login screen moves its own column instead (themes/greeter).
 function avoid() {
   if (!oskState.get().visible || !shellLayers()) return;
+  const placement=sessionPlacement();
+  if (placement) {
+    if (placement.moved) scheduleCheck(400);
+    if (oskState.get().visible) for (let i=0; i<placement.cleared; i++) scheduleCheck(40);
+    const current=oskState.get(), box=placement.box;
+    if (placement.dock !== current.dock || !current.box || ['x','y','w','h'].some(k=>current.box[k] !== box[k]))
+      oskState.set((s)=>({ ...s, dock:placement.dock, box }));
+    return;
+  }
   const w = fieldWindow();
   const owned=windowLift({cmd:'reconcile',window:w?.id,localActive:textFieldActive()});
   if (!owned && lifted && lifted !== w?.id) dropLift();

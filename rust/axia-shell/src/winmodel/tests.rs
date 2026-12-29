@@ -416,6 +416,63 @@ fn keyboard_lift_validates_current_window_restores_and_respects_user_moves() {
     op(&mut s,"focus",json!(["a"]));
     assert_eq!(call(&mut s,apply("b",original.clone(),original))["result"]["stale"],true);
 }
+
+#[test]
+fn session_keyboard_placement_applies_both_window_changes_and_shell_focus() {
+    let mut s=session(json!([
+        {"id":"a","desktop":1,"x":100,"y":200,"w":600,"h":500},
+        {"id":"b","desktop":1,"x":200,"y":150,"w":400,"h":400}
+    ]),json!([1]),1);
+    let place=|s:&mut Session,shell:bool|s.call("oskPlaceNative",&[facts(),json!({
+        "localActive":true,"caret":{"y":690,"h":20},"shellKeyboard":shell,"chrome":{"h":0},"menuWindows":[]
+    })]).unwrap();
+    let first=place(&mut s,false);
+    assert_eq!(first["result"]["moved"],true);
+    assert_eq!(first["result"]["box"],json!({"x":0,"y":0,"w":1280,"h":800}));
+    assert_eq!(window(&mut s,"b")["oskFrame"]["y"],150);
+    op(&mut s,"focus",json!(["a"]));
+    let second=place(&mut s,false);
+    assert_eq!(second["result"]["moved"],true);
+    assert_eq!(window(&mut s,"b")["y"],150);
+    assert_eq!(window(&mut s,"a")["oskFrame"]["y"],200);
+    let changed=second["state"]["windows"].as_array().unwrap();
+    assert!(changed.iter().any(|entry|entry["id"]=="a" && entry["w"].is_object()));
+    assert!(changed.iter().any(|entry|entry["id"]=="b" && entry["w"].is_object()));
+    let overlay=place(&mut s,true);
+    assert_eq!(overlay["result"]["dock"],"top");
+    assert_eq!(window(&mut s,"a")["y"],200);
+    assert!(window(&mut s,"a")["oskFrame"].is_null());
+}
+
+#[test]
+fn session_keyboard_placement_accounts_for_remote_caret_and_menu_chrome() {
+    let make=|csd|session(json!([
+        {"id":"a","desktop":1,"x":100,"y":200,"w":600,"h":500,"args":{"csd":csd}}
+    ]),json!([1]),1);
+    for (csd,expected) in [(false,188),(true,200)] {
+        let mut s=make(csd);
+        s.call("oskFieldsNative",&[facts(),json!({"cmd":"linux","id":"a","on":true,"y":200,"h":20})]).unwrap();
+        let reply=s.call("oskPlaceNative",&[facts(),json!({"localActive":false,"shellKeyboard":false,
+            "chrome":{"h":40,"menu":20},"menuWindows":["a"]})]).unwrap();
+        assert_eq!(window(&mut s,"a")["y"],expected);
+        assert_eq!(reply["result"]["moved"],!csd);
+    }
+}
+
+#[test]
+fn session_keyboard_placement_uses_the_window_display_on_a_negative_monitor() {
+    let mut s=session(json!([
+        {"id":"a","desktop":1,"x":-700,"y":50,"w":600,"h":400}
+    ]),json!([1]),1);
+    let displays=json!({"displays":[
+        {"id":1,"x":0,"y":0,"w":1000,"h":700,"main":true,"work":{"x":0,"y":30,"w":1000,"h":670}},
+        {"id":2,"x":-800,"y":0,"w":800,"h":480,"work":{"x":-800,"y":30,"w":800,"h":450}}
+    ]});
+    let reply=s.call("oskPlaceNative",&[displays,json!({"localActive":true,"caret":{"y":400,"h":20}})]).unwrap();
+    assert_eq!(reply["result"]["box"],json!({"x":-800,"y":0,"w":800,"h":480}));
+    assert_eq!(window(&mut s,"a")["y"],30);
+    assert_eq!(window(&mut s,"a")["h"],214);
+}
 fn state(s: &mut Session) -> Value {
     op(s, "state", json!([]))["state"].clone()
 }

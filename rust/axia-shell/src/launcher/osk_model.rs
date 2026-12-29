@@ -259,7 +259,7 @@ fn plan_avoid(input: &Value) -> Value {
 
 /// Assemble the complete placement decision from current display, window and field facts.
 /// The caller still applies the returned frame and owns the saved window geometry.
-fn avoid_placement(input: &Value) -> Result<Value, &'static str> {
+pub(crate) fn avoid_placement(input: &Value) -> Result<Value, &'static str> {
     let b = &input["box"];
     let (y, w, h) = (b["y"].as_f64().ok_or("invalid box")?, b["w"].as_f64().ok_or("invalid box")?, b["h"].as_f64().ok_or("invalid box")?);
     let frame = &input["frame"];
