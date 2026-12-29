@@ -135,6 +135,7 @@ static struct {
     struct wl_event_source *idle;       /* fires IDLE_MS after the last X window is gone */
     Pend pend[NPEND];
     unsigned ph, pn;
+    int claim_pending;                  /* one short, asynchronous X server grab at a time */
     XWin *wins;
     XWin *focus;
     Sel sel[NSEL];
@@ -411,6 +412,30 @@ static int lord_has(int k) {
 
 static void sel_reset(Sel *s);
 
+/* Query and claim under one server grab: a stale owner-loss notification must
+ * not overwrite a copy another client made before the notification arrived. */
+static void claim_reply(const uint8_t *r, size_t n, uint32_t k, uint32_t generation) {
+    Sel *s = &X.sel[k];
+    uint32_t owner = r && n >= 32 ? x11_get32(r + 8) : UINT32_MAX;
+    if (!s->stage && X.focus && lord_has((int)k) && lord_gen((int)k) == generation &&
+        generation != s->x_gen && (owner == 0 || owner == X.wmwin || (s->owner && owner == s->owner))) {
+        set_owner(X.wmwin, sel_atom((int)k));
+        s->owned_seq = X.seq;
+        s->owned = 1;
+        s->owned_gen = generation;
+    }
+    req(X_UngrabServer, 0); xo_end(&X.out);
+    X.claim_pending = 0;
+}
+
+static void claim_selection(int k, unsigned generation) {
+    if (X.claim_pending || X.pn == NPEND) return;
+    X.claim_pending = 1;
+    req(X_GrabServer, 0); xo_end(&X.out);
+    req(X_GetSelectionOwner, 0); xo_u32(&X.out, sel_atom(k)); xo_end(&X.out);
+    expect(claim_reply, (uint32_t)k, generation);
+}
+
 /* LordOS's selection is offered to X only while an X window has the keyboard, and only if it is
  * newer than what an X app copied. */
 static void clip_sync(void) {
@@ -423,10 +448,7 @@ static void clip_sync(void) {
         if (s->stage) continue;
         if (X.focus && lord_has(k) && g != s->x_gen) {
             if (!s->owned || s->owned_gen != g) {
-                set_owner(X.wmwin, sel_atom(k));
-                s->owned_seq = X.seq;
-                s->owned = 1;
-                s->owned_gen = g;
+                claim_selection(k, g);
             }
         } else if (s->owned && (!X.focus || !lord_has(k))) {
             set_owner(0, sel_atom(k));
@@ -503,6 +525,8 @@ static void sel_owner_changed(const uint8_t *p) {
     int k = sel_index(selection);
     if (k < 0 || owner == X.wmwin) return;
     Sel *s = &X.sel[k];
+    uint32_t seq = x11_seq_widen(X.seq, x11_get16(p + 2));
+    if (s->owned && (int32_t)(seq - s->owned_seq) < 0) return;
     s->owned = 0;
     if (!owner) { s->owner = 0; s->x_gen = 0; return; }                  /* the X app that had it is gone */
     s->x_gen = lord_gen(k);

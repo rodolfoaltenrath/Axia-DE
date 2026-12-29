@@ -57,7 +57,7 @@ static void take(Atom selection,Atom target,const unsigned char *expected,size_t
 static void copy_roundtrip(Atom selection,Atom mime,unsigned char *body,size_t size,Atom request,const unsigned char *expected,size_t expected_len,int early){
     source_selection=selection;release_early=early;payload=body;length=size;offered=mime;exporting=served=0;XSetSelectionOwner(d,selection,win,CurrentTime);XFlush(d);
     double transfer_end=now()+5;XEvent e;while(!served&&now()<transfer_end)event(&e,20);
-    if(!served){fprintf(stderr,"X11 clipboard: source transfer did not complete (bytes=%zu, offset=%zu, state=%d, early=%d)\n",size,offset,exporting,early);exit(1);}
+    if(!served){fprintf(stderr,"X11 clipboard: source transfer did not complete (bytes=%zu, offset=%zu, state=%d, early=%d)\n",size,offset,exporting,early);fprintf(stderr,"actual owner=0x%lx our=0x%lx\n",XGetSelectionOwner(d,selection),win);exit(1);}
     if(!early){XSetSelectionOwner(d,selection,None,CurrentTime);XFlush(d);}
     double end=now()+5;Window owner;
     do{settle(20);owner=XGetSelectionOwner(d,selection);}while((owner==None||owner==win)&&now()<end);
@@ -70,7 +70,8 @@ int main(void){
     settle(800);Window focused;int revert;XGetInputFocus(d,&focused,&revert);require(focused==win,"mapped window lacks focus");
     size_t size=1<<20;unsigned char *large=malloc(size);require(large!=NULL,"allocation");for(size_t i=0;i<size;i++)large[i]='a'+i%26;
     copy_roundtrip(clip,utf8,large,size,utf8,large,size,0);
-    copy_roundtrip(clip,utf8,large,size,utf8,large,size,1);
+    /* Exercise ownership changes arriving while the previous copy is retained. */
+    for (int i=0;i<16;i++) copy_roundtrip(clip,utf8,large,size,utf8,large,size,1);
     unsigned char latin[]={ 'c','a','f',0xe9 };unsigned char unicode[]={ 'c','a','f',0xc3,0xa9 };
     copy_roundtrip(clip,XA_STRING,latin,sizeof latin,utf8,unicode,sizeof unicode,1);take(clip,XA_STRING,latin,sizeof latin);
     unsigned char primary[]="primary text";copy_roundtrip(XA_PRIMARY,utf8,primary,sizeof primary-1,utf8,primary,sizeof primary-1,1);

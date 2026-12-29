@@ -14,7 +14,8 @@ enum {
     X_CreateWindow = 1, X_ChangeWindowAttributes = 2, X_GetWindowAttributes = 3, X_DestroyWindow = 4,
     X_MapWindow = 8, X_UnmapWindow = 10, X_ConfigureWindow = 12, X_GetGeometry = 14, X_InternAtom = 16,
     X_ChangeProperty = 18, X_DeleteProperty = 19, X_GetProperty = 20, X_SetSelectionOwner = 22,
-    X_ConvertSelection = 24, X_SendEvent = 25, X_SetInputFocus = 42, X_CreatePixmap = 53, X_FreePixmap = 54,
+    X_GetSelectionOwner = 23, X_ConvertSelection = 24, X_SendEvent = 25, X_GrabServer = 36, X_UngrabServer = 37,
+    X_SetInputFocus = 42, X_CreatePixmap = 53, X_FreePixmap = 54,
     X_CreateGC = 55, X_FreeGC = 60, X_PutImage = 72, X_QueryExtension = 98, X_KillClient = 113,
 };
 
