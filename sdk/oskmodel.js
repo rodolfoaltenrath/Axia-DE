@@ -77,5 +77,26 @@ export function planAvoid({ caret, frame, area, top, panelBottom = 0, minHeight 
 }
 
 // Keyboard action policy is shared with the native model; the caller owns the store.
-export const keyboardTransition = (state, event, value, now) => request('transition', { shift: state.shift, page: state.page, lastShift: state.lastShift, event, value, now });
-export const loginLift = (visible, fieldBottom, displayHeight) => request('loginLift', { visible, fieldBottom, displayHeight });
+export function keyboardTransition(state, event, value, now) {
+  if (nativeKeyboardPanel()) return request('transition', { shift: state.shift, page: state.page, lastShift: state.lastShift, event, value, now });
+  // A host predating the native keyboard has only the original model commands.
+  const out = { shift:state.shift, page:state.page, lastShift:state.lastShift || 0 };
+  if (event === 'shift') { out.shift = out.shift === 2 ? 0 : now - out.lastShift < 400 ? 2 : out.shift ? 0 : 1; out.lastShift = now; }
+  else if (event === 'setShift') out.shift = value;
+  else if (event === 'page') { out.page = value; out.shift = 0; }
+  else if (event === 'key' && out.shift === 1) out.shift = 0;
+  return out;
+}
+export function loginLift(visible, fieldBottom, displayHeight) {
+  if (nativeKeyboardPanel()) return request('loginLift', { visible, fieldBottom, displayHeight });
+  return visible ? Math.max(0, fieldBottom + 20 - (displayHeight - panelSize({ w:displayHeight * 2, h:displayHeight }).height)) : 0;
+}
+
+let nativePanel;
+export function nativeKeyboardPanel() {
+  if (nativePanel === undefined) {
+    try { nativePanel = request('constants')?.nativePanel === true && !!lord.nativeViews?.mount; }
+    catch (_) { nativePanel = false; }
+  }
+  return nativePanel;
+}

@@ -2,7 +2,7 @@
 //! retains only rendering, callback objects and access to shared shell services.
 mod session;
 pub(crate) mod dock_model;
-mod osk_model;
+pub(crate) mod osk_model;
 mod shortcut_profile;
 pub(crate) mod powerbox;
 pub(crate) mod session_model;

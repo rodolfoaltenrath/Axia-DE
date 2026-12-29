@@ -12,7 +12,8 @@ import { shellTokens, useTheme } from './theme.js';
 import { t as tr } from './i18n.js';
 import { keyboard } from './keyboard.js';
 import { osk, oskState } from './osk.js';
-import { KEY, TOP_GAP, letterRows, loginLift, panelSize, punctuation, symbolRows } from './oskmodel.js';
+import { KEY, TOP_GAP, letterRows, loginLift, nativeKeyboardPanel, panelSize, punctuation, symbolRows } from './oskmodel.js';
+import { NativeView } from './nativeview.js';
 
 const HOLD_MS = 420, REPEAT_MS = 70;
 
@@ -51,6 +52,39 @@ function Key({ flex = 1, h, radius, label, icon, onPress, repeat, tone, c, size 
   );
 }
 
+const NATIVE_OSK = { id: 'shell:osk', shell: true };
+function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
+  const held = useRef({ id: '', timer: 0 });
+  const stop = () => { clearTimeout(held.current.timer); clearInterval(held.current.timer); held.current.timer = 0; };
+  useEffect(() => { const off = addListener('pointerup', stop); return () => { off(); stop(); held.current.id = ''; }; }, []);
+  const run = (key) => {
+    if (key.id === 'shift') onShift();
+    else if (key.id === 'symbols') osk.setPage(st.page === 1 ? 2 : 1);
+    else if (key.id === 'page') osk.setPage(st.page === 0 ? 1 : 0);
+    else if (key.id === 'layout') osk.nextLayout();
+    else if (key.id === 'hide') osk.hide();
+    else osk.press(key.data);
+  };
+  const effect = (event) => {
+    if (event.kind !== 'osk') return false;
+    const key = event.key;
+    if (event.action === 'down') {
+      stop(); held.current.id = key.id;
+      if (key.repeat) {
+        run(key);
+        held.current.timer = setTimeout(() => { held.current.timer = setInterval(() => run(key), REPEAT_MS); }, HOLD_MS);
+      }
+    } else if (event.action === 'leave') { if (held.current.id === key) { stop(); held.current.id = ''; } }
+    else if (event.action === 'up') stop();
+    else if (event.action === 'click') { if (held.current.id === key.id && !key.repeat) run(key); held.current.id = ''; }
+    return true;
+  };
+  const layouts = keyboard.configured();
+  return <NativeView manifest={NATIVE_OSK} protected onEffect={effect} args={{ labels:st.labels, page:st.page, shift:st.shift,
+    size, colors, radius, font, small, layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
+    names:{ tab:tr('shell.osk.tab'), esc:tr('shell.osk.esc'), space:tr('shell.osk.space'), return:tr('shell.osk.return') } }} />;
+}
+
 export function OskPanel() {
   const st = useStore(oskState);
   const own = useTheme();
@@ -71,11 +105,18 @@ export function OskPanel() {
   const K = { h: s.keyH, radius, c, size: Math.round(Math.min(23, s.keyH * 0.4)) };
   const small = { ...K, size: Math.round(K.size * 0.68) };
   const onLetters = st.page === 0;
-  const rows = onLetters ? letterRows(st.labels, st.shift) : symbolRows(st.labels, st.page);
-  const [comma, dot] = punctuation(st.labels);
   const pressShift = () => {
     lastShift.current = osk.shift(lastShift.current, lord.now());
   };
+  if (nativeKeyboardPanel()) return (
+    <View keepFocus protected style={{ position:'absolute', left, top, width:s.width, height:s.height, padding:s.pad, direction:'ltr',
+      borderTopLeftRadius:18, borderTopRightRadius:18, borderBottomLeftRadius:st.dock === 'top' ? 18 : 0, borderBottomRightRadius:st.dock === 'top' ? 18 : 0,
+      backgroundColor:c.panel, border:`1px solid ${t.separator}`, boxShadow:'0 -6px 24px rgba(0,0,0,0.28)' }}>
+      <NativeKeys st={st} size={s} colors={c} radius={radius} font={K.size} small={small.size} onShift={pressShift} />
+    </View>
+  );
+  const rows = onLetters ? letterRows(st.labels, st.shift) : symbolRows(st.labels, st.page);
+  const [comma, dot] = punctuation(st.labels);
   const shiftKey = onLetters
     ? <Key {...K} flex={1.45} tone={st.shift ? 'accent' : 'side'} label={st.shift === 2 ? '⇪' : '⇧'} onPress={pressShift} />
     : <Key {...small} flex={1.45} tone="side" label={st.page === 1 ? '1/2' : '2/2'} onPress={() => osk.setPage(st.page === 1 ? 2 : 1)} />;

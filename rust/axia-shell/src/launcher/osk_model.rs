@@ -118,7 +118,7 @@ fn key_for(labels: &Value, ch: &str) -> Option<Value> {
 }
 
 /// Rows of the letters page. `shift`: 0 off, 1 next key, 2 locked.
-fn letter_rows(labels: &Value, shift: i64) -> Value {
+pub(crate) fn letter_rows(labels: &Value, shift: i64) -> Value {
     let level = usize::from(shift != 0);
     let row = |base: Vec<i64>, extra: &[i64]| -> Vec<Value> {
         let mut all = base;
@@ -144,7 +144,7 @@ fn digit_row(labels: &Value) -> Vec<Value> {
 
 /// Page 1: numbers and the usual symbols. Page 2: the rest, then the keys that move the caret. Only
 /// what this layout can type is offered.
-fn symbol_rows(labels: &Value, page: i64) -> Value {
+pub(crate) fn symbol_rows(labels: &Value, page: i64) -> Value {
     if page == 1 {
         return json!([digit_row(labels), typable(labels, "@#$%&-+()/"), typable(labels, "*\"':;!?")]);
     }
@@ -162,7 +162,7 @@ fn symbol_rows(labels: &Value, page: i64) -> Value {
     ])
 }
 
-fn punctuation(labels: &Value) -> Value {
+pub(crate) fn punctuation(labels: &Value) -> Value {
     json!([
         key_for(labels, ",").unwrap_or_else(|| key_obj(COMMA, 0, ",")),
         key_for(labels, ".").unwrap_or_else(|| key_obj(DOT, 0, ".")),
@@ -268,10 +268,10 @@ fn login_lift(input: &Value) -> Result<Value, &'static str> {
     Ok(json!((bottom + 20. - (height - keyboard)).max(0.)))
 }
 
-pub(super) fn request(input: &Value) -> Result<Value, &'static str> {
+pub(crate) fn request(input: &Value) -> Result<Value, &'static str> {
     let labels = &input["labels"];
     Ok(match input["cmd"].as_str().unwrap_or("") {
-        "constants" => json!({"topGap": 30}),
+        "constants" => json!({"topGap": 30, "nativePanel": true}),
         "transition" => transition(input)?,
         "loginLift" => login_lift(input)?,
         "fallbackLabels" => fallback_labels(),

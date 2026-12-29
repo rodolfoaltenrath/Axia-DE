@@ -1,0 +1,104 @@
+//! Native on-screen keys retain focus, repeat correctly and are capture protected.
+#![cfg(target_os = "linux")]
+#[path = "support/ui.rs"] mod ui;
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn native_keyboard_preserves_pointer_focus_and_capture_privacy() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light", "dark"] {
+        let report = ui::run_ui_with_capture(repo, "osk_native", DRIVER, mode, 640, "osk-native.png", |path| {
+            let image = image::open(path).unwrap().into_rgb8();
+            let center = image.get_pixel(40, 455).0;
+            assert!(center.iter().all(|v| *v <= 8), "{mode}: protected keyboard was visible in capture: {center:?}");
+        });
+        for flag in ["mounted", "focused", "typed", "keptFocus", "shift", "caps", "page", "symbols", "repeat", "cancel", "hide", "saved"] {
+            assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
+        }
+    }
+}
+const DRIVER: &str = r#"
+import {createElement as h,useState} from 'react';
+import {render,View,addListener} from '@lordos/runtime';
+import {TextInput} from '@ROOT@/sdk/components.jsx';
+import {textFieldActive} from '@ROOT@/sdk/textfocus.js';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+import {osk,oskState} from '@ROOT@/sdk/osk.js';
+import {OskPanel} from '@ROOT@/sdk/osk.jsx';
+import {fallbackLabels} from '@ROOT@/sdk/oskmodel.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(f){for(let i=0;i<150;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(20);}return false;}
+const taps=[];let handle=0, outside=0, underlay=0, inputValue='';const mount=lord.nativeViews.mount,tap=lord.input.tap;
+lord.nativeViews.mount=(node,id,...rest)=>{const h=mount(node,id,...rest);if(id==='shell:osk')handle=h;return h;};
+lord.input.tap=(code,level)=>{taps.push([code,level]);if(taps.length===1)return tap(code,level);};
+addListener('pointerdown',()=>outside++);
+function App(){const [text,setText]=useState('');return h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:false})},
+ h(View,{style:{width:640,height:700,backgroundColor:'#cccccc'}},h(View,{onClick:()=>underlay++,style:{position:'absolute',left:570,top:630,width:70,height:70}}),h(View,{style:{width:240,height:40}},h(TextInput,{value:text,onChange:value=>{inputValue=value;setText(value);},autoFocus:true})),h(OskPanel)));}
+render(h(App));
+oskState.set({visible:true,labels:fallbackLabels(),page:0,shift:0,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
+const node=label=>lord.nativeViews.findText(handle,label);
+const point=label=>{const [x,y,w,h]=lord.getLayout(node(label));return [x+w/2,y+h/2];};
+function event(kind,x,y){const target=lord.nativeViews.pointer(kind,lord.nativeViews.hitTest(x,y),x,y,0);__lordEvent(kind,target,x,y,0);globalThis.__lordNativeView?.();}
+async function click(label){const [x,y]=point(label);event('down',x,y);event('up',x,y);await sleep(70);}
+async function run(){
+ const mounted=await until(()=>handle>0&&node('q'));const focused=await until(textFieldActive);await sleep(200);
+ const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);
+ await click('q');const typed=taps.length===1&&taps[0][0]===16&&await until(()=>inputValue==='q');const keptFocus=textFieldActive()&&outside===0;
+ await click('⇧');const shift=await until(()=>oskState.get().shift===1&&node('Q'));await click('Q');
+ const single=oskState.get().shift===0;
+ await click('⇧');await click('⇧');const caps=single&&oskState.get().shift===2;
+ await click('?123');const page=await until(()=>oskState.get().page===1&&oskState.get().shift===0&&node('ABC'));
+ await click('1/2');const symbolsShown=await until(()=>oskState.get().page===2&&node('tab'));await click('tab');const symbols=symbolsShown&&taps.at(-1)?.[0]===15;
+ await click('ABC');await until(()=>node('q'));
+ const before=taps.length,[sx,sy]=point('space');event('down',sx,sy);await sleep(590);event('up',sx,sy);await sleep(100);
+ const n=taps.length;await sleep(140);const repeatCount=n-before,repeatStable=taps.length===n;const repeat=repeatCount>=3&&repeatStable&&taps.slice(before).every(t=>t[0]===57);
+ const prior=taps.length,[qx,qy]=point('q');event('move',qx,qy);event('down',qx,qy);event('move',630,30);event('move',qx,qy);event('up',qx,qy);await sleep(80);const cancel=taps.length===prior;
+ event('down',605,660);event('up',605,660);const hide=await until(()=>!oskState.get().visible)&&underlay===0;
+ lord.input.tap=tap;
+ console.log('osk_native-observation '+JSON.stringify({mounted,focused,typed,keptFocus,shift,caps,page,symbols,repeat,repeatCount,repeatStable,cancel,hide,saved:!!saved?.ok}));
+}
+setTimeout(()=>run().catch(error=>console.error('osk native: '+(error.stack||error))),200);
+"#;
+
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn older_hosts_keep_the_react_keyboard() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let report = ui::run_ui(repo, "osk_legacy", LEGACY_DRIVER, "light", 640, "osk-legacy.png");
+    for flag in ["legacy", "focused", "typed", "repeat", "keptFocus", "actions", "lift", "saved"] {
+        assert_eq!(report[flag], true, "{flag}: {report}");
+    }
+}
+const LEGACY_DRIVER: &str = r#"
+import {createElement as h,useState} from 'react';
+import {render,View,addListener} from '@lordos/runtime';
+import {TextInput} from '@ROOT@/sdk/components.jsx';
+import {textFieldActive} from '@ROOT@/sdk/textfocus.js';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+import {osk,oskState} from '@ROOT@/sdk/osk.js';
+import {OskPanel,oskLift} from '@ROOT@/sdk/osk.jsx';
+import {fallbackLabels} from '@ROOT@/sdk/oskmodel.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let mounts=0,outside=0;const taps=[];
+const request=lord.launcher.request,mount=lord.nativeViews.mount,tap=lord.input.tap;
+lord.launcher.request=raw=>{const cmd=JSON.parse(raw).cmd;if(cmd==='constants')return {topGap:30};if(cmd==='transition'||cmd==='loginLift')return {error:'unknown osk command'};return request.call(lord.launcher,raw);};
+lord.nativeViews.mount=(node,id,...args)=>{if(id==='shell:osk')mounts++;return mount(node,id,...args);};
+lord.input.tap=(code,level)=>taps.push([code,level]);addListener('pointerdown',()=>outside++);
+function App(){const [text,setText]=useState('');return h(ThemeProvider,{tokens:makeTheme({mode:'light',accent:'#3489bd',effects:false})},
+ h(View,{style:{width:640,height:700,backgroundColor:'#ccc'}},h(View,{style:{width:240,height:40}},h(TextInput,{value:text,onChange:setText,autoFocus:true})),h(OskPanel)));}
+render(h(App));oskState.set({visible:true,labels:fallbackLabels(),page:0,shift:0,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
+function event(kind,x,y){const id=lord.nativeViews.pointer(kind,lord.nativeViews.hitTest(x,y),x,y,0);__lordEvent(kind,id,x,y,0);globalThis.__lordNativeView?.();}
+async function run(){await sleep(400);const focused=textFieldActive();event('down',38,460);await sleep(50);event('up',38,460);await sleep(80);
+ const typed=taps.length===1&&taps[0][0]===16,keptFocus=textFieldActive()&&outside===0;
+ const before=taps.length;event('down',320,660);await sleep(590);event('up',320,660);await sleep(150);const n=taps.length;await sleep(100);
+ const repeat=n-before>=3&&taps.length===n&&taps.slice(before).every(t=>t[0]===57);
+ const first=osk.shift(0,500);osk.press({code:30,level:1});const actions=first===500&&oskState.get().shift===0;
+ const lift=oskLift(600,800)===140;
+ const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);
+ lord.input.tap=tap;console.log('osk_legacy-observation '+JSON.stringify({legacy:mounts===0,focused,typed,repeat,keptFocus,actions,lift,saved:!!saved?.ok}));}
+setTimeout(()=>run().catch(e=>console.error('osk legacy: '+(e.stack||e))),100);
+"#;

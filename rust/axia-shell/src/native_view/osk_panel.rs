@@ -1,0 +1,115 @@
+//! Protected on-screen keyboard rows. The SDK retains window avoidance and
+//! delivery of taps; layout and retained scene nodes are native.
+use super::NativeApp;
+use crate::launcher::osk_model;
+use serde_json::{json, Value};
+
+#[derive(Default)]
+pub(super) struct Panel { args: Value, tree: Value, down: String }
+
+fn key(id: &str, label: &str, action: Value, flex: f64, tone: &str, args: &Value, down: &str) -> Value {
+    let colors = &args["colors"];
+    let height = args["size"]["keyH"].as_f64().unwrap_or(48.);
+    let radius = args["radius"].as_f64().unwrap_or(10.);
+    let font = if matches!(id, "page" | "layout" | "space" | "return" | "symbols") { args["small"].as_f64() } else { args["font"].as_f64() }.unwrap_or(16.);
+    let background = if id == down { &colors["down"] } else if tone == "accent" { &colors["accent"] } else if tone == "side" { &colors["side"] } else { &colors["key"] };
+    let color = if tone == "accent" { &colors["onAccent"] } else { &colors["text"] };
+    let contents = if id == "hide" {
+        json!({"kind":"view","style":{"width":18,"height":12,"borderRadius":3,"border":format!("1.4px solid {}",color.as_str().unwrap_or("#fff")),"alignItems":"center","justifyContent":"center","gap":1.5},"children":[
+            {"kind":"view","style":{"flexDirection":"row","gap":2},"children":[
+                {"kind":"view","style":{"width":2,"height":2,"borderRadius":1,"backgroundColor":color}},
+                {"kind":"view","style":{"width":2,"height":2,"borderRadius":1,"backgroundColor":color}},
+                {"kind":"view","style":{"width":2,"height":2,"borderRadius":1,"backgroundColor":color}},
+                {"kind":"view","style":{"width":2,"height":2,"borderRadius":1,"backgroundColor":color}}]},
+            {"kind":"view","style":{"width":9,"height":2,"borderRadius":1,"backgroundColor":color}}]})
+    } else {json!({"kind":"text","label":label,"style":{"fontSize":font,"color":color,"whiteSpace":"nowrap"}})};
+    json!({"kind":"view", "key":id,
+        "events":{"onMouseDown":["down",action],"onMouseUp":["up",id],"onMouseLeave":["leave",id],"onClick":["click",action]},
+        "style":{"flex":flex,"height":height,"minWidth":0,"borderRadius":radius,"alignItems":"center","justifyContent":"center",
+            "overflow":"hidden","backgroundColor":background,"boxShadow":"0 1px 1px rgba(0,0,0,0.22)"},
+        "children":[contents]})
+}
+fn action(id: &str, data: Value, repeat: bool) -> Value { json!({"id":id,"data":data,"repeat":repeat}) }
+fn render(args: &Value, down: &str) -> Value {
+    let labels=&args["labels"];
+    let page=args["page"].as_i64().unwrap_or(0);
+    let shift=args["shift"].as_i64().unwrap_or(0);
+    let rows=if page==0 { osk_model::letter_rows(labels,shift) } else { osk_model::symbol_rows(labels,page) };
+    let gap=args["size"]["gap"].as_f64().unwrap_or(6.);
+    let height=args["size"]["keyH"].as_f64().unwrap_or(48.);
+    let names=&args["names"];
+    let first_len=rows[0].as_array().map_or(0,Vec::len);
+    let mut children=Vec::new();
+    for (r,row) in rows.as_array().into_iter().flatten().enumerate() {
+        let entries=row.as_array().map_or(&[][..],Vec::as_slice);
+        let mut keys=Vec::new();
+        if r==2 {
+            if page==0 {
+                keys.push(key("shift",if shift==2 {"⇪"} else {"⇧"},action("shift",Value::Null,false),1.45,if shift!=0 {"accent"} else {"side"},args,down));
+            } else {
+                keys.push(key("symbols",if page==1 {"1/2"} else {"2/2"},action("symbols",Value::Null,false),1.45,"side",args,down));
+            }
+        }
+        for (i,k) in entries.iter().enumerate() {
+            let id=format!("key:{r}:{i}");
+            let text=k["name"].as_str().and_then(|name|names[name].as_str()).or_else(||k["label"].as_str()).unwrap_or("");
+            keys.push(key(&id,text,action(&id,k.clone(),false),1.,"key",args,down));
+        }
+        if r==2 { keys.push(key("backspace","⌫",action("backspace",json!({"code":14}),true),1.45,"side",args,down)); }
+        children.push(json!({"kind":"view","key":format!("row:{r}"),"style":{"flexDirection":"row","gap":gap,"height":height,
+            "paddingHorizontal":if r==1 && entries.len()<first_len {(height*0.4).round()} else {0.}},"children":keys}));
+    }
+    let punct=osk_model::punctuation(labels);
+    let mut bottom=vec![key("page",if page==0 {"?123"} else {"ABC"},action("page",Value::Null,false),1.45,"side",args,down)];
+    if let Some(label)=args["layoutLabel"].as_str().filter(|s|!s.is_empty()) { bottom.push(key("layout",label,action("layout",Value::Null,false),1.,"side",args,down)); }
+    for (i,id) in [(0,"comma"),(1,"dot")] {
+        if i==1 { bottom.push(key("space",names["space"].as_str().unwrap_or("Space"),action("space",json!({"code":57}),true),4.6,"key",args,down)); }
+        let k=punct[i].clone();let label=k["label"].as_str().unwrap_or("");
+        bottom.push(key(id,label,action(id,k.clone(),false),1.,"key",args,down));
+    }
+    bottom.push(key("return",names["return"].as_str().unwrap_or("Return"),action("return",json!({"code":28}),false),1.7,"accent",args,down));
+    bottom.push(key("hide","⌨",action("hide",Value::Null,false),1.,"side",args,down));
+    children.push(json!({"kind":"view","key":"bottom","style":{"flexDirection":"row","gap":gap,"height":height},"children":bottom}));
+    json!({"kind":"view","key":"osk-keys","style":{"flex":1,"gap":gap,"direction":"ltr"},"children":children})
+}
+impl NativeApp for Panel {
+    fn capture_protected(&self)->bool { true }
+    fn request(&mut self,input:&Value)->Value {
+        match input["cmd"].as_str().unwrap_or("") {
+            "sync" => {
+                self.args=input["args"].clone();
+                let tree=render(&self.args,&self.down);
+                if tree==self.tree {json!({"same":true})} else {self.tree=tree.clone();json!({"tree":tree})}
+            }
+            "down" => {self.down=input["key"]["id"].as_str().unwrap_or("").to_owned();json!({"effects":[{"kind":"osk","action":"down","key":input["key"]}]})}
+            "up" | "leave" => {self.down.clear();json!({"effects":[{"kind":"osk","action":input["cmd"],"key":input["key"]}]})}
+            "click" => json!({"effects":[{"kind":"osk","action":"click","key":input["key"]}]}),
+            _ => json!({}),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_rows_follow_layout_pages_and_are_capture_protected() {
+        let labels=osk_model::request(&json!({"cmd":"fallbackLabels"})).unwrap();
+        let args=json!({"labels":labels,"page":0,"shift":0,"size":{"keyH":50,"gap":6},"font":20,"small":14,
+            "radius":10,"colors":{"key":"#111","side":"#222","down":"#333","accent":"#44f","text":"#eee","onAccent":"#fff"},
+            "names":{"space":"Space","return":"Return","tab":"Tab","esc":"Esc"}});
+        let mut panel=Panel::default();
+        assert!(panel.capture_protected());
+        let tree=panel.request(&json!({"cmd":"sync","args":args}))["tree"].clone();
+        assert_eq!(tree["children"].as_array().unwrap().len(),4);
+        assert_eq!(tree["children"][0]["children"][0]["children"][0]["label"],"q");
+        let shifted=render(&json!({"labels":labels,"page":0,"shift":2,"size":{"keyH":50},"colors":{},"names":{}}),"");
+        assert_eq!(shifted["children"][0]["children"][0]["children"][0]["label"],"Q");
+        let symbols=render(&json!({"labels":labels,"page":2,"shift":0,"size":{"keyH":50},"colors":{},"names":{"tab":"Tab"}}),"");
+        assert_eq!(symbols["children"][2]["children"][1]["children"][0]["label"],"Tab");
+        assert_eq!(panel.request(&json!({"cmd":"down","key":{"id":"space","data":{"code":57},"repeat":true}}))["effects"][0]["action"],"down");
+        assert_eq!(panel.down,"space");
+        panel.request(&json!({"cmd":"leave","key":"space"}));
+        assert_eq!(panel.down,"");
+    }
+}
