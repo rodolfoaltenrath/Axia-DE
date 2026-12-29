@@ -12,6 +12,47 @@ fn osk_sdk_adapter_preserves_the_public_contract() {
     }
 }
 
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn complete_placement_matches_the_previous_path() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for variant in ["native", "compat"] {
+        let report = ui::run_ui(repo, "osk_placement", &PLACEMENT_DRIVER.replace("@VARIANT@", variant), "light", 640, "osk-placement.png");
+        for flag in ["parity", "routing", "saved"] { assert_eq!(report[flag], true, "{variant} {flag}: {report}"); }
+    }
+}
+
+const PLACEMENT_DRIVER: &str = r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {avoidPlacement,panelSize,caretOnScreen,planAvoid,TOP_GAP} from '@ROOT@/sdk/oskmodel.js';
+import {media} from '@ROOT@/sdk/media.js';
+const original=lord.launcher.request,calls=[];
+lord.launcher.request=raw=>{const cmd=JSON.parse(raw).cmd;calls.push(cmd);const result=original.call(lord.launcher,raw);
+ return cmd==='constants'&&'@VARIANT@'==='compat'?{...result,nativePlacement:false}:result;};
+render(h(View,{style:{width:640,height:700,backgroundColor:'#eee'}}));
+async function run(){
+ const base={box:{x:0,y:0,w:1280,h:800},frame:{x:100,y:200,w:600,h:500},area:{x:0,y:30,w:1280,h:770},
+   windowId:'app',fieldActive:true,caret:{y:690,h:20},remote:null,contentTop:40,lifted:null,liftAsked:0};
+ const scenarios=[base,{...base,remote:{y:450,h:20,fw:600,fh:500}},
+  {...base,remote:{y:450,h:20,fw:600,fh:400},lifted:'app',liftAsked:450},
+  {...base,remote:{y:450,h:20,fw:600,fh:500},lifted:'app',liftAsked:450},
+  {...base,fieldActive:false},{...base,fieldActive:false,windowId:'linux#1',caret:null},
+  {...base,windowId:null,frame:null,area:null},{...base,box:{x:-800,y:120,w:800,h:480}}];
+ const old=f=>{const height=panelSize(f.box).height,caret=f.remote?caretOnScreen(f.remote,f.frame,f.contentTop):f.caret;
+  const refused=!!f.windowId&&f.lifted===f.windowId&&f.liftAsked>0&&f.frame.h>f.liftAsked;
+  return f.fieldActive||f.windowId?.startsWith('linux#')?planAvoid({caret,frame:f.frame,area:f.area,
+   top:f.box.y+f.box.h-height,panelBottom:f.box.y+TOP_GAP+height,refused}):{dock:'bottom'};};
+ const expected=scenarios.map(old);calls.length=0;const actual=scenarios.map(avoidPlacement);
+ const parity=JSON.stringify(expected)===JSON.stringify(actual);
+ const routing='@VARIANT@'==='native'?calls.filter(c=>c==='avoidPlacement').length===scenarios.length&&!calls.includes('panelSize')&&!calls.includes('planAvoid'):
+  !calls.includes('avoidPlacement')&&calls.includes('panelSize')&&calls.includes('planAvoid');
+ const id=lord.media.screenshot('screenshots'),saved=await media.saveImage(id,@IMAGE@);media.close(id);
+ console.log('osk_placement-observation '+JSON.stringify({parity,routing,saved:!!saved?.ok}));
+}
+run().catch(e=>console.error('osk placement: '+(e.stack||e)));
+"#;
+
 const DRIVER: &str = r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';

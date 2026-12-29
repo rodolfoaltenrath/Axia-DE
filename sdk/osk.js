@@ -16,7 +16,7 @@ import { keyboard } from './keyboard.js';
 import { wm, windows, workAreaOf, windowChrome, appIdOf, appMenus } from './windows.js';
 import { shellLayers } from './layers.js';
 import { onTextField, textFieldActive, textFieldCaret } from './textfocus.js';
-import { TOP_GAP, caretOnScreen, fallbackLabels, keyboardTransition, panelSize, planAvoid } from './oskmodel.js';
+import { avoidPlacement, fallbackLabels, keyboardTransition } from './oskmodel.js';
 
 const CLOSED = { visible: false, dock: 'bottom', page: 0, shift: 0, box: null };
 export const oskState = createStore({ ...CLOSED, hasKeyboard: true, labels: null });
@@ -76,16 +76,11 @@ function avoid() {
   if (lifted && lifted !== w?.id) dropLift();
   if (lifted && !remoteField() && !textFieldActive() && !String(lifted).startsWith('linux#')) dropLift();
   const box = boxFor(w);
-  const size = panelSize(box);
-  const top = box.y + box.h - size.height;
   const frame = w ? wm.frame(w) : null;
   const area = w ? workAreaOf(displayFor(frame)) : null;
   const r = remoteField();
-  const caret = r ? caretOnScreen(r, frame, w ? contentTop(w) : 0) : textFieldCaret();
-  // opened by hand over a Linux app that doesn't report fields: the whole window stays in view
-  const linuxWindow = !!w && String(w.id).startsWith('linux#');
-  const refused = !!w && lifted === w.id && liftAsked > 0 && frame.h > liftAsked;
-  const plan = fieldActive() || linuxWindow ? planAvoid({ caret, frame, area, top, panelBottom: box.y + TOP_GAP + size.height, refused }) : { dock: 'bottom' };
+  const plan = avoidPlacement({ box, frame, area, remote:r, caret:r ? null : textFieldCaret(),
+    contentTop:r && w ? contentTop(w) : 0, fieldActive:fieldActive(), windowId:w?.id, lifted, liftAsked });
   if (plan.frame && w) {
     lifted = w.id;
     liftAsked = plan.frame.h;

@@ -86,6 +86,22 @@ export function planAvoid({ caret, frame, area, top, panelBottom = 0, minHeight 
   return out;
 }
 
+// Current facts in one request; older hosts retain the original placement steps.
+export function avoidPlacement({ box, frame, area, remote, caret, contentTop, fieldActive, windowId, lifted, liftAsked }) {
+  if (nativeKeyboardPlacement()) {
+    const r = request('avoidPlacement', { box, frame, area, remote, caret, contentTop, fieldActive, windowId, lifted, liftAsked });
+    const out = { dock: r.dock };
+    if (r.frameY !== undefined) out.frame = { ...frame, y:r.frameY, ...(r.frameH !== undefined ? { h:r.frameH } : null) };
+    return out;
+  }
+  const size = panelSize(box);
+  const field = remote ? caretOnScreen(remote, frame, contentTop) : caret;
+  const linux = !!windowId && String(windowId).startsWith('linux#');
+  const refused = !!windowId && lifted === windowId && liftAsked > 0 && frame.h > liftAsked;
+  return fieldActive || linux ? planAvoid({ caret:field, frame, area, top:box.y + box.h - size.height,
+    panelBottom:box.y + TOP_GAP + size.height, refused }) : { dock:'bottom' };
+}
+
 // Keyboard action policy is shared with the native model; the caller owns the store.
 export function keyboardTransition(state, event, value, now) {
   if (nativeKeyboardPanel()) return request('transition', { shift: state.shift, page: state.page, lastShift: state.lastShift, event, value, now });
@@ -102,10 +118,10 @@ export function loginLift(visible, fieldBottom, displayHeight) {
   return visible ? Math.max(0, fieldBottom + 20 - (displayHeight - panelSize({ w:displayHeight * 2, h:displayHeight }).height)) : 0;
 }
 
-let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false, nativeFrame = false, nativeGeometry = false, nativeReplan = false;
+let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false, nativeFrame = false, nativeGeometry = false, nativeReplan = false, nativePlacement = false;
 export function nativeKeyboardPanel() {
   if (nativePanel === undefined) {
-    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; nativeFrame = caps?.nativeFrame === true; nativeGeometry = caps?.nativeGeometry === true; nativeReplan = caps?.nativeReplan === true; }
+    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; nativeFrame = caps?.nativeFrame === true; nativeGeometry = caps?.nativeGeometry === true; nativeReplan = caps?.nativeReplan === true; nativePlacement = caps?.nativePlacement === true; }
     catch (_) { nativePanel = false; }
   }
   return nativePanel;
@@ -122,3 +138,5 @@ export function nativeKeyboardFrame() { return nativeKeyboardPanel() && nativeFr
 export function nativeKeyboardGeometry() { return nativeKeyboardPanel() && nativeGeometry; }
 
 export function nativeKeyboardReplan() { return nativeKeyboardPanel() && nativeReplan; }
+
+export function nativeKeyboardPlacement() { return nativeKeyboardPanel() && nativePlacement; }

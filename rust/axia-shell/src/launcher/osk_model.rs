@@ -257,6 +257,27 @@ fn plan_avoid(input: &Value) -> Value {
     json!({"dock": "bottom", "frameY": area_y, "frameH": fh.min(height)})
 }
 
+/// Assemble the complete placement decision from current display, window and field facts.
+/// The caller still applies the returned frame and owns the saved window geometry.
+fn avoid_placement(input: &Value) -> Result<Value, &'static str> {
+    let b = &input["box"];
+    let (y, w, h) = (b["y"].as_f64().ok_or("invalid box")?, b["w"].as_f64().ok_or("invalid box")?, b["h"].as_f64().ok_or("invalid box")?);
+    let frame = &input["frame"];
+    let hint = &input["remote"];
+    let caret = if hint.is_object() {
+        caret_on_screen(hint, frame, input["contentTop"].as_f64().unwrap_or(0.))
+    } else { input["caret"].clone() };
+    let id = input["windowId"].as_str();
+    let linux = id.is_some_and(|id| id.starts_with("linux#"));
+    let refused = id.is_some() && id == input["lifted"].as_str()
+        && input["liftAsked"].as_f64().unwrap_or(0.) > 0.
+        && frame["h"].as_f64().unwrap_or(0.) > input["liftAsked"].as_f64().unwrap_or(0.);
+    let height = panel_size(w, h)["height"].as_f64().unwrap();
+    if input["fieldActive"] != true && !linux { return Ok(json!({"dock":"bottom"})); }
+    Ok(plan_avoid(&json!({"caret":caret,"frame":frame,"area":input["area"],
+        "top":y+h-height,"panelBottom":y+30.+height,"refused":refused})))
+}
+
 /// Reduce keyboard actions using the caller's current state. The adapter remains the
 /// observable store while the native model owns transitions and double-tap policy.
 fn transition(input: &Value) -> Result<Value, &'static str> {
@@ -288,7 +309,7 @@ fn login_lift(input: &Value) -> Result<Value, &'static str> {
 pub(crate) fn request(input: &Value) -> Result<Value, &'static str> {
     let labels = &input["labels"];
     Ok(match input["cmd"].as_str().unwrap_or("") {
-        "constants" => json!({"topGap": 30, "nativePanel": true, "nativeRepeat": true, "nativeTap": true, "nativeAvoid": true, "nativeFrame": true, "nativeGeometry": true, "nativeReplan": true}),
+        "constants" => json!({"topGap": 30, "nativePanel": true, "nativeRepeat": true, "nativeTap": true, "nativeAvoid": true, "nativeFrame": true, "nativeGeometry": true, "nativeReplan": true, "nativePlacement": true}),
         "transition" => transition(input)?,
         "loginLift" => login_lift(input)?,
         "fallbackLabels" => fallback_labels(),
@@ -300,6 +321,7 @@ pub(crate) fn request(input: &Value) -> Result<Value, &'static str> {
         "panelSize" => panel_size(input["w"].as_f64().ok_or("invalid box")?, input["h"].as_f64().ok_or("invalid box")?),
         "caretOnScreen" => caret_on_screen(&input["hint"], &input["frame"], input["top"].as_f64().unwrap_or(0.)),
         "planAvoid" => plan_avoid(input),
+        "avoidPlacement" => avoid_placement(input)?,
         _ => return Err("unknown osk command"),
     })
 }

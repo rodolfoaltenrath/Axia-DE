@@ -141,3 +141,27 @@ fn keyboard_panel_geometry_preserves_display_offsets_rounding_and_theme_radius()
     assert_eq!((large["left"].as_f64(),large["top"].as_f64()),(Some(100.),Some(420.)));
     assert!(panel_layout(&json!({"box":{"w":1000,"h":700}})).is_err());
 }
+
+#[test]
+fn complete_placement_uses_current_focus_remote_hints_and_window_limits() {
+    let mut facts = json!({"box":{"x":0,"y":0,"w":1280,"h":800},
+        "frame":{"x":100,"y":200,"w":600,"h":500},"area":{"x":0,"y":30,"w":1280,"h":770},
+        "windowId":"app", "fieldActive":true, "caret":{"y":690,"h":20},"contentTop":40});
+    assert_eq!(avoid_placement(&facts).unwrap(), json!({"dock":"bottom","frameY":30.,"frameH":450.}));
+    facts["remote"] = json!({"y":450,"h":20,"fw":600,"fh":500});
+    assert_eq!(avoid_placement(&facts).unwrap(), json!({"dock":"bottom","frameY":30.,"frameH":450.}));
+    facts["remote"]["fh"] = json!(400); // stale hint: use the entire window instead
+    assert_eq!(avoid_placement(&facts).unwrap(), json!({"dock":"bottom","frameY":30.,"frameH":450.}));
+    facts["lifted"] = json!("app"); facts["liftAsked"] = json!(450);
+    assert_eq!(avoid_placement(&facts).unwrap(), json!({"dock":"bottom"}));
+    facts["remote"]["fh"] = json!(500);
+    assert_eq!(avoid_placement(&facts).unwrap(), json!({"dock":"top"}));
+    facts["fieldActive"] = json!(false); facts["remote"] = Value::Null;
+    assert_eq!(avoid_placement(&facts).unwrap(), json!({"dock":"bottom"}));
+    facts["windowId"] = json!("linux#1"); facts["caret"] = Value::Null;
+    assert_eq!(avoid_placement(&facts).unwrap(), json!({"dock":"bottom","frameY":30.,"frameH":450.}));
+    facts["windowId"] = Value::Null; facts["frame"] = Value::Null;
+    facts["fieldActive"] = json!(true); facts["caret"] = json!({"y":690,"h":20});
+    assert_eq!(avoid_placement(&facts).unwrap(), json!({"dock":"top"}));
+    assert!(avoid_placement(&json!({"box":{"h":800}})).is_err());
+}
