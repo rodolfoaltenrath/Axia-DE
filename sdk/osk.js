@@ -30,6 +30,8 @@ let lifted = null;          // the window moved out of the way
 let liftAsked = 0;          // the height it was asked for: an app with a minimum size may keep its own
 let replanTimer = 0;
 let nativeReplan = null, nativeReplanPending = 0, nativeReplanSequence = 0, replanDeadline = 0;
+let nativeCheck = null, checkSequence = 0;
+const checks = new Map();
 
 const remoteField = () => linux || appField;
 const hintFor = (id, y, h) => {
@@ -86,10 +88,31 @@ function avoid() {
     liftAsked = plan.frame.h;
     if (plan.frame.y !== frame.y || plan.frame.h !== frame.h) {
       wm.liftForKeyboard(w.id, plan.frame);
-      setTimeout(avoid, 400);              // did it take the size?
+      scheduleCheck(400);                  // did it take the size?
     }
   }
   if (plan.dock !== oskState.get().dock || oskState.get().box?.x !== box.x) oskState.set((s) => ({ ...s, dock: plan.dock, box }));
+}
+
+// Each check keeps its own deadline, including while the native panel is replaced.
+function scheduleCheckAt(deadline) {
+  const token = ++checkSequence, delay = Math.max(1, deadline - lord.now());
+  const check = { deadline, timer:0 };
+  checks.set(token, check);
+  if (!nativeCheck || !nativeCheck(token, delay)) check.timer = setTimeout(() => nativeChecked(token), delay);
+}
+function scheduleCheck(delay) { scheduleCheckAt(lord.now() + delay); }
+function transferChecks() {
+  const pending = [...checks.values()]; checks.clear();
+  for (const check of pending) { clearTimeout(check.timer); scheduleCheckAt(check.deadline); }
+}
+export function registerNativeOskChecks(schedule) {
+  nativeCheck = schedule; transferChecks();
+  return () => { if (nativeCheck === schedule) { nativeCheck = null; transferChecks(); } };
+}
+function nativeChecked(token) {
+  if (!checks.has(token)) return;
+  checks.delete(token); avoid();
 }
 
 // The field may have moved: a row appeared above it, its window changed, the app gave a new place.
@@ -142,7 +165,7 @@ function show() {
     refreshLabels();
     oskState.set((s) => ({ ...s, visible: true, page: 0, shift: 0, dock: 'bottom', box: boxFor(w) }));
   }
-  setTimeout(avoid, 40);                   // the caret is drawn after the render that gave the focus
+  scheduleCheck(40);                      // the caret is drawn after the render that gave the focus
 }
 
 function close() {
@@ -184,6 +207,7 @@ export const osk = {
   nativeTapped: afterTap,
   reposition: avoid,
   nativeReplanned,
+  nativeChecked,
   nextLayout() { keyboard.next(); setTimeout(refreshLabels, 0); },
   // Hints from elsewhere. id: the window; rect: field position in it, y < 0 when unknown.
   linuxField(id, on, y, h) {

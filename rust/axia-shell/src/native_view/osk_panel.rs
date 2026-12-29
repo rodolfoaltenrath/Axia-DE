@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 pub(super) struct Panel {
     args: Value, tree: Value, down: String, painted_down: String, armed: String,
     repeat: Option<(Value, f64)>, avoid_at: Option<f64>, avoid_tail: Option<f64>, replan_at: Option<(f64,u64)>,
+    checks: Vec<(f64,u64)>,
 }
 const HOLD_MS: f64 = 420.;
 const REPEAT_MS: f64 = 70.;
@@ -80,8 +81,18 @@ impl Panel {
         self.replan_at=None; Some(token)
     }
     fn delay(&self, now: f64) -> Option<f64> {
-        [self.repeat.as_ref().map(|(_, deadline)| *deadline),self.avoid_at,self.replan_at.map(|(deadline,_)|deadline)].into_iter().flatten()
+        [self.repeat.as_ref().map(|(_, deadline)| *deadline),self.avoid_at,self.replan_at.map(|(deadline,_)|deadline),self.checks.iter().map(|(deadline,_)|*deadline).reduce(f64::min)].into_iter().flatten()
             .map(|deadline| (deadline-now).max(1.)).reduce(f64::min)
+    }
+    fn schedule_check(&mut self, now: f64, token: u64, delay: f64) {
+        if !delay.is_finite() { return; }
+        self.checks.retain(|(_,existing)| *existing != token);
+        self.checks.push((now + delay.clamp(1.,400.),token));
+    }
+    fn checks_due(&mut self, now: f64) -> Vec<u64> {
+        self.checks.sort_by(|a,b| a.0.total_cmp(&b.0));
+        let count=self.checks.partition_point(|(deadline,_)| *deadline <= now);
+        self.checks.drain(..count).map(|(_,token)|token).collect()
     }
 }
 
@@ -171,6 +182,7 @@ impl NativeApp for Panel {
                 if input["args"]["nativeRepeat"] != true { self.repeat = None; }
                 if input["args"]["nativeAvoid"] != true { self.avoid_at = None; self.avoid_tail = None; }
                 if input["args"]["nativeReplan"] != true { self.replan_at = None; }
+                if input["args"]["nativeChecks"] != true { self.checks.clear(); }
                 let now=super::host::now_ms();
                 let repeat=self.repeat_due(now);
                 let mut effects=repeat.map_or_else(Vec::new,|key| {
@@ -179,6 +191,7 @@ impl NativeApp for Panel {
                 });
                 if self.avoid_due(now) { effects.push(json!({"kind":"osk","action":"avoid","pending":self.avoid_at.is_some()})); }
                 if let Some(token)=self.replan_due(now) { effects.push(json!({"kind":"osk","action":"replan","token":token})); }
+                effects.extend(self.checks_due(now).into_iter().map(|token|json!({"kind":"osk","action":"check","token":token})));
                 if input["args"] == self.args && self.painted_down == self.down && !self.tree.is_null() {
                     return json!({"same":true,"effects":effects});
                 }
@@ -191,6 +204,14 @@ impl NativeApp for Panel {
                 if self.args["nativeReplan"] == true {
                     if let Some(token)=input["key"].as_u64().filter(|n|*n>0) {
                         self.schedule_replan(super::host::now_ms(),token,input["rest"][0].as_f64().unwrap_or(REPLAN_MS));
+                    }
+                }
+                json!({})
+            }
+            "check" => {
+                if self.args["nativeChecks"] == true {
+                    if let (Some(token),Some(delay))=(input["key"].as_u64().filter(|n|*n>0),input["rest"][0].as_f64()) {
+                        self.schedule_check(super::host::now_ms(),token,delay);
                     }
                 }
                 json!({})
@@ -225,6 +246,25 @@ impl NativeApp for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_checks_share_wakeups_without_losing_order() {
+        let mut panel=Panel::default();
+        panel.schedule_check(100.,1,400.);
+        panel.schedule_check(110.,2,40.);
+        panel.schedule_check(110.,3,40.);
+        panel.schedule_replan(110.,4,80.);
+        assert_eq!(panel.delay(110.),Some(40.));
+        assert_eq!(panel.checks_due(149.),Vec::<u64>::new());
+        assert_eq!(panel.checks_due(150.),vec![2,3]);
+        assert_eq!(panel.delay(150.),Some(40.));
+        assert_eq!(panel.replan_due(190.),Some(4));
+        assert_eq!(panel.delay(190.),Some(310.));
+        panel.schedule_check(200.,1,100.); // a transferred token replaces its earlier deadline
+        assert_eq!(panel.checks_due(300.),vec![1]);
+        assert_eq!(panel.delay(300.),None);
+        panel.schedule_check(300.,5,f64::NAN);
+        assert!(panel.checks.is_empty());
+    }
     #[test]
     fn commit_replanning_coalesces_and_keeps_other_deadlines() {
         let mut panel=Panel::default();

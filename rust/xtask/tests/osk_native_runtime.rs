@@ -317,3 +317,55 @@ async function run(){const mounted=await until(()=>handle>0&&lord.nativeViews.fi
  console.log('osk_replan-observation '+JSON.stringify({mounted,raised,coalesced,lowered,staleIgnored,saved:!!saved?.ok}));}
 setTimeout(()=>run().catch(e=>console.error('osk replan: '+(e.stack||e))),200);
 "#;
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn opening_and_resize_checks_survive_panel_remount() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for variant in ["native","compat"] {
+        let report=ui::run_ui(repo,"osk_checks",&CHECK_DRIVER.replace("@CHECKS@",variant),"light",640,"osk-checks.png");
+        for flag in ["mounted","opening","resizeScheduled","remounted","staleIgnored","resizeVerified","reopened","routing","saved"] {
+            assert_eq!(report[flag],true,"{variant}/{flag}: {report}");
+        }
+    }
+}
+const CHECK_DRIVER: &str = r#"
+import {createElement as h,useState} from 'react';
+import {render,View} from '@lordos/runtime';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+import {enableShellLayers} from '@ROOT@/sdk/layers.js';
+import {noteTextField} from '@ROOT@/sdk/textfocus.js';
+import {wm} from '@ROOT@/sdk/windows.js';
+import {osk,oskState} from '@ROOT@/sdk/osk.js';
+import {OskPanel} from '@ROOT@/sdk/osk.jsx';
+import {fallbackLabels} from '@ROOT@/sdk/oskmodel.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(f){for(let i=0;i<200;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(5);}return false;}
+let handle=0,remount,lifts=0,tracking=false,jsChecks=0;const scheduled=[];
+const mount=lord.nativeViews.mount,action=lord.nativeViews.action,request=lord.launcher.request,timeout=globalThis.setTimeout;
+if('@CHECKS@'==='compat')lord.launcher.request=raw=>{const r=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...r,nativeChecks:false}:r;};
+lord.nativeViews.mount=(node,id,...rest)=>{const h=mount(node,id,...rest);if(id==='shell:osk')handle=h;return h;};
+lord.nativeViews.action=(h,spec)=>{if(tracking&&spec.action?.[0]==='check')scheduled.push([spec.action[1],spec.action[2]]);return action(h,spec);};
+globalThis.setTimeout=(fn,ms,...args)=>{if(tracking&&((ms>30&&ms<=40)||(ms>380&&ms<=400)))jsChecks++;return timeout(fn,ms,...args);};
+const frame={x:30,y:200,w:500,h:400},win={id:'test',args:{},minimized:false};
+wm.focused=()=>win.id;wm.get=()=>win;wm.frame=()=>frame;wm.liftForKeyboard=()=>{lifts++;};wm.dropFromKeyboard=()=>{};
+function App(){const [epoch,setEpoch]=useState(0);remount=()=>setEpoch(n=>n+1);
+ return h(ThemeProvider,{tokens:makeTheme({mode:'light',accent:'#3489bd',effects:false})},h(View,{style:{width:640,height:700,backgroundColor:'#ddd'}},h(OskPanel,{key:epoch})));}
+enableShellLayers();noteTextField('ime',()=>({y:650,h:20}));render(h(App));
+oskState.set({visible:true,labels:fallbackLabels(),page:0,shift:0,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
+async function run(){const mounted=await until(()=>handle>0&&lord.nativeViews.findText(handle,'q'));await sleep(200);
+ tracking=true;osk.show();osk.show();const opening='@CHECKS@'==='native'?scheduled.filter(x=>x[1]<=40).length===2:jsChecks===2;
+ const resizeScheduled=await until(()=>lifts>=2);const initial=lifts,initialJs=jsChecks;
+ const old=scheduled.find(x=>x[1]>300)?.[0],before=scheduled.length;remount();
+ const remounted='@CHECKS@'==='compat'||await until(()=>scheduled.length>=before+2);
+ if('@CHECKS@'==='native')osk.nativeChecked(old);
+ const staleIgnored=lifts===initial;const resizeVerified=await until(()=>lifts>=initial+2);
+ const routing='@CHECKS@'==='native'?initialJs===0&&scheduled.some(x=>x[1]>300):jsChecks>=4;
+ tracking=false;osk.hide();await sleep(20);const beforeReopen=lifts;osk.show();
+ const reopened=await until(()=>lifts>beforeReopen);osk.hide();noteTextField('ime',null);
+ const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);
+ console.log('osk_checks-observation '+JSON.stringify({mounted,opening,resizeScheduled,remounted,staleIgnored,resizeVerified,reopened,routing,jsChecks,scheduled,saved:!!saved?.ok}));}
+setTimeout(()=>run().catch(e=>console.error('osk checks: '+(e.stack||e))),100);
+"#;

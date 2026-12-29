@@ -118,10 +118,10 @@ export function loginLift(visible, fieldBottom, displayHeight) {
   return visible ? Math.max(0, fieldBottom + 20 - (displayHeight - panelSize({ w:displayHeight * 2, h:displayHeight }).height)) : 0;
 }
 
-let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false, nativeFrame = false, nativeGeometry = false, nativeReplan = false, nativePlacement = false;
+let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false, nativeFrame = false, nativeGeometry = false, nativeReplan = false, nativePlacement = false, nativeChecks = false;
 export function nativeKeyboardPanel() {
   if (nativePanel === undefined) {
-    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; nativeFrame = caps?.nativeFrame === true; nativeGeometry = caps?.nativeGeometry === true; nativeReplan = caps?.nativeReplan === true; nativePlacement = caps?.nativePlacement === true; }
+    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; nativeFrame = caps?.nativeFrame === true; nativeGeometry = caps?.nativeGeometry === true; nativeReplan = caps?.nativeReplan === true; nativePlacement = caps?.nativePlacement === true; nativeChecks = caps?.nativeChecks === true; }
     catch (_) { nativePanel = false; }
   }
   return nativePanel;
@@ -140,3 +140,5 @@ export function nativeKeyboardGeometry() { return nativeKeyboardPanel() && nativ
 export function nativeKeyboardReplan() { return nativeKeyboardPanel() && nativeReplan; }
 
 export function nativeKeyboardPlacement() { return nativeKeyboardPanel() && nativePlacement; }
+
+export function nativeKeyboardChecks() { return nativeKeyboardPanel() && nativeChecks; }

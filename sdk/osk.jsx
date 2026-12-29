@@ -11,8 +11,8 @@ import { useStore } from './store.js';
 import { shellTokens, useTheme } from './theme.js';
 import { t as tr } from './i18n.js';
 import { keyboard } from './keyboard.js';
-import { osk, oskState, registerNativeOskReplan } from './osk.js';
-import { KEY, letterRows, loginLift, nativeKeyboardAvoid, nativeKeyboardFrame, nativeKeyboardPanel, nativeKeyboardReplan, nativeKeyboardRepeat, nativeKeyboardTap, panelLayout, punctuation, symbolRows } from './oskmodel.js';
+import { osk, oskState, registerNativeOskChecks, registerNativeOskReplan } from './osk.js';
+import { KEY, letterRows, loginLift, nativeKeyboardAvoid, nativeKeyboardChecks, nativeKeyboardFrame, nativeKeyboardPanel, nativeKeyboardReplan, nativeKeyboardRepeat, nativeKeyboardTap, panelLayout, punctuation, symbolRows } from './oskmodel.js';
 import { NativeView } from './nativeview.js';
 
 const HOLD_MS = 420, REPEAT_MS = 70;
@@ -59,6 +59,10 @@ function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
     if (!nativeKeyboardReplan()) return undefined;
     return registerNativeOskReplan((token, delay) => { if (!handle.current) return false; lord.nativeViews.action(handle.current, { action:['replan',token,delay] }); return true; });
   }, []);
+  useEffect(() => {
+    if (!nativeKeyboardChecks()) return undefined;
+    return registerNativeOskChecks((token, delay) => { if (!handle.current) return false; lord.nativeViews.action(handle.current, { action:['check',token,delay] }); return true; });
+  }, []);
   const stop = () => { clearTimeout(held.current.timer); clearInterval(held.current.timer); held.current.timer = 0; };
   useEffect(() => { const off = addListener('pointerup', stop); return () => { off(); stop(); held.current.id = ''; if (held.current.avoidPending && oskState.get().visible) setTimeout(osk.reposition, 60); held.current.avoidPending = false; }; }, []);
   const run = (key) => {
@@ -81,6 +85,7 @@ function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
     } else if (event.action === 'nativeTap') { held.current.avoidPending = nativeKeyboardAvoid(); osk.nativeTapped(held.current.avoidPending); }
     else if (event.action === 'avoid') { held.current.avoidPending = !!event.pending; osk.reposition(); }
     else if (event.action === 'replan') osk.nativeReplanned(event.token);
+    else if (event.action === 'check') osk.nativeChecked(event.token);
     else if (event.action === 'repeat') { if (nativeKeyboardRepeat() && held.current.id === key.id) run(key); }
     else if (event.action === 'leave') { if (held.current.id === key) { stop(); held.current.id = ''; } }
     else if (event.action === 'up') stop();
@@ -89,7 +94,7 @@ function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
   };
   const layouts = keyboard.configured();
   return <NativeView manifest={NATIVE_OSK} protected handleRef={handle} onEffect={effect} args={{ labels:st.labels, page:st.page, shift:st.shift,
-    size, colors, radius, font, small, nativeRepeat:nativeKeyboardRepeat(), nativeTap:nativeKeyboardTap(), nativeAvoid:nativeKeyboardAvoid(), nativeReplan:nativeKeyboardReplan(), nativeFrame:nativeKeyboardFrame(), dock:st.dock, layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
+    size, colors, radius, font, small, nativeRepeat:nativeKeyboardRepeat(), nativeTap:nativeKeyboardTap(), nativeAvoid:nativeKeyboardAvoid(), nativeReplan:nativeKeyboardReplan(), nativeChecks:nativeKeyboardChecks(), nativeFrame:nativeKeyboardFrame(), dock:st.dock, layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
     names:{ tab:tr('shell.osk.tab'), esc:tr('shell.osk.esc'), space:tr('shell.osk.space'), return:tr('shell.osk.return') } }} />;
 }
 
