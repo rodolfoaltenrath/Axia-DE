@@ -10,11 +10,12 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
 const NATIVE_OPTIONS = { id:'shell:print-options', shell:true };
+const NATIVE_PREVIEW = { id:'shell:print-preview', shell:true };
 
 function stateLabel(p) {
   if (!p) return '';
@@ -27,8 +28,11 @@ function stateLabel(p) {
 function Preview({ doc, pages, th }) {
   const [i, setI] = useState(0);
   const [img, setImg] = useState(null);
-  const list = pages && pages.length ? pages : doc ? [...Array(doc.info.pages).keys()] : [];
-  const page = list[Math.min(i, list.length - 1)];
+  const identity=useRef({doc:null,sequence:0});
+  if (identity.current.doc !== doc) { identity.current.doc=doc; identity.current.sequence++; }
+  const selection=pages?.length ? pages : null;
+  const count=selection?.length || doc?.info.pages || 0;
+  const page=count ? (selection ? selection[Math.min(i,count-1)] : Math.min(i,count-1)) : undefined;
   useEffect(() => { setI(0); }, [doc, pages?.join(',')]);
   useEffect(() => {
     if (!doc || page == null) return undefined;
@@ -39,6 +43,9 @@ function Preview({ doc, pages, th }) {
   const size = doc?.info.sizes[page] || [595, 842];
   const W = 250, H = Math.round(W * size[1] / size[0]);
   const fit = H > 330 ? 330 / H : 1;
+  if (nativePrintPreview()) return <NativeView manifest={NATIVE_PREVIEW} style={{width:280,height:H*fit+46,flex:0}}
+    args={{document:identity.current.sequence,selection:pages,total:doc?.info.pages || 0,sizes:doc?.info.sizes || [],image:img?.image || 0,
+      theme:th,preparing:t('print.preparing')}} onEffect={event=>{if(event.kind!=='printPreviewPage')return false;setI(event.index);return true;}} />;
   return (
     <View style={{ width: 280, alignItems: 'center', gap: 8, paddingVertical: 10 }}>
       <View style={{ width: W * fit, height: H * fit, backgroundColor: '#ffffff', boxShadow: '0 4px 14px rgba(0,0,0,0.35)', border: `1px solid ${th.separator}` }}>
@@ -47,8 +54,8 @@ function Preview({ doc, pages, th }) {
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, direction: 'ltr' }}>
         <View onClick={() => setI((v) => Math.max(0, v - 1))} style={{ paddingHorizontal: 8, opacity: i > 0 ? 1 : 0.3 }}><Text style={{ fontSize: 15, color: th.text }}>‹</Text></View>
-        <Text style={{ fontSize: 11, color: th.textDim }}>{list.length ? t('print.pageOf', { page: i + 1, count: list.length }) : ''}</Text>
-        <View onClick={() => setI((v) => Math.min(list.length - 1, v + 1))} style={{ paddingHorizontal: 8, opacity: i < list.length - 1 ? 1 : 0.3 }}><Text style={{ fontSize: 15, color: th.text }}>›</Text></View>
+        <Text style={{ fontSize: 11, color: th.textDim }}>{count ? t('print.pageOf', { page: i + 1, count }) : ''}</Text>
+        <View onClick={() => setI((v) => Math.min(count - 1, v + 1))} style={{ paddingHorizontal: 8, opacity: i < count - 1 ? 1 : 0.3 }}><Text style={{ fontSize: 15, color: th.text }}>›</Text></View>
       </View>
     </View>
   );
