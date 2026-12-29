@@ -92,11 +92,13 @@ export function loginLift(visible, fieldBottom, displayHeight) {
   return visible ? Math.max(0, fieldBottom + 20 - (displayHeight - panelSize({ w:displayHeight * 2, h:displayHeight }).height)) : 0;
 }
 
-let nativePanel;
+let nativePanel, nativeRepeat = false;
 export function nativeKeyboardPanel() {
   if (nativePanel === undefined) {
-    try { nativePanel = request('constants')?.nativePanel === true && !!lord.nativeViews?.mount; }
+    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; }
     catch (_) { nativePanel = false; }
   }
   return nativePanel;
 }
+
+export function nativeKeyboardRepeat() { return nativeKeyboardPanel() && nativeRepeat; }

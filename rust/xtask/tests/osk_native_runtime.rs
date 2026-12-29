@@ -6,14 +6,14 @@
 #[ignore = "requires built axia-server and npm ci"]
 fn native_keyboard_preserves_pointer_focus_and_capture_privacy() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-    for mode in ["light", "dark"] {
-        let report = ui::run_ui_with_capture(repo, "osk_native", DRIVER, mode, 640, "osk-native.png", |path| {
+    for (mode, variant) in [("light","native"), ("dark","native"), ("light","compat")] {
+        let report = ui::run_ui_with_capture(repo, "osk_native", &DRIVER.replace("@VARIANT@",variant), mode, 640, "osk-native.png", |path| {
             let image = image::open(path).unwrap().into_rgb8();
             let center = image.get_pixel(40, 455).0;
             assert!(center.iter().all(|v| *v <= 8), "{mode}: protected keyboard was visible in capture: {center:?}");
         });
-        for flag in ["mounted", "focused", "typed", "keptFocus", "shift", "caps", "page", "symbols", "repeat", "cancel", "hide", "saved"] {
-            assert_eq!(report[flag], true, "{mode}/{flag}: {report}");
+        for flag in ["mounted", "focused", "typed", "keptFocus", "shift", "caps", "page", "symbols", "repeat", "timers", "cancel", "leaveRepeat", "hide", "unmountRepeat", "saved"] {
+            assert_eq!(report[flag], true, "{mode}/{variant}/{flag}: {report}");
         }
     }
 }
@@ -31,6 +31,10 @@ import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f){for(let i=0;i<150;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(20);}return false;}
 const taps=[];let handle=0, outside=0, underlay=0, inputValue='';const mount=lord.nativeViews.mount,tap=lord.input.tap;
+const request=lord.launcher.request;if('@VARIANT@'==='compat')lord.launcher.request=raw=>{const result=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...result,nativeRepeat:false}:result;};
+const timeout=globalThis.setTimeout,interval=globalThis.setInterval;let tracking=false,repeatTimers=0;
+globalThis.setTimeout=(fn,ms,...args)=>{if(tracking&&ms===420)repeatTimers++;return timeout(fn,ms,...args);};
+globalThis.setInterval=(fn,ms,...args)=>{if(tracking&&ms===70)repeatTimers++;return interval(fn,ms,...args);};
 lord.nativeViews.mount=(node,id,...rest)=>{const h=mount(node,id,...rest);if(id==='shell:osk')handle=h;return h;};
 lord.input.tap=(code,level)=>{taps.push([code,level]);if(taps.length===1)return tap(code,level);};
 addListener('pointerdown',()=>outside++);
@@ -52,12 +56,15 @@ async function run(){
  await click('?123');const page=await until(()=>oskState.get().page===1&&oskState.get().shift===0&&node('ABC'));
  await click('1/2');const symbolsShown=await until(()=>oskState.get().page===2&&node('tab'));await click('tab');const symbols=symbolsShown&&taps.at(-1)?.[0]===15;
  await click('ABC');await until(()=>node('q'));
- const before=taps.length,[sx,sy]=point('space');event('down',sx,sy);await sleep(590);event('up',sx,sy);await sleep(100);
+ const before=taps.length,[sx,sy]=point('space');tracking=true;event('down',sx,sy);await sleep(590);event('up',sx,sy);tracking=false;await sleep(100);
  const n=taps.length;await sleep(140);const repeatCount=n-before,repeatStable=taps.length===n;const repeat=repeatCount>=3&&repeatStable&&taps.slice(before).every(t=>t[0]===57);
+ const timers=repeatTimers===('@VARIANT@'==='compat'?2:0);
  const prior=taps.length,[qx,qy]=point('q');event('move',qx,qy);event('down',qx,qy);event('move',630,30);event('move',qx,qy);event('up',qx,qy);await sleep(80);const cancel=taps.length===prior;
+ event('move',sx,sy);event('down',sx,sy);await sleep(500);event('move',630,30);const left=taps.length;await sleep(200);const leaveRepeat=taps.length===left;event('up',630,30);
  event('down',605,660);event('up',605,660);const hide=await until(()=>!oskState.get().visible)&&underlay===0;
+ oskState.set({visible:true});await until(()=>node('space'));const [ux,uy]=point('space');event('down',ux,uy);await sleep(100);osk.hide();const unmounted=taps.length;await sleep(500);const unmountRepeat=taps.length===unmounted;event('up',ux,uy);
  lord.input.tap=tap;
- console.log('osk_native-observation '+JSON.stringify({mounted,focused,typed,keptFocus,shift,caps,page,symbols,repeat,repeatCount,repeatStable,cancel,hide,saved:!!saved?.ok}));
+ console.log('osk_native-observation '+JSON.stringify({mounted,focused,typed,keptFocus,shift,caps,page,symbols,repeat,timers,repeatTimers,repeatCount,repeatStable,cancel,leaveRepeat,hide,unmountRepeat,saved:!!saved?.ok}));
 }
 setTimeout(()=>run().catch(error=>console.error('osk native: '+(error.stack||error))),200);
 "#;

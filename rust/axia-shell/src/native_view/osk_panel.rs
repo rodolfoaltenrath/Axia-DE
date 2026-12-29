@@ -5,7 +5,34 @@ use crate::launcher::osk_model;
 use serde_json::{json, Value};
 
 #[derive(Default)]
-pub(super) struct Panel { args: Value, tree: Value, down: String }
+pub(super) struct Panel {
+    args: Value, tree: Value, down: String, painted_down: String,
+    repeat: Option<(Value, f64)>,
+}
+const HOLD_MS: f64 = 420.;
+const REPEAT_MS: f64 = 70.;
+impl Panel {
+    fn press(&mut self, key: &Value, now: f64) {
+        self.down = key["id"].as_str().unwrap_or("").to_owned();
+        self.repeat = match (self.down.as_str(), key["repeat"] == true) {
+            ("space", true) => Some((action("space", json!({"code":57}), true), now + HOLD_MS)),
+            ("backspace", true) => Some((action("backspace", json!({"code":14}), true), now + HOLD_MS)),
+            _ => None,
+        };
+    }
+    fn release(&mut self, id: &str) {
+        if self.down == id { self.down.clear(); self.repeat = None; }
+    }
+    fn repeat_due(&mut self, now: f64) -> Option<Value> {
+        let (key, deadline) = self.repeat.as_mut()?;
+        if now < *deadline { return None; }
+        *deadline = now + REPEAT_MS; // Never replay a backlog after a delayed frame.
+        Some(key.clone())
+    }
+    fn delay(&self, now: f64) -> Option<f64> {
+        self.repeat.as_ref().map(|(_, deadline)| (deadline - now).max(1.))
+    }
+}
 
 fn key(id: &str, label: &str, action: Value, flex: f64, tone: &str, args: &Value, down: &str) -> Value {
     let colors = &args["colors"];
@@ -74,15 +101,28 @@ fn render(args: &Value, down: &str) -> Value {
 }
 impl NativeApp for Panel {
     fn capture_protected(&self)->bool { true }
+    fn refresh_ms(&self)->Option<f64> { self.delay(super::host::now_ms()) }
+    fn background_refresh_ms(&self)->Option<f64> { self.refresh_ms() }
     fn request(&mut self,input:&Value)->Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
+                if input["args"]["nativeRepeat"] != true { self.repeat = None; }
+                let repeat=self.repeat_due(super::host::now_ms());
+                let effects=repeat.map_or_else(Vec::new,|key|vec![json!({"kind":"osk","action":"repeat","key":key})]);
+                if input["args"] == self.args && self.painted_down == self.down && !self.tree.is_null() {
+                    return json!({"same":true,"effects":effects});
+                }
                 self.args=input["args"].clone();
-                let tree=render(&self.args,&self.down);
-                if tree==self.tree {json!({"same":true})} else {self.tree=tree.clone();json!({"tree":tree})}
+                self.painted_down=self.down.clone();
+                self.tree=render(&self.args,&self.down);
+                json!({"tree":self.tree,"effects":effects})
             }
-            "down" => {self.down=input["key"]["id"].as_str().unwrap_or("").to_owned();json!({"effects":[{"kind":"osk","action":"down","key":input["key"]}]})}
-            "up" | "leave" => {self.down.clear();json!({"effects":[{"kind":"osk","action":input["cmd"],"key":input["key"]}]})}
+            "down" => {
+                self.press(&input["key"],super::host::now_ms());
+                if self.args["nativeRepeat"] != true { self.repeat = None; }
+                json!({"effects":[{"kind":"osk","action":"down","key":input["key"]}]})
+            }
+            "up" | "leave" => {self.release(input["key"].as_str().unwrap_or(""));json!({"effects":[{"kind":"osk","action":input["cmd"],"key":input["key"]}]})}
             "click" => json!({"effects":[{"kind":"osk","action":"click","key":input["key"]}]}),
             _ => json!({}),
         }
@@ -92,6 +132,26 @@ impl NativeApp for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeat_deadlines_are_bounded_and_cancelled_on_release_or_departure() {
+        let mut panel=Panel::default();
+        let space=action("space",json!({"code":999}),true);
+        panel.press(&space,100.);
+        assert_eq!(panel.delay(100.),Some(420.));
+        assert_eq!(panel.repeat_due(519.),None);
+        assert_eq!(panel.repeat_due(520.).unwrap()["data"]["code"],57);
+        assert_eq!(panel.delay(520.),Some(70.));
+        assert!(panel.repeat_due(1000.).is_some());
+        assert!(panel.repeat_due(1000.).is_none(),"no catch-up burst");
+        panel.release("other");
+        assert!(panel.delay(1000.).is_some(),"another key cannot cancel the hold");
+        panel.release("space");
+        assert_eq!(panel.delay(1000.),None);
+        panel.press(&action("backspace",Value::Null,true),2000.);
+        assert_eq!(panel.repeat_due(2420.).unwrap()["data"]["code"],14);
+        panel.press(&action("shift",Value::Null,true),3000.);
+        assert_eq!(panel.delay(3000.),None,"ordinary keys cannot arm repeat");
+    }
     #[test]
     fn native_rows_follow_layout_pages_and_are_capture_protected() {
         let labels=osk_model::request(&json!({"cmd":"fallbackLabels"})).unwrap();
