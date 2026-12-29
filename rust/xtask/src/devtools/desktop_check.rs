@@ -616,7 +616,11 @@ pub fn dock_bench(repo: &Path, args: &[String]) -> Result<ExitCode> {
 /// private session log, never from the live desktop.
 pub fn x11_check(repo: &Path, args: &[String]) -> Result<ExitCode> {
     ensure!(args.is_empty(), "clipboard-x11-check takes no arguments");
-    run(Command::new("make").arg("-C").arg(repo.join("server")).arg("build/clipboard-x11-protocol"))?;
+    let peer_dir = Scratch::new("axia-x11-peer-")?;
+    fs::set_permissions(&peer_dir.0, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    let peer_executable = peer_dir.0.join("clipboard-x11-protocol");
+    run(Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .arg("--edition=2021").arg(repo.join("rust/xtask/fixtures/clipboard_x11.rs")).arg("-o").arg(&peer_executable))?;
     let work = Scratch::new("axia-x11-stage-")?;
     let stage = stage(repo, &work)?;
     fs::set_permissions(&stage.root, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
@@ -645,7 +649,7 @@ pub fn x11_check(repo: &Path, args: &[String]) -> Result<ExitCode> {
             ensure!(child.try_wait().map_err(|e| e.to_string())?.is_none() && Instant::now() < deadline, "private compositor did not start");
             std::thread::sleep(Duration::from_millis(20));
         };
-        let mut peer = Command::new(repo.join("server/build/clipboard-x11-protocol"));
+        let mut peer = Command::new(&peer_executable);
         peer.env_clear().envs(&home.env).env("DISPLAY", display).stdin(Stdio::null());
         unprivileged(&mut peer);
         let output = run_for(&run_dir, &mut peer, Duration::from_secs(22), "the X11 clipboard peer")?;

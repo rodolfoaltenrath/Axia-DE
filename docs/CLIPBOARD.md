@@ -143,8 +143,8 @@ These fixtures do not modify the live user's clipboard, history or installed pac
 Physical Ctrl+C/Ctrl+V between actual applications remains a session validation.
 
 
-`cargo xtask clipboard-x11-check` uses an independent Xlib peer in
-another private full desktop. It checks 1 MiB INCR in both directions, clipboard
-retention after source release, UTF-8/Latin-1 conversion and PRIMARY. It requires
-Xwayland and the X11 development library; Fedora CI runs it in the GPU build
+`cargo xtask clipboard-x11-check` compiles an independent Rust/Xlib peer and runs it in
+another private full desktop. It checks 1 MiB INCR in both directions, repeated
+ownership changes, clipboard retention after source release, UTF-8/Latin-1 conversion
+and PRIMARY. It requires rustc, Xwayland and the X11 development library; Fedora CI runs it in the GPU build
 job. Rust unit tests cover the same shared payload engine without an X server.
