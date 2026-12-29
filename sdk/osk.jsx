@@ -12,7 +12,7 @@ import { shellTokens, useTheme } from './theme.js';
 import { t as tr } from './i18n.js';
 import { keyboard } from './keyboard.js';
 import { osk, oskState } from './osk.js';
-import { KEY, TOP_GAP, letterRows, loginLift, nativeKeyboardAvoid, nativeKeyboardPanel, nativeKeyboardRepeat, nativeKeyboardTap, panelSize, punctuation, symbolRows } from './oskmodel.js';
+import { KEY, TOP_GAP, letterRows, loginLift, nativeKeyboardAvoid, nativeKeyboardFrame, nativeKeyboardPanel, nativeKeyboardRepeat, nativeKeyboardTap, panelSize, punctuation, symbolRows } from './oskmodel.js';
 import { NativeView } from './nativeview.js';
 
 const HOLD_MS = 420, REPEAT_MS = 70;
@@ -84,7 +84,7 @@ function NativeKeys({ st, size, colors, radius, font, small, onShift }) {
   };
   const layouts = keyboard.configured();
   return <NativeView manifest={NATIVE_OSK} protected onEffect={effect} args={{ labels:st.labels, page:st.page, shift:st.shift,
-    size, colors, radius, font, small, nativeRepeat:nativeKeyboardRepeat(), nativeTap:nativeKeyboardTap(), nativeAvoid:nativeKeyboardAvoid(), layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
+    size, colors, radius, font, small, nativeRepeat:nativeKeyboardRepeat(), nativeTap:nativeKeyboardTap(), nativeAvoid:nativeKeyboardAvoid(), nativeFrame:nativeKeyboardFrame(), dock:st.dock, layoutLabel:layouts.length > 1 ? keyboard.label(keyboard.active()) : '',
     names:{ tab:tr('shell.osk.tab'), esc:tr('shell.osk.esc'), space:tr('shell.osk.space'), return:tr('shell.osk.return') } }} />;
 }
 
@@ -99,7 +99,7 @@ export function OskPanel() {
   const left = box.x + Math.round((box.w - s.width) / 2);
   const top = st.dock === 'top' ? box.y + TOP_GAP : box.y + box.h - s.height;
   const c = {
-    panel: t.panelBg || t.windowBg, text: t.text, accent: t.accent,
+    panel: t.panelBg || t.windowBg, separator: t.separator, text: t.text, accent: t.accent,
     key: t.control, side: t.sidebarBg || t.separator, down: t.accent,
     onAccent: t.accent === '#ffffff' ? '#1d1d1f' : '#fff',
     shadow: '0 1px 1px rgba(0,0,0,0.22)',
@@ -112,9 +112,10 @@ export function OskPanel() {
     lastShift.current = osk.shift(lastShift.current, lord.now());
   };
   if (nativeKeyboardPanel()) return (
-    <View keepFocus protected style={{ position:'absolute', left, top, width:s.width, height:s.height, padding:s.pad, direction:'ltr',
-      borderTopLeftRadius:18, borderTopRightRadius:18, borderBottomLeftRadius:st.dock === 'top' ? 18 : 0, borderBottomRightRadius:st.dock === 'top' ? 18 : 0,
-      backgroundColor:c.panel, border:`1px solid ${t.separator}`, boxShadow:'0 -6px 24px rgba(0,0,0,0.28)' }}>
+    <View keepFocus protected style={{ position:'absolute', left, top, width:s.width, height:s.height, direction:'ltr',
+      ...(nativeKeyboardFrame() ? null : { padding:s.pad, borderTopLeftRadius:18, borderTopRightRadius:18,
+        borderBottomLeftRadius:st.dock === 'top' ? 18 : 0, borderBottomRightRadius:st.dock === 'top' ? 18 : 0,
+        backgroundColor:c.panel, border:`1px solid ${t.separator}`, boxShadow:'0 -6px 24px rgba(0,0,0,0.28)' }) }}>
       <NativeKeys st={st} size={s} colors={c} radius={radius} font={K.size} small={small.size} onShift={pressShift} />
     </View>
   );

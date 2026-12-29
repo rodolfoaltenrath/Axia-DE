@@ -137,7 +137,18 @@ fn render(args: &Value, down: &str) -> Value {
     bottom.push(key("return",names["return"].as_str().unwrap_or("Return"),action("return",json!({"code":28}),false),1.7,"accent",args,down));
     bottom.push(key("hide","⌨",action("hide",Value::Null,false),1.,"side",args,down));
     children.push(json!({"kind":"view","key":"bottom","style":{"flexDirection":"row","gap":gap,"height":height},"children":bottom}));
-    json!({"kind":"view","key":"osk-keys","style":{"flex":1,"gap":gap,"direction":"ltr"},"children":children})
+    let mut style=json!({"flex":1,"gap":gap,"direction":"ltr"});
+    if args["nativeFrame"] == true {
+        let top=args["dock"]=="top";
+        let border=args["colors"]["separator"].as_str().unwrap_or("#808080");
+        style["padding"]=args["size"]["pad"].clone();
+        style["borderTopLeftRadius"]=json!(18);style["borderTopRightRadius"]=json!(18);
+        style["borderBottomLeftRadius"]=json!(if top {18} else {0});style["borderBottomRightRadius"]=json!(if top {18} else {0});
+        style["backgroundColor"]=args["colors"]["panel"].clone();
+        style["border"]=json!(format!("1px solid {border}"));
+        style["boxShadow"]=json!("0 -6px 24px rgba(0,0,0,0.28)");
+    }
+    json!({"kind":"view","key":"osk-keys","style":style,"children":children})
 }
 impl NativeApp for Panel {
     fn capture_protected(&self)->bool { true }
@@ -193,6 +204,21 @@ impl NativeApp for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_frame_uses_the_same_panel_geometry_and_dock_corners() {
+        let labels=osk_model::request(&json!({"cmd":"fallbackLabels"})).unwrap();
+        let mut args=json!({"labels":labels,"page":0,"size":{"keyH":50,"gap":6,"pad":8},"nativeFrame":true,"dock":"top",
+            "colors":{"panel":"#123456","separator":"#abcdef"},"names":{}});
+        let top=render(&args,"");
+        assert_eq!(top["style"]["padding"],8);
+        assert_eq!(top["style"]["backgroundColor"],"#123456");
+        assert_eq!(top["style"]["border"],"1px solid #abcdef");
+        assert_eq!(top["style"]["borderBottomLeftRadius"],18);
+        args["dock"]=json!("bottom");
+        assert_eq!(render(&args,"")["style"]["borderBottomLeftRadius"],0);
+        args["nativeFrame"]=json!(false);
+        assert!(render(&args,"")["style"].get("border").is_none());
+    }
     #[test]
     fn caret_check_is_coalesced_without_delaying_repeat_or_starving_input() {
         let mut panel=Panel::default();

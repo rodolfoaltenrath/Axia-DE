@@ -92,10 +92,10 @@ export function loginLift(visible, fieldBottom, displayHeight) {
   return visible ? Math.max(0, fieldBottom + 20 - (displayHeight - panelSize({ w:displayHeight * 2, h:displayHeight }).height)) : 0;
 }
 
-let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false;
+let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false, nativeFrame = false;
 export function nativeKeyboardPanel() {
   if (nativePanel === undefined) {
-    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; }
+    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; nativeFrame = caps?.nativeFrame === true; }
     catch (_) { nativePanel = false; }
   }
   return nativePanel;
@@ -106,3 +106,5 @@ export function nativeKeyboardRepeat() { return nativeKeyboardPanel() && nativeR
 export function nativeKeyboardTap() { return nativeKeyboardPanel() && nativeTap; }
 
 export function nativeKeyboardAvoid() { return nativeKeyboardTap() && nativeAvoid; }
+
+export function nativeKeyboardFrame() { return nativeKeyboardPanel() && nativeFrame; }
