@@ -11,11 +11,11 @@ fn rust_capture_rotation_matches_the_previous_adapter() {
     for mode in ["light","dark"] {
         let mut pixels = Vec::new();
         let mut screenshots = Vec::new();
-        for variant in ["native","old","custom","nativeapp","scheduled","scheduled-old-inside"] {
+        for variant in ["native","old","custom","nativeapp","scheduled","scheduled-old-inside","scheduled-old-outside"] {
             let mut image = None;
             let report=ui::run_ui_with_capture(repo,"dock_preview_capture",&DRIVER.replace("@VARIANT@",variant),mode,1000,
                 &format!("dock-preview-capture-{variant}.png"),|path|image=Some(image::open(path).unwrap()));
-            for flag in ["opened","hoverTiming","bothCaptured","refreshed","correctPath","quiet","resizeChanged","resizeRestored","unbound","rebound","fallbackResumed","nativeView","protectedHidden","restored","guardKept","closed","paging","pageReturn","nativeInside","insideHeld","insideFallback","leftClosed","focusClick","nativeActions","saved"] {
+            for flag in ["opened","hoverTiming","bothCaptured","refreshed","correctPath","quiet","resizeChanged","resizeRestored","unbound","rebound","fallbackResumed","nativeView","protectedHidden","restored","guardKept","closed","paging","pageReturn","nativeInside","insideHeld","insideFallback","leftClosed","focusClick","outsideClick","nativeActions","saved"] {
                 assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
             }
             let image=image.unwrap();
@@ -54,14 +54,16 @@ const capability=typeof lord.wm.previewCapture==='function';
 if('@VARIANT@'==='old'){lord.wm.previewCapture=undefined;lord.wm.previewHoverTake=undefined;}
 if('@VARIANT@'==='native')lord.wm.previewNativeSchedule=undefined;
 if('@VARIANT@'==='scheduled-old-inside')lord.wm.previewNativeInside=undefined;
-const scheduled='@VARIANT@'==='scheduled'||'@VARIANT@'==='nativeapp'||'@VARIANT@'==='scheduled-old-inside';
+if('@VARIANT@'==='scheduled-old-outside')lord.wm.previewOutside=undefined;
+const scheduled=['scheduled','nativeapp','scheduled-old-inside','scheduled-old-outside'].includes('@VARIANT@');
 const nativeInsideSupported=scheduled&&'@VARIANT@'!=='scheduled-old-inside';
-let native=0,legacy=0,panel=null,mounts=0,pageOps=0,focusCalls=0,pollCount=0,hoverArms=0,pendingSchedules=0,lastPending=false;const capture=lord.wm.previewCapture,thumbnail=lord.wm.thumbnail,preview=lord.wm.preview,view=lord.wm.previewView,mount=lord.nativeViews.mount,take=lord.nativeViews.take;
+const nativeOutsideSupported=scheduled&&'@VARIANT@'!=='scheduled-old-outside';
+let native=0,legacy=0,panel=null,mounts=0,pageOps=0,focusCalls=0,pollCount=0,dismissOps=0,hoverArms=0,pendingSchedules=0,lastPending=false;const capture=lord.wm.previewCapture,thumbnail=lord.wm.thumbnail,preview=lord.wm.preview,view=lord.wm.previewView,mount=lord.nativeViews.mount,take=lord.nativeViews.take;
 lord.nativeViews.take=(...args)=>{const effects=take(...args);for(const effect of effects||[])if(effect.kind==='dockPreview'&&effect.action==='nativeState'&&effect.state?.open)panel=effect.state;return effects;};
 lord.nativeViews.mount=(node,app,...args)=>{const handle=mount(node,app,...args);if(app==='shell:dock-preview'&&handle)mounts++;return handle;};
 if(capture)lord.wm.previewCapture=(id)=>{const ok=capture(id);if(ok)native++;return ok;};
 lord.wm.thumbnail=(...args)=>{const ok=thumbnail(...args);if(ok)legacy++;return ok;};
-lord.wm.preview=(input)=>{const op=JSON.parse(input).op;if(op==='page')pageOps++;if(op==='poll')pollCount++;if(op==='hoverArm')hoverArms++;if(op==='schedule'&&lastPending)pendingSchedules++;const out=preview(input);if(op==='poll')lastPending=!!out?.pending;if(out?.open)panel=out;return out;};
+lord.wm.preview=(input)=>{const op=JSON.parse(input).op;if(op==='page')pageOps++;if(op==='poll')pollCount++;if(op==='dismiss')dismissOps++;if(op==='hoverArm')hoverArms++;if(op==='schedule'&&lastPending)pendingSchedules++;const out=preview(input);if(op==='poll')lastPending=!!out?.pending;if(out?.open)panel=out;return out;};
 const CustomIcon=({size})=>h(View,{style:{width:size,height:size,backgroundColor:'#884499'}});
 const app='@VARIANT@'==='nativeapp'?nativeApp({id:'notes',name:'Notes',nativeView:'rust'}):{id:'notes',name:'Notes',native:'@VARIANT@'==='custom',Component:()=>null,Icon:'@VARIANT@'==='custom'?CustomIcon:undefined};
 configureWindows({apps:[app],workArea:{x:0,y:28,w:1000,h:672}});
@@ -73,7 +75,8 @@ function App(){const[color,set]=useState('#00d000');change=set;const[size,setFra
  const p=useDockPreviews({hit,anchor:{x:500,y:620},area:{x:0,y:0,w:1000,h:700},position:'bottom',disabled:false,theme});open=p.open;
  return h(View,{style:{width:1000,height:700,backgroundColor:theme.windowBg}},
   bound?h(View,{ref:wm.frameRef(first),style:{position:'absolute',left:10,top:50,width:size,height:100,backgroundColor:color}}):null,
-  h(View,{ref:wm.frameRef(second),style:{position:'absolute',left:10,top:180,width:160,height:100,backgroundColor:'#d00000'}}),p.panel);}
+  h(View,{ref:wm.frameRef(second),style:{position:'absolute',left:10,top:180,width:160,height:100,backgroundColor:'#d00000'}}),
+  h(View,{keepFocus:true,style:{position:'absolute',left:940,top:20,width:50,height:70,backgroundColor:theme.windowBg}}),p.panel);}
 enableShellLayers();render(h(App));
 async function run(){
  setHovered({id:'app:notes'});await sleep(45);const notEarly=!open;setHovered(null);await sleep(180);const cancelled=!open;
@@ -122,8 +125,13 @@ async function run(){
  const focus=wm.focus;wm.focus=id=>{focusCalls++;return focus(id);};
  if(reopened){await sleep(80);const [a,b]=panel.cards,target=b.id;click(panel.left+8+a.width+8+b.width/2,panel.top+8+30+b.imageHeight/2);
   focusClick=await until(()=>wm.focused()===target&&!open);}
+ setHovered(null);await sleep(50);setHovered({id:'app:notes'});const outsideOpen=await until(()=>open);await sleep(100);
+ click(panel.left+2,panel.top+2);await sleep(40);const insideClick=open;
+ click(960,45);await sleep(40);const keptFocus=open;
+ const beforeDismiss=dismissOps;click(800,50);const outsideClosed=await until(()=>!open);
+ const outsideClick=outsideOpen&&insideClick&&keptFocus&&outsideClosed&&(nativeOutsideSupported?dismissOps===beforeDismiss:dismissOps>beforeDismiss);
  const nativeActions=('@VARIANT@'==='native'||scheduled)?pageOps===0&&focusCalls===0:pageOps===2&&focusCalls===1;
- console.log('dock_preview_capture-observation '+JSON.stringify({opened,hoverTiming,bothCaptured,refreshed,correctPath,quiet,resizeChanged,resizeRestored,unbound,rebound,fallbackResumed,nativeView,protectedHidden,restored,guardKept,closed,paging,pageReturn,nativeInside,insideHeld,insideFallback,leftClosed,focusClick,nativeActions,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy,mounts,pageOps,focusCalls,panel}));
+ console.log('dock_preview_capture-observation '+JSON.stringify({opened,hoverTiming,bothCaptured,refreshed,correctPath,quiet,resizeChanged,resizeRestored,unbound,rebound,fallbackResumed,nativeView,protectedHidden,restored,guardKept,closed,paging,pageReturn,nativeInside,insideHeld,insideFallback,leftClosed,focusClick,outsideClick,nativeActions,saved:!!saved?.ok,first:points[first],second:points[second],native,legacy,mounts,pageOps,focusCalls,panel}));
 }
 setTimeout(()=>run().catch(error=>console.error('dock preview capture: '+(error.stack||error))),200);
 "#;

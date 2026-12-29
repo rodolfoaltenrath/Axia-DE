@@ -103,6 +103,7 @@ globalThis.__lordEvent = (type, id, x, y, button) => {
     down = chain;
     if (!nativeGrip) dispatch(chain, 'onMouseDown', makeEvent('mousedown', target, x, y, button));
     if (chain.some((n) => n.props.keepFocus)) return;
+    if (typeof lord !== 'undefined') for (const id of lord.wm?.previewOutside?.(x, y) || []) globalThis.__lordPreviewOutside?.(id);
     fire('pointerdown', makeEvent('pointerdown', target, x, y, button));
   });
   else if (type === 'up') run(DiscreteEventPriority, () => {

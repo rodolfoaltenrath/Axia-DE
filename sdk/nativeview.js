@@ -63,10 +63,16 @@ const preferenceFacts = createFactsStore([settings], () => settings.get(), () =>
 
 const runners = new Map();          // handle → runs one effect
 const previewHoverRunners = new Map();
+const previewOutsideRunners = new Map();
 export function onPreviewHover(handle, run) {
   previewHoverRunners.set(handle, run);
   return () => previewHoverRunners.delete(handle);
 }
+export function onPreviewOutside(handle, run) {
+  previewOutsideRunners.set(handle, run);
+  return () => previewOutsideRunners.delete(handle);
+}
+globalThis.__lordPreviewOutside = id => previewOutsideRunners.get(id)?.();
 // A shell component that runs the effects of its own view (the title bar): returns the way to stop.
 export function addRunner(handle, run) { runners.set(handle, run); return () => runners.delete(handle); }
 let drainingServices = false;

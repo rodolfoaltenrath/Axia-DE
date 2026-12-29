@@ -10,7 +10,7 @@ import { dockGlass } from './glass.js';
 import { ToolbarButton } from './controls.jsx';
 import { t } from './i18n.js';
 import { syncNativeCatalog } from './nativecatalog.js';
-import { NativeView, onPreviewHover } from './nativeview.js';
+import { NativeView, onPreviewHover, onPreviewOutside } from './nativeview.js';
 const request = (v) => lord.wm?.preview?.(JSON.stringify(v));
 const NATIVE_PREVIEW = { id:'shell:dock-preview', shell:true, fullTheme:true };
 function NativePreviewPanel({ onStop, ...props }) {
@@ -91,17 +91,22 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
     }
     c.id = request({ op: 'create' })?.id;
     const stopHover = onPreviewHover(c.id, () => poll.current?.('poll', {}, true));
+    const stopOutside = onPreviewOutside(c.id, () => {
+      c.inside=false; c.nativeScheduler=false; clearTimeout(c.timer); c.timer=0; c.deadline=0; c.signature='closed';
+      c.state={open:false,pending:false}; setState(c.state);
+    });
     sync();
     const stopBindings = onPreviewFrameBindings(ids => {
       if (c.state?.open && c.state.cards.some(card => ids.has(card.id))) poll.current?.();
     });
-    return () => { stopHover(); stopBindings(); clearTimeout(c.timer); request({ op: 'close', id: c.id }); c.id = null; images.current.clear(); };
+    return () => { stopOutside(); stopHover(); stopBindings(); clearTimeout(c.timer); request({ op: 'close', id: c.id }); c.id = null; images.current.clear(); };
   }, []);
   useEffect(() => sync(), [hit?.id, disabled, all, position, area.x, area.y, area.w, area.h, anchor?.x, anchor?.y]);
   useEffect(() => {
     if (!state?.open) return;
     const close = () => { control.current.inside = false; sync('dismiss'); };
     const off = addListener('pointerdown', (e) => {
+      if (control.current.nativeScheduler && typeof lord.wm.previewOutside === 'function') return;
       const s = control.current.state;
       if (s?.open && (e.x < s.left || e.x >= s.left + s.width || e.y < s.top || e.y >= s.top + s.height)) close();
     });
@@ -159,7 +164,8 @@ export function useDockPreviews({ hit, anchor, area, position, disabled, theme }
   const panel = !state?.open ? null : native ? h(Layer, { name:'popover' }, h(NativePreviewPanel, {
     manifest:NATIVE_PREVIEW, args:{ handle:control.current.id, state:{ ...state, cards:nativeCards },
       theme:{ text:theme.text, textDim:theme.textDim, hover:theme.hover }, glass:dockGlass(theme), closeLabel:t('shell.window.close'),
-      nativeScheduler:typeof lord.wm.previewNativeSchedule==='function', nativeInside:typeof lord.wm.previewNativeInside==='function' },
+      nativeScheduler:typeof lord.wm.previewNativeSchedule==='function', nativeInside:typeof lord.wm.previewNativeInside==='function',
+      nativeOutside:typeof lord.wm.previewOutside==='function' },
     onStop:() => { const c=control.current; if (c.nativeScheduler) {if(typeof lord.wm.previewNativeInside==='function')c.inside=!!request({op:'insideState',id:c.id})?.inside;c.nativeScheduler=false;clearTimeout(c.timer);c.timer=0;c.deadline=0;if(c.id&&c.state?.open)sync();} },
     onEffect:onNativeEffect, style:{ position:'absolute', left:0, top:0, width:0, height:0 },
   })) : h(Layer, { name: 'popover' }, h(View, {

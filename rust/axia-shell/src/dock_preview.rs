@@ -52,6 +52,8 @@ struct Preview {
     native_scheduler: bool,
     hover_armed: bool,
     hover_ready: bool,
+    native_outside: bool,
+    bounds: Option<(f64,f64,f64,f64)>,
 }
 impl Preview {
     fn clear_interaction(&mut self) {
@@ -238,6 +240,10 @@ impl Preview {
                 && cards.iter().zip(&self.cards).all(|(a,b)|a["id"].is_string() && a["id"]==b["id"]))
     }
     fn remember(&mut self, v:&Value, out:&Value) {
+        self.bounds=if out["open"]==true {
+            out["left"].as_f64().zip(out["top"].as_f64()).zip(out["width"].as_f64().zip(out["height"].as_f64()))
+                .map(|((x,y),(w,h))|(x,y,w,h))
+        } else {None};
         if out["open"] != true && out["pending"] != true { self.last_poll=None; self.sources.clear(); return; }
         let mut poll=v.clone();
         poll["op"]=json!("poll");
@@ -345,6 +351,24 @@ pub(crate) fn native_stop(handle:u32) {
     let _=STATES.try_with(|states| {
         if let Some(preview)=states.borrow_mut().1.get_mut(&handle) {preview.native_scheduler=false;preview.sources.clear();}
     });
+}
+pub(crate) fn native_outside_enabled(handle:u32, enabled:bool) {
+    STATES.with(|states| if let Some(preview)=states.borrow_mut().1.get_mut(&handle) {
+        preview.native_outside=enabled && preview.native_scheduler;
+    });
+}
+/// A press is outside the displayed rectangle, including its exclusive right
+/// and bottom edges. Return one dismissed handle; the caller drains all eight.
+#[no_mangle]
+pub extern "C" fn axia_dock_preview_outside(x:f64,y:f64)->u32 {
+    if !x.is_finite() || !y.is_finite() {return 0;}
+    STATES.with(|states| {
+        let mut states=states.borrow_mut();
+        let Some((&id,preview))=states.1.iter_mut().find(|(_,p)|p.open && p.native_scheduler && p.native_outside &&
+            p.bounds.is_some_and(|(left,top,width,height)|x<left || x>=left+width || y<top || y>=top+height)) else {return 0;};
+        preview.clear_interaction();
+        id
+    })
 }
 pub(crate) fn native_delay(handle:u32,now:f64) -> Option<f64> {
     STATES.with(|states| states.borrow().1.get(&handle).filter(|p|p.native_scheduler && p.open).map(|p|p.wait(now)))
@@ -556,6 +580,28 @@ pub extern "C" fn axia_dock_preview_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_outside_respects_displayed_bounds_capability_and_lifetime() {
+        axia_dock_preview_reset();
+        let id=request(json!({"op":"create"}),0.)["id"].as_u64().unwrap() as u32;
+        let input=json!({"op":"poll","id":id,"key":"app:notes","inside":false,"aw":1000,"ah":700,
+            "windows":[{"id":"notes#1","width":200,"height":100}]});
+        request(input.clone(),0.);let state=request(input.clone(),200.);
+        let (x,y,w,h)=(state["left"].as_f64().unwrap(),state["top"].as_f64().unwrap(),
+            state["width"].as_f64().unwrap(),state["height"].as_f64().unwrap());
+        assert!(native_start(id));
+        assert_eq!(axia_dock_preview_outside(x-1.,y),0,"older adapters retain their listener");
+        native_outside_enabled(id,true);
+        assert_eq!(axia_dock_preview_outside(x,y),0,"top-left is inside");
+        assert_eq!(axia_dock_preview_outside(x+w-0.01,y+h-0.01),0,"bottom-right interior is inside");
+        assert_eq!(axia_dock_preview_outside(f64::NAN,y),0);
+        assert_eq!(axia_dock_preview_outside(x+w,y),id,"the right edge is outside");
+        assert_eq!(axia_dock_preview_outside(x+w,y),0,"a click dismisses each preview only once");
+        request(input.clone(),300.);request(input,500.);assert!(native_start(id));
+        native_outside_enabled(id,true);native_stop(id);
+        assert_eq!(axia_dock_preview_outside(x,y+h),0,"unmounted native hosts cannot dismiss");
+        request(json!({"op":"close","id":id}),501.);
+    }
     #[test]
     fn native_panel_hover_survives_polls_and_transfers_to_the_legacy_host() {
         axia_dock_preview_reset();
