@@ -183,6 +183,23 @@ fn panel_size(w: f64, h: f64) -> Value {
     json!({"width": width, "height": height, "gap": gap, "pad": pad, "keyH": ((height - pad * 2. - gap * 3.) / 4.).floor()})
 }
 
+/// Geometry shared by the native keyboard mount and its keys. Coordinates may
+/// be negative on secondary displays; rounding follows JavaScript Math.round.
+fn panel_layout(input: &Value) -> Result<Value, &'static str> {
+    let b=&input["box"];
+    let (x,y,w,h)=(b["x"].as_f64().ok_or("invalid box")?,b["y"].as_f64().ok_or("invalid box")?,
+        b["w"].as_f64().ok_or("invalid box")?,b["h"].as_f64().ok_or("invalid box")?);
+    let size=panel_size(w,h);
+    let width=size["width"].as_f64().unwrap();
+    let height=size["height"].as_f64().unwrap();
+    let key_height=size["keyH"].as_f64().unwrap();
+    let radius=input["controlRadius"].as_f64().unwrap_or(0.).max(round(key_height*0.2));
+    let font=round(23_f64.min(key_height*0.4));
+    Ok(json!({"size":size,"left":x+round((w-width)/2.),
+        "top":if input["dock"]=="top" {y+30.} else {y+h-height},
+        "radius":radius,"font":font,"small":round(font*0.68)}))
+}
+
 fn num(v: &Value) -> Option<f64> {
     v.as_f64()
 }
@@ -271,7 +288,7 @@ fn login_lift(input: &Value) -> Result<Value, &'static str> {
 pub(crate) fn request(input: &Value) -> Result<Value, &'static str> {
     let labels = &input["labels"];
     Ok(match input["cmd"].as_str().unwrap_or("") {
-        "constants" => json!({"topGap": 30, "nativePanel": true, "nativeRepeat": true, "nativeTap": true, "nativeAvoid": true, "nativeFrame": true}),
+        "constants" => json!({"topGap": 30, "nativePanel": true, "nativeRepeat": true, "nativeTap": true, "nativeAvoid": true, "nativeFrame": true, "nativeGeometry": true}),
         "transition" => transition(input)?,
         "loginLift" => login_lift(input)?,
         "fallbackLabels" => fallback_labels(),
@@ -279,6 +296,7 @@ pub(crate) fn request(input: &Value) -> Result<Value, &'static str> {
         "letterRows" => letter_rows(labels, input["shift"].as_i64().unwrap_or(0)),
         "symbolRows" => symbol_rows(labels, input["page"].as_i64().unwrap_or(1)),
         "punctuation" => punctuation(labels),
+        "panelLayout" => panel_layout(input)?,
         "panelSize" => panel_size(input["w"].as_f64().ok_or("invalid box")?, input["h"].as_f64().ok_or("invalid box")?),
         "caretOnScreen" => caret_on_screen(&input["hint"], &input["frame"], input["top"].as_f64().unwrap_or(0.)),
         "planAvoid" => plan_avoid(input),

@@ -12,7 +12,7 @@ import { shellTokens, useTheme } from './theme.js';
 import { t as tr } from './i18n.js';
 import { keyboard } from './keyboard.js';
 import { osk, oskState } from './osk.js';
-import { KEY, TOP_GAP, letterRows, loginLift, nativeKeyboardAvoid, nativeKeyboardFrame, nativeKeyboardPanel, nativeKeyboardRepeat, nativeKeyboardTap, panelSize, punctuation, symbolRows } from './oskmodel.js';
+import { KEY, letterRows, loginLift, nativeKeyboardAvoid, nativeKeyboardFrame, nativeKeyboardPanel, nativeKeyboardRepeat, nativeKeyboardTap, panelLayout, punctuation, symbolRows } from './oskmodel.js';
 import { NativeView } from './nativeview.js';
 
 const HOLD_MS = 420, REPEAT_MS = 70;
@@ -95,18 +95,16 @@ export function OskPanel() {
   const lastShift = useRef(0);
   if (!st.visible || !st.labels) return null;
   const box = st.box || (() => { const m = mainDisplay(); return { x: m.x, y: m.y, w: m.w, h: m.h }; })();
-  const s = panelSize(box);
-  const left = box.x + Math.round((box.w - s.width) / 2);
-  const top = st.dock === 'top' ? box.y + TOP_GAP : box.y + box.h - s.height;
+  const layout = panelLayout(box, st.dock, t.controlRadius), s = layout.size;
+  const { left, top, radius } = layout;
   const c = {
     panel: t.panelBg || t.windowBg, separator: t.separator, text: t.text, accent: t.accent,
     key: t.control, side: t.sidebarBg || t.separator, down: t.accent,
     onAccent: t.accent === '#ffffff' ? '#1d1d1f' : '#fff',
     shadow: '0 1px 1px rgba(0,0,0,0.22)',
   };
-  const radius = Math.max(t.controlRadius || 0, Math.round(s.keyH * 0.2));
-  const K = { h: s.keyH, radius, c, size: Math.round(Math.min(23, s.keyH * 0.4)) };
-  const small = { ...K, size: Math.round(K.size * 0.68) };
+  const K = { h: s.keyH, radius, c, size: layout.font };
+  const small = { ...K, size: layout.small };
   const onLetters = st.page === 0;
   const pressShift = () => {
     lastShift.current = osk.shift(lastShift.current, lord.now());

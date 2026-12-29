@@ -50,6 +50,16 @@ export function panelSize(box) {
   return { width: r.width, height: r.height, gap: r.gap, pad: r.pad, keyH: r.keyH };
 }
 
+// The mount and key metrics share the native model; older hosts retain the old calculation.
+export function panelLayout(box, dock, controlRadius = 0) {
+  if (nativeKeyboardGeometry()) return request('panelLayout', { box, dock, controlRadius });
+  const size = panelSize(box), radius = Math.max(controlRadius || 0, Math.round(size.keyH * 0.2));
+  const font = Math.round(Math.min(23, size.keyH * 0.4));
+  return { size, left: box.x + Math.round((box.w - size.width) / 2),
+    top: dock === 'top' ? box.y + TOP_GAP : box.y + box.h - size.height,
+    radius, font, small: Math.round(font * 0.68) };
+}
+
 // mode: Settings → Keyboard ('off' | 'auto' | 'always').
 
 // Where a hint from another process puts the field: hint { y, h, fw, fh }, y in the window and fw × fh
@@ -92,10 +102,10 @@ export function loginLift(visible, fieldBottom, displayHeight) {
   return visible ? Math.max(0, fieldBottom + 20 - (displayHeight - panelSize({ w:displayHeight * 2, h:displayHeight }).height)) : 0;
 }
 
-let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false, nativeFrame = false;
+let nativePanel, nativeRepeat = false, nativeTap = false, nativeAvoid = false, nativeFrame = false, nativeGeometry = false;
 export function nativeKeyboardPanel() {
   if (nativePanel === undefined) {
-    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; nativeFrame = caps?.nativeFrame === true; }
+    try { const caps = request('constants'); nativePanel = caps?.nativePanel === true && !!lord.nativeViews?.mount; nativeRepeat = caps?.nativeRepeat === true; nativeTap = caps?.nativeTap === true; nativeAvoid = caps?.nativeAvoid === true; nativeFrame = caps?.nativeFrame === true; nativeGeometry = caps?.nativeGeometry === true; }
     catch (_) { nativePanel = false; }
   }
   return nativePanel;
@@ -108,3 +118,5 @@ export function nativeKeyboardTap() { return nativeKeyboardPanel() && nativeTap;
 export function nativeKeyboardAvoid() { return nativeKeyboardTap() && nativeAvoid; }
 
 export function nativeKeyboardFrame() { return nativeKeyboardPanel() && nativeFrame; }
+
+export function nativeKeyboardGeometry() { return nativeKeyboardPanel() && nativeGeometry; }

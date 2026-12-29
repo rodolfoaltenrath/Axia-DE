@@ -7,7 +7,7 @@
 fn osk_sdk_adapter_preserves_the_public_contract() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let report = ui::run_ui(repo, "osk_model", DRIVER, "light", 640, "osk-model.png");
-    for flag in ["constants", "labels", "keys", "rows", "placement", "actions", "lift", "errors", "saved"] {
+    for flag in ["constants", "labels", "keys", "rows", "placement", "layout", "actions", "lift", "errors", "saved"] {
         assert_eq!(report[flag], true, "{flag}: {report}");
     }
 }
@@ -16,7 +16,7 @@ const DRIVER: &str = r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';
 import {media} from '@ROOT@/sdk/media.js';
-import {KEY,TOP_GAP,fallbackLabels,keyFor,letterRows,symbolRows,punctuation,panelSize,caretOnScreen,planAvoid} from '@ROOT@/sdk/oskmodel.js';
+import {KEY,TOP_GAP,fallbackLabels,keyFor,letterRows,symbolRows,punctuation,panelSize,panelLayout,caretOnScreen,planAvoid} from '@ROOT@/sdk/oskmodel.js';
 import {osk,oskState} from '@ROOT@/sdk/osk.js';
 import {oskLift} from '@ROOT@/sdk/osk.jsx';
 render(h(View,{style:{width:640,height:700,backgroundColor:'#eeeeee'}}));
@@ -34,6 +34,8 @@ async function run(){
   &&eq(planAvoid({caret:{y:690,h:20},frame,area,top:480}),{dock:'bottom',frame:{...frame,y:30,h:450}})
   &&eq(caretOnScreen({y:20,h:10,fw:600,fh:500},frame,40),{y:260,h:10})
   &&caretOnScreen(null,frame)===null;
+ const layoutData=panelLayout({x:-800,y:120,w:800,h:480},'top',15);
+ const layout=layoutData.left===-780&&layoutData.top===150&&layoutData.radius===15&&layoutData.size.height===236&&layoutData.font===20&&layoutData.small===14;
  const tap=lord.input.tap,taps=[];lord.input.tap=(code,level)=>taps.push([code,level]);
  let actions=false,lift=false;
  try {
@@ -48,7 +50,7 @@ async function run(){
  const request=lord.launcher.request;let errors=false;
  try {lord.launcher.request=()=>({error:'test'});try {fallbackLabels();}catch(e){errors=String(e.message)==='osk: test';}} finally {lord.launcher.request=request;}
  const id=lord.media.screenshot('screenshots'),saved=await media.saveImage(id,@IMAGE@);media.close(id);
- console.log('osk_model-observation '+JSON.stringify({constants,labels,keys,rows,placement,actions,lift,errors,saved:!!saved?.ok}));
+ console.log('osk_model-observation '+JSON.stringify({constants,labels,keys,rows,placement,layout,actions,lift,errors,saved:!!saved?.ok}));
 }
 run().catch(e=>console.error('osk model: '+(e.stack||e)));
 "#;

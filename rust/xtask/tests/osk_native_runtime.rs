@@ -221,15 +221,16 @@ setTimeout(()=>run().catch(e=>console.error('osk avoid: '+(e.stack||e))),200);
 #[ignore = "requires built axia-server and npm ci"]
 fn native_keyboard_frame_matches_previous_key_geometry() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-    for mode in ["light", "dark"] {
+    for (mode,width) in [("light",640),("dark",640),("light",1000),("dark",1000)] {
         let mut reports = Vec::new();
         for variant in ["native", "compat"] {
-            let report=ui::run_ui_with_capture(repo,"osk_frame",&FRAME_DRIVER.replace("@FRAME@",variant),mode,640,"osk-frame.png",|path| {
+            let report=ui::run_ui_with_capture(repo,"osk_frame",&FRAME_DRIVER.replace("@FRAME@",variant),mode,width,"osk-frame.png",|path| {
                 let image=image::open(path).unwrap().into_rgb8();
-                assert!(image.get_pixel(40,455).0.iter().all(|v|*v<=8),"protected frame visible: {mode}/{variant}");
+                let x=if width==1000 {140} else {40};
+                assert!(image.get_pixel(x,455).0.iter().all(|v|*v<=8),"protected frame visible: {mode}/{variant}");
                 let mut top_path=path.as_os_str().to_owned();top_path.push(".top.png");
                 let top=image::open(std::path::PathBuf::from(top_path)).unwrap().into_rgb8();
-                assert!(top.get_pixel(40,65).0.iter().all(|v|*v<=8),"protected top frame visible: {mode}/{variant}");
+                assert!(top.get_pixel(x,65).0.iter().all(|v|*v<=8),"protected top frame visible: {mode}/{variant}");
             });
             for flag in ["mounted","top","bottom","saved","topSaved"] {assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");}
             reports.push(report);
@@ -256,10 +257,10 @@ import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f){for(let i=0;i<150;i++){globalThis.__lordNativeView?.();if(f())return true;await sleep(20);}return false;}
 let handle=0;const mount=lord.nativeViews.mount,request=lord.launcher.request;
-if('@FRAME@'==='compat')lord.launcher.request=raw=>{const result=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...result,nativeFrame:false}:result;};
+if('@FRAME@'==='compat')lord.launcher.request=raw=>{const result=request.call(lord.launcher,raw);return JSON.parse(raw).cmd==='constants'?{...result,nativeFrame:false,nativeGeometry:false}:result;};
 lord.nativeViews.mount=(node,id,...rest)=>{const h=mount(node,id,...rest);if(id==='shell:osk')handle=h;return h;};
-render(h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:false})},h(View,{style:{width:640,height:700,backgroundColor:'#ccc'}},h(OskPanel))));
-oskState.set({visible:true,labels:fallbackLabels(),page:0,shift:0,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
+render(h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:false})},h(View,{style:{width:@WIDTH@,height:700,backgroundColor:'#ccc'}},h(OskPanel))));
+oskState.set({visible:true,labels:fallbackLabels(),page:0,shift:0,dock:'bottom',box:{x:0,y:0,w:@WIDTH@,h:700}});
 const frames=()=>['q','⇧','space','return'].map(label=>lord.getLayout(lord.nativeViews.findText(handle,label)));
 async function run(){const mounted=await until(()=>handle&&lord.nativeViews.findText(handle,'q'));await sleep(150);const bottomFrames=frames(),bottom=bottomFrames.every(f=>f[2]>0&&f[3]>0);
  const shot=lord.media.screenshot('screenshots'),saved=await media.saveImage(shot,@IMAGE@);media.close(shot);

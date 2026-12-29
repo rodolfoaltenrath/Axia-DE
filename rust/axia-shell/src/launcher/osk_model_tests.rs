@@ -120,3 +120,24 @@ fn shift_pages_and_login_lift_follow_the_existing_keyboard_policy() {
     assert_eq!(login_lift(&json!({"visible":true,"fieldBottom":600,"displayHeight":800})).unwrap(), json!(140.));
     assert_eq!(login_lift(&json!({"visible":true,"fieldBottom":300,"displayHeight":800})).unwrap(), json!(0.));
 }
+
+#[test]
+fn keyboard_panel_geometry_preserves_display_offsets_rounding_and_theme_radius() {
+    let layout = |b: Value, dock: &str, radius: f64| panel_layout(&json!({"box":b,"dock":dock,"controlRadius":radius})).unwrap();
+    let small=json!({"x":-800,"y":120,"w":800,"h":480});
+    let bottom=layout(small.clone(),"bottom",15.);
+    assert_eq!(bottom["left"],-780.);
+    assert_eq!(bottom["top"],364.);
+    assert_eq!(bottom["size"],json!({"width":760.,"height":236.,"gap":6.,"pad":8.,"keyH":50.}));
+    assert_eq!(bottom["radius"],15.);
+    assert_eq!(bottom["font"],20.);
+    assert_eq!(bottom["small"],14.);
+    assert_eq!(layout(small,"top",0.)["top"],150.);
+    let fractional=layout(json!({"x":-1280.5,"y":100.25,"w":1023,"h":600}),"bottom",0.);
+    assert_eq!(fractional["size"]["width"],818.);
+    assert_eq!(fractional["left"],-1177.5);
+    assert_eq!(fractional["top"],460.25);
+    let large=layout(json!({"x":0,"y":0,"w":1000,"h":700}),"bottom",0.);
+    assert_eq!((large["left"].as_f64(),large["top"].as_f64()),(Some(100.),Some(420.)));
+    assert!(panel_layout(&json!({"box":{"w":1000,"h":700}})).is_err());
+}
