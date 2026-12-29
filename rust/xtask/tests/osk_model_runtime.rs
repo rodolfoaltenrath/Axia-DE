@@ -22,6 +22,48 @@ fn complete_placement_matches_the_previous_path() {
     }
 }
 
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn remote_fields_follow_focused_windows_in_native_and_previous_hosts() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for variant in ["native","compat"] {
+        let report=ui::run_ui(repo,"osk_fields",&FIELDS_DRIVER.replace("@FIELDS@",variant),"light",640,"osk-fields.png");
+        for flag in ["refused","app","priority","fallback","focus","routing","saved"] {
+            assert_eq!(report[flag],true,"{variant}/{flag}: {report}");
+        }
+    }
+}
+
+const FIELDS_DRIVER: &str = r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {enableShellLayers} from '@ROOT@/sdk/layers.js';
+import {wm,windows} from '@ROOT@/sdk/windows.js';
+import {osk,oskState,startOsk} from '@ROOT@/sdk/osk.js';
+import {media} from '@ROOT@/sdk/media.js';
+let focused='linux#1',update,lastRemote,requests=0;const win={id:'linux#1',args:{pkg:true,appId:'notes'},minimized:false};
+const frame={x:0,y:30,w:600,h:500};wm.focused=()=>focused;wm.get=id=>id===win.id?win:null;wm.frame=()=>frame;
+wm.liftForKeyboard=()=>{};wm.dropFromKeyboard=()=>{};windows.subscribe=fn=>{update=fn;return ()=>{};};
+const call=lord.windowList.call,request=lord.launcher.request;
+lord.windowList.call=(op,raw)=>{if(op==='oskFields'){requests++;if('@FIELDS@'==='compat')throw Error('old host');}return call.call(lord.windowList,op,raw);};
+lord.launcher.request=raw=>{const data=JSON.parse(raw);if(data.cmd==='avoidPlacement')lastRemote=data.remote;return request.call(lord.launcher,raw);};
+enableShellLayers();render(h(View,{style:{width:640,height:700,backgroundColor:'#eee'}}));startOsk();
+oskState.set({visible:true,dock:'bottom',box:{x:0,y:0,w:640,h:700}});
+const current=()=>{lastRemote=undefined;osk.reposition();return lastRemote;};
+async function run(){
+ osk.linuxField('linux#2',true,10,20);osk.appField('other',true,10,20);const refused=current()===null;
+ osk.appField('notes',true,100,20);const a=current(),app=a?.id==='linux#1'&&a.y===100&&a.fw===600&&a.fh===500;
+ osk.linuxField('linux#1',true,200,10);const l=current(),priority=l?.y===200;
+ osk.linuxField('linux#1',true,210,10);const moved=current()?.y===210;
+ osk.linuxField('linux#1',false,0,0);const fallback=moved&&current()?.y===100;
+ osk.linuxField('linux#1',true,220,10);focused='linux#2';update();const focus=current()===null;
+ const routing='@FIELDS@'==='native'?requests>6:requests===1;
+ osk.hide();const id=lord.media.screenshot('screenshots'),saved=await media.saveImage(id,@IMAGE@);media.close(id);
+ console.log('osk_fields-observation '+JSON.stringify({refused,app,priority,fallback,focus,routing,requests,saved:!!saved?.ok}));
+}
+run().catch(e=>console.error('osk fields: '+(e.stack||e)));
+"#;
+
 const PLACEMENT_DRIVER: &str = r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';

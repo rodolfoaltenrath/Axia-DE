@@ -345,6 +345,20 @@ fn op(s: &mut Session, name: &str, args: Value) -> Value {
     all.extend(args.as_array().unwrap().iter().cloned());
     s.call(name, &all).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
+
+#[test]
+fn keyboard_hints_belong_to_the_session_and_not_the_window_snapshot() {
+    let mut session=Session::default();
+    let mut same_session=session.clone();
+    let mut other=Session::default();
+    let call=|s: &mut Session, input: Value|s.call("oskFields",&[json!({}),input]).unwrap()["result"].clone();
+    let input=json!({"cmd":"linux","id":"linux#1","focused":"linux#1","on":true,"y":100,"h":20,"fw":600,"fh":500});
+    assert_eq!(call(&mut session,input)["moved"],false);
+    assert_eq!(call(&mut same_session,json!({"cmd":"status"}))["remote"]["id"],"linux#1");
+    assert!(call(&mut other,json!({"cmd":"status"}))["remote"].is_null());
+    assert_eq!(call(&mut same_session,json!({"cmd":"focus","focused":null}))["cleared"],1);
+    assert!(call(&mut session,json!({"cmd":"status"}))["remote"].is_null());
+}
 fn state(s: &mut Session) -> Value {
     op(s, "state", json!([]))["state"].clone()
 }

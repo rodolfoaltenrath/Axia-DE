@@ -1049,6 +1049,7 @@ struct SessionCore {
     memory: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<crate::window_memory::Memory>>>>,
     clock: std::cell::RefCell<Option<crate::native_view::services::clock::Scheduler>>,
     trash: std::cell::RefCell<Option<crate::native_view::services::trash::Watcher>>,
+    osk_fields: std::cell::RefCell<crate::osk_fields::Fields>,
     resident: std::cell::Cell<bool>,
     effects: std::cell::RefCell<Vec<Value>>,
 }
@@ -1385,6 +1386,9 @@ impl Session {
     pub fn reader(&self) -> Reader<WindowState> { self.core.state.reader() }
 
     pub fn call(&mut self, op: &str, args: &[Value]) -> Result<Value, String> {
+        if op == "oskFields" {
+            return self.core.osk_fields.borrow_mut().request(args.get(1).unwrap_or(&Value::Null)).map(|result|json!({"result":result}));
+        }
         let mut reply = self.core.state.update(|state| match state.call(op, args, None) {
             Ok((reply, changed)) => (Ok(reply), changed),
             Err(error) => (Err(error), false),

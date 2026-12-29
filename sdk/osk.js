@@ -24,8 +24,6 @@ export const oskState = createStore({ ...CLOSED, hasKeyboard: true, labels: null
 const native = () => typeof lord !== 'undefined' && !!lord.input?.tap;
 const hasKeyboard = () => (native() ? lord.input.hasKeyboard() : true);
 
-let linux = null;           // { id, y, h, fw, fh }: a Linux app's field, window coordinates (oskmodel.js)
-let appField = null;        // the same for an isolated app's field
 let lifted = null;          // the window moved out of the way
 let liftAsked = 0;          // the height it was asked for: an app with a minimum size may keep its own
 let replanTimer = 0;
@@ -33,14 +31,35 @@ let nativeReplan = null, nativeReplanPending = 0, nativeReplanSequence = 0, repl
 let nativeCheck = null, checkSequence = 0;
 const checks = new Map();
 
-const remoteField = () => linux || appField;
+// Hosts predating the session-owned field service retain their former local hints.
+let nativeFields, legacyLinux = null, legacyApp = null;
+function fieldRequest(input) {
+  if (nativeFields === undefined) {
+    try { nativeFields = !!JSON.parse(lord.windowList.call('oskFields', JSON.stringify([{}, {cmd:'status'}])))?.result; }
+    catch (_) { nativeFields = false; }
+  }
+  if (nativeFields) return JSON.parse(lord.windowList.call('oskFields', JSON.stringify([{}, input]))).result;
+  if (input.cmd === 'status') return { remote:legacyLinux || legacyApp };
+  if (input.cmd === 'focus') {
+    let cleared=0;
+    if (legacyLinux && legacyLinux.id !== input.focused) { legacyLinux=null; cleared++; }
+    if (legacyApp && legacyApp.id !== input.focused) { legacyApp=null; cleared++; }
+    return { cleared };
+  }
+  const isLinux=input.cmd === 'linux', id=isLinux ? input.id : input.focused;
+  if (isLinux ? id !== input.focused : input.on && (!id || input.app !== input.focusedApp)) return { ignored:true };
+  const old=isLinux ? legacyLinux : legacyApp, moved=input.on && old?.id === id;
+  const hint=input.on ? { id, y:input.y, h:input.h, fw:input.fw, fh:input.fh } : null;
+  if (isLinux) legacyLinux=hint; else legacyApp=hint;
+  return { ignored:false, moved };
+}
+const remoteField = () => fieldRequest({cmd:'status'}).remote;
 const hintFor = (id, y, h) => {
   const w = wm.get(id), f = w ? wm.frame(w) : null;
   return { id, y, h, fw: f?.w, fh: f?.h };
 };
 // An isolated app is a Wayland window: its id is linux#<surface>, and args.appId says which app it is.
 const appOfWindow = (id) => { const w = id ? wm.get(id) : null; return w?.args?.pkg ? w.args.appId : appIdOf(id); };
-const fieldActive = () => textFieldActive() || !!remoteField();
 
 const refreshLabels = () => {
   let labels = null;
@@ -76,13 +95,13 @@ function avoid() {
   if (!oskState.get().visible || !shellLayers()) return;
   const w = fieldWindow();
   if (lifted && lifted !== w?.id) dropLift();
-  if (lifted && !remoteField() && !textFieldActive() && !String(lifted).startsWith('linux#')) dropLift();
+  let r = remoteField();
+  if (lifted && !r && !textFieldActive() && !String(lifted).startsWith('linux#')) { dropLift(); r = remoteField(); }
   const box = boxFor(w);
   const frame = w ? wm.frame(w) : null;
   const area = w ? workAreaOf(displayFor(frame)) : null;
-  const r = remoteField();
   const plan = avoidPlacement({ box, frame, area, remote:r, caret:r ? null : textFieldCaret(),
-    contentTop:r && w ? contentTop(w) : 0, fieldActive:fieldActive(), windowId:w?.id, lifted, liftAsked });
+    contentTop:r && w ? contentTop(w) : 0, fieldActive:textFieldActive() || !!r, windowId:w?.id, lifted, liftAsked });
   if (plan.frame && w) {
     lifted = w.id;
     liftAsked = plan.frame.h;
@@ -212,17 +231,13 @@ export const osk = {
   nextLayout() { keyboard.next(); setTimeout(refreshLabels, 0); },
   // Hints from elsewhere. id: the window; rect: field position in it, y < 0 when unknown.
   linuxField(id, on, y, h) {
-    if (id !== wm.focused()) return;
-    const moved = on && linux?.id === id;       // the same field: this isn't a reason to open
-    linux = on ? hintFor(id, y, h) : null;
-    if (moved) replan(); else fieldChanged();
+    const result=fieldRequest({cmd:'linux', focused:wm.focused(), on, ...hintFor(id,y,h)});
+    if (!result.ignored) { if (result.moved) replan(); else fieldChanged(); }
   },
   appField(app, on, y, h) {
     const id = wm.focused();
-    if (on && (!id || appOfWindow(id) !== app)) return;
-    const moved = on && appField?.id === id;    // the same field: this isn't a reason to open
-    appField = on ? hintFor(id, y, h) : null;
-    if (moved) replan(); else fieldChanged();
+    const result=fieldRequest({cmd:'app', focused:id, focusedApp:on ? appOfWindow(id) : null, app, on, ...hintFor(id,y,h)});
+    if (!result.ignored) { if (result.moved) replan(); else fieldChanged(); }
   },
 };
 
@@ -239,9 +254,8 @@ export function startOsk() {
   settings.subscribe(() => { if (oskState.get().visible) setTimeout(refreshLabels, 0); });
   // the field's window changed: a focus hint belongs to the window that gave it
   windows.subscribe(() => {
-    const id = wm.focused();
-    if (linux && linux.id !== id) { linux = null; fieldChanged(); }
-    if (appField && appField.id !== id) { appField = null; fieldChanged(); }
+    const {cleared}=fieldRequest({cmd:'focus', focused:wm.focused()});
+    for (let i=0; i<cleared; i++) fieldChanged();
   });
   // ❖⌃K: for whoever does have a keyboard and needs this one (a hand that can't hold keys, a pointer)
   addListener('keydown', (e) => {

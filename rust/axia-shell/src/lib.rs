@@ -76,6 +76,7 @@ mod css_style;
 mod keymap;
 mod keyboard;
 mod onscreen_keyboard;
+mod osk_fields;
 mod evdev;
 mod key_latency;
 mod input_method;
