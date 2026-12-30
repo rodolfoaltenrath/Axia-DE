@@ -14,6 +14,59 @@ fn native_printers_coexist_with_sdk_and_close_cleanly() {
     }
 }
 
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn native_submission_uses_the_worker_without_the_sdk_adapter() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+      for source in ["path","blob"] {
+        let driver=SUBMIT_DRIVER.replace("@SOURCE@",source);
+        let report=ui::run_ui_with_timeout(repo,"print_submit",&driver,mode,1000,"submit.png",45);
+        for flag in ["started","completed","noJsSubmit","failedSafely","released","saved"] {
+            assert_eq!(report[flag],true,"{mode}/{source}/{flag}: {report}");
+        }
+      }
+    }
+}
+
+const SUBMIT_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {print,printRequest} from '@ROOT@/sdk/print.js';
+import {pdf} from '@ROOT@/sdk/pdf.js';
+import {media} from '@ROOT@/sdk/media.js';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const printer='AxiaTestNonexistent_8e5c73',path=lord.fs.home()+'/source.pdf',useBlob='@SOURCE@'==='blob';lord.fs.write(path,'%PDF-1.4\n');
+let handle=0,started=false,result=null,jsSubmit=0,ready=false,blobId=0,releasedBlobs=[];
+const request=lord.launcher.request;lord.launcher.request=raw=>{const data=JSON.parse(raw),reply=request.call(lord.launcher,raw);
+ if(data.op==='printDialog'&&data.cmd==='capabilities')reply.nativePrinters=false;return reply;};
+const observe=raw=>{const args=JSON.parse(raw).args;ready=!!args.documentReady&&(!useBlob||args.sourceBlob>0);if(args.sourceBlob>0)blobId=args.sourceBlob;};
+const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options'){handle=h;observe(args[0]);}return h;};
+const facts=lord.nativeViews.facts;lord.nativeViews.facts=(h,raw)=>{if(h===handle)observe(raw);return facts(h,raw);};
+const release=lord.doc.blobRelease;lord.doc.blobRelease=id=>{releasedBlobs.push(id);return release(id);};
+const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const list=take(h);if(h===handle)for(const event of list||[]){if(event.kind==='printSubmitStarted')started=true;if(event.kind==='printSubmitResult')result=event;}return list;};
+print.printers=async()=>({printers:[{name:printer,accepting:true,color:true,sides:['one-sided']}],default:printer});
+print.submit=async()=>{jsSubmit++;throw Error('SDK submit called');};
+if(!useBlob)pdf.open=async()=>({info:{pages:1,sizes:[[595,842]]},render:async()=>{throw Error('no preview');},close(){}});
+render(h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:false})},h(View,{style:{width:1000,height:700}},h(PrintDialog))));
+printRequest.set({source:useBlob?{text:'A native print job',title:'Native submission'}:{path,title:'Native submission'},resolve(){}});
+async function until(fn,name){for(let i=0;i<1200&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+name);}
+async function run(){
+ await until(()=>handle&&ready&&lord.nativeViews.findText(handle,printer),'printer and document');
+ lord.nativeViews.action(handle,{action:['go']});__lordNativeView();
+ await until(()=>result,'native result');
+ const completed=!!result&&result.client!==true,noJsSubmit=jsSubmit===0,failedSafely=result.ok===false&&result.printer===printer;
+ const id=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(id,@IMAGE@))?.ok;media.close(id);
+ printRequest.set(null);await until(()=>!useBlob||releasedBlobs.includes(blobId),'release blob');
+ const released=!useBlob||releasedBlobs.includes(blobId);
+ console.log('print_submit-observation '+JSON.stringify({started,completed,noJsSubmit,failedSafely,released,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print submit: '+e.message+' '+(e.stack||e))),100);
+"#;
+
 const DRIVER:&str=r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';

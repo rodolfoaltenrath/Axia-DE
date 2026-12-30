@@ -7,10 +7,10 @@ import { useStore } from './store.js';
 import { useTheme } from './theme.js';
 import { t, locale } from './i18n.js';
 import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.jsx';
-import { print, printRequest } from './print.js';
+import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -167,6 +167,13 @@ function Dialog({ req }) {
       if (!event.ok) setError(event.data?.error === 'no-cups' ? t('print.noCups') : null);
       return true;
     }
+    if (event.kind === 'printSubmitStarted') { setBusy(true); return true; }
+    if (event.kind === 'printSubmitResult') {
+      if (event.ok) finish({job:event.data?.job,printer:event.printer});
+      else { setBusy(false); const code=event.data?.error;
+        setError(code === 'bad-pages' ? t('print.badPages') : t('print.failed', {error:nativePrintError(code,event.data?.detail,event.client)})); }
+      return true;
+    }
     if (event.kind === 'printOptionState') {
       for (const [key,value] of Object.entries(event.state || {})) setters[key]?.(value);
       return true;
@@ -194,7 +201,8 @@ function Dialog({ req }) {
             <Preview doc={doc} pages={pages} th={th} />
           </View>
           {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={{theme:th,names,printers,dest,copies,range,pagesText,
-            color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,count:n,title:src.title || ''}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
+            color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,
+            nativeSubmit:nativePrintSubmit(),documentReady:!!doc,sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || ''}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
             <Row th={th} label={t('print.printer')}>
               <View style={{ flex: 1, height: 120, borderRadius: 7, border: `1px solid ${th.separator}`, backgroundColor: th.inputBg }}>
                 <ScrollView style={{ flex: 1 }}>

@@ -20,6 +20,7 @@ import { errorText } from './errors.js';
 
 // lord.print reports short codes ('no-cups', 'unreachable'…): the message is their translation (print.err.*).
 const printError = (code, detail) => Object.assign(new Error(code ? tOptional(`print.err.${code}`, { detail: detail || '' }) ?? errorText(code) : errorText('sys.unknown')), { code, detail });
+export const nativePrintError = (code, detail, client) => client ? errorText(code) : printError(code, detail).message;
 
 const has = () => typeof lord !== 'undefined' && typeof lord.print !== 'undefined';
 const waiting = new Map();

@@ -194,6 +194,14 @@ fn tasks_run_in_threads_and_their_results_are_polled() {
     let e = poll_all(1).remove(0);
     assert_eq!((e["id"].as_i64(), e["ok"].clone(), e["data"].clone()), (Some(id as i64), json!(true), json!({ "job": 9 })));
     assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1, "the task closed it");
+    let doc=axia_print::tasks::DocFd {fd:std::fs::File::open(&pdf).unwrap().into(),len:6};
+    let id=axia_print::tasks::native_task("submit",Some(br#"{"printer":"P1","options":{"copies":1}}"#.to_vec()),Some(doc)).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while !axia_print::tasks::native_ready(id) && Instant::now()<deadline {std::thread::sleep(Duration::from_millis(1));}
+    let result=axia_print::tasks::native_take(id).expect("native print completed");
+    assert_eq!(result["data"],json!({"job":9}));
+    assert_eq!(result["ok"],true);
+    assert!(unsafe { print_poll() }.is_null());
     // refused tasks close the descriptor too
     let fd = std::fs::File::open(&pdf).unwrap().into_raw_fd();
     assert_eq!(unsafe { print_task(c("a-kind-that-is-too-long").as_ptr(), std::ptr::null(), 0, fd, 6) }, -1);

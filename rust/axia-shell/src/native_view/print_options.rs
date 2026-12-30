@@ -1,17 +1,65 @@
-//! Native controls for the system print dialog. Document preparation, preview
-//! resources and print submission remain with the existing dialog adapter.
+//! Native controls and asynchronous printer submission for the print dialog.
+//! Document preparation and saving PDFs remain with the dialog adapter.
 use super::NativeApp;
 use serde_json::{json, Value};
+use std::{fs::OpenOptions, os::{fd::AsRawFd,unix::fs::{FileExt,OpenOptionsExt}},path::Path};
+#[cfg(not(test))] use std::os::fd::{FromRawFd,OwnedFd};
 
 #[derive(Default)]
-pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool }
+pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool, submit_task: Option<(i32,String)> }
 
 impl Drop for Options {
-    fn drop(&mut self) { if let Some(id)=self.printer_task.take() {axia_print::tasks::native_abandon(id);} }
+    fn drop(&mut self) {
+        if let Some(id)=self.printer_task.take() {axia_print::tasks::native_abandon(id);}
+        if let Some((id,_))=self.submit_task.take() {axia_print::tasks::native_abandon(id);}
+    }
+}
+
+/// The same path and PDF checks as `lord.print.submit`, before the worker owns the fd.
+fn path_document(path:&str,policy:&crate::files::policy::Policy)->Result<axia_print::tasks::DocFd,&'static str> {
+    let real=std::fs::canonicalize(policy.absolute(Path::new(path))).map_err(|_|"print.badDocument")?;
+    if !policy.allowed(&real) {return Err("print.badDocument");}
+    let file=OpenOptions::new().read(true).custom_flags(libc::O_CLOEXEC|libc::O_NOCTTY|libc::O_NONBLOCK).open(real).map_err(|_|"print.badDocument")?;
+    let metadata=file.metadata().map_err(|_|"print.badDocument")?;
+    let mut magic=[0u8;5];
+    if !metadata.is_file() || file.read_at(&mut magic,0).ok()!=Some(5) || &magic!=b"%PDF-" {return Err("print.badDocument");}
+    let len=usize::try_from(metadata.len()).map_err(|_|"print.badDocument")?;
+    let flags=unsafe {libc::fcntl(file.as_raw_fd(),libc::F_GETFL)};
+    if flags>=0 {unsafe {libc::fcntl(file.as_raw_fd(),libc::F_SETFL,flags & !libc::O_NONBLOCK);}}
+    Ok(axia_print::tasks::DocFd {fd:file.into(),len})
+}
+fn document(args:&Value)->Result<axia_print::tasks::DocFd,&'static str> {
+    if let Some(blob)=args["sourceBlob"].as_i64().and_then(|v|i32::try_from(v).ok()).filter(|v|*v>0) {
+        #[cfg(not(test))] {
+            extern "C" {fn doc_blob_dup(id:i32,len:*mut usize)->i32;}
+            let mut len=0;let fd=unsafe {doc_blob_dup(blob,&mut len)};
+            if fd<0 {return Err("print.badDocument");}
+            return Ok(axia_print::tasks::DocFd {fd:unsafe {OwnedFd::from_raw_fd(fd)},len});
+        }
+        #[cfg(test)] {let _=blob;return Err("print.badDocument");}
+    }
+    path_document(args["sourcePath"].as_str().unwrap_or(""),&crate::files::policy::current())
 }
 
 const FIELDS: [&str; 7] = ["dest", "copies", "range", "pagesText", "color", "duplex", "paper"];
 impl Options {
+    fn submit(&mut self)->Value {
+        if self.submit_task.is_some() || self.args["busy"]==true || self.args["documentReady"]!=true || self.args["badPages"]==true {return json!({});}
+        let Some(printer)=self.state["dest"].as_str().filter(|name|axia_print::cups::valid_name(name.as_bytes())).map(str::to_owned) else {
+            return json!({"effect":{"kind":"printSubmitResult","ok":false,"client":true,"data":{"error":"print.badPrinter"}}});
+        };
+        let Some(selected)=self.args["printers"].as_array().and_then(|ps|ps.iter().find(|p|p["name"]==printer)) else {return json!({});};
+        let plan=crate::launcher::print_model::request(&json!({"cmd":"plan","range":self.state["range"],"pagesText":self.state["pagesText"],
+            "count":self.args["count"],"printer":selected,"copies":self.state["copies"],"paper":self.state["paper"],
+            "color":self.state["color"],"duplex":self.state["duplex"],"title":self.args["title"]})).unwrap_or(Value::Null);
+        if plan["badPages"]!=false {return json!({});}
+        let doc=match document(&self.args) {Ok(doc)=>doc,Err(code)=>return json!({"effect":{"kind":"printSubmitResult","ok":false,"client":true,"data":{"error":code}}})};
+        let payload=json!({"printer":printer,"options":plan["options"]}).to_string().into_bytes();
+        match axia_print::tasks::native_task("submit",Some(payload),Some(doc)) {
+            Some(id)=>{self.submit_task=Some((id,printer));json!({"effect":{"kind":"printSubmitStarted"}})}
+            None=>json!({"effect":{"kind":"printSubmitResult","ok":false,"data":{"error":"busy"}}}),
+        }
+    }
     fn sync_args(&mut self, input: &Value) -> Value {
         let mut args=input.clone();
         if args["owned"]!=true { self.state=Value::Null; return args; }
@@ -214,14 +262,46 @@ mod tests {
         assert_eq!(failed.state["dest"],"\0pdf");
         assert_eq!(failed.args["printers"],json!([]));
     }
+    #[test]
+    fn submit_validates_document_paths_and_dialog_state() {
+        use std::os::unix::fs::symlink;
+        let root=std::env::temp_dir().join(format!("axia-print-source-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("ok.pdf"),b"%PDF-1").unwrap();
+        std::fs::write(root.join("bad.pdf"),b"not pdf").unwrap();
+        symlink("/etc/passwd",root.join("outside.pdf")).unwrap();
+        let policy=crate::files::policy::Policy::new(&root,"axia-test");
+        assert_eq!(path_document("ok.pdf",&policy).unwrap().len,6);
+        for name in ["bad.pdf","outside.pdf","missing.pdf",""] {assert!(path_document(name,&policy).is_err(),"{name}");}
+        std::fs::remove_dir_all(root).unwrap();
+
+        let mut view=Options::default();
+        let mut args=json!({"owned":true,"nativeSubmit":true,"documentReady":false,"printers":[{"name":"Office","color":true}],"dest":"Office",
+            "copies":1,"range":"all","pagesText":"","color":"color","duplex":"one-sided","paper":"a4","count":2,"sourceBlob":0,"sourcePath":"/nonexistent"});
+        view.request(&json!({"cmd":"sync","args":args}));
+        assert!(view.request(&json!({"cmd":"go"}))["effect"].is_null(),"no submission before preparation");
+        args["documentReady"]=json!(true);
+        view.request(&json!({"cmd":"sync","args":args}));
+        let pending=axia_print::tasks::native_task("unknown",None,None).unwrap();
+        view.submit_task=Some((pending,"Office".into()));
+        assert!(view.request(&json!({"cmd":"go"}))["effect"].is_null(),"a pending submission is not duplicated");
+        view.submit_task.take();axia_print::tasks::native_abandon(pending);
+        let error=view.request(&json!({"cmd":"go"}));
+        assert_eq!(error["effect"]["data"]["error"],"print.badDocument");
+        view.request(&json!({"cmd":"set","key":"range","rest":["some"]}));
+        view.request(&json!({"cmd":"pages","value":"0"}));
+        view.request(&json!({"cmd":"sync","args":args}));
+        assert!(view.request(&json!({"cmd":"go"}))["effect"].is_null(),"invalid ranges never submit");
+    }
 }
 impl NativeApp for Options {
-    fn invalidated(&self) -> bool { self.printer_task.is_some_and(axia_print::tasks::native_ready) }
+    fn invalidated(&self) -> bool { self.printer_task.is_some_and(axia_print::tasks::native_ready) || self.submit_task.as_ref().is_some_and(|(id,_)|axia_print::tasks::native_ready(*id)) }
     fn request(&mut self, input: &Value) -> Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
                 let mut facts=input["args"].clone();
                 let mut effect=Value::Null;
+                let mut effects=Vec::new();
                 if facts["nativePrinters"]==true {
                     if !self.printer_started {
                         self.printer_started=true;
@@ -246,10 +326,17 @@ impl NativeApp for Options {
                     if let Some(id)=self.printer_task.take() {axia_print::tasks::native_abandon(id);}
                     self.printer_started=false;self.printer_result=None;self.printer_data=None;
                 }
+                if self.submit_task.as_ref().is_some_and(|(id,_)|axia_print::tasks::native_ready(*id)) {
+                    let (id,printer)=self.submit_task.take().unwrap();
+                    if let Some(result)=axia_print::tasks::native_take(id) {
+                        effects.push(json!({"kind":"printSubmitResult","ok":result["ok"],"data":result["data"],"printer":printer}));
+                    }
+                }
+                if self.submit_task.is_some() {facts["busy"]=json!(true);}
                 let args=self.sync_args(&facts);
-                if args==self.args && !self.tree.is_null() {return json!({"same":true,"effect":effect});}
+                if args==self.args && !self.tree.is_null() {return json!({"same":true,"effect":effect,"effects":effects});}
                 self.args=args; self.tree=render(&self.args);
-                json!({"tree":self.tree,"effect":effect})
+                json!({"tree":self.tree,"effect":effect,"effects":effects})
             }
             "set" => {
                 let field=input["key"].as_str().unwrap_or("");
@@ -258,6 +345,7 @@ impl NativeApp for Options {
                 json!({"effect":{"kind":"printOption","field":field,"value":input["rest"][0]}})
             }
             "pages" => if self.state.is_object() {self.set_owned("pagesText",&input["value"])} else {json!({"effect":{"kind":"printOption","field":"pagesText","value":input["value"]}})},
+            "go" if self.args["nativeSubmit"]==true && self.state.is_object() && self.state["dest"]!="\0pdf" => self.submit(),
             "cancel" | "go" => json!({"effect":{"kind":"printOption","field":input["cmd"],"state":self.state}}),
             _ => json!({})
         }

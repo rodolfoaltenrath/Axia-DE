@@ -1304,12 +1304,12 @@ Fatias de interface (cada uma completa, com seus chamadores):
       padrão regional, os intervalos da prévia, as capacidades da impressora e
       as opções de envio. A view Rust consulta as impressoras pelo worker de
       impressão e espelha o resultado para o adaptador. Ela desenha e recebe a
-      entrada da área de opções e mantém as escolhas durante sua montagem, com espelho para o
-      adaptador. A view Rust desenha a prévia, navega pelas páginas e solicita
+      entrada da área de opções, mantém as escolhas e envia trabalhos à
+      impressora pelo worker Rust. A view desenha a prévia, navega pelas páginas e solicita
       a renderização na mesma sessão de documentos do SDK, gerenciando as
       imagens retornadas. A navegação e a altura da prévia ficam na view quando
-      o host e o adaptador oferecem esse recurso. O React ainda monta a moldura, abre e prepara o
-      documento, encerra sua sessão e executa os efeitos. Hosts
+      o host e o adaptador oferecem esse recurso. O React ainda monta a moldura,
+      abre e prepara o documento, encerra sua sessão e salva PDFs. Hosts
       antigos conservam a interface e o modelo anteriores. A prévia limita uma
       seleção a um milhão de páginas para evitar alocação ilimitada.
 - [x] Widgets compartilhados dos seletores e da janela de transferências de
@@ -1789,3 +1789,4 @@ mostraram.
 | 2026-12-30 | Impressão: navegação residente da prévia | Commit desta linha | A view Rust troca páginas e dimensiona a prévia sem transmitir o índice ao React; a negociação de recursos preserva adaptadores e hosts anteriores. Passaram dois testes Rust da prévia, as integrações do diálogo e de PDF real em claro e escuro, e nove contratos LPK. A integração verifica mudança entre páginas de alturas diferentes, pixels, liberação de recursos e ausência de renderização ou eventos de navegação no JS, além de dois caminhos anteriores. Servidor compilado com GPU=1; sem teste físico ou medição de desempenho. |
 | 2026-12-30 | Impressão: consulta nativa de impressoras | Commit desta linha | A view consulta o worker Rust de impressão e mantém a lista e o destino padrão, espelhando a resposta ao adaptador; hosts anteriores mantêm a consulta JS. A fila isola respostas do SDK e da view e descarta consultas abandonadas. Passaram 40 testes de `axia-print`, três testes Rust da view, as integrações de impressão e nove contratos LPK. Um CUPS simulado cobre concorrência, resposta e abandono durante consulta bloqueada; outra integração exercita a view e o SDK simultaneamente em claro e escuro. A primeira execução do teste de opções falhou ao localizar um controle e passou ao repetir; o diagnóstico foi ampliado. Servidor compilado com GPU=1; sem teste com impressora física ou medição de desempenho. |
 | 2026-12-30 | CI: prazos dos testes de transferência | Commit desta linha | No Actions `52740684837`, três testes de transferência do Arquivos excederam os limites de 3 ou 5 segundos enquanto o build e outros testes rodavam. Os testes de conclusão e falha passam a esperar até 30 segundos e mostram o estado do trabalho se ainda houver timeout; as verificações de conclusão e fechamento permanecem. Passaram 145 testes da biblioteca do Arquivos (quatro ignorados), incluindo os três que falharam no CI. A falha ocorreu no job desktop com GPU=1, antes das etapas RPM e Copr. |
+| 2026-12-30 | Impressão: envio nativo de trabalhos | Commit desta linha | A view valida as escolhas e o PDF, duplica o descritor do documento e envia o trabalho pelo worker Rust; uma operação em andamento não aceita novo envio. O adaptador recebe o resultado e apresenta o erro, enquanto salvar em PDF e preparar o documento permanecem nele. Testes Rust cobrem validação de caminhos, intervalos e envio duplicado; o CUPS simulado verifica o recebimento do PDF e do resultado. A integração headless cobre PDF em arquivo e PDF gerado de texto, falha da impressora, liberação do blob e ausência de chamada JS de envio, em claro e escuro; também passaram regressões do diálogo, da prévia e nove contratos LPK. Servidor compilado com GPU=1; sem teste com impressora física. |
