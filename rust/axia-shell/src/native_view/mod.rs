@@ -32,6 +32,7 @@ mod network_panel;
 mod emoji_panel;
 mod osk_panel;
 mod print_options;
+mod print_dialog;
 mod print_document;
 mod print_preview;
 mod print_save;
@@ -179,6 +180,7 @@ pub(crate) fn app(id: &str) -> Option<Box<dyn NativeApp>> {
         "shell:osk" => Some(Box::new(osk_panel::Panel::default())),
         "shell:print-options" => Some(Box::new(print_options::Options::default())),
         "shell:print-preview" => Some(Box::new(print_preview::Preview::default())),
+        "shell:print-dialog" => Some(Box::new(print_dialog::Dialog::default())),
         "shell:overview" => Some(Box::new(overview::Overview::default())),
         "shell:launcher" => Some(Box::new(launcher::LauncherView::default())),
         "shell:titlebar" => Some(Box::new(titlebar::TitleBar::default())),

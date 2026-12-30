@@ -24,6 +24,28 @@ fn native_print_preview_renders_and_releases_real_pdf_pages() {
     }
 }
 
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn native_frame_navigates_and_resizes_real_pdf_pages() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+        let driver=DRIVER.replace("@VARIANT@","native").replace("reply.nativeFrame=false;", "")
+            .replace("id==='shell:print-preview'", "id==='shell:print-dialog'")
+            .replace("firstHeight=lord.getLayout(mountNode)[3]", "firstHeight=lord.getLayout(lord.nativeViews.findText(handle,'›'))[1]")
+            .replace("secondHeight=lord.getLayout(mountNode)[3]", "secondHeight=lord.getLayout(lord.nativeViews.findText(handle,'›'))[1]")
+            .replace("firstHeight>300&&secondHeight>200&&firstHeight-secondHeight>70", "Math.abs(firstHeight-secondHeight)>20");
+        let report=ui::run_ui_with_capture_timeout(repo,"print_preview",&driver,mode,1000,"frame-second.png",45,|path| {
+            let first=image::open(path.parent().unwrap().join("first.png")).unwrap().to_rgba8();
+            let second=image::open(path).unwrap().to_rgba8();
+            assert!(first.pixels().filter(|p|p[0]>180&&p[1]<80&&p[2]<80).count()>1000,"{mode}: first page");
+            assert!(second.pixels().filter(|p|p[1]>150&&p[0]<80&&p[2]<80).count()>1000,"{mode}: second page");
+        });
+        for flag in ["opened","first","second","released","closed","cancelled","coexist","routing","geometry","saved"] {
+            assert_eq!(report[flag],true,"{mode}/{flag}: {report}");
+        }
+    }
+}
+
 const DRIVER:&str=r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';
@@ -48,7 +70,7 @@ const home=lord.fs.home(),pdfPath=home+'/print-fixture.pdf';
 let handle=0,mountNode=0,jsRenders=0,closedCount=0,coexist=false,navigationEffects=0;
 const launcher=lord.launcher.request;lord.launcher.request=raw=>{const input=JSON.parse(raw),reply=launcher.call(lord.launcher,raw);
  if(input.op==='printDialog'&&input.cmd==='capabilities'){
-  reply.nativePrepare=false;reply.nativePrinters=false;reply.nativeOpenPath=false;
+  reply.nativeFrame=false;reply.nativePrepare=false;reply.nativePrinters=false;reply.nativeOpenPath=false;
   if('@VARIANT@'==='previous')return {...reply,nativePreviewRender:false,nativePreviewNavigation:false};
   if('@VARIANT@'==='render')return {...reply,nativePreviewNavigation:false};
  }return reply;};

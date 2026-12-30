@@ -32,7 +32,7 @@ const original=lord.launcher.request,calls=[],inputs=[];
 lord.launcher.request=raw=>{const input=JSON.parse(raw);if(input.op==='printDialog'){
  calls.push(input.cmd);inputs.push(input);if('@VARIANT@'==='compat')return {error:'unknown operation'};
  const result=original.call(lord.launcher,raw);
- if(input.cmd==='capabilities'){result.nativePrepare=false;result.nativePrinters=false;result.nativeSubmit=false;result.nativeOpenPath=false;}
+ if(input.cmd==='capabilities'){result.nativeFrame=false;result.nativePrepare=false;result.nativePrinters=false;result.nativeSubmit=false;result.nativeOpenPath=false;}
  if(input.cmd==='capabilities'&&'@VARIANT@'==='previous')return {...result,nativeOptions:false,nativeOptionState:false,nativePreview:false};
  if(input.cmd==='capabilities'&&'@VARIANT@'==='panel')return {...result,nativeOptionState:false,nativePreview:false};
  if(input.cmd==='capabilities'&&'@VARIANT@'==='state')return {...result,nativePreview:false};return result;

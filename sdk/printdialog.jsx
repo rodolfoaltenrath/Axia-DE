@@ -10,12 +10,13 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument, nativePrintFrame } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
 const NATIVE_OPTIONS = { id:'shell:print-options', shell:true };
 const NATIVE_PREVIEW = { id:'shell:print-preview', shell:true };
+const NATIVE_DIALOG = { id:'shell:print-dialog', shell:true };
 
 function stateLabel(p) {
   if (!p) return '';
@@ -223,6 +224,16 @@ function Dialog({ req }) {
     .map(key=>[key,t(`print.${['stopped','printing','rejecting','idle'].includes(key) ? `state.${key}` : key}`)]));
   names.allPages=t('print.allPages', {count:n});
   for (const key of PAPERS) names[key]=t(`print.paper.${key}`);
+  const optionArgs={theme:th,names,printers,dest,copies,range,pagesText,color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,
+    owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,nativeSubmit:nativePrintSubmit(),nativeSave:nativePrintSave(),
+    nativeOpenPath:openPathNative,nativeOpenBlob:openBlobNative,nativePrepare:prepareNative,
+    prepareSource:prepareNative ? (src.text != null ? {kind:'text',text:src.text,title:src.title || '',mono:!!src.mono,paper} : src.image ? {kind:'image',path:src.image,paper} : {kind:'document',sid:sourceSid}) : null,
+    documentBlob:openBlob?.blob || 0,documentToken:openBlob?.token || 0,documentReady:!!doc,documentSid:doc?.sid || 0,
+    sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')};
+  if (nativePrintFrame()) return <NativeView manifest={NATIVE_DIALOG} onEffect={effect} style={{position:'absolute',...mainBox()}}
+    args={{theme:th,title:src.title ? t('print.titleOf',{title:src.title}) : t('print.title'),options:optionArgs,
+      preview:{document:doc?.sid || 0,selection:pages,total:n,sizes:doc?.info.sizes || [],nativeRender:true,nativeNavigation:true,
+        sid:doc?.sid || 0,theme:th,preparing:t('print.preparing')}}} />;
   return (
     <View style={{ position: 'absolute', ...mainBox(), backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: 720, borderRadius: 14, backgroundColor: th.windowBg, border: `1px solid ${th.separator}`, boxShadow: '0 20px 50px rgba(0,0,0,0.5)', overflow: 'hidden' }}>
@@ -234,12 +245,7 @@ function Dialog({ req }) {
           <View style={{ backgroundColor: th.mode === 'dark' ? 'rgba(0,0,0,0.2)' : 'rgba(0,0,0,0.04)' }}>
             <Preview doc={doc} pages={pages} th={th} />
           </View>
-          {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={{theme:th,names,printers,dest,copies,range,pagesText,
-            color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,
-            nativeSubmit:nativePrintSubmit(),nativeSave:nativePrintSave(),nativeOpenPath:openPathNative,nativeOpenBlob:openBlobNative,nativePrepare:prepareNative,
-            prepareSource:prepareNative ? (src.text != null ? {kind:'text',text:src.text,title:src.title || '',mono:!!src.mono,paper} : src.image ? {kind:'image',path:src.image,paper} : {kind:'document',sid:sourceSid}) : null,
-            documentBlob:openBlob?.blob || 0,documentToken:openBlob?.token || 0,
-            documentReady:!!doc,documentSid:doc?.sid || 0,sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
+          {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={optionArgs} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
             <Row th={th} label={t('print.printer')}>
               <View style={{ flex: 1, height: 120, borderRadius: 7, border: `1px solid ${th.separator}`, backgroundColor: th.inputBg }}>
                 <ScrollView style={{ flex: 1 }}>
