@@ -433,7 +433,7 @@ const unmount=lord.nativeViews.unmount;lord.nativeViews.unmount=h=>{unmounted.ad
 const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const list=take(h);for(const e of list||[])if(e.kind==='printDocument'&&e.ok===false)errors++;return list;};
 render(h(View,{style:{width:1000,height:700}},h(PrintDialog)));
 async function until(fn,label){for(let i=0;i<1200&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label);}
-async function invalid(src){const old=handle,before=errors;printRequest.set({source:src,resolve(){}});await until(()=>handle!==old&&errors>before&&lord.nativeViews.findText(handle,t('print.cantPrepare')),'error');const current=handle;printRequest.set(null);await until(()=>unmounted.has(current),'unmount');return true;}
+async function invalid(src){const old=handle;printRequest.set({source:src,resolve(){}});await until(()=>handle!==old&&lord.nativeViews.findText(handle,t('print.cantPrepare')),'error');const current=handle;printRequest.set(null);await until(()=>unmounted.has(current),'unmount');return errors===0;}
 async function run(){
  const pathError=await invalid({path:lord.fs.home()+'/missing.pdf',title:'Missing'});
  const imageError=await invalid({image:'/etc/passwd',title:'Forbidden'});

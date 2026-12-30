@@ -195,7 +195,7 @@ fn render(args: &Value) -> Value {
     rows.push(row(&n["paper"],vec![segments("paper",args["paper"].as_str().unwrap_or("a4"),
         &[("a4",&n["a4"]),("letter",&n["letter"]),("legal",&n["legal"]),("a5",&n["a5"])],t)],t));
     rows.push(json!({"kind":"view","style":{"flex":1}}));
-    if let Some(error)=args["error"].as_str().filter(|e|!e.is_empty()) {rows.push(text(&json!(error),&json!("#ff453a"),12));}
+    if args["error"].is_object() || args["error"].as_str().is_some_and(|e|!e.is_empty()) {rows.push(text(&args["error"],&json!("#ff453a"),12));}
     if args["badPages"]==true {rows.push(text(&n["badPages"],&json!("#ff9f0a"),12));}
     let go=if args["busy"]==true {&n["sending"]} else if dest=="\0pdf" {&n["save"]} else {&n["print"]};
     rows.push(json!({"kind":"view","style":{"flexDirection":"row","justifyContent":"flex-end","gap":8,"marginTop":6},

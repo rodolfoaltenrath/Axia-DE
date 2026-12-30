@@ -11,7 +11,21 @@ pub(super) struct Dialog {
     frame: Value,
     document: Value,
     resident_options: bool,
+    resident_feedback: bool,
     no_cups: bool,
+    busy: bool,
+    error: Value,
+}
+
+fn failure(event:&Value)->Value {
+    let code=event["data"]["error"].as_str().unwrap_or("");
+    if event["kind"]=="printSubmitResult" && code=="bad-pages" {return json!({"key":"print.badPages"});}
+    let client=event["kind"]=="printSaveResult" || event["client"]==true;
+    let message=if client {json!({"error":code})}
+    else if matches!(code,"forbidden"|"notFound"|"other"|"encode"|"no-cups"|"http"|"bad-response"|"bad-request"|"bad-pages"|"unreachable"|"busy"|"timeout"|"write"|"unknown") {
+        json!({"key":format!("print.err.{code}"),"params":{"detail":event["data"]["detail"].as_str().unwrap_or("")}})
+    } else if code.is_empty() {json!({"error":"sys.unknown"})} else {json!({"error":code})};
+    json!({"key":"print.failed","params":{"error":message}})
 }
 
 impl Dialog {
@@ -29,7 +43,11 @@ impl Dialog {
                 args["prepareSource"]["paper"]=json!(paper);
             }
         }
-        if self.no_cups && args["error"].as_str().is_none_or(str::is_empty) {
+        if self.resident_feedback {
+            args["busy"]=json!(self.busy);
+            if !self.error.is_null() {args["error"]=self.error.clone();}
+        }
+        if self.no_cups && args["error"].as_str().is_none_or(str::is_empty) && !args["error"].is_object() {
             args["error"]=args["names"]["noCups"].clone();
         }
     }
@@ -40,6 +58,13 @@ impl Dialog {
         if let Some(effects)=reply["effects"].take().as_array() {items.extend(effects.iter().cloned());}
         let mut changed=false;
         for event in items {
+            if self.resident_feedback && event["kind"]=="printSubmitStarted" {
+                self.busy=true;changed=true;continue;
+            }
+            if self.resident_feedback && matches!(event["kind"].as_str(),Some("printSubmitResult"|"printSaveResult")) {
+                self.busy=false;changed=true;
+                if event["ok"]!=true {self.error=failure(&event);continue;}
+            }
             if self.resident_options && event["kind"]=="printPrinters" {
                 self.no_cups=event["ok"]!=true && event["data"]["error"]=="no-cups";
                 changed=true;continue;
@@ -52,6 +77,7 @@ impl Dialog {
                     self.document=json!({"sid":event["sid"],"info":event["info"],"blob":event["blob"]});continue;
                 }
                 self.document=Value::Null;
+                if self.resident_feedback {self.error=json!({"key":"print.cantPrepare"});continue;}
             }
             out.push(event);
         }
@@ -64,6 +90,9 @@ impl NativeApp for Dialog {
         if input["cmd"]!="sync" {
             if matches!(input["cmd"].as_str(),Some("previous"|"next")) {return self.preview.request(input);}
             let mut reply=self.options.request(input);
+            if self.resident_feedback {
+                let mut effects=Vec::new();self.effects(&mut reply,true,&mut effects);reply["effects"]=json!(effects);return reply;
+            }
             if self.resident_options && reply["effect"]["kind"]=="printOptionState" {reply["effect"]=Value::Null;}
             return reply;
         }
@@ -72,6 +101,8 @@ impl NativeApp for Dialog {
         child["args"]=args["options"].clone();
         let resident=args["residentDocument"]==true;
         self.resident_options=resident && args["residentOptions"]==true;
+        self.resident_feedback=self.resident_options && args["residentFeedback"]==true;
+        if !self.resident_feedback {self.busy=false;self.error=Value::Null;}
         if self.resident_options {self.option_facts(&mut child["args"]);} else {self.no_cups=false;}
         if resident {self.document_facts(&mut child["args"]);} else {self.document=Value::Null;}
         let mut reply=self.options.request(&child);
@@ -174,5 +205,25 @@ mod tests {
         let mut effects=Vec::new();assert!(view.effects(&mut event,true,&mut effects));assert!(effects.is_empty());
         view.option_facts(&mut facts);assert_eq!(facts["error"],"No CUPS");
         facts["error"]=json!("Document error");view.option_facts(&mut facts);assert_eq!(facts["error"],"Document error");
+    }
+    #[test]
+    fn resident_feedback_keeps_errors_and_busy_state_but_forwards_success() {
+        let mut view=Dialog::default();view.resident_feedback=true;view.resident_options=true;view.no_cups=true;
+        let mut out=Vec::new();
+        let mut doc=json!({"effects":[{"kind":"printDocument","ok":false}]});
+        assert!(view.effects(&mut doc,true,&mut out));assert!(out.is_empty());
+        let mut facts=json!({"names":{"noCups":"No CUPS"}});view.option_facts(&mut facts);
+        assert_eq!(facts["error"]["key"],"print.cantPrepare");
+        let mut start=json!({"effect":{"kind":"printSubmitStarted"}});
+        assert!(view.effects(&mut start,true,&mut out));assert!(view.busy);assert!(out.is_empty());
+        let mut fail=json!({"effects":[{"kind":"printSubmitResult","ok":false,"data":{"error":"http","detail":"503"}}]});
+        assert!(view.effects(&mut fail,true,&mut out));assert!(!view.busy);assert!(out.is_empty());
+        assert_eq!(view.error["key"],"print.failed");assert_eq!(view.error["params"]["error"]["key"],"print.err.http");
+        assert_eq!(view.error["params"]["error"]["params"]["detail"],"503");
+        let mut saved=json!({"effect":{"kind":"printSaveResult","ok":true,"data":{"saved":"/tmp/file.pdf"}}});
+        assert!(view.effects(&mut saved,true,&mut out));assert_eq!(out[0]["data"]["saved"],"/tmp/file.pdf");
+        assert_eq!(failure(&json!({"kind":"printSubmitResult","data":{"error":"bad-pages"}}))["key"],"print.badPages");
+        assert_eq!(failure(&json!({"kind":"printSaveResult","data":{"error":"fs.exists"}}))["params"]["error"]["error"],"fs.exists");
+        assert_eq!(failure(&json!({"kind":"printSubmitResult","data":{"error":"unknown-code"}}))["params"]["error"]["error"],"unknown-code");
     }
 }

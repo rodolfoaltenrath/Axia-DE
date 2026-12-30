@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument, nativePrintFrame, nativePrintResidentDocument, nativePrintResidentOptions } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument, nativePrintFrame, nativePrintResidentDocument, nativePrintResidentOptions, nativePrintResidentFeedback } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -99,6 +99,7 @@ function Dialog({ req }) {
   const openBlobNative=!prepareNative && nativePrintOpenBlob() && (src.text != null || !!src.image || !!src.doc);
   const residentDocument=nativePrintResidentDocument() && (openPathNative || prepareNative);
   const residentOptions=residentDocument && nativePrintResidentOptions();
+  const residentFeedback=residentOptions && nativePrintResidentFeedback();
 
   useEffect(() => {
     if (queryPrintersNative) return undefined;
@@ -233,7 +234,7 @@ function Dialog({ req }) {
     documentBlob:openBlob?.blob || 0,documentToken:openBlob?.token || 0,documentReady:!!doc,documentSid:doc?.sid || 0,
     sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')};
   if (nativePrintFrame()) return <NativeView manifest={NATIVE_DIALOG} onEffect={effect} style={{position:'absolute',...mainBox()}}
-    args={{theme:th,title:src.title ? t('print.titleOf',{title:src.title}) : t('print.title'),residentDocument,residentOptions,options:optionArgs,
+    args={{theme:th,title:src.title ? t('print.titleOf',{title:src.title}) : t('print.title'),residentDocument,residentOptions,residentFeedback,options:optionArgs,
       preview:{document:doc?.sid || 0,selection:pages,total:n,sizes:doc?.info.sizes || [],nativeRender:true,nativeNavigation:true,
         sid:doc?.sid || 0,theme:th,preparing:t('print.preparing')}}} />;
   return (

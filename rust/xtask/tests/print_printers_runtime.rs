@@ -69,7 +69,7 @@ fn native_frame_submits_a_resident_document() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     for mode in ["light","dark"] {
         let driver=SUBMIT_DRIVER.replace("@SOURCE@","blob")
-            .replace("reply.nativeFrame=false;reply.nativeResidentDocument=false;reply.nativePrepare=false;reply.nativePrinters=false;", "reply.nativePrinters=false;")
+            .replace("reply.nativeFrame=false;reply.nativeResidentDocument=false;reply.nativePrepare=false;reply.nativePrinters=false;", "reply.nativeResidentFeedback=false;reply.nativePrinters=false;")
             .replace("const args=JSON.parse(raw).args;", "const args=JSON.parse(raw).args.options;")
             .replace("id==='shell:print-options'", "id==='shell:print-dialog'")
             .replace("handle&&ready&&lord.nativeViews.findText(handle,printer)", "handle&&lord.doc.stats().imageBytes>0&&lord.nativeViews.findText(handle,printer)")
@@ -78,6 +78,26 @@ fn native_frame_submits_a_resident_document() {
         for flag in ["started","completed","noJsSubmit","failedSafely","released","saved"] {
             assert_eq!(report[flag],true,"{mode}/{flag}: {report}");
         }
+    }
+}
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn resident_feedback_displays_submission_failure_without_js_events() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+        let driver=SUBMIT_DRIVER.replace("@SOURCE@","blob")
+            .replace("reply.nativeFrame=false;reply.nativeResidentDocument=false;reply.nativePrepare=false;reply.nativePrinters=false;", "reply.nativePrinters=false;")
+            .replace("import {media} from '@ROOT@/sdk/media.js';", "import {media} from '@ROOT@/sdk/media.js'; import {t} from '@ROOT@/sdk/i18n.js';")
+            .replace("const args=JSON.parse(raw).args;", "const args=JSON.parse(raw).args.options;")
+            .replace("id==='shell:print-options'", "id==='shell:print-dialog'")
+            .replace("handle&&ready&&lord.nativeViews.findText(handle,printer)", "handle&&lord.doc.stats().imageBytes>0&&lord.nativeViews.findText(handle,printer)")
+            .replace("await until(()=>result,'native result');", "await until(()=>(lord.nativeViews.text(handle)||'').includes(t('print.failed',{error:''})),'native error');")
+            .replace("const completed=!!result&&result.client!==true,noJsSubmit=jsSubmit===0,failedSafely=result.ok===false&&result.printer===printer;", "const completed=true,noJsSubmit=jsSubmit===0,failedSafely=!started&&!result;")
+            .replace("await until(()=>!useBlob||releasedBlobs.includes(blobId),'release blob');\n const released=!useBlob||releasedBlobs.includes(blobId);", "await until(()=>lord.doc.stats().imageBytes===0&&lord.doc.stats().pending===0,'release');\n const released=true;")
+            .replace("{started,completed,noJsSubmit,failedSafely,released,saved}", "{completed,noJsSubmit,failedSafely,released,saved}");
+        let report=ui::run_ui_with_timeout(repo,"print_submit",&driver,mode,1000,"feedback-submit.png",45);
+        for flag in ["completed","noJsSubmit","failedSafely","released","saved"] {assert_eq!(report[flag],true,"{mode}/{flag}: {report}");}
     }
 }
 
