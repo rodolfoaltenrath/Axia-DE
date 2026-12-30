@@ -9,6 +9,7 @@ pub(super) struct Dialog {
     options_tree: Value,
     preview_tree: Value,
     frame: Value,
+    render_epoch: Value,
     appearance: Option<std::rc::Rc<Value>>,
     document: Value,
     resident_options: bool,
@@ -27,6 +28,17 @@ fn failure(event:&Value)->Value {
         json!({"key":format!("print.err.{code}"),"params":{"detail":event["data"]["detail"].as_str().unwrap_or("")}})
     } else if code.is_empty() {json!({"error":"sys.unknown"})} else {json!({"error":code})};
     json!({"key":"print.failed","params":{"error":message}})
+}
+
+fn labels(count:&Value)->Value {
+    let mut names=json!({});
+    for key in ["printer","searching","noCups","saveAsPdf","copies","pages","range","color","colorOn","bw","bwOnly","duplex","oneSided","longEdge","shortEdge","paper","badPages","cancel","sending","save","print"] {
+        names[key]=json!({"key":format!("print.{key}")});
+    }
+    for key in ["stopped","printing","rejecting","idle"] {names[key]=json!({"key":format!("print.state.{key}")});}
+    for key in ["a4","letter","legal","a5"] {names[key]=json!({"key":format!("print.paper.{key}")});}
+    names["allPages"]=json!({"key":"print.allPages","params":{"count":count}});
+    names
 }
 
 impl Dialog {
@@ -105,6 +117,7 @@ impl NativeApp for Dialog {
         let mut child=input.clone();
         child["args"]=args["options"].clone();
         child["args"]["theme"]=theme.clone();
+        if args["nativeLabels"]==true {child["args"]["names"]=labels(&child["args"]["count"]);}
         let resident=args["residentDocument"]==true;
         self.resident_options=resident && args["residentOptions"]==true;
         self.resident_feedback=self.resident_options && args["residentFeedback"]==true;
@@ -117,6 +130,7 @@ impl NativeApp for Dialog {
         if self.effects(&mut reply,resident,&mut effects) && resident {
             child["args"]=args["options"].clone();
             child["args"]["theme"]=theme.clone();
+            if args["nativeLabels"]==true {child["args"]["names"]=labels(&child["args"]["count"]);}
             if self.resident_options {self.option_facts(&mut child["args"]);}
             self.document_facts(&mut child["args"]);
             let mut next=self.options.request(&child);
@@ -127,6 +141,7 @@ impl NativeApp for Dialog {
         reply["effects"]=json!(effects);
         child["args"]=args["preview"].clone();
         child["args"]["theme"]=theme.clone();
+        if args["nativeLabels"]==true {child["args"]["preparing"]=json!({"key":"print.preparing"});}
         if resident {
             let options=self.options.current_args();
             let plan=crate::launcher::print_model::request(&json!({"cmd":"plan","range":options["range"],"pagesText":options["pagesText"],
@@ -140,18 +155,23 @@ impl NativeApp for Dialog {
         }
         let mut preview=self.preview.request(&child);
         if preview["tree"].is_object() {self.preview_tree=preview["tree"].take();}
+        let title=if args["nativeLabels"]==true {
+            if let Some(title)=args["sourceTitle"].as_str().filter(|s|!s.is_empty()) {json!({"key":"print.titleOf","params":{"title":title}})}
+            else {json!({"key":"print.title"})}
+        } else {args["title"].clone()};
         let frame=json!({"kind":"view","key":"print-backdrop",
             "style":{"flex":1,"backgroundColor":"rgba(0,0,0,0.35)","alignItems":"center","justifyContent":"center"},
             "children":[{"kind":"view","key":"print-frame","style":{"width":720,"borderRadius":14,"backgroundColor":theme["windowBg"],
                 "border":format!("1px solid {}",theme["separator"].as_str().unwrap_or("#777")),"boxShadow":"0 20px 50px rgba(0,0,0,0.5)","overflow":"hidden"},
                 "children":[{"kind":"view","style":{"height":40,"justifyContent":"center","paddingHorizontal":16},"children":[
-                    {"kind":"text","label":args["title"],"style":{"fontSize":14,"fontWeight":700,"color":theme["text"],"whiteSpace":"nowrap","overflow":"hidden"}}]},
+                    {"kind":"text","label":title,"style":{"fontSize":14,"fontWeight":700,"color":theme["text"],"whiteSpace":"nowrap","overflow":"hidden"}}]},
                     {"kind":"view","style":{"height":1,"backgroundColor":theme["separator"]}},
                     {"kind":"view","style":{"flexDirection":"row"},"children":[
                         {"kind":"view","style":{"backgroundColor":if theme["mode"]=="dark" {"rgba(0,0,0,0.2)"} else {"rgba(0,0,0,0.04)"}},"children":[self.preview_tree]},
                         self.options_tree]}]}]});
-        if frame!=self.frame {
+        if frame!=self.frame || self.render_epoch!=input["context"]["renderEpoch"] {
             self.frame=frame.clone();
+            self.render_epoch=input["context"]["renderEpoch"].clone();
             if let Some(obj)=reply.as_object_mut() {obj.remove("same");}
             reply["tree"]=frame;
         } else {reply["same"]=json!(true);}
@@ -196,6 +216,33 @@ mod tests {
         assert_eq!(view.options.current_args()["theme"]["accent"],"#f80");
         assert_eq!(view.options.current_args()["copies"],3);
         assert_eq!(next["tree"]["children"][0]["children"][2]["children"][0]["children"][0]["children"][1]["children"][0]["children"][0]["style"]["color"],"#111");
+    }
+    #[test]
+    fn native_labels_cover_title_options_and_preview_with_live_page_count() {
+        let mut view=Dialog::default();
+        let args=json!({"nativeLabels":true,"sourceTitle":"Report","title":"stale","residentDocument":true,
+            "theme":{"separator":"#777"},"options":{"owned":true,"paper":"a4","range":"all","copies":1,
+                "names":{"printer":"stale"}},"preview":{"preparing":"stale"}});
+        view.document=json!({"sid":7,"info":{"pages":4,"sizes":[]}});
+        let reply=view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(reply["tree"]["children"][0]["children"][0]["children"][0]["label"],json!({"key":"print.titleOf","params":{"title":"Report"}}));
+        assert_eq!(view.options.current_args()["names"]["printer"]["key"],"print.printer");
+        assert_eq!(view.options.current_args()["names"]["allPages"]["params"]["count"],4);
+        assert_eq!(view.options.current_args()["names"]["stopped"]["key"],"print.state.stopped");
+        assert_eq!(view.options.current_args()["names"]["letter"]["key"],"print.paper.letter");
+        assert_eq!(reply["tree"]["children"][0]["children"][2]["children"][0]["children"][0]["children"][0]["children"][0]["label"]["key"],"print.preparing");
+        let mut untitled=args;untitled["sourceTitle"]=json!("");
+        let reply=view.request(&json!({"cmd":"sync","args":untitled}));
+        assert_eq!(reply["tree"]["children"][0]["children"][0]["children"][0]["label"]["key"],"print.title");
+    }
+    #[test]
+    fn unchanged_tree_is_reconciled_when_host_epoch_changes() {
+        let mut view=Dialog::default();
+        let sync=|epoch|json!({"cmd":"sync","context":{"renderEpoch":epoch},"args":{"nativeLabels":true,
+            "theme":{"separator":"#777"},"options":{"owned":true,"paper":"a4","range":"all","copies":1},"preview":{}}});
+        assert!(view.request(&sync(1))["tree"].is_object());
+        assert_eq!(view.request(&sync(1))["same"],true);
+        assert!(view.request(&sync(2))["tree"].is_object());
     }
     #[test]
     fn resident_document_is_owned_and_selection_drives_the_preview() {

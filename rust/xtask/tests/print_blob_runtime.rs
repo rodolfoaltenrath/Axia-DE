@@ -156,6 +156,66 @@ fn previous_print_host_receives_appearance_facts() {
     for flag in ["selectionPreserved","saved"] {assert_eq!(report[flag],true,"{flag}: {report}");}
 }
 
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn native_frame_translates_labels_without_js_mirrors() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+        let report=ui::run_ui_with_timeout(repo,"print_labels",LABELS_DRIVER,mode,1000,"print-labels.png",45);
+        for flag in ["noLabelFacts","nativeLocale","withoutFacts","staleMirror","selectionPreserved","saved"] {
+            assert_eq!(report[flag],true,"{mode}/{flag}: {report}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn previous_print_host_receives_translated_labels() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let driver=LABELS_DRIVER.replace("let handle=0,last,noLabelFacts=true,factsCount=0;",
+        "const cap=lord.launcher.request;lord.launcher.request=raw=>{const q=JSON.parse(raw),r=cap.call(lord.launcher,raw);if(q.op==='printDialog'&&q.cmd==='capabilities')r.nativeLabels=false;return r;};let handle=0,last,noLabelFacts=true,factsCount=0;")
+        .replace("lord.locale.state({cmd:'patch',value:{lang:'pt'}});", "")
+        .replace("lord.nativeViews.findText(handle,'Salvar como PDF')&&lord.nativeViews.findText(handle,'Imprimir “Report”')", "lord.nativeViews.findText(handle,'Save as PDF')&&lord.nativeViews.findText(handle,'Print “Report”')")
+        .replace("&&!!lord.nativeViews.findText(handle,'Impressora')", "");
+    let report=ui::run_ui_with_timeout(repo,"print_labels",&driver,"dark",1000,"print-labels-previous.png",45);
+    assert_eq!(report["noLabelFacts"],false,"previous host must receive labels: {report}");
+    for flag in ["selectionPreserved","saved"] {assert_eq!(report[flag],true,"{flag}: {report}");}
+}
+
+const LABELS_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {printRequest} from '@ROOT@/sdk/print.js';
+import {settings} from '@ROOT@/sdk/settings.js';
+import {locale} from '@ROOT@/sdk/i18n.js';
+import {localeBridge} from '@ROOT@/sdk/nativelocale.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn,label){for(let i=0;i<400&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label);}
+settings.set({language:'en',mode:'@MODE@',accent:'azul',effects:false,nativeAppearance:'axia'});
+let handle=0,last,noLabelFacts=true,factsCount=0;
+const mount=lord.nativeViews.mount,send=lord.nativeViews.facts;
+function inspect(raw){const f=JSON.parse(raw),a=f.args||{};noLabelFacts&&=!('title' in a)&&!('names' in (a.options||{}))&&!('preparing' in (a.preview||{}));last=f;}
+lord.nativeViews.mount=(node,id,raw,...rest)=>{if(id==='shell:print-dialog'){inspect(raw);handle=mount(node,id,raw,...rest);return handle;}return mount(node,id,raw,...rest);};
+lord.nativeViews.facts=(id,raw)=>{if(id===handle){inspect(raw);factsCount++;}return send(id,raw);};
+render(h(View,{style:{width:1000,height:700}},h(PrintDialog)));
+printRequest.set({source:{text:'Report',title:'Report'},resolve(){}});
+async function run(){
+ await until(()=>handle&&lord.nativeViews.findText(handle,'Save as PDF')&&lord.doc.stats().imageBytes>0,'dialog');
+ lord.nativeViews.action(handle,{action:['set','copies','3']});__lordNativeView();await until(()=>lord.nativeViews.findText(handle,'3'),'selection');
+ const perform=localeBridge.perform;localeBridge.perform=()=>{};const count=factsCount;
+ lord.locale.state({cmd:'patch',value:{lang:'pt'}});
+ await until(()=>lord.nativeViews.findText(handle,'Salvar como PDF')&&lord.nativeViews.findText(handle,'Imprimir “Report”'),'Portuguese labels');
+ const nativeLocale=true,withoutFacts=factsCount===count,staleMirror=locale.get().lang==='en';
+ send(handle,JSON.stringify({...last,args:{...last.args,title:'Wrong title',options:{...last.args.options,names:{printer:'Wrong label'}}}}));
+ await sleep(150);const selectionPreserved=!!lord.nativeViews.findText(handle,'3')&&!!lord.nativeViews.findText(handle,'Impressora');
+ const image=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(image,@IMAGE@))?.ok;media.close(image);localeBridge.perform=perform;
+ printRequest.set(null);console.log('print_labels-observation '+JSON.stringify({noLabelFacts,nativeLocale,withoutFacts,staleMirror,selectionPreserved,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print labels: '+e.message+'; text: '+(handle?lord.nativeViews.text(handle):'no handle'))),100);
+"#;
+
 const APPEARANCE_DRIVER:&str=r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';

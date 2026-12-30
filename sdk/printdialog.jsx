@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument, nativePrintFrame, nativePrintResidentDocument, nativePrintResidentOptions, nativePrintResidentFeedback, nativePrintAppearance } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument, nativePrintFrame, nativePrintResidentDocument, nativePrintResidentOptions, nativePrintResidentFeedback, nativePrintAppearance, nativePrintLabels } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -102,6 +102,7 @@ function Dialog({ req }) {
   const residentOptions=residentDocument && nativePrintResidentOptions();
   const residentFeedback=residentOptions && nativePrintResidentFeedback();
   const nativeAppearance=nativePrintAppearance();
+  const nativeLabels=nativePrintLabels();
 
   useEffect(() => {
     if (queryPrintersNative) return undefined;
@@ -177,7 +178,7 @@ function Dialog({ req }) {
     }
   }
 
-  const destOptions = [...(printers || []).map((p) => ({ id: p.name, label: p.info || p.name, sub: stateLabel(p) })), { id: PDF_DEST, label: t('print.saveAsPdf'), sub: '' }];
+  const destOptions = nativeLabels ? [] : [...(printers || []).map((p) => ({ id: p.name, label: p.info || p.name, sub: stateLabel(p) })), { id: PDF_DEST, label: t('print.saveAsPdf'), sub: '' }];
   const setters = {dest:setDest, copies:v=>setCopies(Number(v)), range:setRange, pagesText:setPagesText,
     color:setColor, duplex:setDuplex, paper:setPaper};
   const effect = (event) => {
@@ -224,21 +225,20 @@ function Dialog({ req }) {
     else setters[event.field]?.(event.value);
     return true;
   };
-  const names = Object.fromEntries(['printer','searching','stopped','printing','rejecting','idle','noCups','saveAsPdf','copies','pages',
+  const names = nativeLabels ? null : Object.fromEntries(['printer','searching','stopped','printing','rejecting','idle','noCups','saveAsPdf','copies','pages',
     'range','color','colorOn','bw','bwOnly','duplex','oneSided','longEdge','shortEdge','paper','badPages','cancel','sending','save','print']
     .map(key=>[key,t(`print.${['stopped','printing','rejecting','idle'].includes(key) ? `state.${key}` : key}`)]));
-  names.allPages=t('print.allPages', {count:n});
-  for (const key of PAPERS) names[key]=t(`print.paper.${key}`);
-  const optionArgs={...(nativeAppearance ? {} : {theme:th}),names,printers,dest,copies,range,pagesText,color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,
+  if (names) {names.allPages=t('print.allPages', {count:n});for (const key of PAPERS) names[key]=t(`print.paper.${key}`);}
+  const optionArgs={...(nativeAppearance ? {} : {theme:th}),...(names ? {names} : {}),printers,dest,copies,range,pagesText,color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,
     owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,nativeSubmit:nativePrintSubmit(),nativeSave:nativePrintSave(),
     nativeOpenPath:openPathNative,nativeOpenBlob:openBlobNative,nativePrepare:prepareNative,
     prepareSource:prepareNative ? (src.text != null ? {kind:'text',text:src.text,title:src.title || '',mono:!!src.mono,paper} : src.image ? {kind:'image',path:src.image,paper} : {kind:'document',sid:sourceSid}) : null,
     documentBlob:openBlob?.blob || 0,documentToken:openBlob?.token || 0,documentReady:!!doc,documentSid:doc?.sid || 0,
     sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')};
   if (nativePrintFrame()) return <NativeView manifest={nativeAppearance ? NATIVE_DIALOG_APPEARANCE : NATIVE_DIALOG} onEffect={effect} style={{position:'absolute',...mainBox()}}
-    args={{...(nativeAppearance ? {} : {theme:th}),title:src.title ? t('print.titleOf',{title:src.title}) : t('print.title'),residentDocument,residentOptions,residentFeedback,options:optionArgs,
+    args={{...(nativeAppearance ? {} : {theme:th}),...(nativeLabels ? {nativeLabels:true,sourceTitle:src.title || ''} : {title:src.title ? t('print.titleOf',{title:src.title}) : t('print.title')}),residentDocument,residentOptions,residentFeedback,options:optionArgs,
       preview:{document:doc?.sid || 0,selection:pages,total:n,sizes:doc?.info.sizes || [],nativeRender:true,nativeNavigation:true,
-        sid:doc?.sid || 0,...(nativeAppearance ? {} : {theme:th}),preparing:t('print.preparing')}}} />;
+        sid:doc?.sid || 0,...(nativeAppearance ? {} : {theme:th}),...(nativeLabels ? {} : {preparing:t('print.preparing')})}}} />;
   return (
     <View style={{ position: 'absolute', ...mainBox(), backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: 720, borderRadius: 14, backgroundColor: th.windowBg, border: `1px solid ${th.separator}`, boxShadow: '0 20px 50px rgba(0,0,0,0.5)', overflow: 'hidden' }}>
