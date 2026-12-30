@@ -269,7 +269,7 @@ locale.set({...locale.get(),lang:'en',region:'pt_BR'});
 }
 let options=0,preview=0,sid=0,blob=0,documentBlob=0,jsOpens=0,nativeOpens=0,answer=null,unmounted=new Set(),releasedIds=[];
 const launcher=lord.launcher.request;lord.launcher.request=raw=>{const input=JSON.parse(raw),reply=launcher.call(lord.launcher,raw);
- if(input.op==='printDialog'&&input.cmd==='capabilities'){reply.nativeFrame=false;reply.nativePrepareDocument=false;reply.nativePrepare=false;reply.nativePrinters=false;if(!native)reply.nativeOpenBlob=false;}return reply;};
+ if(input.op==='printDialog'&&input.cmd==='capabilities'){reply.nativeFrame=false;reply.nativeResidentDocument=false;reply.nativePrepareDocument=false;reply.nativePrepare=false;reply.nativePrinters=false;if(!native)reply.nativeOpenBlob=false;}return reply;};
 const observe=raw=>{const a=JSON.parse(raw).args;documentBlob=a.documentBlob||0;if(a.documentReady&&a.documentSid&&a.sourceBlob){sid=a.documentSid;blob=a.sourceBlob;}};
 const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options'){options=h;observe(args[0]);}if(id==='shell:print-preview')preview=h;return h;};
 const facts=lord.nativeViews.facts;lord.nativeViews.facts=(h,raw)=>{if(h===options)observe(raw);return facts(h,raw);};
@@ -318,4 +318,117 @@ async function run(){
  console.log('print_blob-observation '+JSON.stringify({opened,routing,paper,preserved,savedFile,released,closed,cancelled,saved}));
 }
 setTimeout(()=>run().catch(e=>console.error('print blob: '+e.message+' '+(e.stack||e))),100);
+"#;
+
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn resident_document_drives_preview_selection_and_save_without_js_mirrors() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+      for source in ["path","text","image","doc"] {
+        let driver=RESIDENT_DRIVER.replace("@SOURCE@",source);
+        let report=ui::run_ui_with_home_and_capture(repo,"print_resident",&driver,mode,1000,"resident.png",60,|home| {
+            image::RgbImage::from_pixel(64,64,image::Rgb([230,20,20])).save(home.join("picture.png")).unwrap();
+        },|path| {
+            if source=="image" {let image=image::open(path).unwrap().to_rgba8();assert!(image.pixels().filter(|p|p[0]>180&&p[1]<80&&p[2]<80).count()>100,"{mode} image");}
+        });
+        for flag in ["ready","selection","paper","routing","savedFile","closed","original","saved"] {
+            assert_eq!(report[flag],true,"{mode}/{source}/{flag}: {report}");
+        }
+      }
+    }
+}
+
+const RESIDENT_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {printRequest} from '@ROOT@/sdk/print.js';
+import {pdf} from '@ROOT@/sdk/pdf.js';
+import {media} from '@ROOT@/sdk/media.js';
+import {locale,t} from '@ROOT@/sdk/i18n.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),home=lord.fs.home(),source='@SOURCE@';
+locale.set({...locale.get(),lang:'en',region:'pt_BR'});
+{
+ const page='0.2 0.2 0.2 rg 10 10 100 100 re f\n',stream='<</Length '+page.length+'>>\nstream\n'+page+'endstream';
+ const objects=['<</Type/Catalog/Pages 2 0 R>>','<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>',
+  '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<<>>/Contents 4 0 R>>',stream,
+  '<</Type/Page/Parent 2 0 R/MediaBox[0 0 792 612]/Resources<<>>/Contents 6 0 R>>',stream];
+ let data='%PDF-1.4\n',offsets=[];for(let i=0;i<objects.length;i++){offsets.push(data.length);data+=(i+1)+' 0 obj\n'+objects[i]+'\nendobj\n';}
+ const xref=data.length;data+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'+offsets.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<</Size '+(objects.length+1)+'/Root 1 0 R>>\nstartxref\n'+xref+'\n%%EOF\n';lord.fs.write(home+'/source.pdf',data);
+}
+let handle=0,answer=null,documentEvents=0,plans=0,mirrored=false,unmounted=false;
+const request=lord.launcher.request;lord.launcher.request=raw=>{const q=JSON.parse(raw);if(q.op==='printDialog'&&q.cmd==='plan')plans++;return request.call(lord.launcher,raw);};
+const inspect=raw=>{const a=JSON.parse(raw).args;if(a.residentDocument!==true||a.options.documentReady||a.options.documentSid||a.options.sourceBlob||a.options.count)mirrored=true;};
+const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-dialog'){handle=h;inspect(args[0]);}return h;};
+const facts=lord.nativeViews.facts;lord.nativeViews.facts=(h,raw)=>{if(h===handle)inspect(raw);return facts(h,raw);};
+const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const events=take(h);if(h===handle)documentEvents+=(events||[]).filter(e=>e.kind==='printDocument').length;return events;};
+const unmount=lord.nativeViews.unmount;lord.nativeViews.unmount=h=>{if(h===handle)unmounted=true;return unmount(h);};
+render(h(View,{style:{width:1000,height:700,backgroundColor:'#eee'}},h(PrintDialog)));
+async function until(fn,label){for(let i=0;i<1200&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label+' '+JSON.stringify({handle,answer,documentEvents,plans,mirrored,stats:lord.doc.stats()}));}
+async function click(label){await until(()=>handle&&lord.nativeViews.findText(handle,label),'control '+label);const node=lord.nativeViews.findText(handle,label),[x,y,w,h]=lord.getLayout(node);for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x+w/2,y+h/2),x+w/2,y+h/2,0);__lordEvent(type,target,x+w/2,y+h/2,0);}__lordNativeView();await sleep(80);}
+async function run(){
+ let originalDoc=null,src;
+ if(source==='doc'){originalDoc=await pdf.open(home+'/source.pdf');await originalDoc.annot({page:0,type:'note',r:[30,30,28,28],text:'Resident note'});originalDoc.blob=()=>{throw Error('SDK blob called');};src={doc:originalDoc,title:'Resident'};}
+ else if(source==='path')src={path:home+'/source.pdf',title:'Resident'};
+ else if(source==='image')src={image:home+'/picture.png',title:'Resident'};
+ else src={text:'Resident text',title:'Resident'};
+ printRequest.set({source:src,resolve(value){answer=value;}});
+ const pages=source==='doc'||source==='path'?2:1;
+ await until(()=>handle&&lord.doc.stats().imageBytes>0&&lord.nativeViews.findText(handle,t('print.pageOf',{page:1,count:pages}))&&lord.nativeViews.findText(handle,t('print.allPages',{count:pages})),'preview');const ready=true;
+ let selection=true,paper=true;
+ if(pages===2){
+  await click(t('print.range'));await click('1-3, 5');
+  if(!lord.nativeViews.key('2','2',0))throw Error('range input');__lordNativeView();
+  await until(()=>lord.nativeViews.findText(handle,t('print.pageOf',{page:1,count:1})),'selection');
+  selection=!!lord.nativeViews.findText(handle,t('print.pageOf',{page:1,count:1}));
+ }
+ if(source==='text'||source==='image'){
+  const before=lord.doc.stats().imageBytes;await click(t('print.paper.letter'));
+  await until(()=>lord.doc.stats().imageBytes>0&&lord.doc.stats().imageBytes!==before,'paper change');
+  paper=lord.doc.stats().imageBytes!==before;
+ }
+ const id=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(id,@IMAGE@))?.ok;media.close(id);
+ await click(t('print.save'));await until(()=>answer?.saved,'save');
+ await until(()=>unmounted&&lord.doc.stats().imageBytes===0&&lord.doc.stats().pending===0,'close');
+ const output=await pdf.open(answer.saved),page=await output.pageInfo(0),savedFile=output.info.pages===pages&&(source!=='doc'||!!page.notes?.some(n=>n.text==='Resident note'));output.close();
+ let original=true;if(originalDoc){const info=await originalDoc.pageInfo(0);original=!!info.notes?.some(n=>n.text==='Resident note');originalDoc.close();}
+ const routing=!mirrored&&documentEvents===0&&plans===0,closed=unmounted;
+ console.log('print_resident-observation '+JSON.stringify({ready,selection,paper,routing,savedFile,closed,original,saved,documentEvents,plans,mirrored}));
+}
+setTimeout(()=>run().catch(e=>console.error('print resident: '+e.message+' '+(e.stack||''))),100);
+"#;
+
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn resident_document_reports_errors_and_cleans_up_when_cancelled() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let report=ui::run_ui_with_timeout(repo,"print_resident_error",RESIDENT_ERROR_DRIVER,"light",1000,"resident-error.png",60);
+    for flag in ["pathError","imageError","cancelled","saved"] {assert_eq!(report[flag],true,"{flag}: {report}");}
+}
+
+const RESIDENT_ERROR_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {printRequest} from '@ROOT@/sdk/print.js';
+import {media} from '@ROOT@/sdk/media.js';
+import {t} from '@ROOT@/sdk/i18n.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let handle=0,unmounted=new Set(),errors=0;
+const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-dialog')handle=h;return h;};
+const unmount=lord.nativeViews.unmount;lord.nativeViews.unmount=h=>{unmounted.add(h);return unmount(h);};
+const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const list=take(h);for(const e of list||[])if(e.kind==='printDocument'&&e.ok===false)errors++;return list;};
+render(h(View,{style:{width:1000,height:700}},h(PrintDialog)));
+async function until(fn,label){for(let i=0;i<1200&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label);}
+async function invalid(src){const old=handle,before=errors;printRequest.set({source:src,resolve(){}});await until(()=>handle!==old&&errors>before&&lord.nativeViews.findText(handle,t('print.cantPrepare')),'error');const current=handle;printRequest.set(null);await until(()=>unmounted.has(current),'unmount');return true;}
+async function run(){
+ const pathError=await invalid({path:lord.fs.home()+'/missing.pdf',title:'Missing'});
+ const imageError=await invalid({image:'/etc/passwd',title:'Forbidden'});
+ const old=handle;printRequest.set({source:{text:'Cancel '.repeat(20000),title:'Cancel'},resolve(){}});
+ await until(()=>handle!==old,'mount');const current=handle;
+ const id=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(id,@IMAGE@))?.ok;media.close(id);
+ printRequest.set(null);await until(()=>unmounted.has(current)&&lord.doc.stats().pending===0&&lord.doc.stats().imageBytes===0,'cancel');
+ console.log('print_resident_error-observation '+JSON.stringify({pathError,imageError,cancelled:true,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print resident error: '+e.message)),100);
 "#;

@@ -45,7 +45,7 @@ const home=lord.fs.home(),path=home+'/native-open.pdf';
 }
 let options=0,preview=0,sid=0,jsOpens=0,failed=false,answer=null,unmounted=new Set();
 const launcher=lord.launcher.request;lord.launcher.request=raw=>{const input=JSON.parse(raw),reply=launcher.call(lord.launcher,raw);
- if(input.op==='printDialog'&&input.cmd==='capabilities'){reply.nativeFrame=false;reply.nativePrepare=false;reply.nativePrinters=false;if('@VARIANT@'==='previous')reply.nativeOpenPath=false;}return reply;};
+ if(input.op==='printDialog'&&input.cmd==='capabilities'){reply.nativeFrame=false;reply.nativeResidentDocument=false;reply.nativePrepare=false;reply.nativePrinters=false;if('@VARIANT@'==='previous')reply.nativeOpenPath=false;}return reply;};
 const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options')options=h;if(id==='shell:print-preview')preview=h;return h;};
 const unmount=lord.nativeViews.unmount;lord.nativeViews.unmount=h=>{unmounted.add(h);return unmount(h);};
 const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const events=take(h);if(h===options)for(const event of events||[])if(event.kind==='printDocument'&&!event.pending){if(event.ok)sid=event.sid;else failed=true;}return events;};

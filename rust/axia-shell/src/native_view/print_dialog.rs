@@ -9,8 +9,38 @@ pub(super) struct Dialog {
     options_tree: Value,
     preview_tree: Value,
     frame: Value,
+    document: Value,
 }
 
+impl Dialog {
+    fn document_facts(&self, args:&mut Value) {
+        let info=&self.document["info"];
+        args["documentReady"]=json!(self.document["sid"].as_i64().is_some_and(|sid|sid>0));
+        args["documentSid"]=self.document["sid"].as_i64().map_or(json!(0),|sid|json!(sid));
+        args["sourceBlob"]=self.document["blob"].as_i64().map_or(json!(0),|id|json!(id));
+        args["count"]=info["pages"].as_u64().map_or(json!(0),|count|json!(count));
+        args["names"]["allPages"]=json!({"key":"print.allPages","params":{"count":args["count"]}});
+    }
+    /// A composed dialog owns successful document transitions; errors still reach the adapter.
+    fn effects(&mut self, reply:&mut Value, resident:bool, out:&mut Vec<Value>)->bool {
+        let mut items=Vec::new();
+        if !reply["effect"].is_null() {items.push(reply["effect"].take());}
+        if let Some(effects)=reply["effects"].take().as_array() {items.extend(effects.iter().cloned());}
+        let mut changed=false;
+        for event in items {
+            if resident && event["kind"]=="printDocument" {
+                changed=true;
+                if event["pending"]==true {self.document=Value::Null;continue;}
+                if event["ok"]==true && event["sid"].as_i64().is_some_and(|v|v>0) && event["info"].is_object() {
+                    self.document=json!({"sid":event["sid"],"info":event["info"],"blob":event["blob"]});continue;
+                }
+                self.document=Value::Null;
+            }
+            out.push(event);
+        }
+        changed
+    }
+}
 impl NativeApp for Dialog {
     fn invalidated(&self) -> bool { self.options.invalidated() || self.preview.invalidated() }
     fn request(&mut self, input:&Value) -> Value {
@@ -20,10 +50,32 @@ impl NativeApp for Dialog {
         let args=&input["args"];
         let mut child=input.clone();
         child["args"]=args["options"].clone();
+        let resident=args["residentDocument"]==true;
+        if resident {self.document_facts(&mut child["args"]);} else {self.document=Value::Null;}
         let mut reply=self.options.request(&child);
-        child["args"]=args["preview"].clone();
-        let mut preview=self.preview.request(&child);
         if reply["tree"].is_object() {self.options_tree=reply["tree"].take();}
+        let mut effects=Vec::new();
+        if self.effects(&mut reply,resident,&mut effects) && resident {
+            self.document_facts(&mut child["args"]);
+            let mut next=self.options.request(&child);
+            if next["tree"].is_object() {self.options_tree=next["tree"].take();}
+            self.effects(&mut next,resident,&mut effects);
+            reply=next;
+        }
+        reply["effects"]=json!(effects);
+        child["args"]=args["preview"].clone();
+        if resident {
+            let options=self.options.current_args();
+            let plan=crate::launcher::print_model::request(&json!({"cmd":"plan","range":options["range"],"pagesText":options["pagesText"],
+                "count":options["count"],"printer":null,"title":options["title"],"copies":options["copies"],"paper":options["paper"],
+                "color":options["color"],"duplex":options["duplex"]})).unwrap_or(Value::Null);
+            child["args"]["document"]=self.document["sid"].clone();
+            child["args"]["sid"]=self.document["sid"].clone();
+            child["args"]["total"]=options["count"].clone();
+            child["args"]["sizes"]=self.document["info"]["sizes"].clone();
+            child["args"]["selection"]=plan["pages"].clone();
+        }
+        let mut preview=self.preview.request(&child);
         if preview["tree"].is_object() {self.preview_tree=preview["tree"].take();}
         let theme=&args["theme"];
         let frame=json!({"kind":"view","key":"print-backdrop",
@@ -64,5 +116,24 @@ mod tests {
         let next=view.request(&json!({"cmd":"sync","args":args}));
         assert_eq!(next["tree"]["children"][0]["children"][2]["children"][0]["children"][0]["children"][0]["style"]["height"],177.);
         assert_eq!(view.request(&json!({"cmd":"cancel"}))["effect"]["field"],"cancel");
+    }
+    #[test]
+    fn resident_document_is_owned_and_selection_drives_the_preview() {
+        let mut view=Dialog::default();let mut out=Vec::new();
+        let mut event=json!({"effects":[{"kind":"printDocument","ok":true,"sid":7,"blob":41,"info":{"pages":4,"sizes":[[595,842],[842,595],[595,842],[842,595]]}},
+            {"kind":"unrelated"}]});
+        assert!(view.effects(&mut event,true,&mut out));
+        assert_eq!(out,json!([{"kind":"unrelated"}]).as_array().unwrap().clone());
+        let args=json!({"residentDocument":true,"title":"Print","theme":{"separator":"#777"},
+            "options":{"owned":true,"range":"some","pagesText":"2,4","paper":"a4","copies":1,"names":{}},
+            "preview":{"nativeNavigation":true,"nativeRender":true}});
+        let reply=view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(view.options.current_args()["documentSid"],7);
+        assert_eq!(view.options.current_args()["sourceBlob"],41);
+        assert_eq!(view.options.current_args()["count"],4);
+        assert_eq!(reply["tree"]["children"][0]["children"][2]["children"][0]["children"][0]["children"][0]["style"]["height"],177.);
+        let mut failure=json!({"effects":[{"kind":"printDocument","ok":false}]});
+        let mut errors=Vec::new();assert!(view.effects(&mut failure,true,&mut errors));
+        assert!(view.document.is_null());assert_eq!(errors[0]["ok"],false);
     }
 }
