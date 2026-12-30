@@ -82,7 +82,10 @@ impl NativeApp for Preview {
                 if input["cmd"]=="previous" {self.index=self.index.saturating_sub(1);}
                 else {self.index=(self.index+1).min(count(&self.args).saturating_sub(1));}
                 if self.index==before {return json!({});}
-                json!({"effect":{"kind":"printPreviewPage","index":self.index}})
+                // A native renderer owns navigation and the page dimensions.
+                // Older hosts still need the index to render the page in JS.
+                if self.args["nativeRender"]==true && self.args["nativeNavigation"]==true {json!({})}
+                else {json!({"effect":{"kind":"printPreviewPage","index":self.index}})}
             }
             _ => json!({})
         }
@@ -117,5 +120,19 @@ mod tests {
         let reset=view.request(&json!({"cmd":"sync","args":args}));
         assert_eq!(reset["tree"]["children"][0]["children"][0]["kind"],"text");
         assert!(view.request(&json!({"cmd":"previous"}))["effect"].is_null());
+    }
+    #[test]
+    fn native_render_navigates_without_a_javascript_effect() {
+        let mut view=Preview::default();
+        let args=json!({"document":1,"nativeRender":true,"nativeNavigation":true,"total":2,"sizes":[[595,842],[842,595]]});
+        view.request(&json!({"cmd":"sync","args":args}));
+        assert!(view.request(&json!({"cmd":"next"}))["effect"].is_null());
+        let second=view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(view.index,1);
+        assert_eq!(second["tree"]["children"][0]["style"]["height"],177.);
+        let mut older=args;
+        older.as_object_mut().unwrap().remove("nativeNavigation");
+        view.request(&json!({"cmd":"sync","args":older}));
+        assert_eq!(view.request(&json!({"cmd":"previous"}))["effect"]["index"],0);
     }
 }

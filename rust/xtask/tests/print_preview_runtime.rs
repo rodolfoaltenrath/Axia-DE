@@ -7,7 +7,7 @@
 fn native_print_preview_renders_and_releases_real_pdf_pages() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     for mode in ["light","dark"] {
-      for variant in ["native","previous"] {
+      for variant in ["native","render","previous"] {
         let driver=DRIVER.replace("@VARIANT@",variant);
         let report=ui::run_ui_with_capture_timeout(repo,"print_preview",&driver,mode,1000,"second.png",45,|path| {
             let first=image::open(path.parent().unwrap().join("first.png")).unwrap().to_rgba8();
@@ -17,7 +17,7 @@ fn native_print_preview_renders_and_releases_real_pdf_pages() {
             assert!(red>1000,"{mode}/{variant}: first page not visible ({red})");
             assert!(green>1000,"{mode}/{variant}: second page not visible ({green})");
         });
-        for flag in ["opened","first","second","released","closed","cancelled","coexist","routing","saved"] {
+        for flag in ["opened","first","second","released","closed","cancelled","coexist","routing","geometry","saved"] {
             assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
         }
       }
@@ -45,10 +45,14 @@ const home=lord.fs.home(),pdfPath=home+'/print-fixture.pdf';
  const xref=data.length;data+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'+offsets.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<</Size '+(objects.length+1)+'/Root 1 0 R>>\nstartxref\n'+xref+'\n%%EOF\n';
  lord.fs.write(pdfPath,data);
 }
-let handle=0,jsRenders=0,closedCount=0,coexist=false;
+let handle=0,mountNode=0,jsRenders=0,closedCount=0,coexist=false,navigationEffects=0;
 const launcher=lord.launcher.request;lord.launcher.request=raw=>{const input=JSON.parse(raw),reply=launcher.call(lord.launcher,raw);
- return '@VARIANT@'==='previous'&&input.op==='printDialog'&&input.cmd==='capabilities'?{...reply,nativePreviewRender:false}:reply;};
-const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-preview')handle=h;return h;};
+ if(input.op==='printDialog'&&input.cmd==='capabilities'){
+  if('@VARIANT@'==='previous')return {...reply,nativePreviewRender:false,nativePreviewNavigation:false};
+  if('@VARIANT@'==='render')return {...reply,nativePreviewNavigation:false};
+ }return reply;};
+const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-preview'){handle=h;mountNode=node;}return h;};
+const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const events=take(h);if(h===handle)navigationEffects+=(events||[]).filter(e=>e.kind==='printPreviewPage').length;return events;};
 const open=pdf.open;pdf.open=async(...args)=>{const doc=await open(...args),renderPage=doc.render.bind(doc),close=doc.close.bind(doc);
  doc.pageInfo(0).then(value=>{if(value)coexist=true;}).catch(()=>{});
  doc.render=(page,...rest)=>{jsRenders++;return renderPage(page,...rest);};
@@ -61,11 +65,12 @@ async function snapshot(path){await sleep(200);const id=lord.media.screenshot('s
 async function run(){
  await until(()=>handle&&lord.doc.stats().imageBytes>0&&lord.nativeViews.findText(handle,'1 of 2'),'first page');
  await until(()=>coexist,'parallel SDK request');
- const opened=!!handle,first=await snapshot(home+'/first.png'),firstBytes=lord.doc.stats().imageBytes;
+ const opened=!!handle,first=await snapshot(home+'/first.png'),firstBytes=lord.doc.stats().imageBytes,firstHeight=lord.getLayout(mountNode)[3];
  const node=lord.nativeViews.findText(handle,'›'),[x,y,w,h]=lord.getLayout(node);
  for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(x+w/2,y+h/2),x+w/2,y+h/2,0);__lordEvent(type,target,x+w/2,y+h/2,0);}__lordNativeView();
  await until(()=>lord.doc.stats().imageBytes>0&&lord.doc.stats().imageBytes<firstBytes&&lord.nativeViews.findText(handle,'2 of 2'),'second page');
- const second=await snapshot(@IMAGE@);
+ const second=await snapshot(@IMAGE@),secondHeight=lord.getLayout(mountNode)[3];
+ const geometry=firstHeight>300&&secondHeight>200&&firstHeight-secondHeight>70;
  printRequest.set(null);await until(()=>closedCount>0&&lord.doc.stats().imageBytes===0,'close document and release images');
  const released=lord.doc.stats().imageBytes===0,oldHandle=handle;
  printRequest.set({source:{path:pdfPath,title:'Cancel'},resolve(){}});
@@ -74,8 +79,8 @@ async function run(){
  for(const type of ['down','up']){const target=lord.nativeViews.pointer(type,lord.nativeViews.hitTest(nx+nw/2,ny+nh/2),nx+nw/2,ny+nh/2,0);__lordEvent(type,target,nx+nw/2,ny+nh/2,0);}__lordNativeView();
  printRequest.set(null);await until(()=>closedCount===2&&lord.doc.stats().imageBytes===0&&lord.doc.stats().pending===0,'close during render');
  const cancelled=lord.doc.stats().imageBytes===0,closed=closedCount===2,saved=first&&second;
- const routing='@VARIANT@'==='native'?jsRenders===0:jsRenders>=3;
- console.log('print_preview-observation '+JSON.stringify({opened,first,second,released,closed,cancelled,coexist,routing,saved}));
+ const routing='@VARIANT@'==='native'?jsRenders===0&&navigationEffects===0:'@VARIANT@'==='render'?jsRenders===0&&navigationEffects>=1:jsRenders>=3&&navigationEffects>=1;
+ console.log('print_preview-observation '+JSON.stringify({opened,first,second,released,closed,cancelled,coexist,routing,geometry,firstHeight,secondHeight,saved}));
 }
 setTimeout(()=>run().catch(e=>console.error('print preview: '+(e.stack||e))),100);
 "#;
