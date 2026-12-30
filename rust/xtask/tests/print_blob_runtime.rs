@@ -131,6 +131,66 @@ fn native_frame_preserves_the_previous_dialog_appearance() {
 
 #[test]
 #[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn native_frame_observes_appearance_without_theme_facts() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+        let report=ui::run_ui_with_capture(repo,"print_appearance",APPEARANCE_DRIVER,mode,1000,"print-appearance.png",|path| {
+            let image=image::open(path).unwrap().to_rgb8();
+            let green=image.pixels().filter(|p|p[0]==48&&p[1]==209&&p[2]==88).count();
+            assert!(green>100,"{mode}: native accent not painted ({green} pixels)");
+        });
+        for flag in ["noThemeFacts","withoutFacts","staleMirror","selectionPreserved","saved"] {
+            assert_eq!(report[flag],true,"{mode}/{flag}: {report}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn previous_print_host_receives_appearance_facts() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let driver=APPEARANCE_DRIVER.replace("let handle=0,last,noThemeFacts=true,factsCount=0;",
+        "const cap=lord.launcher.request;lord.launcher.request=raw=>{const q=JSON.parse(raw),r=cap.call(lord.launcher,raw);if(q.op==='printDialog'&&q.cmd==='capabilities')r.nativeAppearance=false;return r;};let handle=0,last,noThemeFacts=true,factsCount=0;");
+    let report=ui::run_ui_with_timeout(repo,"print_appearance",&driver,"dark",1000,"print-appearance-previous.png",45);
+    assert_eq!(report["noThemeFacts"],false,"previous host must receive the theme: {report}");
+    for flag in ["selectionPreserved","saved"] {assert_eq!(report[flag],true,"{flag}: {report}");}
+}
+
+const APPEARANCE_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {printRequest} from '@ROOT@/sdk/print.js';
+import {settings} from '@ROOT@/sdk/settings.js';
+import {settingsBridge} from '@ROOT@/sdk/nativesettings.js';
+import {media} from '@ROOT@/sdk/media.js';
+import {t} from '@ROOT@/sdk/i18n.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn,label){for(let i=0;i<1200&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label);}
+settings.set({language:'en',mode:'@MODE@',accent:'azul',effects:false,nativeAppearance:'axia'});
+let handle=0,last,noThemeFacts=true,factsCount=0;
+const mount=lord.nativeViews.mount,send=lord.nativeViews.facts;
+function inspect(raw){const f=JSON.parse(raw),a=f.args||{};noThemeFacts&&=!('theme' in (f.context||{}))&&!('theme' in a)&&!('theme' in (a.options||{}))&&!('theme' in (a.preview||{}));last=f;}
+lord.nativeViews.mount=(node,id,raw,...rest)=>{if(id==='shell:print-dialog'){inspect(raw);handle=mount(node,id,raw,...rest);return handle;}return mount(node,id,raw,...rest);};
+lord.nativeViews.facts=(id,raw)=>{if(id===handle){inspect(raw);factsCount++;}return send(id,raw);};
+render(h(View,{style:{width:1000,height:700}},h(PrintDialog)));
+printRequest.set({source:{text:'Appearance',title:'Appearance'},resolve(){}});
+async function run(){
+ await until(()=>handle&&lord.nativeViews.findText(handle,t('print.saveAsPdf'))&&lord.doc.stats().imageBytes>0,'dialog');
+ lord.nativeViews.action(handle,{action:['set','copies','3']});__lordNativeView();await until(()=>lord.nativeViews.findText(handle,'3'),'selection');
+ const perform=settingsBridge.perform;settingsBridge.perform=()=>{};const count=factsCount;
+ lord.settings.state({cmd:'patch',patch:{accent:'verde'}});await sleep(300);
+ const withoutFacts=factsCount===count,staleMirror=settings.get().accent==='azul';
+ send(handle,JSON.stringify({...last,args:{...last.args,theme:{windowBg:'#ff0000'},options:{...last.args.options,theme:{accent:'#ff0000'}},preview:{...last.args.preview,theme:{text:'#ff0000'}}}}));
+ await sleep(150);const selectionPreserved=!!lord.nativeViews.findText(handle,'3');
+ const image=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(image,@IMAGE@))?.ok;media.close(image);settingsBridge.perform=perform;
+ printRequest.set(null);console.log('print_appearance-observation '+JSON.stringify({noThemeFacts,withoutFacts,staleMirror,selectionPreserved,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print appearance: '+(e.stack||e))),100);
+"#;
+
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
 fn native_document_snapshot_cancellation_preserves_original_session() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let report=ui::run_ui_with_timeout(repo,"print_snapshot_cancel",SNAPSHOT_CANCEL_DRIVER,"light",1000,"snapshot-cancel.png",60);

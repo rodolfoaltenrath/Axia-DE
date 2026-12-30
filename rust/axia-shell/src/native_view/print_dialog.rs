@@ -9,6 +9,7 @@ pub(super) struct Dialog {
     options_tree: Value,
     preview_tree: Value,
     frame: Value,
+    appearance: Option<std::rc::Rc<Value>>,
     document: Value,
     resident_options: bool,
     resident_feedback: bool,
@@ -85,6 +86,8 @@ impl Dialog {
     }
 }
 impl NativeApp for Dialog {
+    fn uses_native_appearance(&self) -> bool { true }
+    fn set_native_appearance(&mut self, theme: std::rc::Rc<Value>) { self.appearance=Some(theme); }
     fn invalidated(&self) -> bool { self.options.invalidated() || self.preview.invalidated() }
     fn request(&mut self, input:&Value) -> Value {
         if input["cmd"]!="sync" {
@@ -97,8 +100,11 @@ impl NativeApp for Dialog {
             return reply;
         }
         let args=&input["args"];
+        let appearance=self.appearance.clone();
+        let theme=appearance.as_deref().unwrap_or(&args["theme"]);
         let mut child=input.clone();
         child["args"]=args["options"].clone();
+        child["args"]["theme"]=theme.clone();
         let resident=args["residentDocument"]==true;
         self.resident_options=resident && args["residentOptions"]==true;
         self.resident_feedback=self.resident_options && args["residentFeedback"]==true;
@@ -110,6 +116,7 @@ impl NativeApp for Dialog {
         let mut effects=Vec::new();
         if self.effects(&mut reply,resident,&mut effects) && resident {
             child["args"]=args["options"].clone();
+            child["args"]["theme"]=theme.clone();
             if self.resident_options {self.option_facts(&mut child["args"]);}
             self.document_facts(&mut child["args"]);
             let mut next=self.options.request(&child);
@@ -119,6 +126,7 @@ impl NativeApp for Dialog {
         }
         reply["effects"]=json!(effects);
         child["args"]=args["preview"].clone();
+        child["args"]["theme"]=theme.clone();
         if resident {
             let options=self.options.current_args();
             let plan=crate::launcher::print_model::request(&json!({"cmd":"plan","range":options["range"],"pagesText":options["pagesText"],
@@ -132,7 +140,6 @@ impl NativeApp for Dialog {
         }
         let mut preview=self.preview.request(&child);
         if preview["tree"].is_object() {self.preview_tree=preview["tree"].take();}
-        let theme=&args["theme"];
         let frame=json!({"kind":"view","key":"print-backdrop",
             "style":{"flex":1,"backgroundColor":"rgba(0,0,0,0.35)","alignItems":"center","justifyContent":"center"},
             "children":[{"kind":"view","key":"print-frame","style":{"width":720,"borderRadius":14,"backgroundColor":theme["windowBg"],
@@ -171,6 +178,24 @@ mod tests {
         let next=view.request(&json!({"cmd":"sync","args":args}));
         assert_eq!(next["tree"]["children"][0]["children"][2]["children"][0]["children"][0]["children"][0]["style"]["height"],177.);
         assert_eq!(view.request(&json!({"cmd":"cancel"}))["effect"]["field"],"cancel");
+    }
+    #[test]
+    fn native_appearance_reaches_frame_options_and_preview_without_losing_state() {
+        let mut view=Dialog::default();
+        let theme=|bg:&str,text:&str,accent:&str| std::rc::Rc::new(json!({"windowBg":bg,"separator":"#777","text":text,"textDim":"#aaa","accent":accent,"control":"#333","inputBg":"#222","mode":"dark"}));
+        let args=json!({"residentDocument":true,"residentOptions":true,"theme":{"windowBg":"stale"},
+            "options":{"owned":true,"paper":"a4","range":"all","copies":1,"names":{}},"preview":{}});
+        view.set_native_appearance(theme("#111","#eee","#08f"));
+        let first=view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(first["tree"]["children"][0]["style"]["backgroundColor"],"#111");
+        assert_eq!(view.options.current_args()["theme"]["accent"],"#08f");
+        view.request(&json!({"cmd":"set","key":"copies","rest":["3"]}));
+        view.set_native_appearance(theme("#ddd","#111","#f80"));
+        let next=view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(next["tree"]["children"][0]["style"]["backgroundColor"],"#ddd");
+        assert_eq!(view.options.current_args()["theme"]["accent"],"#f80");
+        assert_eq!(view.options.current_args()["copies"],3);
+        assert_eq!(next["tree"]["children"][0]["children"][2]["children"][0]["children"][0]["children"][1]["children"][0]["children"][0]["style"]["color"],"#111");
     }
     #[test]
     fn resident_document_is_owned_and_selection_drives_the_preview() {
