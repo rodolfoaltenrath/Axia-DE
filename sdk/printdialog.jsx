@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -90,6 +90,7 @@ function Dialog({ req }) {
   const [busy, setBusy] = useState(false);
   const docRef = useRef(null), blobRef = useRef(null);
   const queryPrintersNative=nativePrintPrinters();
+  const openPathNative=nativePrintOpenPath() && src.text == null && !src.image && !src.doc && typeof src.path === 'string' && !!src.path;
 
   useEffect(() => {
     if (queryPrintersNative) return undefined;
@@ -102,6 +103,7 @@ function Dialog({ req }) {
   // the PDF that will be printed (and the preview)
   const needsPaper = !!(src.text != null || src.image);
   useEffect(() => {
+    if (openPathNative) return undefined;
     let alive = true;
     (async () => {
       try {
@@ -120,7 +122,7 @@ function Dialog({ req }) {
       } catch (e) { if (alive) setError(t('print.cantPrepare')); }
     })();
     return () => { alive = false; };
-  }, [needsPaper ? paper : '']);
+  }, [needsPaper ? paper : '',openPathNative]);
   useEffect(() => () => { docRef.current?.close(); if (blobRef.current) releaseBlob(blobRef.current); }, []);
 
   const finish = (result) => { printRequest.set(null); req.resolve(result); };
@@ -160,6 +162,12 @@ function Dialog({ req }) {
   const setters = {dest:setDest, copies:v=>setCopies(Number(v)), range:setRange, pagesText:setPagesText,
     color:setColor, duplex:setDuplex, paper:setPaper};
   const effect = (event) => {
+    if (event.kind === 'printDocument') {
+      if (event.pending) setDoc(null);
+      else if (event.ok && Number.isInteger(event.sid) && event.sid>0 && event.info) setDoc({sid:event.sid,info:event.info});
+      else setError(t('print.cantPrepare'));
+      return true;
+    }
     if (event.kind === 'printPrinters') {
       const list=event.ok && Array.isArray(event.data?.printers) ? event.data.printers : [];
       setPrinters(list);
@@ -207,7 +215,7 @@ function Dialog({ req }) {
           </View>
           {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={{theme:th,names,printers,dest,copies,range,pagesText,
             color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,
-            nativeSubmit:nativePrintSubmit(),nativeSave:nativePrintSave(),documentReady:!!doc,sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
+            nativeSubmit:nativePrintSubmit(),nativeSave:nativePrintSave(),nativeOpenPath:openPathNative,documentReady:!!doc,documentSid:doc?.sid || 0,sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
             <Row th={th} label={t('print.printer')}>
               <View style={{ flex: 1, height: 120, borderRadius: 7, border: `1px solid ${th.separator}`, backgroundColor: th.inputBg }}>
                 <ScrollView style={{ flex: 1 }}>

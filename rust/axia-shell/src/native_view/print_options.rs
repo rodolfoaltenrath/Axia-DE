@@ -1,12 +1,12 @@
 //! Native controls, PDF saving and asynchronous submission for the print dialog.
-//! Document preparation remains with the dialog adapter.
+//! Text, image and already-open document preparation remains with the adapter.
 use super::NativeApp;
 use serde_json::{json, Value};
 use std::{fs::OpenOptions, os::{fd::AsRawFd,unix::fs::{FileExt,OpenOptionsExt}},path::Path};
 #[cfg(not(test))] use std::os::fd::{FromRawFd,OwnedFd};
 
 #[derive(Default)]
-pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool, submit_task: Option<(i32,String)>, save_task: Option<i32> }
+pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool, submit_task: Option<(i32,String)>, save_task: Option<i32>, document_path:Option<String>, document:Option<super::print_document::Session> }
 
 impl Drop for Options {
     fn drop(&mut self) {
@@ -310,15 +310,48 @@ mod tests {
         view.request(&json!({"cmd":"sync","args":args}));
         assert!(view.request(&json!({"cmd":"go"}))["effect"].is_null(),"invalid ranges never submit");
     }
+    #[test]
+    fn a_stale_document_cannot_enable_printing_during_path_replacement() {
+        let mut view=Options::default();view.document_path=Some("new.pdf".into());
+        view.document=Some(super::super::print_document::Session::fake_open(7));
+        let mut args=json!({"nativeOpenPath":true,"sourcePath":"new.pdf","documentReady":true,"documentSid":6});
+        view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(view.args["documentReady"],false);
+        args["documentSid"]=json!(7);
+        view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(view.args["documentReady"],true);
+    }
 }
 impl NativeApp for Options {
-    fn invalidated(&self) -> bool { self.printer_task.is_some_and(axia_print::tasks::native_ready) || self.submit_task.as_ref().is_some_and(|(id,_)|axia_print::tasks::native_ready(*id)) || self.save_task.is_some_and(axia_print::tasks::native_ready) }
+    fn invalidated(&self) -> bool { self.printer_task.is_some_and(axia_print::tasks::native_ready) || self.submit_task.as_ref().is_some_and(|(id,_)|axia_print::tasks::native_ready(*id)) || self.save_task.is_some_and(axia_print::tasks::native_ready) || self.document.as_ref().is_some_and(super::print_document::Session::ready) }
     fn request(&mut self, input: &Value) -> Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
                 let mut facts=input["args"].clone();
                 let mut effect=Value::Null;
                 let mut effects=Vec::new();
+                if facts["nativeOpenPath"]==true {
+                    let path=facts["sourcePath"].as_str().unwrap_or("");
+                    if self.document_path.as_deref()!=Some(path) {
+                        effects.push(json!({"kind":"printDocument","pending":true}));
+                        self.document=None;self.document_path=Some(path.to_owned());
+                        match super::print_document::Session::open(path) {
+                            Ok(session)=>self.document=Some(session),
+                            Err(_)=>effects.push(json!({"kind":"printDocument","ok":false})),
+                        }
+                    }
+                    if let Some(session)=self.document.as_mut() {
+                        if let Some(result)=session.result() {
+                            match result {
+                                Ok(info)=>effects.push(json!({"kind":"printDocument","ok":true,"sid":session.sid(),"info":info})),
+                                Err(())=>{effects.push(json!({"kind":"printDocument","ok":false}));self.document=None;}
+                            }
+                        }
+                    }
+                    if !self.document.as_ref().is_some_and(|session|session.opened() && facts["documentSid"]==session.sid()) {
+                        facts["documentReady"]=json!(false);
+                    }
+                } else {self.document=None;self.document_path=None;}
                 if facts["nativePrinters"]==true {
                     if !self.printer_started {
                         self.printer_started=true;

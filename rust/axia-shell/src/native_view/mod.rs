@@ -32,6 +32,7 @@ mod network_panel;
 mod emoji_panel;
 mod osk_panel;
 mod print_options;
+mod print_document;
 mod print_preview;
 mod print_save;
 mod dock_preview;

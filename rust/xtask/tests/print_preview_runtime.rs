@@ -48,7 +48,7 @@ const home=lord.fs.home(),pdfPath=home+'/print-fixture.pdf';
 let handle=0,mountNode=0,jsRenders=0,closedCount=0,coexist=false,navigationEffects=0;
 const launcher=lord.launcher.request;lord.launcher.request=raw=>{const input=JSON.parse(raw),reply=launcher.call(lord.launcher,raw);
  if(input.op==='printDialog'&&input.cmd==='capabilities'){
-  reply.nativePrinters=false;
+  reply.nativePrinters=false;reply.nativeOpenPath=false;
   if('@VARIANT@'==='previous')return {...reply,nativePreviewRender:false,nativePreviewNavigation:false};
   if('@VARIANT@'==='render')return {...reply,nativePreviewNavigation:false};
  }return reply;};

@@ -131,15 +131,23 @@ fn queue() -> &'static Queue {
 
 /// Render in an already-open PDF session without diverting its other requests.
 pub(crate) fn render(sid:i32,page:usize)->Option<(i32,i32)> {
+    request(sid,11,json!({"page":page,"width":520,"rot":0,"invert":false}),8,30000)
+}
+/// Open in a session shared with the SDK without diverting unrelated events.
+#[cfg(not(test))]
+pub(crate) fn open_pdf(sid:i32)->Option<(i32,i32)> {
+    request(sid,10,json!({"slot":0,"quick":false,"password":""}),9,60000)
+}
+fn request(sid:i32,op:u32,args:Value,prio:i32,timeout:i32)->Option<(i32,i32)> {
     #[cfg(not(test))]
     {
         extern "C" { fn doc_request(sid:i32,op:u32,json:*const c_char,len:usize,fds:*mut i32,nfds:i32,prio:i32,timeout:i32)->i32; }
-        let payload=std::ffi::CString::new(json!({"page":page,"width":520,"rot":0,"invert":false}).to_string()).ok()?;
-        let req=unsafe {doc_request(sid,11,payload.as_ptr(),payload.as_bytes().len(),std::ptr::null_mut(),0,8,30000)};
+        let payload=std::ffi::CString::new(args.to_string()).ok()?;
+        let req=unsafe {doc_request(sid,op,payload.as_ptr(),payload.as_bytes().len(),std::ptr::null_mut(),0,prio,timeout)};
         if req<=0 {return None;}
         let key=(sid,req);queue().register(key);Some(key)
     }
-    #[cfg(test)] {let _=(sid,page);None}
+    #[cfg(test)] {let _=(sid,op,args,prio,timeout);None}
 }
 pub(crate) fn ready(key:(i32,i32))->bool {queue().ready(key)}
 pub(crate) fn take(key:(i32,i32))->Option<Vec<Value>> {queue().take(key)}
