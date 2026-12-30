@@ -730,7 +730,13 @@ impl Host {
         let reply = if let Some(size) = self.icon_mode() {
             json!({"tree": self.app.request(&json!({"cmd":"icon","size":size,"args":self.facts["args"]}))})
         } else {
-            let context = self.context();
+            let mut context = self.context();
+            let keys = self.app.localized_strings();
+            if !keys.is_empty() {
+                let mut strings = Map::new();
+                for key in keys { strings.insert((*key).to_owned(), json!(self.i18n.caption(&json!({"key":key})))); }
+                context["nativeStrings"] = Value::Object(strings);
+            }
             // The facts are lent to the request, not copied: the catalog, the registry and the window
             // list were cloned whole on every sync (every second for Monitor or Clock, every event),
             // and given back after. A fact the shell didn't give stays absent (null to the app).

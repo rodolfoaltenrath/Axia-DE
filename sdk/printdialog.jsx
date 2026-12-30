@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument, nativePrintFrame, nativePrintResidentDocument, nativePrintResidentOptions, nativePrintResidentFeedback, nativePrintAppearance, nativePrintLabels, nativePrintDefaults } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument, nativePrintFrame, nativePrintResidentDocument, nativePrintResidentOptions, nativePrintResidentFeedback, nativePrintAppearance, nativePrintLabels, nativePrintDefaults, nativePrintDefaultName } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -76,7 +76,13 @@ function Row({ label, children, th }) {
 }
 
 function Dialog({ req }) {
+  return nativePrintAppearance() ? <DialogContent req={req} th={null} /> : <ThemedDialog req={req} />;
+}
+function ThemedDialog({ req }) {
   const th = useTheme();
+  return <DialogContent req={req} th={th} />;
+}
+function DialogContent({ req, th }) {
   const src = req.source || {};
   const queryPrintersNative=nativePrintPrinters();
   const openPathNative=nativePrintOpenPath() && src.text == null && !src.image && !src.doc && typeof src.path === 'string' && !!src.path;
@@ -104,6 +110,7 @@ function Dialog({ req }) {
   const residentFeedback=residentOptions && nativePrintResidentFeedback();
   const nativeAppearance=nativePrintAppearance();
   const nativeLabels=nativePrintLabels();
+  const nativeDefaultName=nativePrintDefaultName();
 
   useEffect(() => {
     if (queryPrintersNative) return undefined;
@@ -235,9 +242,9 @@ function Dialog({ req }) {
     nativeOpenPath:openPathNative,nativeOpenBlob:openBlobNative,nativePrepare:prepareNative,
     prepareSource:prepareNative ? (src.text != null ? {kind:'text',text:src.text,title:src.title || '',mono:!!src.mono,...(nativeDefaults ? {} : {paper})} : src.image ? {kind:'image',path:src.image,...(nativeDefaults ? {} : {paper})} : {kind:'document',sid:sourceSid}) : null,
     documentBlob:openBlob?.blob || 0,documentToken:openBlob?.token || 0,documentReady:!!doc,documentSid:doc?.sid || 0,
-    sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')};
+    sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',...(nativeDefaultName ? {} : {untitled:t('print.untitled')})};
   if (nativePrintFrame()) return <NativeView manifest={nativeAppearance ? NATIVE_DIALOG_APPEARANCE : NATIVE_DIALOG} onEffect={effect} style={{position:'absolute',...mainBox()}}
-    args={{...(nativeAppearance ? {} : {theme:th}),...(nativeLabels ? {nativeLabels:true,sourceTitle:src.title || ''} : {title:src.title ? t('print.titleOf',{title:src.title}) : t('print.title')}),residentDocument,residentOptions,residentFeedback,nativeDefaults,options:optionArgs,
+    args={{...(nativeAppearance ? {} : {theme:th}),...(nativeLabels ? {nativeLabels:true,sourceTitle:src.title || ''} : {title:src.title ? t('print.titleOf',{title:src.title}) : t('print.title')}),residentDocument,residentOptions,residentFeedback,nativeDefaults,nativeDefaultName,options:optionArgs,
       preview:{document:doc?.sid || 0,selection:pages,total:n,sizes:doc?.info.sizes || [],nativeRender:true,nativeNavigation:true,
         sid:doc?.sid || 0,...(nativeAppearance ? {} : {theme:th}),...(nativeLabels ? {} : {preparing:t('print.preparing')})}}} />;
   return (

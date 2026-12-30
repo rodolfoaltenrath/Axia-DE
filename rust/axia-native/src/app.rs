@@ -36,6 +36,8 @@ pub trait NativeApp {
     fn set_native_appearance(&mut self, _theme: std::rc::Rc<Value>) {}
     /// Compiled metadata for session views; isolated hosts retain their local catalogs.
     fn set_native_appearance_catalogs(&mut self, _wallpapers: &'static Value, _accents: &'static Value) {}
+    /// Translations needed as data (for example, a default file name), rather than as labels.
+    fn localized_strings(&self) -> &'static [&'static str] { &[] }
     /// A native state subscription has an unread revision. The host schedules
     /// an immediate sync; the app consumes the invalidation during that sync.
     fn invalidated(&self) -> bool { false }

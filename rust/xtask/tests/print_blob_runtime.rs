@@ -193,6 +193,57 @@ fn resident_defaults_follow_native_region_and_keep_previous_host() {
     }
 }
 
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn untitled_pdf_uses_native_language_at_save_time() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {for variant in ["native","previous"] {
+        let driver=DEFAULT_NAME_DRIVER.replace("@VARIANT@",variant);
+        let report=ui::run_ui_with_timeout(repo,"print_default_name",&driver,mode,1000,"default-name.png",45);
+        for flag in ["noNameFacts","mirrorStale","liveLanguage","filename","savedFile","saved"] {
+            assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
+        }
+    }}
+}
+
+const DEFAULT_NAME_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {printRequest} from '@ROOT@/sdk/print.js';
+import {locale} from '@ROOT@/sdk/i18n.js';
+import {localeBridge} from '@ROOT@/sdk/nativelocale.js';
+import {settings} from '@ROOT@/sdk/settings.js';
+import {pdf} from '@ROOT@/sdk/pdf.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),native='@VARIANT@'==='native';
+async function until(fn,label){for(let i=0;i<800&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label);}
+settings.set({language:'en',mode:'@MODE@',effects:false});
+let handle=0,answer=null,noNameFacts=true,last;
+const request=lord.launcher.request;
+lord.launcher.request=raw=>{const q=JSON.parse(raw),r=request.call(lord.launcher,raw);if(q.op==='printDialog'&&q.cmd==='capabilities'&&!native)r.nativeDefaultName=false;return r;};
+const mount=lord.nativeViews.mount,send=lord.nativeViews.facts;
+function inspect(raw){last=JSON.parse(raw);const args=last.args||{},absent=!('untitled' in (args.options||{}));noNameFacts&&=native?absent:!absent;}
+lord.nativeViews.mount=(node,id,raw,...rest)=>{if(id==='shell:print-dialog'){inspect(raw);handle=mount(node,id,raw,...rest);return handle;}return mount(node,id,raw,...rest);};
+lord.nativeViews.facts=(id,raw)=>{if(id===handle)inspect(raw);return send(id,raw);};
+render(h(View,{style:{width:1000,height:700}},h(PrintDialog)));
+printRequest.set({source:{text:'Untitled PDF'},resolve:value=>answer=value});
+async function run(){
+ await until(()=>handle&&lord.doc.stats().imageBytes>0&&lord.nativeViews.findText(handle,'Save as PDF'),'ready');
+ const perform=localeBridge.perform;localeBridge.perform=()=>{};
+ lord.locale.state({cmd:'patch',value:{lang:'pt'}});
+ await until(()=>lord.nativeViews.findText(handle,'Salvar como PDF'),'language');
+ send(handle,JSON.stringify({...last,context:{...last.context,nativeStrings:{'print.untitled':'stale'}}}));
+ const mirrorStale=locale.get().lang==='en',liveLanguage=true;
+ const image=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(image,@IMAGE@))?.ok;media.close(image);
+ lord.nativeViews.action(handle,{action:['go']});__lordNativeView();await until(()=>answer?.saved,'save');
+ const filename=answer.saved.endsWith(native?'/documento.pdf':'/document.pdf');
+ const document=await pdf.open(answer.saved),savedFile=document.info.pages>0;document.close();localeBridge.perform=perform;
+ console.log('print_default_name-observation '+JSON.stringify({noNameFacts,mirrorStale,liveLanguage,filename,savedFile,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print default name: '+e.message)),100);
+"#;
+
 const DEFAULTS_DRIVER:&str=r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';

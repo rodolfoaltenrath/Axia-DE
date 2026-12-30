@@ -107,6 +107,7 @@ impl Dialog {
 impl NativeApp for Dialog {
     fn uses_native_appearance(&self) -> bool { true }
     fn set_native_appearance(&mut self, theme: std::rc::Rc<Value>) { self.appearance=Some(theme); }
+    fn localized_strings(&self) -> &'static [&'static str] { &["print.untitled"] }
     fn invalidated(&self) -> bool { self.options.invalidated() || self.preview.invalidated() }
     fn request(&mut self, input:&Value) -> Value {
         if input["cmd"]!="sync" {
@@ -124,6 +125,7 @@ impl NativeApp for Dialog {
         let mut child=input.clone();
         child["args"]=args["options"].clone();
         child["args"]["theme"]=theme.clone();
+        if args["nativeDefaultName"]==true {child["args"]["untitled"]=input["context"]["nativeStrings"]["print.untitled"].clone();}
         if args["nativeLabels"]==true {child["args"]["names"]=labels(&child["args"]["count"]);}
         let resident=args["residentDocument"]==true;
         self.resident_options=resident && args["residentOptions"]==true;
@@ -138,6 +140,7 @@ impl NativeApp for Dialog {
         if self.effects(&mut reply,resident,&mut effects) && resident {
             child["args"]=args["options"].clone();
             child["args"]["theme"]=theme.clone();
+            if args["nativeDefaultName"]==true {child["args"]["untitled"]=input["context"]["nativeStrings"]["print.untitled"].clone();}
             if args["nativeLabels"]==true {child["args"]["names"]=labels(&child["args"]["count"]);}
             if self.resident_options && args["nativeDefaults"]==true {Self::defaults(&mut child["args"],&input["context"]["region"]);}
             if self.resident_options {self.option_facts(&mut child["args"]);}
@@ -271,6 +274,17 @@ mod tests {
             assert_eq!(view.options.current_args()["prepareSource"]["paper"],"a5");
             assert_eq!(view.options.current_args()["copies"],3);
         }
+    }
+    #[test]
+    fn default_save_name_uses_current_host_translation_when_supported() {
+        let mut view=Dialog::default();
+        let mut args=json!({"nativeDefaultName":true,"theme":{"separator":"#777"},
+            "options":{"owned":true,"copies":1,"paper":"a4","range":"all","untitled":"stale"},"preview":{}});
+        let sync=|args:&Value,name:&str|json!({"cmd":"sync","context":{"nativeStrings":{"print.untitled":name}},"args":args});
+        view.request(&sync(&args,"document"));assert_eq!(view.options.current_args()["untitled"],"document");
+        view.request(&sync(&args,"documento"));assert_eq!(view.options.current_args()["untitled"],"documento");
+        args["nativeDefaultName"]=json!(false);
+        view.request(&sync(&args,"documento"));assert_eq!(view.options.current_args()["untitled"],"stale");
     }
     #[test]
     fn resident_document_is_owned_and_selection_drives_the_preview() {
