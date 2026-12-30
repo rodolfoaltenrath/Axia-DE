@@ -97,6 +97,7 @@ struct Saved {
 }
 pub struct App {
     jobs: Jobs<Tag>,
+    print_action: Option<std::rc::Rc<dyn Fn(&Value) -> bool>>,
     booted: bool,
     epoch: u64,
     last_args: Value,
@@ -129,6 +130,7 @@ impl Default for App {
     fn default() -> Self {
         Self {
             jobs: Jobs::default(),
+            print_action: None,
             booted: false,
             epoch: 0,
             last_args: Value::Null,
@@ -160,6 +162,7 @@ impl Default for App {
     }
 }
 impl NativeApp for App {
+    fn set_print_action(&mut self, action: std::rc::Rc<dyn Fn(&Value) -> bool>) { self.print_action=Some(action); }
     fn uses_native_appearance(&self) -> bool { true }
     fn set_native_appearance(&mut self, theme: std::rc::Rc<Value>) { self.theme = theme; }
     fn resources(&mut self, assets: &str, home: Option<&str>) {
@@ -792,11 +795,10 @@ impl App {
                             .file_name()
                             .and_then(|s| s.to_str())
                             .unwrap_or("");
-                        self.jobs.enqueue(
-                            Tag::Print,
-                            "print.open",
-                            json!([{"title":title,"image":saved.path}]),
-                        );
+                        let source=json!({"title":title,"image":saved.path});
+                        if !self.print_action.as_ref().is_some_and(|action|action(&source)) {
+                            self.jobs.enqueue(Tag::Print,"print.open",json!([source]));
+                        }
                     }
                 }
             }

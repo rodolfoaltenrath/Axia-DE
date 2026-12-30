@@ -126,6 +126,12 @@ fn print_scene_owns_modal_lifetime_and_rejects_overlapping_requests() {
     assert_eq!(session.service_wait(Instant::now()),Some(0.));tick(&mut session);
     let effects=session.take_service_effects().unwrap();
     assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="shellPrintResult" && e["key"]==next["key"] && e["result"].is_null()));
+    let service=session.shell_scene();
+    let native=service.borrow_mut().print_open(&session,&json!({"text":"native app"}),false);
+    assert_eq!(native["opened"],true);
+    assert_eq!(session.physical_key(1,1,"Escape",0,true),1);assert_eq!(session.physical_key(1,0,"Escape",0,true),1);
+    let effects=session.take_service_effects().unwrap();
+    assert!(effects.as_array().unwrap().iter().all(|e|e["kind"]!="shellPrintResult"),"native callers do not create SDK replies");
     let next=control.request(&json!({"cmd":"shellPrint","action":"open","source":{"text":"root change"}}));
     scene::destroy(root);tick(&mut session);
     let effects=session.take_service_effects().unwrap();

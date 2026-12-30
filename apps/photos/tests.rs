@@ -69,6 +69,17 @@ fn app_icon_never_starts_workers() {
     assert!(app.library.is_none());
 }
 
+#[test]
+fn print_uses_session_or_queues_the_compatibility_request() {
+    let mut app=App::default();app.current=Some(Entry {path:"/tmp/photo.png".into(),name:"photo.png".into(),size:0,mtime:0,stamp:(0,0,0,0)});
+    let seen=std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));let calls=seen.clone();
+    app.set_print_action(std::rc::Rc::new(move |source|{calls.borrow_mut().push(source.clone());true}));
+    app.command("print",&json!({}),0);
+    assert_eq!(*seen.borrow(),vec![json!({"title":"photo.png","image":"/tmp/photo.png"})]);assert!(!app.jobs.busy());
+    app.set_print_action(std::rc::Rc::new(|_|false));app.command("print",&json!({}),1);
+    app.jobs.bind(9);let effect=app.jobs.pump(1).unwrap();assert_eq!(effect["args"][1],"print.open");
+}
+
 struct Scratch(std::path::PathBuf);
 impl Scratch {
     fn new() -> Self {

@@ -210,6 +210,7 @@ enum Tag {
 
 pub struct App {
     jobs: Jobs<Tag>,
+    print_action: Option<Rc<dyn Fn(&Value) -> bool>>,
     effects: Vec<Value>,
     i18n: I18n,
     theme: Rc<Value>,
@@ -262,6 +263,7 @@ impl Default for App {
     fn default() -> Self {
         App {
             jobs: Jobs::default(),
+            print_action: None,
             effects: Vec::new(),
             i18n: I18n::default(),
             theme: Rc::new(Value::Null),
@@ -915,7 +917,10 @@ impl App {
             "print" => {
                 let title = self.tab_name(self.active);
                 let text = self.tab().doc.text();
-                self.jobs.enqueue(Tag::Ignore, "print.open", json!([{"title":title,"text":text,"mono":true}]));
+                let source=json!({"title":title,"text":text,"mono":true});
+                if !self.print_action.as_ref().is_some_and(|action|action(&source)) {
+                    self.jobs.enqueue(Tag::Ignore, "print.open", json!([source]));
+                }
             }
             "toggleProject" => {
                 self.panel = !self.panel;
@@ -1272,6 +1277,7 @@ impl App {
 }
 
 impl NativeApp for App {
+    fn set_print_action(&mut self, action: Rc<dyn Fn(&Value) -> bool>) { self.print_action=Some(action); }
     fn uses_native_appearance(&self) -> bool {
         true
     }

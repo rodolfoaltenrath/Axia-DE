@@ -75,6 +75,9 @@ pub trait NativeApp {
     fn set_display_apply(&mut self, _action: std::rc::Rc<dyn Fn(&Value, &Value) -> bool>) {}
     /// Bind session-owned Night Light actions without retaining the session.
     fn set_night_action(&mut self, _action: std::rc::Rc<dyn Fn(&str, &Value) -> bool>) {}
+    /// Open the session print dialog without the asynchronous JS adapter.
+    /// False means this host cannot handle the request and the app should use its fallback.
+    fn set_print_action(&mut self, _action: std::rc::Rc<dyn Fn(&Value) -> bool>) {}
     /// Custom native editors share the host's text-focus and paste routing.
     fn text_input(&self) -> bool {
         false

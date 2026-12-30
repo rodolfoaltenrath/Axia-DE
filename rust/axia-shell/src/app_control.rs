@@ -144,7 +144,7 @@ impl Controller {
             let scene=windows.shell_scene();
             let mut scene=scene.borrow_mut();
             return match input["action"].as_str() {
-                Some("open")=>scene.print_open(windows,&input["source"]),
+                Some("open")=>scene.print_open(windows,&input["source"],true),
                 Some("status")=>scene.print_status(),
                 _=>json!({"supported":false}),
             };

@@ -428,6 +428,18 @@ fn the_clipboard_printing_and_the_status_bar_actions() {
 }
 
 #[test]
+fn print_uses_session_action_and_falls_back_when_unavailable() {
+    let home=Home::new("native-print");let path=home.file("report.txt","Document");
+    let mut w=Window::open(&home,json!({"path":path}));
+    let seen=Rc::new(std::cell::RefCell::new(Vec::new()));let calls=seen.clone();
+    w.app.set_print_action(Rc::new(move |source|{calls.borrow_mut().push(source.clone());true}));
+    w.run("print");assert_eq!(*seen.borrow(),vec![json!({"title":"report.txt","text":"Document","mono":true})]);
+    assert!(w.called("print.open").is_empty());
+    w.app.set_print_action(Rc::new(|_|false));w.run("print");
+    assert_eq!(w.called("print.open"),vec![json!([{"title":"report.txt","text":"Document","mono":true}])]);
+}
+
+#[test]
 fn each_highlighted_piece_takes_exactly_its_columns() {
     // pieces sized by their own text would each be rounded up by the layout and drift from the caret
     let home = Home::new("columns");

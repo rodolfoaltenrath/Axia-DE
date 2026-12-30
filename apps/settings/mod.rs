@@ -47,6 +47,7 @@ pub struct App {
     display_identify: Option<std::rc::Rc<dyn Fn(&Value) -> bool>>,
     display_apply: Option<std::rc::Rc<dyn Fn(&Value, &Value) -> bool>>,
     night_action: Option<std::rc::Rc<dyn Fn(&str, &Value) -> bool>>,
+    print_action: Option<std::rc::Rc<dyn Fn(&Value) -> bool>>,
     effects: VecDeque<Value>,
     i18n: RefCell<I18n>,
     theme: std::rc::Rc<Value>,
@@ -88,6 +89,7 @@ impl Default for App {
             display_identify: None,
             display_apply: None,
             night_action: None,
+            print_action: None,
             effects: VecDeque::new(),
             i18n: RefCell::new(I18n::default()),
             theme: std::rc::Rc::new(json!({})),
@@ -128,6 +130,7 @@ impl NativeApp for App {
     fn set_display_identify(&mut self, action: std::rc::Rc<dyn Fn(&Value) -> bool>) { self.display_identify = Some(action); }
     fn set_display_apply(&mut self, action: std::rc::Rc<dyn Fn(&Value, &Value) -> bool>) { self.display_apply = Some(action); }
     fn set_night_action(&mut self, action: std::rc::Rc<dyn Fn(&str, &Value) -> bool>) { self.night_action = Some(action); }
+    fn set_print_action(&mut self, action: std::rc::Rc<dyn Fn(&Value) -> bool>) { self.print_action=Some(action); }
     fn uses_native_appearance(&self) -> bool { true }
     fn set_native_appearance(&mut self, theme: std::rc::Rc<Value>) { self.theme = theme; }
     fn set_native_appearance_catalogs(&mut self, wallpapers: &'static Value, accents: &'static Value) {
@@ -459,6 +462,9 @@ impl App {
             .enqueue(Tag::Read(self.epoch), "desktop.read", json!([requests]));
     }
     fn call(&mut self, name: &str, args: Value, after: Value) {
+        if name=="print.open" && self.print_action.as_ref().is_some_and(|action|action(&args[0])) {
+            self.after(&after,&Value::Null,&json!([]));return;
+        }
         if name == "display.identify" {
             if let Some(action) = self.display_identify.clone() {
                 let shown = action(&args[0]);

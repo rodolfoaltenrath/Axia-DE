@@ -527,6 +527,17 @@ fn display_identification_uses_bound_session_and_keeps_isolated_fallback() {
 }
 
 #[test]
+fn print_uses_bound_session_and_preserves_legacy_fallback() {
+    let mut app=fixture();let seen=std::rc::Rc::new(RefCell::new(Vec::new()));let calls=seen.clone();
+    app.set_print_action(std::rc::Rc::new(move |source|{calls.borrow_mut().push(source.clone());true}));
+    app.call("print.open",json!([{"text":"Test page","title":"Printer"}]),Value::Null);
+    assert_eq!(*seen.borrow(),vec![json!({"text":"Test page","title":"Printer"})]);assert!(!app.jobs.busy());
+    app.set_print_action(std::rc::Rc::new(|_|false));app.call("print.open",json!([{"text":"fallback"}]),Value::Null);
+    app.jobs.bind(9);let effect=app.jobs.pump(0).unwrap();
+    assert_eq!(effect["args"][1],"desktop.call");assert_eq!(effect["args"][2],json!(["print.open",[{"text":"fallback"}]]));
+}
+
+#[test]
 fn display_mode_uses_bound_session_and_keeps_isolated_transport() {
     let mut app = fixture();
     let seen = std::rc::Rc::new(RefCell::new(Vec::new()));

@@ -66,6 +66,7 @@ pub struct App {
     drag: Option<Drag>,
     editor: editor::Editor,
     jobs: Jobs<Tag>,
+    print_action: Option<std::rc::Rc<dyn Fn(&Value) -> bool>>,
     booted: bool,
     window: String,
     args: Value,
@@ -113,6 +114,7 @@ impl Default for App {
             drag: None,
             editor: editor::Editor::default(),
             jobs: Jobs::default(),
+            print_action: None,
             booted: false,
             window: String::new(),
             args: Value::Null,
@@ -133,6 +135,7 @@ impl Default for App {
     }
 }
 impl NativeApp for App {
+    fn set_print_action(&mut self, action: std::rc::Rc<dyn Fn(&Value) -> bool>) { self.print_action=Some(action); }
     fn uses_native_appearance(&self) -> bool { true }
     fn set_native_appearance(&mut self, theme: std::rc::Rc<Value>) {
         if !std::rc::Rc::ptr_eq(&self.theme, &theme) {
@@ -597,11 +600,10 @@ impl App {
             }
             "print" => {
                 if let Some(n) = self.note() {
-                    self.jobs.enqueue(
-                        Tag::Ignore,
-                        "print.open",
-                        json!([{ "title":if n.title.is_empty(){ self.i18n.caption(&json!({ "key":"notes.untitled"} ))} else{ n.title} , "text":n.body} ]),
-                    );
+                    let source=json!({ "title":if n.title.is_empty(){ self.i18n.caption(&json!({ "key":"notes.untitled"} ))} else{ n.title} , "text":n.body});
+                    if !self.print_action.as_ref().is_some_and(|action|action(&source)) {
+                        self.jobs.enqueue(Tag::Ignore,"print.open",json!([source]));
+                    }
                 }
             }
             "panel" => {

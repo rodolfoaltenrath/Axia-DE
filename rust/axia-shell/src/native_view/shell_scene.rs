@@ -50,6 +50,7 @@ pub(crate) struct Service {
     playing: super::control_center_live::Playing,
     powerbox: Option<Mount>,
     print: Option<Mount>,
+    print_sdk_result: bool,
     print_nonce: u64,
     print_keys: std::collections::BTreeSet<i32>,
     displays: Reader<Vec<Value>>,
@@ -86,7 +87,7 @@ impl Service {
         let backdrop_source = owner.desktop_service().borrow().chrome_reader();
         let backdrop_changes = backdrop_source.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
-            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, print:None, print_nonce:0, print_keys:Default::default(), displays, display_changes, print_display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
+            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, print:None, print_sdk_result:false, print_nonce:0, print_keys:Default::default(), displays, display_changes, print_display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
             snap_facts: None, snap_facts_value: Value::Null, native_assist: false, native_overview: false, gesture_overview: false,
             backdrop_anchor: None, backdrop_generation: 0, backdrop: None, backdrop_source, backdrop_changes,
             overview_registration: None, overview_generation: 0, overview_mount: None,
@@ -262,10 +263,12 @@ impl Service {
     }
     fn finish_print(&mut self,owner:&Session,result:Value) {
         if let Some(mount)=self.print.take() {
-            owner.queue_service_effects(vec![json!({"kind":"shellPrintResult","key":mount.nonce,"result":result}),json!({"kind":"shellKeyboard"})]);
+            let mut effects=Vec::new();
+            if self.print_sdk_result {effects.push(json!({"kind":"shellPrintResult","key":mount.nonce,"result":result}));}
+            self.print_sdk_result=false;effects.push(json!({"kind":"shellKeyboard"}));owner.queue_service_effects(effects);
         }
     }
-    pub(crate) fn print_open(&mut self,owner:&Session,source:&Value)->Value {
+    pub(crate) fn print_open(&mut self,owner:&Session,source:&Value,sdk_result:bool)->Value {
         if !self.root_live() {return json!({"supported":false});}
         if self.print.is_some() {return json!({"supported":true,"busy":true});}
         let title=source["title"].as_str().unwrap_or("");
@@ -297,7 +300,7 @@ impl Service {
         // effects directly to the compatibility bridge before the scene sees them.
         let handle=super::register_host(host,None);
         self.print_nonce=self.print_nonce%9_007_199_254_740_991+1;
-        let key=self.print_nonce;self.print=Some(Mount {nonce:key,handle,node});
+        let key=self.print_nonce;self.print=Some(Mount {nonce:key,handle,node});self.print_sdk_result=sdk_result;
         owner.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]);
         json!({"supported":true,"opened":true,"key":key})
     }

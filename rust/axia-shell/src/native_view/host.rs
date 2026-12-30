@@ -589,6 +589,16 @@ impl Host {
             session.night_command(&command)["ok"] == true
         }));
     }
+    /// The built-in apps can open the session modal without an async JS job.
+    pub(crate) fn bind_print_action(&mut self, owner: &crate::winmodel::Session) {
+        let weak=owner.downgrade();
+        self.app.set_print_action(std::rc::Rc::new(move |source| {
+            let Some(session)=weak.upgrade() else {return false;};
+            let scene=session.shell_scene();
+            let Ok(mut scene)=scene.try_borrow_mut() else {return false;};
+            scene.print_open(&session,source,false)["supported"]==true
+        }));
+    }
     pub fn bind_window(&mut self, reader: axia_state::Reader<crate::winmodel::WindowState>) {
         let changes = reader.subscribe();
         self.window_source = Some((reader, changes));

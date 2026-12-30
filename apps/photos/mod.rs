@@ -89,6 +89,7 @@ pub struct App {
     checkpoint_dirty: bool,
     pinch: f64,
     jobs: Jobs<Tag>,
+    print_action: Option<std::rc::Rc<dyn Fn(&Value) -> bool>>,
     events_pending: bool,
     events_at: i64,
     menus: Value,
@@ -155,6 +156,7 @@ impl Default for App {
             checkpoint_dirty: false,
             pinch: 1.,
             jobs: Jobs::default(),
+            print_action: None,
             events_pending: false,
             events_at: 0,
             menus: Value::Null,
@@ -164,6 +166,7 @@ impl Default for App {
     }
 }
 impl NativeApp for App {
+    fn set_print_action(&mut self, action: std::rc::Rc<dyn Fn(&Value) -> bool>) { self.print_action=Some(action); }
     fn uses_native_appearance(&self) -> bool { true }
     fn set_native_appearance(&mut self, theme: std::rc::Rc<Value>) { self.theme = theme; }
     fn resources(&mut self, assets: &str, home: Option<&str>) {
@@ -912,11 +915,10 @@ impl App {
             }
             "print" => {
                 if let Some(e) = &self.current {
-                    self.jobs.enqueue(
-                        Tag::Ignore,
-                        "print.open",
-                        json!([{ "title":e.name,"image":e.path }]),
-                    )
+                    let source=json!({ "title":e.name,"image":e.path });
+                    if !self.print_action.as_ref().is_some_and(|action|action(&source)) {
+                        self.jobs.enqueue(Tag::Ignore,"print.open",json!([source]));
+                    }
                 }
             }
             "fullscreen" => {

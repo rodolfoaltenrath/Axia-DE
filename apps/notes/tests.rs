@@ -239,6 +239,17 @@ fn app_at(home: &Home) -> App {
     app.request_at(&json!({"cmd":"sync","args":{"__nativeOwner":9,"__nativeWindow":"notes#2"},"context":{"width":860,"height":560,"theme":{"text":"#222","textDim":"#666","accent":"#06c","separator":"#ddd","windowBg":"#fff"}}}), 1000);
     app
 }
+
+#[test]
+fn print_passes_the_note_to_the_session() {
+    let home=Home::new();let mut app=app_at(&home);
+    app.command("new",&json!({}),1000);app.paste("# Report\nBody");
+    let seen=std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));let calls=seen.clone();
+    app.set_print_action(std::rc::Rc::new(move |source|{calls.borrow_mut().push(source.clone());true}));
+    let body=app.note().unwrap().body;
+    app.command("print",&json!({}),1001);
+    assert_eq!(seen.borrow().len(),1);assert_eq!(seen.borrow()[0]["text"],body);
+}
 #[test]
 fn window_actions_and_another_mount_share_the_rust_session() {
     let home = Home::new();

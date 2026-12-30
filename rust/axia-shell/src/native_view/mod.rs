@@ -400,6 +400,9 @@ unsafe fn mount(node: i32, id: &str, facts: *const c_char,
     let mut host = Host::new(node, app, &assets, home.as_deref());
     if id == "shell:dock-preview" { host.enable_preview_bindings(); }
     if native_locale && owner.is_some() { host.bind_session_clipboard(); }
+    if native_locale && facts["icon"].is_null() && matches!(id,"editor"|"notes"|"photos"|"scanner"|"settings") {
+        if let Some(owner)=owner.as_ref() {host.bind_print_action(owner);}
+    }
     if native_locale && id == "settings" && facts["icon"].is_null() {
         if let Some(owner) = owner.as_ref() { host.bind_display_identify(owner); host.bind_display_apply(owner); host.bind_night_action(owner); }
     }

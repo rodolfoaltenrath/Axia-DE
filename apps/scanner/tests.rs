@@ -265,6 +265,17 @@ fn direct_save_waits_for_copy_completion_and_reports_failure() {
         }
     }
 }
+
+#[test]
+fn saved_image_print_uses_session_and_keeps_fallback() {
+    let mut app=ready();app.saved=Some(Saved {path:"/tmp/scan.jpg".into(),format:"jpeg".into()});
+    let seen=std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));let calls=seen.clone();
+    app.set_print_action(std::rc::Rc::new(move |source|{calls.borrow_mut().push(source.clone());true}));
+    app.request_at(&json!({"cmd":"print"}),1000);
+    assert_eq!(*seen.borrow(),vec![json!({"title":"scan.jpg","image":"/tmp/scan.jpg"})]);assert!(!app.jobs.busy());
+    app.set_print_action(std::rc::Rc::new(|_|false));let effect=app.request_at(&json!({"cmd":"print"}),1100);
+    assert_eq!(effect["effect"]["args"][1],"print.open");
+}
 #[test]
 fn failed_conversion_never_announces_a_saved_file() {
     let mut a = ready();
