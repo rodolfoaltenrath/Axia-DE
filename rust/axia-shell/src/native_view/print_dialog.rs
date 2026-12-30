@@ -10,6 +10,8 @@ pub(super) struct Dialog {
     preview_tree: Value,
     frame: Value,
     document: Value,
+    resident_options: bool,
+    no_cups: bool,
 }
 
 impl Dialog {
@@ -21,6 +23,16 @@ impl Dialog {
         args["count"]=info["pages"].as_u64().map_or(json!(0),|count|json!(count));
         args["names"]["allPages"]=json!({"key":"print.allPages","params":{"count":args["count"]}});
     }
+    fn option_facts(&self, args:&mut Value) {
+        if matches!(args["prepareSource"]["kind"].as_str(),Some("text"|"image")) {
+            if let Some(paper)=self.options.current_state()["paper"].as_str() {
+                args["prepareSource"]["paper"]=json!(paper);
+            }
+        }
+        if self.no_cups && args["error"].as_str().is_none_or(str::is_empty) {
+            args["error"]=args["names"]["noCups"].clone();
+        }
+    }
     /// A composed dialog owns successful document transitions; errors still reach the adapter.
     fn effects(&mut self, reply:&mut Value, resident:bool, out:&mut Vec<Value>)->bool {
         let mut items=Vec::new();
@@ -28,6 +40,11 @@ impl Dialog {
         if let Some(effects)=reply["effects"].take().as_array() {items.extend(effects.iter().cloned());}
         let mut changed=false;
         for event in items {
+            if self.resident_options && event["kind"]=="printPrinters" {
+                self.no_cups=event["ok"]!=true && event["data"]["error"]=="no-cups";
+                changed=true;continue;
+            }
+            if self.resident_options && event["kind"]=="printOptionState" {continue;}
             if resident && event["kind"]=="printDocument" {
                 changed=true;
                 if event["pending"]==true {self.document=Value::Null;continue;}
@@ -45,17 +62,24 @@ impl NativeApp for Dialog {
     fn invalidated(&self) -> bool { self.options.invalidated() || self.preview.invalidated() }
     fn request(&mut self, input:&Value) -> Value {
         if input["cmd"]!="sync" {
-            return if matches!(input["cmd"].as_str(),Some("previous"|"next")) {self.preview.request(input)} else {self.options.request(input)};
+            if matches!(input["cmd"].as_str(),Some("previous"|"next")) {return self.preview.request(input);}
+            let mut reply=self.options.request(input);
+            if self.resident_options && reply["effect"]["kind"]=="printOptionState" {reply["effect"]=Value::Null;}
+            return reply;
         }
         let args=&input["args"];
         let mut child=input.clone();
         child["args"]=args["options"].clone();
         let resident=args["residentDocument"]==true;
+        self.resident_options=resident && args["residentOptions"]==true;
+        if self.resident_options {self.option_facts(&mut child["args"]);} else {self.no_cups=false;}
         if resident {self.document_facts(&mut child["args"]);} else {self.document=Value::Null;}
         let mut reply=self.options.request(&child);
         if reply["tree"].is_object() {self.options_tree=reply["tree"].take();}
         let mut effects=Vec::new();
         if self.effects(&mut reply,resident,&mut effects) && resident {
+            child["args"]=args["options"].clone();
+            if self.resident_options {self.option_facts(&mut child["args"]);}
             self.document_facts(&mut child["args"]);
             let mut next=self.options.request(&child);
             if next["tree"].is_object() {self.options_tree=next["tree"].take();}
@@ -135,5 +159,20 @@ mod tests {
         let mut failure=json!({"effects":[{"kind":"printDocument","ok":false}]});
         let mut errors=Vec::new();assert!(view.effects(&mut failure,true,&mut errors));
         assert!(view.document.is_null());assert_eq!(errors[0]["ok"],false);
+    }
+    #[test]
+    fn resident_options_ignore_stale_paper_and_keep_printer_errors_native() {
+        let mut view=Dialog::default();
+        let args=json!({"residentDocument":true,"residentOptions":true,"theme":{"separator":"#777"},
+            "options":{"owned":true,"paper":"a4","range":"all","copies":1,"names":{"noCups":"No CUPS"},
+                "prepareSource":{"kind":"text","paper":"a4"}},"preview":{}});
+        view.request(&json!({"cmd":"sync","args":args}));
+        assert!(view.request(&json!({"cmd":"set","key":"paper","rest":["letter"]}))["effect"].is_null());
+        let mut facts=args["options"].clone();view.option_facts(&mut facts);
+        assert_eq!(facts["prepareSource"]["paper"],"letter");
+        let mut event=json!({"effect":{"kind":"printPrinters","ok":false,"data":{"error":"no-cups"}}});
+        let mut effects=Vec::new();assert!(view.effects(&mut event,true,&mut effects));assert!(effects.is_empty());
+        view.option_facts(&mut facts);assert_eq!(facts["error"],"No CUPS");
+        facts["error"]=json!("Document error");view.option_facts(&mut facts);assert_eq!(facts["error"],"Document error");
     }
 }

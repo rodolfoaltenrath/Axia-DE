@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument, nativePrintFrame, nativePrintResidentDocument } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument, nativePrintFrame, nativePrintResidentDocument, nativePrintResidentOptions } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -98,6 +98,7 @@ function Dialog({ req }) {
     (src.text == null && !src.image && !!sourceSid && nativePrintPrepareDocument());
   const openBlobNative=!prepareNative && nativePrintOpenBlob() && (src.text != null || !!src.image || !!src.doc);
   const residentDocument=nativePrintResidentDocument() && (openPathNative || prepareNative);
+  const residentOptions=residentDocument && nativePrintResidentOptions();
 
   useEffect(() => {
     if (queryPrintersNative) return undefined;
@@ -220,7 +221,7 @@ function Dialog({ req }) {
     else setters[event.field]?.(event.value);
     return true;
   };
-  const names = Object.fromEntries(['printer','searching','stopped','printing','rejecting','idle','saveAsPdf','copies','pages',
+  const names = Object.fromEntries(['printer','searching','stopped','printing','rejecting','idle','noCups','saveAsPdf','copies','pages',
     'range','color','colorOn','bw','bwOnly','duplex','oneSided','longEdge','shortEdge','paper','badPages','cancel','sending','save','print']
     .map(key=>[key,t(`print.${['stopped','printing','rejecting','idle'].includes(key) ? `state.${key}` : key}`)]));
   names.allPages=t('print.allPages', {count:n});
@@ -232,7 +233,7 @@ function Dialog({ req }) {
     documentBlob:openBlob?.blob || 0,documentToken:openBlob?.token || 0,documentReady:!!doc,documentSid:doc?.sid || 0,
     sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')};
   if (nativePrintFrame()) return <NativeView manifest={NATIVE_DIALOG} onEffect={effect} style={{position:'absolute',...mainBox()}}
-    args={{theme:th,title:src.title ? t('print.titleOf',{title:src.title}) : t('print.title'),residentDocument,options:optionArgs,
+    args={{theme:th,title:src.title ? t('print.titleOf',{title:src.title}) : t('print.title'),residentDocument,residentOptions,options:optionArgs,
       preview:{document:doc?.sid || 0,selection:pages,total:n,sizes:doc?.info.sizes || [],nativeRender:true,nativeNavigation:true,
         sid:doc?.sid || 0,theme:th,preparing:t('print.preparing')}}} />;
   return (

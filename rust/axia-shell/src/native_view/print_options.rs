@@ -54,6 +54,7 @@ fn document(args:&Value)->Result<axia_print::tasks::DocFd,&'static str> {
 const FIELDS: [&str; 7] = ["dest", "copies", "range", "pagesText", "color", "duplex", "paper"];
 impl Options {
     pub(super) fn current_args(&self)->&Value {&self.args}
+    pub(super) fn current_state(&self)->&Value {&self.state}
     fn save(&mut self)->Value {
         if self.save_task.is_some() || self.submit_task.is_some() || self.args["busy"]==true || self.args["documentReady"]!=true || self.args["badPages"]==true {return json!({});}
         let doc=match document(&self.args) {Ok(doc)=>doc,Err(code)=>return json!({"effect":{"kind":"printSaveResult","ok":false,"data":{"error":code}}})};
