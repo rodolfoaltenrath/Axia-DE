@@ -29,6 +29,67 @@ fn native_submission_uses_the_worker_without_the_sdk_adapter() {
     }
 }
 
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn save_pdf_waits_for_native_copy_and_preserves_existing_files() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+      for source in ["path","blob"] {
+        for variant in ["native","previous"] {
+            let driver=SAVE_DRIVER.replace("@SOURCE@",source).replace("@VARIANT@",variant);
+            let report=ui::run_ui_with_timeout(repo,"print_save",&driver,mode,1000,"save.png",60);
+            for flag in ["destination","contents","existing","routing","completed","released","saved"] {
+                assert_eq!(report[flag],true,"{mode}/{source}/{variant}/{flag}: {report}");
+            }
+        }
+      }
+    }
+}
+
+const SAVE_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {print,printRequest} from '@ROOT@/sdk/print.js';
+import {pdf} from '@ROOT@/sdk/pdf.js';
+import {media} from '@ROOT@/sdk/media.js';
+import {ThemeProvider} from '@ROOT@/sdk/theme.js';
+import {makeTheme} from '@ROOT@/themes/default/tokens.js';
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),home=lord.fs.home(),useBlob='@SOURCE@'==='blob';
+lord.fs.mkdir(home+'/Documentos');lord.fs.mkdir(home+'/Documents');
+lord.fs.write(home+'/Documentos/Report.pdf','existing');lord.fs.write(home+'/source.pdf','%PDF-1.4\nsource');
+let handle=0,ready=false,blobId=0,releasedBlobs=[],answer=null,existsAtResolve=false,copyCalls=0,saveCalls=0,nativeResult=null;
+const request=lord.launcher.request;lord.launcher.request=raw=>{const data=JSON.parse(raw),reply=request.call(lord.launcher,raw);
+ if(data.op==='printDialog'&&data.cmd==='capabilities'){reply.nativePrinters=false;if('@VARIANT@'==='previous')reply.nativeSave=false;}return reply;};
+const observe=raw=>{const args=JSON.parse(raw).args;ready=!!args.documentReady&&args.dest==='\u0000pdf'&&(!useBlob||args.sourceBlob>0);if(args.sourceBlob>0)blobId=args.sourceBlob;};
+const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options'){handle=h;observe(args[0]);}return h;};
+const facts=lord.nativeViews.facts;lord.nativeViews.facts=(h,raw)=>{if(h===handle)observe(raw);return facts(h,raw);};
+const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const list=take(h);if(h===handle)for(const event of list||[])if(event.kind==='printSaveResult')nativeResult=event;return list;};
+const copy=lord.fs.copy;lord.fs.copy=(...args)=>{copyCalls++;return copy(...args);};
+const saveBlob=lord.doc.blobSave;lord.doc.blobSave=(...args)=>{saveCalls++;return saveBlob(...args);};
+const release=lord.doc.blobRelease;lord.doc.blobRelease=id=>{releasedBlobs.push(id);return release(id);};
+print.printers=async()=>({printers:[],default:null});
+if(!useBlob)pdf.open=async()=>({info:{pages:1,sizes:[[595,842]]},render:async()=>{throw Error('no preview');},close(){}});
+render(h(ThemeProvider,{tokens:makeTheme({mode:'@MODE@',accent:'#3489bd',effects:false})},h(View,{style:{width:1000,height:700}},h(PrintDialog))));
+printRequest.set({source:useBlob?{text:'A PDF to save',title:'Report.txt'}:{path:home+'/source.pdf',title:'Report.txt'},resolve(value){answer=value;try{existsAtResolve=lord.fs.stat(value.saved).size>5;}catch(_){}}});
+async function until(fn,name){for(let i=0;i<1200&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+name);}
+async function run(){
+ await until(()=>handle&&ready,'document and destination');
+ const image=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(image,@IMAGE@))?.ok;media.close(image);
+ lord.nativeViews.action(handle,{action:['go']});__lordNativeView();await until(()=>answer?.saved,'save answer');
+ await until(()=>{try{return lord.fs.stat(answer.saved).size>5;}catch(_){return false;}},'saved file');
+ const bytes=new Uint8Array(lord.fs.read(answer.saved,'binary')),original=new Uint8Array(lord.fs.read(home+'/source.pdf','binary'));
+ const destination=answer.saved===home+'/Documentos/Report 2.pdf',contents=bytes[0]===37&&bytes[1]===80&&bytes[2]===68&&bytes[3]===70&&bytes[4]===45
+  &&(useBlob||bytes.length===original.length&&bytes.every((value,index)=>value===original[index]));
+ const existing=lord.fs.read(home+'/Documentos/Report.pdf')==='existing';
+ const routing='@VARIANT@'==='native'?copyCalls===0&&saveCalls===0&&nativeResult?.ok===true:useBlob?saveCalls===1&&copyCalls===0:copyCalls===1&&saveCalls===0;
+ const completed='@VARIANT@'==='native'?existsAtResolve:true;
+ await until(()=>!useBlob||releasedBlobs.includes(blobId),'blob release');const released=!useBlob||releasedBlobs.includes(blobId);
+ console.log('print_save-observation '+JSON.stringify({destination,contents,existing,routing,completed,released,saved,copyCalls,saveCalls}));
+}
+setTimeout(()=>run().catch(e=>console.error('print save: '+e.message+' '+(e.stack||e))),100);
+"#;
+
 const SUBMIT_DRIVER:&str=r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';

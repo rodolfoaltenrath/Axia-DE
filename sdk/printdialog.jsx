@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -168,6 +168,11 @@ function Dialog({ req }) {
       return true;
     }
     if (event.kind === 'printSubmitStarted') { setBusy(true); return true; }
+    if (event.kind === 'printSaveResult') {
+      if (event.ok) finish({saved:event.data?.saved});
+      else {setBusy(false);setError(t('print.failed',{error:nativePrintError(event.data?.error,event.data?.detail,true)}));}
+      return true;
+    }
     if (event.kind === 'printSubmitResult') {
       if (event.ok) finish({job:event.data?.job,printer:event.printer});
       else { setBusy(false); const code=event.data?.error;
@@ -202,7 +207,7 @@ function Dialog({ req }) {
           </View>
           {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={{theme:th,names,printers,dest,copies,range,pagesText,
             color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,
-            nativeSubmit:nativePrintSubmit(),documentReady:!!doc,sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || ''}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
+            nativeSubmit:nativePrintSubmit(),nativeSave:nativePrintSave(),documentReady:!!doc,sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
             <Row th={th} label={t('print.printer')}>
               <View style={{ flex: 1, height: 120, borderRadius: 7, border: `1px solid ${th.separator}`, backgroundColor: th.inputBg }}>
                 <ScrollView style={{ flex: 1 }}>

@@ -1,17 +1,18 @@
-//! Native controls and asynchronous printer submission for the print dialog.
-//! Document preparation and saving PDFs remain with the dialog adapter.
+//! Native controls, PDF saving and asynchronous submission for the print dialog.
+//! Document preparation remains with the dialog adapter.
 use super::NativeApp;
 use serde_json::{json, Value};
 use std::{fs::OpenOptions, os::{fd::AsRawFd,unix::fs::{FileExt,OpenOptionsExt}},path::Path};
 #[cfg(not(test))] use std::os::fd::{FromRawFd,OwnedFd};
 
 #[derive(Default)]
-pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool, submit_task: Option<(i32,String)> }
+pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool, submit_task: Option<(i32,String)>, save_task: Option<i32> }
 
 impl Drop for Options {
     fn drop(&mut self) {
         if let Some(id)=self.printer_task.take() {axia_print::tasks::native_abandon(id);}
         if let Some((id,_))=self.submit_task.take() {axia_print::tasks::native_abandon(id);}
+        if let Some(id)=self.save_task.take() {axia_print::tasks::native_abandon(id);}
     }
 }
 
@@ -43,8 +44,19 @@ fn document(args:&Value)->Result<axia_print::tasks::DocFd,&'static str> {
 
 const FIELDS: [&str; 7] = ["dest", "copies", "range", "pagesText", "color", "duplex", "paper"];
 impl Options {
+    fn save(&mut self)->Value {
+        if self.save_task.is_some() || self.submit_task.is_some() || self.args["busy"]==true || self.args["documentReady"]!=true || self.args["badPages"]==true {return json!({});}
+        let doc=match document(&self.args) {Ok(doc)=>doc,Err(code)=>return json!({"effect":{"kind":"printSaveResult","ok":false,"data":{"error":code}}})};
+        let policy=crate::files::policy::current();
+        let title=self.args["title"].as_str().unwrap_or("").to_owned();
+        let untitled=self.args["untitled"].as_str().unwrap_or("").to_owned();
+        match axia_print::tasks::native_work("save-pdf",move || super::print_save::save(doc,policy,&title,&untitled)) {
+            Some(id)=>{self.save_task=Some(id);json!({"effect":{"kind":"printSubmitStarted"}})}
+            None=>json!({"effect":{"kind":"printSaveResult","ok":false,"data":{"error":"sys.busy"}}}),
+        }
+    }
     fn submit(&mut self)->Value {
-        if self.submit_task.is_some() || self.args["busy"]==true || self.args["documentReady"]!=true || self.args["badPages"]==true {return json!({});}
+        if self.submit_task.is_some() || self.save_task.is_some() || self.args["busy"]==true || self.args["documentReady"]!=true || self.args["badPages"]==true {return json!({});}
         let Some(printer)=self.state["dest"].as_str().filter(|name|axia_print::cups::valid_name(name.as_bytes())).map(str::to_owned) else {
             return json!({"effect":{"kind":"printSubmitResult","ok":false,"client":true,"data":{"error":"print.badPrinter"}}});
         };
@@ -286,6 +298,11 @@ mod tests {
         view.submit_task=Some((pending,"Office".into()));
         assert!(view.request(&json!({"cmd":"go"}))["effect"].is_null(),"a pending submission is not duplicated");
         view.submit_task.take();axia_print::tasks::native_abandon(pending);
+        let pending=axia_print::tasks::native_work("save-pdf",||Ok(json!({}))).unwrap();
+        view.save_task=Some(pending);
+        assert!(view.save()["effect"].is_null(),"a pending save is not duplicated");
+        assert!(view.request(&json!({"cmd":"go"}))["effect"].is_null(),"printing waits for a pending save");
+        view.save_task.take();axia_print::tasks::native_abandon(pending);
         let error=view.request(&json!({"cmd":"go"}));
         assert_eq!(error["effect"]["data"]["error"],"print.badDocument");
         view.request(&json!({"cmd":"set","key":"range","rest":["some"]}));
@@ -295,7 +312,7 @@ mod tests {
     }
 }
 impl NativeApp for Options {
-    fn invalidated(&self) -> bool { self.printer_task.is_some_and(axia_print::tasks::native_ready) || self.submit_task.as_ref().is_some_and(|(id,_)|axia_print::tasks::native_ready(*id)) }
+    fn invalidated(&self) -> bool { self.printer_task.is_some_and(axia_print::tasks::native_ready) || self.submit_task.as_ref().is_some_and(|(id,_)|axia_print::tasks::native_ready(*id)) || self.save_task.is_some_and(axia_print::tasks::native_ready) }
     fn request(&mut self, input: &Value) -> Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
@@ -332,7 +349,11 @@ impl NativeApp for Options {
                         effects.push(json!({"kind":"printSubmitResult","ok":result["ok"],"data":result["data"],"printer":printer}));
                     }
                 }
-                if self.submit_task.is_some() {facts["busy"]=json!(true);}
+                if self.save_task.is_some_and(axia_print::tasks::native_ready) {
+                    let id=self.save_task.take().unwrap();
+                    if let Some(result)=axia_print::tasks::native_take(id) {effects.push(json!({"kind":"printSaveResult","ok":result["ok"],"data":result["data"]}));}
+                }
+                if self.submit_task.is_some() || self.save_task.is_some() {facts["busy"]=json!(true);}
                 let args=self.sync_args(&facts);
                 if args==self.args && !self.tree.is_null() {return json!({"same":true,"effect":effect,"effects":effects});}
                 self.args=args; self.tree=render(&self.args);
@@ -345,6 +366,7 @@ impl NativeApp for Options {
                 json!({"effect":{"kind":"printOption","field":field,"value":input["rest"][0]}})
             }
             "pages" => if self.state.is_object() {self.set_owned("pagesText",&input["value"])} else {json!({"effect":{"kind":"printOption","field":"pagesText","value":input["value"]}})},
+            "go" if self.args["nativeSave"]==true && self.state.is_object() && self.state["dest"]=="\0pdf" => self.save(),
             "go" if self.args["nativeSubmit"]==true && self.state.is_object() && self.state["dest"]!="\0pdf" => self.submit(),
             "cancel" | "go" => json!({"effect":{"kind":"printOption","field":input["cmd"],"state":self.state}}),
             _ => json!({})

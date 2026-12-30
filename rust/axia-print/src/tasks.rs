@@ -82,6 +82,17 @@ pub fn native_task(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>) -> Opt
 }
 
 fn start(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>, native:bool) -> Option<i32> {
+    let work_kind=kind.to_string();
+    start_work(kind,native,move || run(&work_kind,json.as_deref(),doc.as_ref(),&cups::socket_path()))
+}
+
+/// Run native dialog I/O on the bounded print worker and deliver only to its owner.
+pub fn native_work<F>(kind:&str,work:F)->Option<i32> where F:FnOnce()->Reply+Send+'static {
+    ready_fd();
+    start_work(kind,true,work)
+}
+
+fn start_work<F>(kind:&str,native:bool,work:F)->Option<i32> where F:FnOnce()->Reply+Send+'static {
     if kind.len() >= 16 {
         return None;
     }
@@ -105,8 +116,7 @@ fn start(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>, native:bool) -> 
         libc::pthread_sigmask(libc::SIG_BLOCK, &all, &mut old);
     }
     let spawned = std::thread::Builder::new().name("print".into()).stack_size(1 << 20).spawn(move || {
-        let socket = cups::socket_path();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&kind, json.as_deref(), doc.as_ref(), &socket)));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
         let (ok, data) = match result {
             Ok(Ok(v)) => (true, v),
             Ok(Err(f)) => (false, f.0),

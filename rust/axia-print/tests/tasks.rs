@@ -97,6 +97,13 @@ fn tasks_run_in_threads_and_their_results_are_polled() {
     assert!(axia_print::tasks::native_take(abandoned).is_none());
     assert!(unsafe { print_poll() }.is_null());
 
+    let id=axia_print::tasks::native_work("save-pdf",||Ok(json!({"saved":"/tmp/example.pdf"}))).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while !axia_print::tasks::native_ready(id) && Instant::now()<deadline {std::thread::sleep(Duration::from_millis(1));}
+    let saved=axia_print::tasks::native_take(id).expect("native job completed");
+    assert_eq!(saved["data"]["saved"],"/tmp/example.pdf");
+    assert!(unsafe { print_poll() }.is_null());
+
     let dir = temp_dir("tasks");
     let sock = dir.join("cups.sock");
     let gate = Arc::new(AtomicBool::new(false));

@@ -33,6 +33,7 @@ mod emoji_panel;
 mod osk_panel;
 mod print_options;
 mod print_preview;
+mod print_save;
 mod dock_preview;
 mod overview;
 mod overview_backdrop;
