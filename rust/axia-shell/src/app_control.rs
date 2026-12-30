@@ -138,6 +138,17 @@ impl Controller {
             let scene = windows.shell_scene();
             return scene.borrow_mut().power_command(windows,input);
         }
+        if input["cmd"] == "shellPrint" {
+            let Some(windows)=&mut self.windows else {return json!({"supported":false});};
+            if !windows.resident() {return json!({"supported":false});}
+            let scene=windows.shell_scene();
+            let mut scene=scene.borrow_mut();
+            return match input["action"].as_str() {
+                Some("open")=>scene.print_open(windows,&input["source"]),
+                Some("status")=>scene.print_status(),
+                _=>json!({"supported":false}),
+            };
+        }
         if matches!(input["cmd"].as_str(),Some("shellSnapFacts" | "shellGestureOverview" | "shellRoot" | "shellLayer" | "shellKeyboard" | "shellBackdrop" | "shellBackdropStatus" | "shellOverview" | "shellOverviewStatus" | "shellPlaceholderStatus" | "switcherStatus" | "desktopHudStatus" | "displayIdentify" | "displayIdentifyStatus" | "displayConfirmStatus" | "powerboxStatus")) {
             let Some(windows) = &mut self.windows else { return json!({"error":"app.invalidRequest"}); };
             match input["cmd"].as_str().unwrap() {
@@ -191,7 +202,7 @@ impl Controller {
                     if !windows.resident() { return json!({"shown":false}); }
                     return json!({"shown":windows.shell_scene().borrow_mut().identify_displays(windows,&input["ids"])});
                 },
-                "shellKeyboard" => { let scene = windows.shell_scene(); let scene = scene.borrow(); return json!({"busy":windows.display_confirm_open() || windows.switcher_reader().read().is_some() || scene.power_opened() || scene.powerbox_opened() || scene.panel_keyboard()}); },
+                "shellKeyboard" => { let scene = windows.shell_scene(); let scene = scene.borrow(); return json!({"busy":windows.display_confirm_open() || windows.switcher_reader().read().is_some() || scene.power_opened() || scene.powerbox_opened() || scene.print_opened() || scene.panel_keyboard()}); },
                 "shellRoot" => {
                     let Some(node) = input["node"].as_i64().and_then(|id|i32::try_from(id).ok()).filter(|_|windows.resident()) else {
                         return json!({"error":"app.invalidRequest"});

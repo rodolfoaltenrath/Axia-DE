@@ -98,6 +98,42 @@ fn tick(session: &mut Session) { session.service_tick(Instant::now()); }
 fn handle(control: &mut Controller) -> u32 { control.request(&json!({"cmd":"switcherStatus"}))["handle"].as_u64().unwrap() as u32 }
 
 #[test]
+fn print_scene_owns_modal_lifetime_and_rejects_overlapping_requests() {
+    let (mut session,mut control,root)=fixture();
+    let opening=control.request(&json!({"cmd":"shellPrint","action":"open","source":{"text":"test","title":"Report"}}));
+    assert_eq!(opening["opened"],true);
+    let key=opening["key"].as_u64().unwrap();
+    let status=control.request(&json!({"cmd":"shellPrint","action":"status"}));
+    assert_eq!(status["key"],key);assert!(status["handle"].as_u64().unwrap()>0);
+    let node=status["node"].as_i64().unwrap() as i32;
+    assert_eq!(scene::test_box_style(node),Some((0.,0.,640.,700.)));
+    super::super::services::displays::update(&json!({"displays":[{"id":1,"x":120,"y":30,"w":800,"h":600,"main":true}]})).unwrap();
+    assert_eq!(session.service_wait(Instant::now()),Some(0.));tick(&mut session);
+    assert_eq!(scene::test_box_style(node),Some((120.,30.,800.,600.)));
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],true);
+    assert_eq!(control.request(&json!({"cmd":"shellPrint","action":"open","source":{"text":"second"}}))["busy"],true);
+    assert_eq!(session.physical_key(1,1,"Escape",0,true),1);
+    assert_eq!(session.physical_key(1,2,"Escape",0,true),1);
+    assert_eq!(session.physical_key(1,0,"Escape",0,true),1);
+    assert_eq!(control.request(&json!({"cmd":"shellKeyboard"}))["busy"],false);
+    let effects=session.take_service_effects().unwrap();
+    let replies:Vec<_>=effects.as_array().unwrap().iter().filter(|e|e["kind"]=="shellPrintResult").collect();
+    assert_eq!(replies.len(),1);assert_eq!(replies[0]["key"],key);assert!(replies[0]["result"].is_null());
+    let next=control.request(&json!({"cmd":"shellPrint","action":"open","source":{"path":"/missing.pdf"}}));
+    assert_eq!(next["opened"],true);assert_ne!(next["key"],key);
+    let handle=control.request(&json!({"cmd":"shellPrint","action":"status"}))["handle"].as_u64().unwrap() as u32;
+    super::super::with_host(handle,|host|host.action(&json!({"action":["cancel"]})));
+    assert_eq!(session.service_wait(Instant::now()),Some(0.));tick(&mut session);
+    let effects=session.take_service_effects().unwrap();
+    assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="shellPrintResult" && e["key"]==next["key"] && e["result"].is_null()));
+    let next=control.request(&json!({"cmd":"shellPrint","action":"open","source":{"text":"root change"}}));
+    scene::destroy(root);tick(&mut session);
+    let effects=session.take_service_effects().unwrap();
+    assert!(effects.as_array().unwrap().iter().any(|e|e["kind"]=="shellPrintResult" && e["key"]==next["key"] && e["result"].is_null()));
+    assert_eq!(control.request(&json!({"cmd":"shellPrint","action":"open","source":{"text":"no root"}}))["supported"],false);
+}
+
+#[test]
 fn overview_backdrop_mount_belongs_to_session_and_checks_anchor_generation() {
     let (mut session,mut control,root) = fixture();
     let orphan = scene::create(scene::VIEW);

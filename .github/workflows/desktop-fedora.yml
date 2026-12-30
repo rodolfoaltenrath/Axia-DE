@@ -137,7 +137,7 @@ jobs:
         run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test osk_model_runtime --test osk_native_runtime -- --ignored --nocapture
       - name: Print dialog options and preview compatibility
         if: matrix.gpu == 1
-        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test print_blob_runtime --test print_document_runtime --test print_model_runtime --test print_preview_runtime --test print_printers_runtime -- --ignored --nocapture --test-threads=1
+        run: cargo test --manifest-path rust/Cargo.toml -p xtask --locked --offline --test print_blob_runtime --test print_document_runtime --test print_model_runtime --test print_preview_runtime --test print_printers_runtime --test print_scene_runtime -- --ignored --nocapture --test-threads=1
       - name: Rust native settings ownership and captures
         if: matrix.gpu == 1
         env:

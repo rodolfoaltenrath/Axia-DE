@@ -33,6 +33,7 @@ import { wm, applyNativeWindowState, offerNativeSnapAssist, beginNativeResize } 
 import { launchApp } from './apps.js';
 import { nativeCatalogFacts, syncNativeCatalog } from './nativecatalog.js';
 import { restoreBridge } from './nativerestore.js';
+import { printBridge } from './nativeprint.js';
 export { appFacts } from './nativecatalog.js';
 import { refreshPackages } from './packages.js';
 import { settings, settingsRevision } from './settings.js';
@@ -87,6 +88,7 @@ globalThis.__lordNativeView = () => {
           if (effect.kind === 'settingsState') settingsBridge.perform?.(effect);
           else if (effect.kind === 'localeState') localeBridge.perform?.(effect);
           else if (effect.kind === 'sessionRestore') restoreBridge.perform?.(effect);
+          else if (effect.kind === 'shellPrintResult') printBridge.perform?.(effect);
           else if (effect.kind === 'clockReply') clockBridge.perform?.(effect);
           else if (effect.kind === 'trashState') trashBridge.perform?.(effect);
           else if (effect.kind === 'controlCenter' || effect.kind === 'barPanel') controlBridge.perform?.(effect);

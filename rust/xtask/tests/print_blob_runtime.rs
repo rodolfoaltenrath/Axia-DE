@@ -228,6 +228,7 @@ import {pdf} from '@ROOT@/sdk/pdf.js';
 import {media} from '@ROOT@/sdk/media.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),native='@VARIANT@'==='native';
 async function until(fn,label){for(let i=0;i<800&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label);}
+const appRequest=lord.nativeApps.request;lord.nativeApps.request=raw=>{const q=JSON.parse(raw);return q.cmd==='shellPrint'&&q.action==='open'?{supported:false}:appRequest.call(lord.nativeApps,raw);};
 const request=lord.launcher.request;
 lord.launcher.request=raw=>{const q=JSON.parse(raw),r=request.call(lord.launcher,raw);if(q.op==='printDialog'&&q.cmd==='capabilities'&&!native)r.nativeCompletion=false;return r;};
 let handle=0,unmounted=new Set(),complete=[],oldSave=0,oldCancel=0;

@@ -49,8 +49,12 @@ pub(crate) struct Service {
     control: Option<Control>,
     playing: super::control_center_live::Playing,
     powerbox: Option<Mount>,
+    print: Option<Mount>,
+    print_nonce: u64,
+    print_keys: std::collections::BTreeSet<i32>,
     displays: Reader<Vec<Value>>,
     display_changes: Subscription,
+    print_display_changes: Subscription,
     display_keys: std::collections::BTreeSet<i32>,
     power: super::shell_power::Service,
     swipe: swipe::Swipe,
@@ -78,10 +82,11 @@ impl Service {
         let home = super::resource_roots().1.unwrap_or_default();
         let displays = super::services::displays::reader();
         let display_changes = displays.subscribe();
+        let print_display_changes = displays.subscribe();
         let backdrop_source = owner.desktop_service().borrow().chrome_reader();
         let backdrop_changes = backdrop_source.subscribe();
         Self { owner: owner.downgrade(), root: None, layers: BTreeMap::new(),
-            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, displays, display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
+            opening, changes, mounted: None, hud: None, identify: None, display_confirm:None, control:None, playing:Default::default(), powerbox:None, print:None, print_nonce:0, print_keys:Default::default(), displays, display_changes, print_display_changes, display_keys:Default::default(), power:Default::default(), swipe: Default::default(), pending: VecDeque::new(), input: super::shell_input::Input::new(&home),
             snap_facts: None, snap_facts_value: Value::Null, native_assist: false, native_overview: false, gesture_overview: false,
             backdrop_anchor: None, backdrop_generation: 0, backdrop: None, backdrop_source, backdrop_changes,
             overview_registration: None, overview_generation: 0, overview_mount: None,
@@ -110,6 +115,7 @@ impl Service {
         let Some((root,generation)) = scene::root().filter(|(root,_)| *root == id) else { return false; };
         let next = Node(root,generation);
         if self.root == Some(next) { return true; }
+        self.finish_print(owner,Value::Null);
         self.clear_powerbox(owner);
         if self.root.is_some() { self.cancel(owner); self.power.reset_root(owner); }
         self.hud = None;
@@ -249,6 +255,64 @@ impl Service {
     }
     pub(crate) fn power_opened(&self) -> bool { self.root_live() && self.power.opened() }
     pub(crate) fn powerbox_opened(&self) -> bool { self.root_live() && crate::launcher::powerbox::native_key().is_some() }
+    pub(crate) fn print_opened(&self) -> bool { self.root_live() && self.print.as_ref().is_some_and(|mount|mount.node.live()) }
+    pub(crate) fn print_status(&self) -> Value {
+        let mount=self.print.as_ref().filter(|mount|self.root_live() && mount.node.live());
+        json!({"open":mount.is_some(),"handle":mount.map_or(0,|m|m.handle),"node":mount.map_or(0,|m|m.node.0),"key":mount.map(|m|m.nonce)})
+    }
+    fn finish_print(&mut self,owner:&Session,result:Value) {
+        if let Some(mount)=self.print.take() {
+            owner.queue_service_effects(vec![json!({"kind":"shellPrintResult","key":mount.nonce,"result":result}),json!({"kind":"shellKeyboard"})]);
+        }
+    }
+    pub(crate) fn print_open(&mut self,owner:&Session,source:&Value)->Value {
+        if !self.root_live() {return json!({"supported":false});}
+        if self.print.is_some() {return json!({"supported":true,"busy":true});}
+        let title=source["title"].as_str().unwrap_or("");
+        let (path,prepare)=if let Some(text)=source["text"].as_str() {
+            ("",json!({"kind":"text","text":text,"title":title,"mono":source["mono"]==true}))
+        } else if let Some(image)=source["image"].as_str().filter(|s|!s.is_empty()) {
+            ("",json!({"kind":"image","path":image}))
+        } else if let Some(sid)=source["sid"].as_i64().filter(|sid|*sid>0 && *sid<=i32::MAX as i64) {
+            ("",json!({"kind":"document","sid":sid}))
+        } else if let Some(path)=source["path"].as_str().filter(|s|!s.is_empty()) {
+            (path,Value::Null)
+        } else {return json!({"supported":false});};
+        let Some(layer)=self.layer(60) else {return json!({"supported":false});};
+        let id=scene::create(scene::VIEW);
+        let Some(node)=Node::bind(id) else {scene::destroy(id);return json!({"supported":false});};
+        Self::place_powerbox(id,&self.displays.read());
+        self.print_display_changes.take();
+        if !scene::insert(layer,id,0) {scene::destroy(id);return json!({"supported":false});}
+        let (assets,home)=super::resource_roots();
+        let mut host=Host::new(id,Box::new(super::print_dialog::Dialog::default()),&assets,home.as_deref());
+        host.bind_session_clipboard();host.bind_locale(home.as_deref().unwrap_or(""),&assets);
+        let is_path=!path.is_empty();
+        host.facts(json!({"focused":true,"args":{"nativeLabels":true,"sourceTitle":title,"residentDocument":true,
+            "residentOptions":true,"residentFeedback":true,"nativeDefaults":true,"nativeDefaultName":true,"nativeCompletion":true,
+            "options":{"owned":true,"nativePrinters":true,"nativeSubmit":true,"nativeSave":true,
+                "nativeOpenPath":is_path,"nativePrepare":!is_path,"prepareSource":prepare,"sourcePath":path,"title":title},
+            "preview":{"nativeRender":true,"nativeNavigation":true}}}));
+        // This scene drains completion itself; an owned host would forward its
+        // effects directly to the compatibility bridge before the scene sees them.
+        let handle=super::register_host(host,None);
+        self.print_nonce=self.print_nonce%9_007_199_254_740_991+1;
+        let key=self.print_nonce;self.print=Some(Mount {nonce:key,handle,node});
+        owner.queue_service_effects(vec![json!({"kind":"shellKeyboard"})]);
+        json!({"supported":true,"opened":true,"key":key})
+    }
+    fn sync_print(&mut self,owner:&Session) {
+        let Some(mount)=self.print.as_ref() else {return;};
+        if !mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)) {self.finish_print(owner,Value::Null);return;}
+        if self.print_display_changes.take().is_some() {Self::place_powerbox(mount.node.0,&self.displays.read());}
+        let handle=mount.handle;
+        let events=super::with_host(handle,|host|{host.tick(super::now_ms());host.take()});
+        if let Some(Some(Value::Array(events)))=events {
+            for event in events {
+                if event["kind"]=="printComplete" {self.finish_print(owner,event["result"].clone());break;}
+            }
+        }
+    }
     pub(crate) fn powerbox_status(&self) -> Value {
         let mount = self.powerbox.as_ref().filter(|mount| self.root_live() && mount.node.live());
         json!({"handle":mount.map_or(0,|mount|mount.handle),"node":mount.map_or(0,|mount|mount.node.0),"key":mount.map(|mount|mount.nonce)})
@@ -509,7 +573,7 @@ impl Service {
     pub(crate) fn generation(&self) -> Option<u64> { self.root.filter(|_|self.root_live()).map(|root|root.1) }
     pub(crate) fn swipe(&mut self, owner: &mut Session, phase: i32, fingers: i32, dx: f64, dy: f64) -> bool {
         let Some(generation) = self.generation() else { self.swipe.reset(); return false; };
-        if owner.display_confirm_open() || self.opening.read().is_some() || self.power.opened() || self.powerbox_opened() { self.swipe.reset(); return true; }
+        if owner.display_confirm_open() || self.opening.read().is_some() || self.power.opened() || self.powerbox_opened() || self.print_opened() { self.swipe.reset(); return true; }
         if let Some(gesture) = self.swipe.event(phase,fingers,dx,dy) {
             let native_overview = self.gesture_overview && self.native_overview &&
                 (gesture.direction == "down" || gesture.direction == "up" && gesture.fingers >= 4);
@@ -578,6 +642,13 @@ impl Service {
             return 1 | if super::shell_input::Input::modifier(code) {2} else {0};
         }
         if self.powerbox_opened() { return 0; }
+        if (0..=767).contains(&code) {
+            if value==0 && self.print_keys.remove(&code) {return 1;}
+            if self.print_keys.contains(&code) {return 1;}
+            if value==1 && key=="Escape" && self.print_opened() {
+                self.print_keys.insert(code);self.finish_print(owner,Value::Null);return 1;
+            }
+        }
         if value == 1 && key == "Escape" && self.control_open() { self.close_control(owner); return 1; }
         self.sync_input(owner);
         let nonce = self.opening.read().as_ref().map(|opening|opening.nonce);
@@ -662,8 +733,10 @@ impl Service {
             self.display_confirm = None;
             self.close_control(owner);
             self.clear_powerbox(owner);
+            self.finish_print(owner,Value::Null);
             if let Some(root) = self.root { crate::launcher::powerbox::native_unmount((root.0,root.1)); }
             self.display_keys.clear();
+            self.print_keys.clear();
             self.swipe.reset();
             self.root = None;
             self.layers.clear();
@@ -674,6 +747,7 @@ impl Service {
         self.sync_overview(owner);
         self.sync_control(owner);
         self.sync_powerbox(owner);
+        self.sync_print(owner);
         let power_layer = if self.power.opened() { self.layer(60) } else { None };
         self.power.tick(owner,power_layer,self.root.unwrap().1);
         self.ensure_hud(owner);
@@ -726,6 +800,7 @@ impl Service {
                 || self.backdrop.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle))));
         let overview_pending = self.overview_wanted() != self.overview_mount.is_some()
             || self.overview_mount.as_ref().is_some_and(|mount|!mount.node.live() || !super::with(|registry|registry.hosts.contains_key(&mount.handle)));
-        self.root.is_some() && (overview_pending || backdrop_pending || control_pending || powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
+        let print_pending=self.print.as_ref().is_some_and(|mount|self.print_display_changes.pending() || !mount.node.live() || super::with_host(mount.handle,|host|host.pending()).unwrap_or(true));
+        self.root.is_some() && (print_pending || overview_pending || backdrop_pending || control_pending || powerbox_pending || self.powerbox.is_some() && self.display_changes.pending() || display_pending || self.power.pending() || self.changes.pending() || self.input.pending() || !self.pending.is_empty() || !self.root_live())
     }
 }
