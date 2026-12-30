@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -89,13 +89,15 @@ function Dialog({ req }) {
   const [blob, setBlob] = useState(null);
   const [busy, setBusy] = useState(false);
   const docRef = useRef(null), blobRef = useRef(null);
+  const queryPrintersNative=nativePrintPrinters();
 
   useEffect(() => {
+    if (queryPrintersNative) return undefined;
     print.printers().then((r) => {
       setPrinters(r.printers);
       setDest(r.default && r.printers.some((p) => p.name === r.default) ? r.default : r.printers[0]?.name || PDF_DEST);
     }).catch((e) => { setPrinters([]); setDest(PDF_DEST); setError(e.code === 'no-cups' ? t('print.noCups') : null); });
-  }, []);
+  }, [queryPrintersNative]);
 
   // the PDF that will be printed (and the preview)
   const needsPaper = !!(src.text != null || src.image);
@@ -158,6 +160,13 @@ function Dialog({ req }) {
   const setters = {dest:setDest, copies:v=>setCopies(Number(v)), range:setRange, pagesText:setPagesText,
     color:setColor, duplex:setDuplex, paper:setPaper};
   const effect = (event) => {
+    if (event.kind === 'printPrinters') {
+      const list=event.ok && Array.isArray(event.data?.printers) ? event.data.printers : [];
+      setPrinters(list);
+      setDest(event.ok && event.data?.default && list.some(p=>p.name===event.data.default) ? event.data.default : list[0]?.name || PDF_DEST);
+      if (!event.ok) setError(event.data?.error === 'no-cups' ? t('print.noCups') : null);
+      return true;
+    }
     if (event.kind === 'printOptionState') {
       for (const [key,value] of Object.entries(event.state || {})) setters[key]?.(value);
       return true;
@@ -185,7 +194,7 @@ function Dialog({ req }) {
             <Preview doc={doc} pages={pages} th={th} />
           </View>
           {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={{theme:th,names,printers,dest,copies,range,pagesText,
-            color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),count:n,title:src.title || ''}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
+            color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,count:n,title:src.title || ''}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
             <Row th={th} label={t('print.printer')}>
               <View style={{ flex: 1, height: 120, borderRadius: 7, border: `1px solid ${th.separator}`, backgroundColor: th.inputBg }}>
                 <ScrollView style={{ flex: 1 }}>

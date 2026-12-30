@@ -45,7 +45,7 @@ fn poll_all(ids: usize) -> Vec<Value> {
         if ready == 0 { continue; }
         assert_eq!(ready, 1, "completion should signal readiness");
         let p = unsafe { print_poll() };
-        assert!(!p.is_null());
+        if p.is_null() { continue; } // Readiness can belong to a native consumer.
         let s = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
         unsafe { libc::free(p.cast()) };
         let v: Value = serde_json::from_str(&s).expect("poll gives a JSON array");
@@ -78,10 +78,31 @@ fn tasks_run_in_threads_and_their_results_are_polled() {
     unsafe { libc::free(result.cast()) };
     assert_eq!(events[0]["id"], early);
 
+    // Native and SDK consumers can share a worker without taking each other's results.
+    let native = axia_print::tasks::native_task("unknown",None,None).unwrap();
+    let compat = task("unknown",None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (unsafe { print_pending() } != 0 || !axia_print::tasks::native_ready(native)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let results=poll_all(1);
+    assert_eq!(results[0]["id"],compat);
+    assert_eq!(axia_print::tasks::native_take(native).unwrap()["id"],native);
+    assert!(axia_print::tasks::native_take(native).is_none());
+    let abandoned=axia_print::tasks::native_task("unknown",None,None).unwrap();
+    axia_print::tasks::native_abandon(abandoned);
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while unsafe { print_pending() } != 0 && Instant::now()<deadline { std::thread::sleep(Duration::from_millis(1)); }
+    assert_eq!(unsafe { print_pending() },0);
+    assert!(axia_print::tasks::native_take(abandoned).is_none());
+    assert!(unsafe { print_poll() }.is_null());
+
     let dir = temp_dir("tasks");
     let sock = dir.join("cups.sock");
     let gate = Arc::new(AtomicBool::new(false));
     let gate2 = gate.clone();
+    let entered=Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let entered2=entered.clone();
     serve_unix(&sock, move |r| {
         let m = ipp::parse(&r.body).unwrap();
         let mut b = Builder::new(0, 1);
@@ -89,6 +110,7 @@ fn tasks_run_in_threads_and_their_results_are_polled() {
         match m.code {
             ipp::OP_CUPS_GET_DEFAULT => {
                 // the slow one: holds the tasks until the test lets go
+                entered2.fetch_add(1,Ordering::SeqCst);
                 while !gate2.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -125,6 +147,31 @@ fn tasks_run_in_threads_and_their_results_are_polled() {
     assert_eq!(unsafe { print_pending() }, 0);
     assert!(unsafe { print_poll() }.is_null(), "nothing is left to read");
     assert_eq!(unsafe { libc::poll(&mut fd, 1, 0) }, 0, "no idle readiness after the drain");
+
+    let native=axia_print::tasks::native_task("printers",None,None).unwrap();
+    let compat=task("printers",None);
+    let done=poll_all(1);
+    assert_eq!(done[0]["id"],compat);
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while !axia_print::tasks::native_ready(native) && Instant::now()<deadline {std::thread::sleep(Duration::from_millis(1));}
+    let native=axia_print::tasks::native_take(native).expect("native printer result");
+    assert_eq!(native["ok"],true);
+    assert_eq!(native["data"]["default"],"P1");
+    assert_eq!(native["data"]["printers"][0]["name"],"P1");
+
+    gate.store(false,Ordering::SeqCst);
+    let before=entered.load(Ordering::SeqCst);
+    let abandoned=axia_print::tasks::native_task("printers",None,None).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while entered.load(Ordering::SeqCst)==before && Instant::now()<deadline {std::thread::sleep(Duration::from_millis(1));}
+    assert!(entered.load(Ordering::SeqCst)>before,"request reached the blocked CUPS server");
+    axia_print::tasks::native_abandon(abandoned);
+    gate.store(true,Ordering::SeqCst);
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while unsafe { print_pending() } != 0 && Instant::now()<deadline {std::thread::sleep(Duration::from_millis(1));}
+    assert_eq!(unsafe { print_pending() },0);
+    assert!(axia_print::tasks::native_take(abandoned).is_none());
+    assert!(unsafe { print_poll() }.is_null());
 
     // arguments that are wrong, a kind nobody knows
     let bad = task("cancel", Some("{not json"));

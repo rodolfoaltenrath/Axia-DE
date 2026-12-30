@@ -2,6 +2,7 @@
 //! returns an id at once and the result reaches JS with `poll()` as `[{id, kind, ok, data}]`.
 use crate::{cups, discover, escl, jnum, jstr, Fail, Reply};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -11,11 +12,13 @@ const MAX_RUNNING: i32 = 8;
 struct State {
     /// Results stay typed until a compatibility client requests JSON.
     events: Vec<Value>,
+    native: HashMap<i32, NativeResult>,
     next_id: i32,
     running: i32,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { events: Vec::new(), next_id: 1, running: 0 });
+enum NativeResult { Waiting, Abandoned, Done(Value) }
+static STATE: std::sync::LazyLock<Mutex<State>> = std::sync::LazyLock::new(|| Mutex::new(State { events: Vec::new(), native: HashMap::new(), next_id: 1, running: 0 }));
 
 struct Wake(OwnedFd);
 impl Wake {
@@ -46,7 +49,7 @@ static RECONCILED: OnceLock<()> = OnceLock::new();
 /// reconciled under the same lock used by the producer and the drain.
 pub fn ready_fd() -> i32 {
     let Some(wake) = WAKE.get_or_init(Wake::new).as_ref() else { return -1 };
-    RECONCILED.get_or_init(|| { if !state().events.is_empty() { wake.signal(); } });
+    RECONCILED.get_or_init(|| { let s=state(); if !s.events.is_empty() || s.native.values().any(|v|matches!(v,NativeResult::Done(_))) { wake.signal(); } });
     wake.fd()
 }
 /// Acknowledge before invoking the session; `poll` clears again while draining.
@@ -69,6 +72,16 @@ pub struct DocFd {
 /// scancaps | scan; `json` = its arguments. The id (> 0), or `None` if there are too many running
 /// or the thread did not start.
 pub fn task(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>) -> Option<i32> {
+    start(kind,json,doc,false)
+}
+
+/// Start a request whose completion belongs to a native view, never `poll()`.
+pub fn native_task(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>) -> Option<i32> {
+    ready_fd();
+    start(kind,json,doc,true)
+}
+
+fn start(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>, native:bool) -> Option<i32> {
     if kind.len() >= 16 {
         return None;
     }
@@ -80,6 +93,7 @@ pub fn task(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>) -> Option<i32
         s.running += 1;
         let id = s.next_id;
         s.next_id += 1;
+        if native { s.native.insert(id,NativeResult::Waiting); }
         id
     };
     let kind = kind.to_string();
@@ -103,7 +117,7 @@ pub fn task(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>) -> Option<i32
     // SAFETY: restores the mask saved above.
     unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut()) };
     if spawned.is_err() {
-        state().running -= 1;
+        let mut s=state(); s.running -= 1; s.native.remove(&id);
         return None;
     }
     Some(id)
@@ -112,9 +126,33 @@ pub fn task(kind: &str, json: Option<Vec<u8>>, doc: Option<DocFd>) -> Option<i32
 fn finish(id: i32, kind: &str, ok: bool, data: &Value) {
     let ev = json!({ "id": id, "kind": kind, "ok": ok, "data": data });
     let mut s = state();
-    s.events.push(ev);
+    match s.native.get(&id) {
+        Some(NativeResult::Waiting) => { s.native.insert(id,NativeResult::Done(ev)); }
+        Some(NativeResult::Abandoned) => { s.native.remove(&id); }
+        Some(NativeResult::Done(_)) => unreachable!("print task finishes once"),
+        None => s.events.push(ev),
+    }
     s.running -= 1;
     if let Some(Some(wake)) = WAKE.get() { wake.signal(); }
+}
+
+pub fn native_ready(id:i32)->bool { matches!(state().native.get(&id),Some(NativeResult::Done(_))) }
+pub fn native_take(id:i32)->Option<Value> {
+    let mut s=state();
+    if !matches!(s.native.get(&id),Some(NativeResult::Done(_))) {return None;}
+    match s.native.remove(&id) {Some(NativeResult::Done(value))=>Some(value),_=>None}
+}
+pub fn native_abandon(id:i32) {
+    let mut s=state();
+    match s.native.get(&id) {
+        Some(NativeResult::Waiting) => {s.native.insert(id,NativeResult::Abandoned);}
+        Some(NativeResult::Done(_)) => {s.native.remove(&id);}
+        _=>{}
+    }
+}
+/// Poll only if eventfd could not be created, so native completions cannot stall.
+pub fn native_fallback()->Option<f64> {
+    (ready_fd()<0 && state().native.values().any(|v|matches!(v,NativeResult::Waiting))).then_some(80.)
 }
 
 /// `[{id, kind, ok, data}]` with what finished since the last call, or `None`.

@@ -32,6 +32,7 @@ const original=lord.launcher.request,calls=[],inputs=[];
 lord.launcher.request=raw=>{const input=JSON.parse(raw);if(input.op==='printDialog'){
  calls.push(input.cmd);inputs.push(input);if('@VARIANT@'==='compat')return {error:'unknown operation'};
  const result=original.call(lord.launcher,raw);
+ if(input.cmd==='capabilities')result.nativePrinters=false;
  if(input.cmd==='capabilities'&&'@VARIANT@'==='previous')return {...result,nativeOptions:false,nativeOptionState:false,nativePreview:false};
  if(input.cmd==='capabilities'&&'@VARIANT@'==='panel')return {...result,nativeOptionState:false,nativePreview:false};
  if(input.cmd==='capabilities'&&'@VARIANT@'==='state')return {...result,nativePreview:false};return result;
@@ -113,5 +114,5 @@ async function run(){
  printRequest.set(null);
  console.log('print_model-observation '+JSON.stringify({paper,ranges,capabilities,options,dialog,preview,controls,stateRouting,routing,saved:!!saved?.ok}));
 }
-run().catch(e=>console.error('print model: '+(e.stack||e)));
+run().catch(e=>console.error('print model: '+e.message+' '+(e.stack||e)));
 "#;

@@ -4,7 +4,11 @@ use super::NativeApp;
 use serde_json::{json, Value};
 
 #[derive(Default)]
-pub(super) struct Options { args: Value, tree: Value, state: Value }
+pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool }
+
+impl Drop for Options {
+    fn drop(&mut self) { if let Some(id)=self.printer_task.take() {axia_print::tasks::native_abandon(id);} }
+}
 
 const FIELDS: [&str; 7] = ["dest", "copies", "range", "pagesText", "color", "duplex", "paper"];
 impl Options {
@@ -184,15 +188,68 @@ mod tests {
         assert_eq!(sent["effect"]["state"],view.state);
         assert_eq!(sent["effect"]["state"]["pagesText"],"2-3");
     }
+    #[test]
+    fn printer_results_are_owned_and_mirrored_once() {
+        let mut view=Options::default();view.printer_started=true;
+        let args=json!({"nativePrinters":true,"owned":true,"printers":null,"dest":null,"copies":1,"range":"all","pagesText":"","color":"color","duplex":"one-sided","paper":"a4"});
+        view.request(&json!({"cmd":"sync","args":args}));
+        view.printer_result=Some(json!({"ok":true,"data":{"default":"Office","printers":[{"name":"Office"},{"name":"Other"}]}}));
+        let reply=view.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(reply["effect"]["kind"],"printPrinters");
+        assert_eq!(view.state["dest"],"Office");
+        assert_eq!(view.args["printers"][0]["name"],"Office");
+        view.request(&json!({"cmd":"set","key":"dest","rest":["Other"]}));
+        let next=view.request(&json!({"cmd":"sync","args":args}));
+        assert!(next["effect"].is_null());
+        assert_eq!(view.state["dest"],"Other");
+        assert_eq!(view.args["dest"],"Other");
+        let mut disabled=args.clone();disabled["nativePrinters"]=json!(false);
+        view.request(&json!({"cmd":"sync","args":disabled}));
+        assert!(!view.printer_started && view.printer_data.is_none());
+
+        let mut failed=Options::default();failed.printer_started=true;
+        failed.printer_result=Some(json!({"ok":false,"data":{"error":"no-cups"}}));
+        let reply=failed.request(&json!({"cmd":"sync","args":args}));
+        assert_eq!(reply["effect"]["data"]["error"],"no-cups");
+        assert_eq!(failed.state["dest"],"\0pdf");
+        assert_eq!(failed.args["printers"],json!([]));
+    }
 }
 impl NativeApp for Options {
+    fn invalidated(&self) -> bool { self.printer_task.is_some_and(axia_print::tasks::native_ready) }
     fn request(&mut self, input: &Value) -> Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
-                let args=self.sync_args(&input["args"]);
-                if args==self.args && !self.tree.is_null() {return json!({"same":true});}
+                let mut facts=input["args"].clone();
+                let mut effect=Value::Null;
+                if facts["nativePrinters"]==true {
+                    if !self.printer_started {
+                        self.printer_started=true;
+                        self.printer_task=axia_print::tasks::native_task("printers",None,None);
+                        if self.printer_task.is_none() {self.printer_result=Some(json!({"ok":false,"data":{"error":"busy"}}));}
+                    }
+                    if self.printer_task.is_some_and(axia_print::tasks::native_ready) {
+                        self.printer_result=self.printer_task.take().and_then(axia_print::tasks::native_take);
+                    }
+                    if let Some(result)=self.printer_result.take() {
+                        effect=json!({"kind":"printPrinters","ok":result["ok"],"data":result["data"]});
+                        let printers=result["data"]["printers"].as_array().cloned().filter(|_|result["ok"]==true).unwrap_or_default();
+                        let default=result["data"]["default"].as_str().filter(|name|printers.iter().any(|p|p["name"]==*name))
+                            .map(str::to_owned).or_else(||printers.first().and_then(|p|p["name"].as_str()).map(str::to_owned)).unwrap_or_else(||"\0pdf".into());
+                        self.printer_data=Some(json!({"printers":printers,"dest":default}));
+                    }
+                    if let Some(data)=&self.printer_data {
+                        facts["printers"]=data["printers"].clone();
+                        facts["dest"]=data["dest"].clone();
+                    }
+                } else if self.printer_started {
+                    if let Some(id)=self.printer_task.take() {axia_print::tasks::native_abandon(id);}
+                    self.printer_started=false;self.printer_result=None;self.printer_data=None;
+                }
+                let args=self.sync_args(&facts);
+                if args==self.args && !self.tree.is_null() {return json!({"same":true,"effect":effect});}
                 self.args=args; self.tree=render(&self.args);
-                json!({"tree":self.tree})
+                json!({"tree":self.tree,"effect":effect})
             }
             "set" => {
                 let field=input["key"].as_str().unwrap_or("");
