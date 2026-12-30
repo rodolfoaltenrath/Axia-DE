@@ -1,0 +1,130 @@
+//! Generated and already-open print documents use a native PDF session.
+#![cfg(target_os = "linux")]
+#[path = "support/ui.rs"] mod ui;
+
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn native_blob_open_preserves_sources_paper_changes_and_resources() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+      for source in ["text","image","doc"] {
+        for variant in ["native","previous"] {
+          let driver=DRIVER.replace("@SOURCE@",source).replace("@VARIANT@",variant);
+          let report=ui::run_ui_with_home_and_capture(repo,"print_blob",&driver,mode,1000,"blob.png",60,|home| {
+              image::RgbImage::from_pixel(64,64,image::Rgb([230,20,20])).save(home.join("picture.png")).unwrap();
+          },|path| {
+              if source=="image" {
+                  let image=image::open(path).unwrap().to_rgba8();
+                  assert!(image.pixels().filter(|p|p[0]>180&&p[1]<80&&p[2]<80).count()>100,"{mode}/{variant} image preview");
+              }
+          });
+          for flag in ["opened","routing","paper","preserved","savedFile","released","closed","cancelled","saved"] {
+              assert_eq!(report[flag],true,"{mode}/{source}/{variant}/{flag}: {report}");
+          }
+        }
+      }
+    }
+}
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
+fn invalid_blob_handle_is_rejected_without_releasing_other_documents() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let report=ui::run_ui(repo,"print_bad_blob",BAD_BLOB_DRIVER,"light",1000,"invalid.png");
+    for flag in ["error","untouched","saved"] {assert_eq!(report[flag],true,"{flag}: {report}");}
+}
+
+const BAD_BLOB_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {print,printRequest} from '@ROOT@/sdk/print.js';
+import {media} from '@ROOT@/sdk/media.js';
+import {t} from '@ROOT@/sdk/i18n.js';
+let handle=0,releases=0;
+const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options')handle=h;return h;};
+const release=lord.doc.blobRelease;lord.doc.blobRelease=id=>{releases++;return release(id);};
+print.printers=async()=>({printers:[],default:null});
+render(h(View,{style:{width:1000,height:700}},h(PrintDialog)));
+printRequest.set({source:{doc:{blob:async()=>({blob:4294967297})},title:'Invalid'},resolve(){}});
+async function run(){
+ for(let i=0;i<400&&!(handle&&lord.nativeViews.findText(handle,t('print.cantPrepare')));i++)await new Promise(r=>setTimeout(r,25));
+ const error=!!lord.nativeViews.findText(handle,t('print.cantPrepare'));
+ const id=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(id,@IMAGE@))?.ok;media.close(id);
+ printRequest.set(null);await new Promise(r=>setTimeout(r,100));
+ console.log('print_bad_blob-observation '+JSON.stringify({error,untouched:releases===0,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print bad blob: '+e.message)),100);
+"#;
+
+const DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {print,printRequest} from '@ROOT@/sdk/print.js';
+import {pdf} from '@ROOT@/sdk/pdf.js';
+import {request as docRequest} from '@ROOT@/sdk/doc.js';
+import {media} from '@ROOT@/sdk/media.js';
+import {locale} from '@ROOT@/sdk/i18n.js';
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),home=lord.fs.home(),source='@SOURCE@',native='@VARIANT@'==='native';
+locale.set({...locale.get(),lang:'en',region:'pt_BR'});
+{
+ const page='0.2 0.2 0.2 rg 10 10 100 100 re f\n';
+ const objects=['<</Type/Catalog/Pages 2 0 R>>','<</Type/Pages/Kids[3 0 R]/Count 1>>',
+  '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<<>>/Contents 4 0 R>>','<</Length '+page.length+'>>\nstream\n'+page+'endstream'];
+ let data='%PDF-1.4\n',offsets=[];for(let i=0;i<objects.length;i++){offsets.push(data.length);data+=(i+1)+' 0 obj\n'+objects[i]+'\nendobj\n';}
+ const xref=data.length;data+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'+offsets.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<</Size '+(objects.length+1)+'/Root 1 0 R>>\nstartxref\n'+xref+'\n%%EOF\n';
+ lord.fs.write(home+'/source.pdf',data);
+}
+let options=0,preview=0,sid=0,blob=0,documentBlob=0,jsOpens=0,nativeOpens=0,answer=null,unmounted=new Set(),releasedIds=[];
+const launcher=lord.launcher.request;lord.launcher.request=raw=>{const input=JSON.parse(raw),reply=launcher.call(lord.launcher,raw);
+ if(input.op==='printDialog'&&input.cmd==='capabilities'){reply.nativePrinters=false;if(!native)reply.nativeOpenBlob=false;}return reply;};
+const observe=raw=>{const a=JSON.parse(raw).args;documentBlob=a.documentBlob||0;if(a.documentReady&&a.documentSid&&a.sourceBlob){sid=a.documentSid;blob=a.sourceBlob;}};
+const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options'){options=h;observe(args[0]);}if(id==='shell:print-preview')preview=h;return h;};
+const facts=lord.nativeViews.facts;lord.nativeViews.facts=(h,raw)=>{if(h===options)observe(raw);return facts(h,raw);};
+const unmount=lord.nativeViews.unmount;lord.nativeViews.unmount=h=>{unmounted.add(h);return unmount(h);};
+const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const events=take(h);if(h===options)for(const e of events||[])if(e.kind==='printDocument'&&e.ok)nativeOpens++;return events;};
+const release=lord.doc.blobRelease;lord.doc.blobRelease=id=>{releasedIds.push(id);return release(id);};
+const realOpen=pdf.open;pdf.open=async(...args)=>{jsOpens++;return realOpen(...args);};
+print.printers=async()=>({printers:[],default:null});
+render(h(View,{style:{width:1000,height:700,backgroundColor:'#eee'}},h(PrintDialog)));
+async function until(fn,name){for(let i=0;i<1200&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+name+' '+JSON.stringify({options,preview,sid,blob,documentBlob,jsOpens,nativeOpens,stats:lord.doc.stats()}));}
+async function run(){
+ let sourceDoc=null,src;
+ if(source==='doc'){
+  sourceDoc=await realOpen(home+'/source.pdf');await sourceDoc.annot({page:0,type:'note',r:[30,30,28,28],text:'Native print annotation'});src={doc:sourceDoc,title:'Annotated'};
+ }else src=source==='image'?{image:home+'/picture.png',title:'Image'}:{text:'Text prepared for native printing',title:'Text'};
+ printRequest.set({source:src,resolve(value){answer=value;}});
+ await until(()=>options&&preview&&sid&&blob&&lord.doc.stats().imageBytes>0,'preview');
+ const firstSid=sid,firstBlob=blob,firstInfo=await docRequest(sid,'sizes'),opened=true;
+ const firstPage=await docRequest(sid,'pageinfo',{page:0});
+ const preserved=source!=='doc'||firstPage.notes?.some(note=>note.text==='Native print annotation');
+ await sleep(200);const picture=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(picture,@IMAGE@))?.ok;media.close(picture);
+ let paper=true;
+ if(source!=='doc'){
+  lord.nativeViews.action(options,{action:['set','paper','letter']});__lordNativeView();
+  await until(()=>sid!==firstSid&&blob!==firstBlob&&releasedIds.includes(firstBlob)&&lord.doc.stats().imageBytes>0,'paper change');
+  const secondInfo=await docRequest(sid,'sizes');paper=JSON.stringify(firstInfo.sizes)!==JSON.stringify(secondInfo.sizes)&&lord.doc.request(firstSid,'pageinfo','{}',0,1000)<0;
+ }
+ const currentSid=sid,currentBlob=blob,oldOptions=options;
+ let savedFile=true;
+ if(source==='doc'){
+  lord.nativeViews.action(options,{action:['go']});__lordNativeView();await until(()=>answer?.saved,'save annotated PDF');
+  const output=await realOpen(answer.saved);const info=await output.pageInfo(0);savedFile=!!info.notes?.some(note=>note.text==='Native print annotation');output.close();
+ }else printRequest.set(null);
+ await until(()=>unmounted.has(oldOptions)&&releasedIds.includes(currentBlob)&&lord.doc.stats().imageBytes===0&&lord.doc.stats().pending===0,'close');
+ const closed=lord.doc.request(currentSid,'pageinfo','{}',0,1000)<0;
+ const released=releasedIds.includes(firstBlob)&&releasedIds.includes(currentBlob);
+ if(sourceDoc){const info=await sourceDoc.pageInfo(0);savedFile=savedFile&&!!info.notes?.some(note=>note.text==='Native print annotation');sourceDoc.close();}
+ const routing=native?jsOpens===0&&nativeOpens>=(source==='doc'?1:2):jsOpens>=(source==='doc'?1:2)&&nativeOpens===0;
+ let cancelled=true;
+ if(source==='text'&&native){
+  const previous=options;documentBlob=0;printRequest.set({source:{text:'Close during open',title:'Cancel'},resolve(){}});
+  await until(()=>options!==previous&&documentBlob>0,'pending blob');const pending= documentBlob,cancelOptions=options;printRequest.set(null);
+  await until(()=>unmounted.has(cancelOptions)&&releasedIds.includes(pending)&&lord.doc.stats().pending===0&&lord.doc.stats().imageBytes===0,'cancel blob');
+  cancelled=releasedIds.includes(pending);
+ }
+ console.log('print_blob-observation '+JSON.stringify({opened,routing,paper,preserved,savedFile,released,closed,cancelled,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print blob: '+e.message+' '+(e.stack||e))),100);
+"#;

@@ -6,7 +6,16 @@ use std::{fs::OpenOptions, os::{fd::AsRawFd,unix::fs::{FileExt,OpenOptionsExt}},
 #[cfg(not(test))] use std::os::fd::{FromRawFd,OwnedFd};
 
 #[derive(Default)]
-pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool, submit_task: Option<(i32,String)>, save_task: Option<i32>, document_path:Option<String>, document:Option<super::print_document::Session> }
+pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool, submit_task: Option<(i32,String)>, save_task: Option<i32>, document_source:Option<DocumentSource>, document:Option<super::print_document::Session> }
+
+#[derive(Clone,PartialEq)]
+enum DocumentSource { Path(String), Blob {id:i32,token:u64} }
+impl DocumentSource {
+    fn token(&self)->u64 {match self {Self::Path(_)=>0,Self::Blob {token,..}=>*token}}
+    fn open(&self)->Result<super::print_document::Session,&'static str> {
+        match self {Self::Path(path)=>super::print_document::Session::open(path),Self::Blob {id,..}=>super::print_document::Session::open_blob(*id)}
+    }
+}
 
 impl Drop for Options {
     fn drop(&mut self) {
@@ -312,7 +321,7 @@ mod tests {
     }
     #[test]
     fn a_stale_document_cannot_enable_printing_during_path_replacement() {
-        let mut view=Options::default();view.document_path=Some("new.pdf".into());
+        let mut view=Options::default();view.document_source=Some(DocumentSource::Path("new.pdf".into()));
         view.document=Some(super::super::print_document::Session::fake_open(7));
         let mut args=json!({"nativeOpenPath":true,"sourcePath":"new.pdf","documentReady":true,"documentSid":6});
         view.request(&json!({"cmd":"sync","args":args}));
@@ -320,6 +329,15 @@ mod tests {
         args["documentSid"]=json!(7);
         view.request(&json!({"cmd":"sync","args":args}));
         assert_eq!(view.args["documentReady"],true);
+    }
+    #[test]
+    fn a_replaced_blob_cannot_use_the_previous_blob_for_saving() {
+        let mut view=Options::default();view.document_source=Some(DocumentSource::Blob {id:41,token:2});
+        view.document=Some(super::super::print_document::Session::fake_open(7));
+        let mut args=json!({"nativeOpenBlob":true,"documentBlob":41,"documentToken":2,"sourceBlob":40,"documentReady":true,"documentSid":7});
+        view.request(&json!({"cmd":"sync","args":args}));assert_eq!(view.args["documentReady"],false);
+        args["sourceBlob"]=json!(41);
+        view.request(&json!({"cmd":"sync","args":args}));assert_eq!(view.args["documentReady"],true);
     }
 }
 impl NativeApp for Options {
@@ -330,28 +348,38 @@ impl NativeApp for Options {
                 let mut facts=input["args"].clone();
                 let mut effect=Value::Null;
                 let mut effects=Vec::new();
-                if facts["nativeOpenPath"]==true {
-                    let path=facts["sourcePath"].as_str().unwrap_or("");
-                    if self.document_path.as_deref()!=Some(path) {
-                        effects.push(json!({"kind":"printDocument","pending":true}));
-                        self.document=None;self.document_path=Some(path.to_owned());
-                        match super::print_document::Session::open(path) {
+                let native_document=facts["nativeOpenPath"]==true || facts["nativeOpenBlob"]==true;
+                let source=if facts["nativeOpenPath"]==true {
+                    Some(DocumentSource::Path(facts["sourcePath"].as_str().unwrap_or("").to_owned()))
+                } else if facts["nativeOpenBlob"]==true {
+                    facts["documentBlob"].as_i64().and_then(|v|i32::try_from(v).ok()).filter(|v|*v>0)
+                        .zip(facts["documentToken"].as_u64().filter(|v|*v>0)).map(|(id,token)|DocumentSource::Blob {id,token})
+                } else {None};
+                if source!=self.document_source {
+                    self.document=None;self.document_source=source.clone();
+                    if let Some(source)=&source {
+                        effects.push(json!({"kind":"printDocument","pending":true,"token":source.token()}));
+                        match source.open() {
                             Ok(session)=>self.document=Some(session),
-                            Err(_)=>effects.push(json!({"kind":"printDocument","ok":false})),
+                            Err(_)=>effects.push(json!({"kind":"printDocument","ok":false,"token":source.token()})),
                         }
                     }
+                }
+                if native_document {
                     if let Some(session)=self.document.as_mut() {
                         if let Some(result)=session.result() {
+                            let token=self.document_source.as_ref().map_or(0,DocumentSource::token);
                             match result {
-                                Ok(info)=>effects.push(json!({"kind":"printDocument","ok":true,"sid":session.sid(),"info":info})),
-                                Err(())=>{effects.push(json!({"kind":"printDocument","ok":false}));self.document=None;}
+                                Ok(info)=>effects.push(json!({"kind":"printDocument","ok":true,"sid":session.sid(),"info":info,"token":token})),
+                                Err(())=>{effects.push(json!({"kind":"printDocument","ok":false,"token":token}));self.document=None;}
                             }
                         }
                     }
-                    if !self.document.as_ref().is_some_and(|session|session.opened() && facts["documentSid"]==session.sid()) {
+                    let blob_matches=match &self.document_source {Some(DocumentSource::Blob {id,..})=>facts["sourceBlob"]==*id,Some(DocumentSource::Path(_))=>true,None=>false};
+                    if !blob_matches || !self.document.as_ref().is_some_and(|session|session.opened() && facts["documentSid"]==session.sid()) {
                         facts["documentReady"]=json!(false);
                     }
-                } else {self.document=None;self.document_path=None;}
+                }
                 if facts["nativePrinters"]==true {
                     if !self.printer_started {
                         self.printer_started=true;

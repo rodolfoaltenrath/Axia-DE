@@ -1,8 +1,8 @@
-//! Own the print preview's confined PDF session for path-based sources.
+//! Own the print preview's confined PDF session for path and blob sources.
 use serde_json::Value;
 use std::{fs::{self,File,OpenOptions},os::{fd::AsRawFd,unix::fs::OpenOptionsExt},path::Path};
 use crate::files::policy::Policy;
-#[cfg(not(test))] use std::{ffi::c_char,os::fd::IntoRawFd};
+#[cfg(not(test))] use std::{ffi::c_char,os::fd::{FromRawFd,IntoRawFd}};
 
 fn input(path:&str,policy:&Policy)->Result<File,&'static str> {
     if path.is_empty() {return Err("fs.outsideHome");}
@@ -20,6 +20,19 @@ impl Session {
     #[cfg(test)] pub(super) fn fake_open(sid:i32)->Self {Self {sid,pending:None}}
     pub(super) fn open(path:&str)->Result<Self,&'static str> {
         let file=input(path,&crate::files::policy::current())?;
+        Self::start(file)
+    }
+    pub(super) fn open_blob(blob:i32)->Result<Self,&'static str> {
+        if blob<=0 {return Err("doc.badBlob");}
+        #[cfg(test)] {let _=blob;Err("doc.badBlob")}
+        #[cfg(not(test))] {
+            extern "C" {fn doc_blob_dup(id:i32,len:*mut usize)->i32;}
+            let fd=unsafe {doc_blob_dup(blob,std::ptr::null_mut())};
+            if fd<0 {return Err("doc.badBlob");}
+            Self::start(unsafe {File::from_raw_fd(fd)})
+        }
+    }
+    fn start(file:File)->Result<Self,&'static str> {
         #[cfg(test)] {let _=file;Err("doc.noHelper")}
         #[cfg(not(test))] {
             #[repr(C)] struct InitFd {fd:i32,role:*const c_char}
