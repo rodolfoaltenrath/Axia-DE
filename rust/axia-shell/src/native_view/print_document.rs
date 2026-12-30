@@ -65,8 +65,8 @@ impl Drop for Session {
     }
 }
 
-/// A utility request owns its session until it completes or is abandoned.
-pub(super) struct Preparation { #[cfg_attr(test,allow(dead_code))] sid:i32, pending:Option<(i32,i32)> }
+/// Utility sessions belong to this request; existing PDF sessions remain borrowed.
+pub(super) struct Preparation { #[cfg_attr(test,allow(dead_code))] sid:i32, #[cfg_attr(test,allow(dead_code))] owned:bool, pending:Option<(i32,i32)> }
 pub(super) struct Blob(pub(super) i32);
 impl Drop for Blob {
     fn drop(&mut self) {
@@ -75,6 +75,11 @@ impl Drop for Blob {
 }
 impl Preparation {
     pub(super) fn start(source:&Value)->Result<Self,&'static str> {
+        if source["kind"]=="document" {
+            let sid=source["sid"].as_i64().and_then(|v|i32::try_from(v).ok()).filter(|v|*v>0).ok_or("doc.badSession")?;
+            let pending=crate::doc_events::request_with_file(sid,19,serde_json::json!({}),6,60000,None).ok_or("doc.noHelper")?;
+            return Ok(Self {sid,owned:false,pending:Some(pending)});
+        }
         let (op,args,file)=match source["kind"].as_str() {
             Some("text")=>(70,serde_json::json!({"text":source["text"],"title":source["title"],"mono":source["mono"],"paper":source["paper"]}),None),
             Some("image")=>(71,serde_json::json!({"paper":source["paper"],"fill":false}),Some(input(source["path"].as_str().unwrap_or(""),&crate::files::policy::current())?)),
@@ -88,7 +93,7 @@ impl Preparation {
             #[cfg(not(test))] {extern "C" {fn doc_close(sid:i32);} unsafe {doc_close(sid);}}
             return Err("doc.noHelper");
         };
-        Ok(Self {sid,pending:Some(pending)})
+        Ok(Self {sid,owned:true,pending:Some(pending)})
     }
     pub(super) fn ready(&self)->bool {self.pending.is_some_and(crate::doc_events::ready)}
     pub(super) fn result(&mut self)->Option<Result<Blob,()>> {
@@ -107,7 +112,7 @@ impl Preparation {
 impl Drop for Preparation {
     fn drop(&mut self) {
         if let Some(key)=self.pending.take() {crate::doc_events::abandon(key);}
-        #[cfg(not(test))] {extern "C" {fn doc_close(sid:i32);} unsafe {doc_close(self.sid);}}
+        #[cfg(not(test))] if self.owned {extern "C" {fn doc_close(sid:i32);} unsafe {doc_close(self.sid);}}
     }
 }
 
@@ -124,5 +129,11 @@ mod tests {
         assert!(input("document.pdf",&policy).is_ok(),"the helper validates PDF contents");
         for name in ["outside","","missing","."] {assert!(input(name,&policy).is_err(),"{name}");}
         fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn document_snapshot_rejects_invalid_session_handles() {
+        for id in [serde_json::json!(0),serde_json::json!(-1),serde_json::json!(4294967297u64),serde_json::json!(1.5),serde_json::Value::Null] {
+            assert!(matches!(Preparation::start(&serde_json::json!({"kind":"document","sid":id})),Err("doc.badSession")));
+        }
     }
 }

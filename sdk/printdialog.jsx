@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare, nativePrintPrepareDocument } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -92,7 +92,9 @@ function Dialog({ req }) {
   const docRef = useRef(null), blobRef = useRef(null), pendingBlobRef = useRef(null), documentRevision = useRef(0);
   const queryPrintersNative=nativePrintPrinters();
   const openPathNative=nativePrintOpenPath() && src.text == null && !src.image && !src.doc && typeof src.path === 'string' && !!src.path;
-  const prepareNative=nativePrintPrepare() && (src.text != null || !!src.image);
+  const sourceSid=Number.isInteger(src.doc?.sid) && src.doc.sid>0 && src.doc.sid<=2147483647 ? src.doc.sid : 0;
+  const prepareNative=(nativePrintPrepare() && (src.text != null || !!src.image)) ||
+    (src.text == null && !src.image && !!sourceSid && nativePrintPrepareDocument());
   const openBlobNative=!prepareNative && nativePrintOpenBlob() && (src.text != null || !!src.image || !!src.doc);
 
   useEffect(() => {
@@ -235,7 +237,7 @@ function Dialog({ req }) {
           {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={{theme:th,names,printers,dest,copies,range,pagesText,
             color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,
             nativeSubmit:nativePrintSubmit(),nativeSave:nativePrintSave(),nativeOpenPath:openPathNative,nativeOpenBlob:openBlobNative,nativePrepare:prepareNative,
-            prepareSource:prepareNative ? (src.text != null ? {kind:'text',text:src.text,title:src.title || '',mono:!!src.mono,paper} : {kind:'image',path:src.image,paper}) : null,
+            prepareSource:prepareNative ? (src.text != null ? {kind:'text',text:src.text,title:src.title || '',mono:!!src.mono,paper} : src.image ? {kind:'image',path:src.image,paper} : {kind:'document',sid:sourceSid}) : null,
             documentBlob:openBlob?.blob || 0,documentToken:openBlob?.token || 0,
             documentReady:!!doc,documentSid:doc?.sid || 0,sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
             <Row th={th} label={t('print.printer')}>
