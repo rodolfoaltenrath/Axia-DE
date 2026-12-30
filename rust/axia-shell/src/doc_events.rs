@@ -139,15 +139,21 @@ pub(crate) fn open_pdf(sid:i32)->Option<(i32,i32)> {
     request(sid,10,json!({"slot":0,"quick":false,"password":""}),9,60000)
 }
 fn request(sid:i32,op:u32,args:Value,prio:i32,timeout:i32)->Option<(i32,i32)> {
+    request_with_file(sid,op,args,prio,timeout,None)
+}
+pub(crate) fn request_with_file(sid:i32,op:u32,args:Value,prio:i32,timeout:i32,file:Option<std::fs::File>)->Option<(i32,i32)> {
     #[cfg(not(test))]
     {
+        use std::os::fd::IntoRawFd;
         extern "C" { fn doc_request(sid:i32,op:u32,json:*const c_char,len:usize,fds:*mut i32,nfds:i32,prio:i32,timeout:i32)->i32; }
         let payload=std::ffi::CString::new(args.to_string()).ok()?;
-        let req=unsafe {doc_request(sid,op,payload.as_ptr(),payload.as_bytes().len(),std::ptr::null_mut(),0,prio,timeout)};
+        let mut fd=file.map(IntoRawFd::into_raw_fd);
+        let (ptr,nfds)=fd.as_mut().map_or((std::ptr::null_mut(),0),|f|(f as *mut i32,1));
+        let req=unsafe {doc_request(sid,op,payload.as_ptr(),payload.as_bytes().len(),ptr,nfds,prio,timeout)};
         if req<=0 {return None;}
         let key=(sid,req);queue().register(key);Some(key)
     }
-    #[cfg(test)] {let _=(sid,op,args,prio,timeout);None}
+    #[cfg(test)] {let _=(sid,op,args,prio,timeout,file);None}
 }
 pub(crate) fn ready(key:(i32,i32))->bool {queue().ready(key)}
 pub(crate) fn take(key:(i32,i32))->Option<Vec<Value>> {queue().take(key)}

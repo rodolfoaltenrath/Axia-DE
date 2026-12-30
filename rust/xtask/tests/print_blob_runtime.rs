@@ -27,6 +27,71 @@ fn native_blob_open_preserves_sources_paper_changes_and_resources() {
 }
 
 #[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn native_preparation_opens_and_releases_text_and_images() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+      for source in ["text","image"] {
+        let driver=DRIVER.replace("@SOURCE@",source).replace("@VARIANT@","native")
+          .replace("reply.nativePrepare=false;reply.nativePrinters=false;", "reply.nativePrinters=false;")
+          .replace("const realOpen=pdf.open;", "let utilCalls=0;const util=lord.doc.util;lord.doc.util=(op,...args)=>{if(op==='maketext'||op==='makeimage')utilCalls++;return util(op,...args);};function blobAlive(id){try{const s=lord.doc.openBlob(id);if(s>0){lord.doc.close(s);return true;}}catch{}return false;}const realOpen=pdf.open;")
+          .replace("releasedIds.includes(firstBlob)","!blobAlive(firstBlob)")
+          .replace("releasedIds.includes(currentBlob)","!blobAlive(currentBlob)")
+          .replace("jsOpens===0&&nativeOpens", "utilCalls===0&&jsOpens===0&&nativeOpens")
+          .replace("}else printRequest.set(null);", "}else {lord.nativeViews.action(options,{action:['go']});__lordNativeView();await until(()=>answer?.saved,'save generated PDF');const output=await realOpen(answer.saved);const savedInfo=await docRequest(output.sid,'sizes');savedFile=!!savedInfo.sizes?.length;output.close();}")
+          .replace("if(source==='text'&&native){", "if(false){");
+        let report=ui::run_ui_with_home_and_capture(repo,"print_blob",&driver,mode,1000,"prepare.png",60,|home| {
+            image::RgbImage::from_pixel(64,64,image::Rgb([230,20,20])).save(home.join("picture.png")).unwrap();
+        },|path| {
+            if source=="image" {let image=image::open(path).unwrap().to_rgba8();assert!(image.pixels().filter(|p|p[0]>180&&p[1]<80&&p[2]<80).count()>100,"{mode} image preview");}
+        });
+        for flag in ["opened","routing","paper","preserved","savedFile","released","closed","saved"] {
+            assert_eq!(report[flag],true,"{mode}/{source}/{flag}: {report}");
+        }
+      }
+    }
+}
+
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn native_preparation_handles_invalid_paths_and_cancellation() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let report=ui::run_ui(repo,"print_prepare_cancel",PREPARE_CANCEL_DRIVER,"light",1000,"cancel.png");
+    for flag in ["invalid","cancelled","recovered","saved"] {assert_eq!(report[flag],true,"{flag}: {report}");}
+}
+
+const PREPARE_CANCEL_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {printRequest} from '@ROOT@/sdk/print.js';
+import {media} from '@ROOT@/sdk/media.js';
+import {t} from '@ROOT@/sdk/i18n.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let options=0,sid=0,unmounted=new Set();
+const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const n=mount(node,id,...args);if(id==='shell:print-options')options=n;return n;};
+const unmount=lord.nativeViews.unmount;lord.nativeViews.unmount=n=>{unmounted.add(n);return unmount(n);};
+const take=lord.nativeViews.take;lord.nativeViews.take=n=>{const events=take(n);for(const e of events||[])if(e.kind==='printDocument'&&e.ok)sid=e.sid;return events;};
+render(h(View,{style:{width:1000,height:700}},h(PrintDialog)));
+async function until(fn,label){for(let i=0;i<1200&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label);}
+async function run(){
+ printRequest.set({source:{image:'/etc/passwd',title:'Invalid'},resolve(){}});
+ await until(()=>options&&lord.nativeViews.findText(options,t('print.cantPrepare')),'invalid path');const invalid=true;
+ const bad=options;printRequest.set(null);await until(()=>unmounted.has(bad),'invalid close');
+ for(let i=0;i<4;i++){
+  const old=options;printRequest.set({source:{text:'Cancel preparation '.repeat(10000),title:'Cancel'},resolve(){}});
+  await until(()=>options!==old,'mount');const current=options;printRequest.set(null);await until(()=>unmounted.has(current),'cancel close');
+ }
+ await until(()=>lord.doc.stats().pending===0,'cancel completion');const cancelled=true;
+ const old=options;sid=0;printRequest.set({source:{text:'Recovery',title:'Recovery'},resolve(){}});
+ await until(()=>options!==old&&sid>0&&lord.doc.stats().imageBytes>0,'recovery');const recovered=true;
+ const img=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(img,@IMAGE@))?.ok;media.close(img);
+ const last=options;printRequest.set(null);await until(()=>unmounted.has(last)&&lord.doc.stats().pending===0&&lord.doc.stats().imageBytes===0,'recovery close');
+ console.log('print_prepare_cancel-observation '+JSON.stringify({invalid,cancelled,recovered,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print prepare cancel: '+e.message)),100);
+"#;
+
+#[test]
 #[ignore = "requires built axia-server and npm ci"]
 fn invalid_blob_handle_is_rejected_without_releasing_other_documents() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
@@ -78,7 +143,7 @@ locale.set({...locale.get(),lang:'en',region:'pt_BR'});
 }
 let options=0,preview=0,sid=0,blob=0,documentBlob=0,jsOpens=0,nativeOpens=0,answer=null,unmounted=new Set(),releasedIds=[];
 const launcher=lord.launcher.request;lord.launcher.request=raw=>{const input=JSON.parse(raw),reply=launcher.call(lord.launcher,raw);
- if(input.op==='printDialog'&&input.cmd==='capabilities'){reply.nativePrinters=false;if(!native)reply.nativeOpenBlob=false;}return reply;};
+ if(input.op==='printDialog'&&input.cmd==='capabilities'){reply.nativePrepare=false;reply.nativePrinters=false;if(!native)reply.nativeOpenBlob=false;}return reply;};
 const observe=raw=>{const a=JSON.parse(raw).args;documentBlob=a.documentBlob||0;if(a.documentReady&&a.documentSid&&a.sourceBlob){sid=a.documentSid;blob=a.sourceBlob;}};
 const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options'){options=h;observe(args[0]);}if(id==='shell:print-preview')preview=h;return h;};
 const facts=lord.nativeViews.facts;lord.nativeViews.facts=(h,raw)=>{if(h===options)observe(raw);return facts(h,raw);};

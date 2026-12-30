@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::{fs::{self,File,OpenOptions},os::{fd::AsRawFd,unix::fs::OpenOptionsExt},path::Path};
 use crate::files::policy::Policy;
 #[cfg(not(test))] use std::{ffi::c_char,os::fd::{FromRawFd,IntoRawFd}};
+#[cfg(not(test))] #[repr(C)] struct InitFd {fd:i32,role:*const c_char}
 
 fn input(path:&str,policy:&Policy)->Result<File,&'static str> {
     if path.is_empty() {return Err("fs.outsideHome");}
@@ -35,7 +36,6 @@ impl Session {
     fn start(file:File)->Result<Self,&'static str> {
         #[cfg(test)] {let _=file;Err("doc.noHelper")}
         #[cfg(not(test))] {
-            #[repr(C)] struct InitFd {fd:i32,role:*const c_char}
             extern "C" {fn doc_session(mode:*const c_char,fds:*mut InitFd,n:i32)->i32;fn doc_close(sid:i32);}
             let mut init=InitFd {fd:file.into_raw_fd(),role:c"file".as_ptr()};
             let sid=unsafe {doc_session(c"pdf".as_ptr(),&mut init,1)};
@@ -59,6 +59,52 @@ impl Session {
     pub(super) fn sid(&self)->i32 {self.sid}
 }
 impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(key)=self.pending.take() {crate::doc_events::abandon(key);}
+        #[cfg(not(test))] {extern "C" {fn doc_close(sid:i32);} unsafe {doc_close(self.sid);}}
+    }
+}
+
+/// A utility request owns its session until it completes or is abandoned.
+pub(super) struct Preparation { #[cfg_attr(test,allow(dead_code))] sid:i32, pending:Option<(i32,i32)> }
+pub(super) struct Blob(pub(super) i32);
+impl Drop for Blob {
+    fn drop(&mut self) {
+        #[cfg(not(test))] {extern "C" {fn doc_blob_release(id:i32);} unsafe {doc_blob_release(self.0);}}
+    }
+}
+impl Preparation {
+    pub(super) fn start(source:&Value)->Result<Self,&'static str> {
+        let (op,args,file)=match source["kind"].as_str() {
+            Some("text")=>(70,serde_json::json!({"text":source["text"],"title":source["title"],"mono":source["mono"],"paper":source["paper"]}),None),
+            Some("image")=>(71,serde_json::json!({"paper":source["paper"],"fill":false}),Some(input(source["path"].as_str().unwrap_or(""),&crate::files::policy::current())?)),
+            _=>return Err("doc.badSource"),
+        };
+        #[cfg(not(test))]
+        let sid={extern "C" {fn doc_session(mode:*const c_char,fds:*mut InitFd,n:i32)->i32;} unsafe {doc_session(c"util".as_ptr(),std::ptr::null_mut(),0)}};
+        #[cfg(test)] let sid=0;
+        if sid<=0 {return Err("doc.noHelper");}
+        let Some(pending)=crate::doc_events::request_with_file(sid,op,args,0,60000,file) else {
+            #[cfg(not(test))] {extern "C" {fn doc_close(sid:i32);} unsafe {doc_close(sid);}}
+            return Err("doc.noHelper");
+        };
+        Ok(Self {sid,pending:Some(pending)})
+    }
+    pub(super) fn ready(&self)->bool {self.pending.is_some_and(crate::doc_events::ready)}
+    pub(super) fn result(&mut self)->Option<Result<Blob,()>> {
+        let key=self.pending?;
+        let events=crate::doc_events::take(key)?;self.pending=None;
+        let mut blob=None;
+        for event in events {
+            if event["type"]=="blob" {
+                if let Some(id)=event["blob"].as_i64().and_then(|v|i32::try_from(v).ok()).filter(|id|*id>0) {blob=Some(Blob(id));continue;}
+            }
+            crate::doc_events::release_resources(&event);
+        }
+        Some(blob.ok_or(()))
+    }
+}
+impl Drop for Preparation {
     fn drop(&mut self) {
         if let Some(key)=self.pending.take() {crate::doc_events::abandon(key);}
         #[cfg(not(test))] {extern "C" {fn doc_close(sid:i32);} unsafe {doc_close(self.sid);}}

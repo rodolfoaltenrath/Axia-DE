@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest, nativePrintError } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender, nativePrintPreviewNavigation, nativePrintPrinters, nativePrintSubmit, nativePrintSave, nativePrintOpenPath, nativePrintOpenBlob, nativePrintPrepare } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -92,7 +92,8 @@ function Dialog({ req }) {
   const docRef = useRef(null), blobRef = useRef(null), pendingBlobRef = useRef(null), documentRevision = useRef(0);
   const queryPrintersNative=nativePrintPrinters();
   const openPathNative=nativePrintOpenPath() && src.text == null && !src.image && !src.doc && typeof src.path === 'string' && !!src.path;
-  const openBlobNative=nativePrintOpenBlob() && (src.text != null || !!src.image || !!src.doc);
+  const prepareNative=nativePrintPrepare() && (src.text != null || !!src.image);
+  const openBlobNative=!prepareNative && nativePrintOpenBlob() && (src.text != null || !!src.image || !!src.doc);
 
   useEffect(() => {
     if (queryPrintersNative) return undefined;
@@ -105,7 +106,7 @@ function Dialog({ req }) {
   // the PDF that will be printed (and the preview)
   const needsPaper = !!(src.text != null || src.image);
   useEffect(() => {
-    if (openPathNative) return undefined;
+    if (openPathNative || prepareNative) return undefined;
     let alive = true;
     (async () => {
       let b = null;
@@ -131,7 +132,7 @@ function Dialog({ req }) {
       } catch (e) { if (Number.isInteger(b?.blob) && b.blob > 0 && b.blob <= 2147483647) releaseBlob(b.blob); if (alive) setError(t('print.cantPrepare')); }
     })();
     return () => { alive = false; };
-  }, [needsPaper ? paper : '',openPathNative,openBlobNative]);
+  }, [needsPaper ? paper : '',openPathNative,openBlobNative,prepareNative]);
   useEffect(() => () => { docRef.current?.close(); if (blobRef.current) releaseBlob(blobRef.current);
     if (pendingBlobRef.current && pendingBlobRef.current.blob !== blobRef.current) releaseBlob(pendingBlobRef.current.blob); }, []);
 
@@ -175,9 +176,10 @@ function Dialog({ req }) {
     if (event.kind === 'printDocument') {
       const pending=pendingBlobRef.current;
       if (openBlobNative && (!pending || event.token !== pending.token)) return true;
-      if (event.pending) setDoc(null);
+      if (event.pending) {setDoc(null);if (prepareNative) setBlob(null);}
       else if (event.ok && Number.isInteger(event.sid) && event.sid>0 && event.info) {
         if (openBlobNative) {if (blobRef.current) releaseBlob(blobRef.current);blobRef.current=pending.blob;pendingBlobRef.current=null;setBlob(pending.blob);}
+        if (prepareNative) setBlob(event.blob);
         setDoc({sid:event.sid,info:event.info});
       } else {
         if (openBlobNative) {releaseBlob(pending.blob);pendingBlobRef.current=null;if (blobRef.current) releaseBlob(blobRef.current);blobRef.current=null;setBlob(null);}
@@ -232,7 +234,9 @@ function Dialog({ req }) {
           </View>
           {nativePrintOptions() ? <NativeView manifest={NATIVE_OPTIONS} onEffect={effect} args={{theme:th,names,printers,dest,copies,range,pagesText,
             color,duplex,paper,hasColor,hasDuplex,badPages,error,busy,owned:nativePrintOptionState(),nativePrinters:queryPrintersNative,
-            nativeSubmit:nativePrintSubmit(),nativeSave:nativePrintSave(),nativeOpenPath:openPathNative,nativeOpenBlob:openBlobNative,documentBlob:openBlob?.blob || 0,documentToken:openBlob?.token || 0,
+            nativeSubmit:nativePrintSubmit(),nativeSave:nativePrintSave(),nativeOpenPath:openPathNative,nativeOpenBlob:openBlobNative,nativePrepare:prepareNative,
+            prepareSource:prepareNative ? (src.text != null ? {kind:'text',text:src.text,title:src.title || '',mono:!!src.mono,paper} : {kind:'image',path:src.image,paper}) : null,
+            documentBlob:openBlob?.blob || 0,documentToken:openBlob?.token || 0,
             documentReady:!!doc,documentSid:doc?.sid || 0,sourceBlob:blob || 0,sourcePath:src.path || '',count:n,title:src.title || '',untitled:t('print.untitled')}} /> : <View style={{ flex: 1, padding: 14, gap: 6 }}>
             <Row th={th} label={t('print.printer')}>
               <View style={{ flex: 1, height: 120, borderRadius: 7, border: `1px solid ${th.separator}`, backgroundColor: th.inputBg }}>

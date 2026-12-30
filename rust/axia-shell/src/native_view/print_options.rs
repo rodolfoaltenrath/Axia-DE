@@ -1,19 +1,19 @@
 //! Native controls, PDF saving and asynchronous submission for the print dialog.
-//! Text, image and already-open document preparation remains with the adapter.
+//! Text and image preparation uses the confined document helper.
 use super::NativeApp;
 use serde_json::{json, Value};
 use std::{fs::OpenOptions, os::{fd::AsRawFd,unix::fs::{FileExt,OpenOptionsExt}},path::Path};
 #[cfg(not(test))] use std::os::fd::{FromRawFd,OwnedFd};
 
 #[derive(Default)]
-pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool, submit_task: Option<(i32,String)>, save_task: Option<i32>, document_source:Option<DocumentSource>, document:Option<super::print_document::Session> }
+pub(super) struct Options { args: Value, tree: Value, state: Value, printer_task: Option<i32>, printer_result: Option<Value>, printer_data: Option<Value>, printer_started: bool, submit_task: Option<(i32,String)>, save_task: Option<i32>, document_source:Option<DocumentSource>, document:Option<super::print_document::Session>, preparation:Option<super::print_document::Preparation>, prepared_blob:Option<super::print_document::Blob> }
 
 #[derive(Clone,PartialEq)]
-enum DocumentSource { Path(String), Blob {id:i32,token:u64} }
+enum DocumentSource { Path(String), Blob {id:i32,token:u64}, Generated(Value) }
 impl DocumentSource {
-    fn token(&self)->u64 {match self {Self::Path(_)=>0,Self::Blob {token,..}=>*token}}
+    fn token(&self)->u64 {match self {Self::Path(_)|Self::Generated(_)=>0,Self::Blob {token,..}=>*token}}
     fn open(&self)->Result<super::print_document::Session,&'static str> {
-        match self {Self::Path(path)=>super::print_document::Session::open(path),Self::Blob {id,..}=>super::print_document::Session::open_blob(*id)}
+        match self {Self::Path(path)=>super::print_document::Session::open(path),Self::Blob {id,..}=>super::print_document::Session::open_blob(*id),Self::Generated(_)=>Err("doc.badSource")}
     }
 }
 
@@ -339,43 +339,75 @@ mod tests {
         args["sourceBlob"]=json!(41);
         view.request(&json!({"cmd":"sync","args":args}));assert_eq!(view.args["documentReady"],true);
     }
+    #[test]
+    fn a_generated_document_requires_its_own_blob_and_session() {
+        let source=json!({"kind":"text","text":"hello","title":"","mono":false,"paper":"a4"});
+        let mut view=Options::default();view.document_source=Some(DocumentSource::Generated(source.clone()));
+        view.document=Some(super::super::print_document::Session::fake_open(7));
+        view.prepared_blob=Some(super::super::print_document::Blob(41));
+        let mut args=json!({"nativePrepare":true,"prepareSource":source,"sourceBlob":40,"documentReady":true,"documentSid":7});
+        view.request(&json!({"cmd":"sync","args":args}));assert_eq!(view.args["documentReady"],false);
+        args["sourceBlob"]=json!(41);args["documentSid"]=json!(6);
+        view.request(&json!({"cmd":"sync","args":args}));assert_eq!(view.args["documentReady"],false);
+        args["documentSid"]=json!(7);
+        view.request(&json!({"cmd":"sync","args":args}));assert_eq!(view.args["documentReady"],true);
+    }
 }
 impl NativeApp for Options {
-    fn invalidated(&self) -> bool { self.printer_task.is_some_and(axia_print::tasks::native_ready) || self.submit_task.as_ref().is_some_and(|(id,_)|axia_print::tasks::native_ready(*id)) || self.save_task.is_some_and(axia_print::tasks::native_ready) || self.document.as_ref().is_some_and(super::print_document::Session::ready) }
+    fn invalidated(&self) -> bool { self.printer_task.is_some_and(axia_print::tasks::native_ready) || self.submit_task.as_ref().is_some_and(|(id,_)|axia_print::tasks::native_ready(*id)) || self.save_task.is_some_and(axia_print::tasks::native_ready) || self.document.as_ref().is_some_and(super::print_document::Session::ready) || self.preparation.as_ref().is_some_and(super::print_document::Preparation::ready) }
     fn request(&mut self, input: &Value) -> Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
                 let mut facts=input["args"].clone();
                 let mut effect=Value::Null;
                 let mut effects=Vec::new();
-                let native_document=facts["nativeOpenPath"]==true || facts["nativeOpenBlob"]==true;
+                let native_document=facts["nativeOpenPath"]==true || facts["nativeOpenBlob"]==true || facts["nativePrepare"]==true;
                 let source=if facts["nativeOpenPath"]==true {
                     Some(DocumentSource::Path(facts["sourcePath"].as_str().unwrap_or("").to_owned()))
+                } else if facts["nativePrepare"]==true {
+                    Some(DocumentSource::Generated(facts["prepareSource"].clone()))
                 } else if facts["nativeOpenBlob"]==true {
                     facts["documentBlob"].as_i64().and_then(|v|i32::try_from(v).ok()).filter(|v|*v>0)
                         .zip(facts["documentToken"].as_u64().filter(|v|*v>0)).map(|(id,token)|DocumentSource::Blob {id,token})
                 } else {None};
                 if source!=self.document_source {
-                    self.document=None;self.document_source=source.clone();
+                    self.preparation=None;self.document=None;self.prepared_blob=None;self.document_source=source.clone();
                     if let Some(source)=&source {
                         effects.push(json!({"kind":"printDocument","pending":true,"token":source.token()}));
-                        match source.open() {
-                            Ok(session)=>self.document=Some(session),
-                            Err(_)=>effects.push(json!({"kind":"printDocument","ok":false,"token":source.token()})),
+                        if let DocumentSource::Generated(args)=source {
+                            match super::print_document::Preparation::start(args) {
+                                Ok(preparation)=>self.preparation=Some(preparation),
+                                Err(_)=>effects.push(json!({"kind":"printDocument","ok":false,"token":0})),
+                            }
+                        } else {
+                            match source.open() {
+                                Ok(session)=>self.document=Some(session),
+                                Err(_)=>effects.push(json!({"kind":"printDocument","ok":false,"token":source.token()})),
+                            }
                         }
                     }
                 }
                 if native_document {
+                    if let Some(result)=self.preparation.as_mut().and_then(super::print_document::Preparation::result) {
+                        self.preparation=None;
+                        match result {
+                            Ok(blob)=>match super::print_document::Session::open_blob(blob.0) {
+                                Ok(session)=>{self.document=Some(session);self.prepared_blob=Some(blob);}
+                                Err(_)=>effects.push(json!({"kind":"printDocument","ok":false,"token":0})),
+                            },
+                            Err(())=>effects.push(json!({"kind":"printDocument","ok":false,"token":0})),
+                        }
+                    }
                     if let Some(session)=self.document.as_mut() {
                         if let Some(result)=session.result() {
                             let token=self.document_source.as_ref().map_or(0,DocumentSource::token);
                             match result {
-                                Ok(info)=>effects.push(json!({"kind":"printDocument","ok":true,"sid":session.sid(),"info":info,"token":token})),
-                                Err(())=>{effects.push(json!({"kind":"printDocument","ok":false,"token":token}));self.document=None;}
+                                Ok(info)=>effects.push(json!({"kind":"printDocument","ok":true,"sid":session.sid(),"info":info,"token":token,"blob":self.prepared_blob.as_ref().map_or(0,|b|b.0)})),
+                                Err(())=>{effects.push(json!({"kind":"printDocument","ok":false,"token":token}));self.document=None;self.prepared_blob=None;}
                             }
                         }
                     }
-                    let blob_matches=match &self.document_source {Some(DocumentSource::Blob {id,..})=>facts["sourceBlob"]==*id,Some(DocumentSource::Path(_))=>true,None=>false};
+                    let blob_matches=match &self.document_source {Some(DocumentSource::Blob {id,..})=>facts["sourceBlob"]==*id,Some(DocumentSource::Generated(_))=>self.prepared_blob.as_ref().is_some_and(|b|facts["sourceBlob"]==b.0),Some(DocumentSource::Path(_))=>true,None=>false};
                     if !blob_matches || !self.document.as_ref().is_some_and(|session|session.opened() && facts["documentSid"]==session.sid()) {
                         facts["documentReady"]=json!(false);
                     }

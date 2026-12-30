@@ -31,6 +31,22 @@ fn native_submission_uses_the_worker_without_the_sdk_adapter() {
 
 #[test]
 #[ignore = "requires built axia-server and npm ci"]
+fn native_submission_accepts_a_natively_prepared_document() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {
+        let driver=SUBMIT_DRIVER.replace("@SOURCE@","blob")
+            .replace("reply.nativePrepare=false;reply.nativePrinters=false;", "reply.nativePrinters=false;")
+            .replace("const release=lord.doc.blobRelease;", "function blobAlive(id){try{const s=lord.doc.openBlob(id);if(s>0){lord.doc.close(s);return true;}}catch{}return false;}const release=lord.doc.blobRelease;")
+            .replace("releasedBlobs.includes(blobId)","!blobAlive(blobId)");
+        let report=ui::run_ui_with_timeout(repo,"print_submit",&driver,mode,1000,"prepared-submit.png",45);
+        for flag in ["started","completed","noJsSubmit","failedSafely","released","saved"] {
+            assert_eq!(report[flag],true,"{mode}/{flag}: {report}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires built axia-server and npm ci"]
 fn save_pdf_waits_for_native_copy_and_preserves_existing_files() {
     let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     for mode in ["light","dark"] {
@@ -60,7 +76,7 @@ lord.fs.mkdir(home+'/Documentos');lord.fs.mkdir(home+'/Documents');
 lord.fs.write(home+'/Documentos/Report.pdf','existing');lord.fs.write(home+'/source.pdf','%PDF-1.4\nsource');
 let handle=0,ready=false,blobId=0,releasedBlobs=[],answer=null,existsAtResolve=false,copyCalls=0,saveCalls=0,nativeResult=null;
 const request=lord.launcher.request;lord.launcher.request=raw=>{const data=JSON.parse(raw),reply=request.call(lord.launcher,raw);
- if(data.op==='printDialog'&&data.cmd==='capabilities'){reply.nativePrinters=false;reply.nativeOpenPath=false;if('@VARIANT@'==='previous')reply.nativeSave=false;}return reply;};
+ if(data.op==='printDialog'&&data.cmd==='capabilities'){reply.nativePrepare=false;reply.nativePrinters=false;reply.nativeOpenPath=false;if('@VARIANT@'==='previous')reply.nativeSave=false;}return reply;};
 const observe=raw=>{const args=JSON.parse(raw).args;ready=!!args.documentReady&&args.dest==='\u0000pdf'&&(!useBlob||args.sourceBlob>0);if(args.sourceBlob>0)blobId=args.sourceBlob;};
 const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options'){handle=h;observe(args[0]);}return h;};
 const facts=lord.nativeViews.facts;lord.nativeViews.facts=(h,raw)=>{if(h===handle)observe(raw);return facts(h,raw);};
@@ -103,7 +119,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const printer='AxiaTestNonexistent_8e5c73',path=lord.fs.home()+'/source.pdf',useBlob='@SOURCE@'==='blob';lord.fs.write(path,'%PDF-1.4\n');
 let handle=0,started=false,result=null,jsSubmit=0,ready=false,blobId=0,releasedBlobs=[];
 const request=lord.launcher.request;lord.launcher.request=raw=>{const data=JSON.parse(raw),reply=request.call(lord.launcher,raw);
- if(data.op==='printDialog'&&data.cmd==='capabilities'){reply.nativePrinters=false;reply.nativeOpenPath=false;}return reply;};
+ if(data.op==='printDialog'&&data.cmd==='capabilities'){reply.nativePrepare=false;reply.nativePrinters=false;reply.nativeOpenPath=false;}return reply;};
 const observe=raw=>{const args=JSON.parse(raw).args;ready=!!args.documentReady&&(!useBlob||args.sourceBlob>0);if(args.sourceBlob>0)blobId=args.sourceBlob;};
 const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options'){handle=h;observe(args[0]);}return h;};
 const facts=lord.nativeViews.facts;lord.nativeViews.facts=(h,raw)=>{if(h===handle)observe(raw);return facts(h,raw);};
@@ -141,7 +157,7 @@ import {makeTheme} from '@ROOT@/themes/default/tokens.js';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let handle=0,nativeReply=null,jsQueries=0,sdkDone=false;
 const request=lord.launcher.request;lord.launcher.request=raw=>{const data=JSON.parse(raw),reply=request.call(lord.launcher,raw);
- if(data.op==='printDialog'&&data.cmd==='capabilities')reply.nativeOpenPath=false;return reply;};
+ if(data.op==='printDialog'&&data.cmd==='capabilities'){reply.nativePrepare=false;reply.nativeOpenPath=false;}return reply;};
 const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-options')handle=h;return h;};
 const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const events=take(h);if(h===handle)for(const event of events||[])if(event.kind==='printPrinters')nativeReply=event;return events;};
 const query=print.printers;print.printers=()=>{jsQueries++;return query();};
