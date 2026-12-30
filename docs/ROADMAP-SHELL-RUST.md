@@ -1315,8 +1315,10 @@ Fatias de interface (cada uma completa, com seus chamadores):
       sessão de origem. A moldura, prévia e opções compõem uma única view Rust;
       nos caminhos nativos, a view mantém a sessão e calcula a seleção da
       prévia sem espelhá-las no adaptador. A view também conserva as escolhas
-      e a consulta nativa de impressoras, enquanto o adaptador encaminha os
-      resultados finais e erros de documento. Hosts antigos
+      e a consulta nativa de impressoras, além do estado ocupado e erros; o
+      adaptador encaminha os resultados finais. Aparência e rótulos usam as
+      fontes nativas, e as opções iniciais usam a região da sessão em Rust.
+      Hosts antigos
       conservam a interface e o modelo anteriores. A prévia limita uma
       seleção a um milhão de páginas para evitar alocação ilimitada.
 - [x] Widgets compartilhados dos seletores e da janela de transferências de
@@ -1808,3 +1810,4 @@ mostraram.
 | 2026-12-30 | Impressão: erros e estado de envio residentes | Commit desta linha | A view mantém o estado ocupado e apresenta erros de preparação, envio e salvamento sem encaminhá-los ao React; resultados bem-sucedidos continuam chegando ao chamador. Hosts anteriores conservam o tratamento de compatibilidade. Testes Rust e integrações headless em claro e escuro cobrem falhas, cancelamento, liberação de recursos e o caminho anterior. Passaram 21 testes Rust de impressão e build GPU=1; sem teste com impressora física ou medição de desempenho. |
 | 2026-12-30 | Impressão: aparência nativa da view composta | Commit desta linha | Moldura, opções e prévia recebem a paleta da fonte Rust compartilhada, sem fatos de tema pelo adaptador no host atual; hosts anteriores continuam recebendo a paleta JS. Testes Rust e headless verificam troca de cor com o espelho JS congelado, rejeição de fatos antigos, preservação das escolhas e compatibilidade; capturas em claro e escuro são comparadas ao diálogo anterior. Servidor compilado com GPU=1; o adaptador ainda usa o tema nos caminhos de compatibilidade e não houve medição de desempenho ou teste físico. |
 | 2026-12-30 | Impressão: rótulos nativos e troca de idioma | Commit desta linha | Título, opções, estados das impressoras e prévia usam descrições traduzidas pelo host Rust, sem envio de rótulos pelo adaptador; o nome padrão usado para salvar o PDF ainda é fornecido pelo SDK. Hosts anteriores conservam seus textos. A primeira integração revelou que uma árvore idêntica impedia atualização de idioma; a view passou a respeitar a revisão de renderização do host. Sete testes Rust e integrações em claro e escuro verificam idioma com espelho JS congelado, rejeição de rótulos antigos, escolhas e compatibilidade; build GPU=1 e regressões de impressão aprovadas. Sem medição de desempenho ou teste físico. |
+| 2026-12-30 | Impressão: opções iniciais e região na view Rust | Commit desta linha | O papel inicial é decidido com a região da sessão e a view inicializa cópias, intervalo, cor e frente e verso sem receber esses valores do adaptador; escolhas posteriores permanecem residentes. Hosts anteriores mantêm sua inicialização. Oito testes Rust e integração com PDFs reais verificam Letter em `en_US`, A4 em `pt_BR`, espelho JS desatualizado, preparação do documento e compatibilidade. Uma regressão falhou quando o contêiner esgotou processos por acúmulo de filhos zumbis; após reiniciá-lo, o cenário afetado passou. Servidor compilado com GPU=1; sem medição de desempenho ou teste físico. |

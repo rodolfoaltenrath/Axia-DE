@@ -42,6 +42,13 @@ fn labels(count:&Value)->Value {
 }
 
 impl Dialog {
+    fn defaults(args:&mut Value,region:&Value) {
+        let paper=crate::launcher::print_model::request(&json!({"cmd":"defaultPaper","region":region}))
+            .ok().map(|v|v["paper"].clone()).unwrap_or(json!("a4"));
+        for (key,value) in [("copies",json!(1)),("range",json!("all")),("pagesText",json!("")),
+            ("color",json!("color")),("duplex",json!("one-sided")),("paper",paper.clone())] {args[key]=value;}
+        if matches!(args["prepareSource"]["kind"].as_str(),Some("text"|"image")) {args["prepareSource"]["paper"]=paper;}
+    }
     fn document_facts(&self, args:&mut Value) {
         let info=&self.document["info"];
         args["documentReady"]=json!(self.document["sid"].as_i64().is_some_and(|sid|sid>0));
@@ -120,6 +127,7 @@ impl NativeApp for Dialog {
         if args["nativeLabels"]==true {child["args"]["names"]=labels(&child["args"]["count"]);}
         let resident=args["residentDocument"]==true;
         self.resident_options=resident && args["residentOptions"]==true;
+        if self.resident_options && args["nativeDefaults"]==true {Self::defaults(&mut child["args"],&input["context"]["region"]);}
         self.resident_feedback=self.resident_options && args["residentFeedback"]==true;
         if !self.resident_feedback {self.busy=false;self.error=Value::Null;}
         if self.resident_options {self.option_facts(&mut child["args"]);} else {self.no_cups=false;}
@@ -131,6 +139,7 @@ impl NativeApp for Dialog {
             child["args"]=args["options"].clone();
             child["args"]["theme"]=theme.clone();
             if args["nativeLabels"]==true {child["args"]["names"]=labels(&child["args"]["count"]);}
+            if self.resident_options && args["nativeDefaults"]==true {Self::defaults(&mut child["args"],&input["context"]["region"]);}
             if self.resident_options {self.option_facts(&mut child["args"]);}
             self.document_facts(&mut child["args"]);
             let mut next=self.options.request(&child);
@@ -243,6 +252,25 @@ mod tests {
         assert!(view.request(&sync(1))["tree"].is_object());
         assert_eq!(view.request(&sync(1))["same"],true);
         assert!(view.request(&sync(2))["tree"].is_object());
+    }
+    #[test]
+    fn resident_defaults_use_region_once_and_keep_subsequent_choices() {
+        for (region,paper) in [("en_US","letter"),("pt_BR","a4"),("","a4")] {
+            let mut view=Dialog::default();
+            let args=json!({"nativeDefaults":true,"residentDocument":true,"residentOptions":true,"theme":{"separator":"#777"},
+                "options":{"owned":true,"copies":99,"range":"some","paper":"legal","prepareSource":{"kind":"text","paper":"legal"},"names":{}},"preview":{}});
+            view.request(&json!({"cmd":"sync","context":{"region":region},"args":args}));
+            assert_eq!(view.options.current_args()["paper"],paper);
+            assert_eq!(view.options.current_args()["prepareSource"]["paper"],paper);
+            assert_eq!(view.options.current_args()["copies"],1);
+            assert_eq!(view.options.current_args()["range"],"all");
+            view.request(&json!({"cmd":"set","key":"paper","rest":["a5"]}));
+            view.request(&json!({"cmd":"set","key":"copies","rest":["3"]}));
+            view.request(&json!({"cmd":"sync","context":{"region":"en_US"},"args":args}));
+            assert_eq!(view.options.current_args()["paper"],"a5");
+            assert_eq!(view.options.current_args()["prepareSource"]["paper"],"a5");
+            assert_eq!(view.options.current_args()["copies"],3);
+        }
     }
     #[test]
     fn resident_document_is_owned_and_selection_drives_the_preview() {

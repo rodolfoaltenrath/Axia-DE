@@ -182,6 +182,57 @@ fn previous_print_host_receives_translated_labels() {
     for flag in ["selectionPreserved","saved"] {assert_eq!(report[flag],true,"{flag}: {report}");}
 }
 
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn resident_defaults_follow_native_region_and_keep_previous_host() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for (region,variant) in [("en_US","native"),("pt_BR","native"),("en_US","previous")] {
+        let driver=DEFAULTS_DRIVER.replace("@REGION@",region).replace("@VARIANT@",variant);
+        let report=ui::run_ui_with_timeout(repo,"print_defaults",&driver,"light",1000,"print-defaults.png",45);
+        for flag in ["routing","facts","region","savedFile","saved"] {assert_eq!(report[flag],true,"{region}/{variant}/{flag}: {report}");}
+    }
+}
+
+const DEFAULTS_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {printRequest} from '@ROOT@/sdk/print.js';
+import {locale} from '@ROOT@/sdk/i18n.js';
+import {localeBridge} from '@ROOT@/sdk/nativelocale.js';
+import {settings} from '@ROOT@/sdk/settings.js';
+import {pdf} from '@ROOT@/sdk/pdf.js';
+import {request as docRequest} from '@ROOT@/sdk/doc.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn,label){for(let i=0;i<800&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label);}
+settings.set({language:'en',mode:'light',effects:false});
+locale.set({...locale.get(),region:'@VARIANT@'==='native'?'pt_BR':'@REGION@'});
+const perform=localeBridge.perform;localeBridge.perform=()=>{};
+lord.locale.state({cmd:'patch',value:{region:'@REGION@'}});
+let calls=0,handle=0,answer=null,facts=true;
+const native='@VARIANT@'==='native',request=lord.launcher.request;
+lord.launcher.request=raw=>{const q=JSON.parse(raw),r=request.call(lord.launcher,raw);if(q.op==='printDialog'){
+ if(q.cmd==='defaultPaper')calls++;if(q.cmd==='capabilities'&&!native)r.nativeDefaults=false;}return r;};
+const mount=lord.nativeViews.mount,send=lord.nativeViews.facts;
+function inspect(raw){const a=JSON.parse(raw).args||{},o=a.options||{};const absent=['copies','range','pagesText','color','duplex','paper'].every(k=>!(k in o))&&!('paper' in (o.prepareSource||{}));facts&&=native?absent:!absent;}
+lord.nativeViews.mount=(node,id,raw,...rest)=>{if(id==='shell:print-dialog'){inspect(raw);handle=mount(node,id,raw,...rest);return handle;}return mount(node,id,raw,...rest);};
+lord.nativeViews.facts=(id,raw)=>{if(id===handle)inspect(raw);return send(id,raw);};
+render(h(View,{style:{width:1000,height:700}},h(PrintDialog)));
+printRequest.set({source:{text:'Regional paper',title:'Region'},resolve:value=>answer=value});
+async function run(){
+ await until(()=>handle&&lord.doc.stats().imageBytes>0&&lord.nativeViews.findText(handle,'Save as PDF'),'ready');
+ const image=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(image,@IMAGE@))?.ok;media.close(image);
+ lord.nativeViews.action(handle,{action:['go']});__lordNativeView();await until(()=>answer?.saved,'save');
+ const result=await pdf.open(answer.saved),info=await docRequest(result.sid,'sizes');result.close();
+ const size=info.sizes[0],letter='@REGION@'==='en_US';
+ const region=letter?Math.abs(size[0]-612)<2&&Math.abs(size[1]-792)<2:Math.abs(size[0]-595)<2&&Math.abs(size[1]-842)<2;
+ const routing=native?calls===0:calls>0,savedFile=!!answer.saved;localeBridge.perform=perform;
+ console.log('print_defaults-observation '+JSON.stringify({routing,facts,region,savedFile,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print defaults: '+e.message)),100);
+"#;
+
 const LABELS_DRIVER:&str=r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';
@@ -466,7 +517,7 @@ fn previous_resident_host_keeps_mirroring_options() {
     let driver=RESIDENT_DRIVER.replace("@SOURCE@","text")
         .replace("return request.call(lord.launcher,raw);", "const r=request.call(lord.launcher,raw);if(q.op==='printDialog'&&q.cmd==='capabilities')r.nativeResidentOptions=false;return r;")
         .replace("a.residentOptions!==true||", "a.residentOptions!==false||")
-        .replace("||a.options.paper!=='a4'||a.options.range!=='all'||a.options.pagesText||a.options.printers!==null", "")
+        .replace("||['paper','range','pagesText','copies','color','duplex'].some(k=>k in a.options)||a.options.printers!==null", "")
         .replace("optionEvents===0&&printerEvents===0", "optionEvents>0&&printerEvents>0");
     let report=ui::run_ui_with_timeout(repo,"print_resident",&driver,"light",1000,"resident-previous.png",60);
     for flag in ["ready","selection","paper","routing","savedFile","closed","original","saved"] {assert_eq!(report[flag],true,"{flag}: {report}");}
@@ -482,6 +533,7 @@ import {media} from '@ROOT@/sdk/media.js';
 import {locale,t} from '@ROOT@/sdk/i18n.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),home=lord.fs.home(),source='@SOURCE@';
 locale.set({...locale.get(),lang:'en',region:'pt_BR'});
+lord.locale.state({cmd:'patch',value:{region:'pt_BR'}});
 {
  const page='0.2 0.2 0.2 rg 10 10 100 100 re f\n',stream='<</Length '+page.length+'>>\nstream\n'+page+'endstream';
  const objects=['<</Type/Catalog/Pages 2 0 R>>','<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>',
@@ -492,7 +544,7 @@ locale.set({...locale.get(),lang:'en',region:'pt_BR'});
 }
 let handle=0,answer=null,documentEvents=0,optionEvents=0,printerEvents=0,plans=0,mirrored=false,unmounted=false;
 const request=lord.launcher.request;lord.launcher.request=raw=>{const q=JSON.parse(raw);if(q.op==='printDialog'&&q.cmd==='plan')plans++;return request.call(lord.launcher,raw);};
-const inspect=raw=>{const a=JSON.parse(raw).args;if(a.residentDocument!==true||a.residentOptions!==true||a.options.documentReady||a.options.documentSid||a.options.sourceBlob||a.options.count||a.options.paper!=='a4'||a.options.range!=='all'||a.options.pagesText||a.options.printers!==null)mirrored=true;};
+const inspect=raw=>{const a=JSON.parse(raw).args;if(a.residentDocument!==true||a.residentOptions!==true||a.options.documentReady||a.options.documentSid||a.options.sourceBlob||a.options.count||['paper','range','pagesText','copies','color','duplex'].some(k=>k in a.options)||a.options.printers!==null)mirrored=true;};
 const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-dialog'){handle=h;inspect(args[0]);}return h;};
 const facts=lord.nativeViews.facts;lord.nativeViews.facts=(h,raw)=>{if(h===handle)inspect(raw);return facts(h,raw);};
 const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const events=take(h);if(h===handle)for(const e of events||[]){if(e.kind==='printDocument')documentEvents++;if(e.kind==='printOptionState')optionEvents++;if(e.kind==='printPrinters')printerEvents++;}return events;};
