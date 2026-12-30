@@ -206,6 +206,52 @@ fn untitled_pdf_uses_native_language_at_save_time() {
     }}
 }
 
+#[test]
+#[ignore = "requires built axia-server, axia-doc and npm ci"]
+fn native_completion_delivers_cancel_and_saved_pdf_once() {
+    let repo=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    for mode in ["light","dark"] {for variant in ["native","previous"] {
+        let driver=COMPLETION_DRIVER.replace("@VARIANT@",variant);
+        let report=ui::run_ui_with_timeout(repo,"print_completion",&driver,mode,1000,"completion.png",45);
+        for flag in ["cancelled","savedFile","routing","closed","saved"] {
+            assert_eq!(report[flag],true,"{mode}/{variant}/{flag}: {report}");
+        }
+    }}
+}
+
+const COMPLETION_DRIVER:&str=r#"
+import {createElement as h} from 'react';
+import {render,View} from '@lordos/runtime';
+import {PrintDialog} from '@ROOT@/sdk/printdialog.jsx';
+import {print,printRequest} from '@ROOT@/sdk/print.js';
+import {pdf} from '@ROOT@/sdk/pdf.js';
+import {media} from '@ROOT@/sdk/media.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),native='@VARIANT@'==='native';
+async function until(fn,label){for(let i=0;i<800&&!fn();i++)await sleep(25);if(!fn())throw Error('timeout '+label);}
+const request=lord.launcher.request;
+lord.launcher.request=raw=>{const q=JSON.parse(raw),r=request.call(lord.launcher,raw);if(q.op==='printDialog'&&q.cmd==='capabilities'&&!native)r.nativeCompletion=false;return r;};
+let handle=0,unmounted=new Set(),complete=[],oldSave=0,oldCancel=0;
+const mount=lord.nativeViews.mount;lord.nativeViews.mount=(node,id,...args)=>{const h=mount(node,id,...args);if(id==='shell:print-dialog')handle=h;return h;};
+const unmount=lord.nativeViews.unmount;lord.nativeViews.unmount=h=>{unmounted.add(h);return unmount(h);};
+const take=lord.nativeViews.take;lord.nativeViews.take=h=>{const list=take(h);for(const e of list||[]){if(e.kind==='printComplete')complete.push(e.result);if(e.kind==='printSaveResult')oldSave++;if(e.kind==='printOption'&&e.field==='cancel')oldCancel++;}return list;};
+render(h(View,{style:{width:1000,height:700}},h(PrintDialog)));
+async function ready(old){await until(()=>handle!==old&&lord.doc.stats().imageBytes>0&&lord.nativeViews.findText(handle,'Save as PDF'),'ready');return handle;}
+async function run(){
+ const cancelPromise=print.open({text:'Cancel print'}),first=await ready(0);
+ lord.nativeViews.action(first,{action:['cancel']});if(native)lord.nativeViews.action(first,{action:['cancel']});__lordNativeView();
+ const cancelled=await cancelPromise===null;await until(()=>unmounted.has(first),'cancel close');
+ const savePromise=print.open({text:'Save print',title:'Completed'}),second=await ready(first);
+ const image=lord.media.screenshot('screenshots'),saved=!!(await media.saveImage(image,@IMAGE@))?.ok;media.close(image);
+ lord.nativeViews.action(second,{action:['go']});__lordNativeView();const result=await savePromise;
+ await until(()=>unmounted.has(second),'save close');const output=await pdf.open(result.saved),savedFile=output.info.pages>0;output.close();
+ const routing=native?complete.length===2&&complete[0]===null&&complete[1]?.saved===result.saved&&oldSave===0&&oldCancel===0:
+  complete.length===0&&oldSave===1&&oldCancel===1;
+ const closed=!printRequest.get()&&unmounted.has(first)&&unmounted.has(second);
+ console.log('print_completion-observation '+JSON.stringify({cancelled,savedFile,routing,closed,saved}));
+}
+setTimeout(()=>run().catch(e=>console.error('print completion: '+e.message)),100);
+"#;
+
 const DEFAULT_NAME_DRIVER:&str=r#"
 import {createElement as h} from 'react';
 import {render,View} from '@lordos/runtime';

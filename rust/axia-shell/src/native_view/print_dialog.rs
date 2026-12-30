@@ -14,6 +14,8 @@ pub(super) struct Dialog {
     document: Value,
     resident_options: bool,
     resident_feedback: bool,
+    native_completion: bool,
+    completed: bool,
     no_cups: bool,
     busy: bool,
     error: Value,
@@ -71,19 +73,29 @@ impl Dialog {
             args["error"]=args["names"]["noCups"].clone();
         }
     }
-    /// A composed dialog owns successful document transitions; errors still reach the adapter.
+    /// Keep resident transitions in the dialog and deliver its final result to the caller.
     fn effects(&mut self, reply:&mut Value, resident:bool, out:&mut Vec<Value>)->bool {
         let mut items=Vec::new();
         if !reply["effect"].is_null() {items.push(reply["effect"].take());}
         if let Some(effects)=reply["effects"].take().as_array() {items.extend(effects.iter().cloned());}
         let mut changed=false;
         for event in items {
+            if self.native_completion && event["kind"]=="printOption" && event["field"]=="cancel" {
+                if !self.completed {out.push(json!({"kind":"printComplete","result":null}));self.completed=true;}
+                continue;
+            }
             if self.resident_feedback && event["kind"]=="printSubmitStarted" {
                 self.busy=true;changed=true;continue;
             }
             if self.resident_feedback && matches!(event["kind"].as_str(),Some("printSubmitResult"|"printSaveResult")) {
                 self.busy=false;changed=true;
+                if self.native_completion && self.completed {continue;}
                 if event["ok"]!=true {self.error=failure(&event);continue;}
+                if self.native_completion {
+                    let result=if event["kind"]=="printSaveResult" {json!({"saved":event["data"]["saved"]})}
+                        else {json!({"job":event["data"]["job"],"printer":event["printer"]})};
+                    out.push(json!({"kind":"printComplete","result":result}));self.completed=true;continue;
+                }
             }
             if self.resident_options && event["kind"]=="printPrinters" {
                 self.no_cups=event["ok"]!=true && event["data"]["error"]=="no-cups";
@@ -111,6 +123,7 @@ impl NativeApp for Dialog {
     fn invalidated(&self) -> bool { self.options.invalidated() || self.preview.invalidated() }
     fn request(&mut self, input:&Value) -> Value {
         if input["cmd"]!="sync" {
+            if self.native_completion && self.completed {return json!({});}
             if matches!(input["cmd"].as_str(),Some("previous"|"next")) {return self.preview.request(input);}
             let mut reply=self.options.request(input);
             if self.resident_feedback {
@@ -131,6 +144,8 @@ impl NativeApp for Dialog {
         self.resident_options=resident && args["residentOptions"]==true;
         if self.resident_options && args["nativeDefaults"]==true {Self::defaults(&mut child["args"],&input["context"]["region"]);}
         self.resident_feedback=self.resident_options && args["residentFeedback"]==true;
+        self.native_completion=self.resident_feedback && args["nativeCompletion"]==true;
+        if !self.native_completion {self.completed=false;}
         if !self.resident_feedback {self.busy=false;self.error=Value::Null;}
         if self.resident_options {self.option_facts(&mut child["args"]);} else {self.no_cups=false;}
         if resident {self.document_facts(&mut child["args"]);} else {self.document=Value::Null;}
@@ -339,5 +354,25 @@ mod tests {
         assert_eq!(failure(&json!({"kind":"printSubmitResult","data":{"error":"bad-pages"}}))["key"],"print.badPages");
         assert_eq!(failure(&json!({"kind":"printSaveResult","data":{"error":"fs.exists"}}))["params"]["error"]["error"],"fs.exists");
         assert_eq!(failure(&json!({"kind":"printSubmitResult","data":{"error":"unknown-code"}}))["params"]["error"]["error"],"unknown-code");
+    }
+    #[test]
+    fn native_completion_returns_one_result_for_save_submit_or_cancel() {
+        let mut view=Dialog::default();view.resident_feedback=true;view.native_completion=true;
+        let mut out=Vec::new();
+        let mut failed=json!({"effect":{"kind":"printSubmitResult","ok":false,"data":{"error":"busy"}}});
+        view.effects(&mut failed,true,&mut out);assert!(out.is_empty());assert!(!view.completed);
+        let mut submitted=json!({"effect":{"kind":"printSubmitResult","ok":true,"printer":"Office","data":{"job":42}}});
+        view.effects(&mut submitted,true,&mut out);
+        assert_eq!(out,json!([{"kind":"printComplete","result":{"job":42,"printer":"Office"}}]).as_array().unwrap().clone());
+        let mut duplicate=json!({"effects":[{"kind":"printSaveResult","ok":true,"data":{"saved":"/tmp/late.pdf"}},
+            {"kind":"printOption","field":"cancel"}]});
+        view.effects(&mut duplicate,true,&mut out);assert_eq!(out.len(),1);
+        let mut saved=Dialog::default();saved.resident_feedback=true;saved.native_completion=true;let mut replies=Vec::new();
+        saved.effects(&mut json!({"effect":{"kind":"printSaveResult","ok":true,"data":{"saved":"/tmp/file.pdf"}}}),true,&mut replies);
+        assert_eq!(replies[0],json!({"kind":"printComplete","result":{"saved":"/tmp/file.pdf"}}));
+        let mut cancelled=Dialog::default();cancelled.resident_feedback=true;cancelled.native_completion=true;let mut replies=Vec::new();
+        cancelled.effects(&mut json!({"effect":{"kind":"printOption","field":"cancel"}}),true,&mut replies);
+        cancelled.effects(&mut json!({"effect":{"kind":"printSubmitResult","ok":true,"data":{"job":1}}}),true,&mut replies);
+        assert_eq!(replies,json!([{"kind":"printComplete","result":null}]).as_array().unwrap().clone());
     }
 }
