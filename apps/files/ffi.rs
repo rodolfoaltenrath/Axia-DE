@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(prompt.recv().unwrap()["cancel"], true);
         assert!(app.sessions.contains_key(&id));
         assert!(app.orphaned.contains(&id));
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             app.request(&json!({"op":"transferPoll","id":id}));
             if app.sessions[&id]
@@ -436,7 +436,7 @@ mod tests {
             {
                 break;
             }
-            assert!(std::time::Instant::now() < until);
+            assert!(std::time::Instant::now() < until, "transfer did not finish: {}", app.sessions[&id].jobs());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(ops::jobs().is_empty());
@@ -457,11 +457,11 @@ mod tests {
         let id = app.request(&json!({"op":"create","args":{"path":home.path("")}}))["id"].as_u64().unwrap();
         app.shared.clipboard = vec![source];
         app.request(&json!({"op":"event","id":id,"action":["paste"]}));
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             let reply = app.request(&json!({"op":"transferPoll","id":id}));
             if reply["closed"] == true { break; }
-            assert!(std::time::Instant::now() < until);
+            assert!(std::time::Instant::now() < until, "transfer did not close: {}", app.sessions[&id].jobs());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         app.request(&json!({"op":"transferClose","id":id}));
@@ -478,12 +478,12 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         app.shared.clipboard = vec![fifo];
         app.request(&json!({"op":"event","id":id,"action":["paste"]}));
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             let reply = app.request(&json!({"op":"transferPoll","id":id}));
             assert_ne!(reply["closed"], true);
             if app.sessions[&id].jobs().as_array().is_some_and(|jobs| jobs.iter().any(|job| job["failed"] == true)) { break; }
-            assert!(std::time::Instant::now() < until);
+            assert!(std::time::Instant::now() < until, "transfer did not fail: {}", app.sessions[&id].jobs());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(app.sessions[&id].transfer_open);

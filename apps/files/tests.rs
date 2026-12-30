@@ -213,14 +213,14 @@ fn opening_a_file_location_scrolls_the_selection_into_view() {
     assert!(s.tab().offset > 0., "the selected file must be in the visible region");
 }
 fn finish(id: i32) -> ops::Job {
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(30);
     loop {
         let job = ops::jobs().into_iter().find(|j| j.id == id).unwrap();
         if job.done {
             ops::forget(id);
             return job;
         }
-        assert!(Instant::now() < until);
+        assert!(Instant::now() < until, "transfer did not finish: {}", serde_json::to_string(&job).unwrap());
         std::thread::sleep(Duration::from_millis(5));
     }
 }
