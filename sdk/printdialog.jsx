@@ -10,7 +10,7 @@ import { Button, Segmented, Stepper, TextInput, ScrollView } from './components.
 import { print, printRequest } from './print.js';
 import { pdf } from './pdf.js';
 import { DocImage, releaseImage, releaseBlob, saveBlob, makeTextPdf, makeImagePdf } from './doc.js';
-import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview } from './printmodel.js';
+import { defaultPaper, printPlan, PAPERS, nativePrintOptions, nativePrintOptionState, nativePrintPreview, nativePrintPreviewRender } from './printmodel.js';
 import { NativeView } from './nativeview.js';
 
 const PDF_DEST = '\u0000pdf';
@@ -33,18 +33,20 @@ function Preview({ doc, pages, th }) {
   const selection=pages?.length ? pages : null;
   const count=selection?.length || doc?.info.pages || 0;
   const page=count ? (selection ? selection[Math.min(i,count-1)] : Math.min(i,count-1)) : undefined;
+  const renderNative=nativePrintPreviewRender() && Number.isInteger(doc?.sid) && doc.sid>0;
   useEffect(() => { setI(0); }, [doc, pages?.join(',')]);
   useEffect(() => {
-    if (!doc || page == null) return undefined;
+    if (!doc || page == null || renderNative) return undefined;
     let alive = true, got = null;
     doc.render(page, 520, { prio: 8 }).then((r) => { if (alive) { got = r.image; setImg(r); } else releaseImage(r.image); }).catch(() => {});
     return () => { alive = false; if (got) releaseImage(got); };
-  }, [doc, page]);
+  }, [doc, page, renderNative]);
   const size = doc?.info.sizes[page] || [595, 842];
   const W = 250, H = Math.round(W * size[1] / size[0]);
   const fit = H > 330 ? 330 / H : 1;
   if (nativePrintPreview()) return <NativeView manifest={NATIVE_PREVIEW} style={{width:280,height:H*fit+46,flex:0}}
     args={{document:identity.current.sequence,selection:pages,total:doc?.info.pages || 0,sizes:doc?.info.sizes || [],image:img?.image || 0,
+      nativeRender:renderNative,sid:renderNative ? doc.sid : 0,
       theme:th,preparing:t('print.preparing')}} onEffect={event=>{if(event.kind!=='printPreviewPage')return false;setI(event.index);return true;}} />;
   return (
     <View style={{ width: 280, alignItems: 'center', gap: 8, paddingVertical: 10 }}>

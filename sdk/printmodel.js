@@ -2,11 +2,12 @@
 // original calculation until they can provide the printDialog launcher operation.
 const MEDIA = { a4: 'iso_a4_210x297mm', letter: 'na_letter_8.5x11in', legal: 'na_legal_8.5x14in', a5: 'iso_a5_148x210mm' };
 const LETTER = new Set(['US', 'CA', 'MX', 'PH', 'CO', 'VE', 'CL', 'CR', 'GT', 'PR', 'SV', 'NI', 'PA', 'DO']);
-let native, nativeOptions = false, nativeOptionState = false, nativePreview = false;
+let native, nativeOptions = false, nativeOptionState = false, nativePreview = false, nativePreviewRender = false;
 function request(cmd, input = {}) {
   if (native === undefined) {
     try { const caps=lord.launcher.request(JSON.stringify({ op:'printDialog', cmd:'capabilities' }));
-      native=!!caps?.supported; nativeOptions=!!caps?.nativeOptions; nativeOptionState=!!caps?.nativeOptionState; nativePreview=!!caps?.nativePreview; }
+      native=!!caps?.supported; nativeOptions=!!caps?.nativeOptions; nativeOptionState=!!caps?.nativeOptionState;
+      nativePreview=!!caps?.nativePreview; nativePreviewRender=!!caps?.nativePreviewRender; }
     catch (_) { native = false; }
   }
   if (!native) return null;
@@ -25,6 +26,10 @@ export function nativePrintOptionState() {
 export function nativePrintPreview() {
   if (native === undefined) request('capabilities');
   return nativePreview;
+}
+export function nativePrintPreviewRender() {
+  if (native === undefined) request('capabilities');
+  return nativePreview && nativePreviewRender;
 }
 export function defaultPaper(region) {
   return request('defaultPaper',{region})?.paper || (LETTER.has(String(region || '').split('_')[1] || '') ? 'letter' : 'a4');

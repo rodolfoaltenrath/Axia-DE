@@ -593,6 +593,7 @@ pub unsafe extern "C" fn axia_view_ime_key(key: *const crate::keyboard::KeyInfo)
 #[no_mangle]
 pub extern "C" fn axia_view_tick(now: f64) {
     crate::dock_preview::hover_tick(now);
+    crate::doc_events::reap();
     files_documents::pump();
     crate::settings::tick();
     crate::locale::tick();
@@ -618,7 +619,7 @@ pub unsafe extern "C" fn axia_session_prepare_display_shutdown(
 #[no_mangle]
 pub extern "C" fn axia_view_timeout(now: f64) -> f64 {
     if crate::locale::pending() {return 0.;}
-    let preferences = [crate::settings::timeout(), services::timeout(std::time::Instant::now()), crate::notes_app::store::background_wait(axia_native::clock::now()),files_documents::fallback(),crate::dock_preview::hover_delay(now)]
+    let preferences = [crate::settings::timeout(), services::timeout(std::time::Instant::now()), crate::notes_app::store::background_wait(axia_native::clock::now()),files_documents::fallback(),crate::doc_events::fallback(),crate::dock_preview::hover_delay(now)]
         .into_iter().flatten().reduce(f64::min).unwrap_or(-1.);
     let views = with(|r| {
         r.hosts

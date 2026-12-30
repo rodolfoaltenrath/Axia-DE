@@ -1,6 +1,7 @@
 //! Document-helper results owned by Rust until a compatibility client drains them.
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     ffi::{c_char, CStr},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     sync::{Mutex, OnceLock},
@@ -37,13 +38,21 @@ impl Wake {
     }
 }
 struct Queue {
-    events: Mutex<Vec<Value>>,
+    events: Mutex<Events>,
     wake: Option<Wake>,
 }
+#[derive(Default)]
+struct Events {
+    compat: Vec<Value>,
+    native: HashMap<(i32,i32), Ticket>,
+}
+#[derive(Default)]
+struct Ticket { events: Vec<Value>, abandoned: bool }
+fn terminal(event: &Value) -> bool { matches!(event["type"].as_str(),Some("done" | "err" | "img" | "blob")) }
 impl Queue {
     fn new() -> Self {
         Self {
-            events: Mutex::new(Vec::new()),
+            events: Mutex::new(Events::default()),
             wake: Wake::new(),
         }
     }
@@ -52,7 +61,8 @@ impl Queue {
     }
     fn push(&self, event: Value) {
         let mut events = self.events.lock().unwrap_or_else(|e| e.into_inner());
-        events.push(event);
+        let key=(event["sid"].as_i64().unwrap_or(0) as i32,event["req"].as_i64().unwrap_or(0) as i32);
+        if let Some(ticket)=events.native.get_mut(&key) {ticket.events.push(event);} else {events.compat.push(event);}
         if let Some(wake) = &self.wake {
             wake.signal();
         }
@@ -68,18 +78,96 @@ impl Queue {
         if let Some(wake) = &self.wake {
             wake.clear();
         }
-        if events.is_empty() {
+        if events.compat.is_empty() {
             return None;
         }
-        let result = serde_json::to_string(&*events).expect("document events are valid JSON");
-        events.clear();
+        let result = serde_json::to_string(&events.compat).expect("document events are valid JSON");
+        events.compat.clear();
         Some(result)
     }
+    /// Called on the compositor thread before JS can poll. Move an unusually
+    /// fast completion that arrived between doc_request and registration.
+    fn register(&self, key:(i32,i32)) {
+        let mut events=self.events.lock().unwrap_or_else(|e|e.into_inner());
+        let mut ticket=Ticket::default();
+        let mut i=0;
+        while i<events.compat.len() {
+            let e=&events.compat[i];
+            if e["sid"].as_i64()==Some(key.0 as i64) && e["req"].as_i64()==Some(key.1 as i64) {
+                ticket.events.push(events.compat.remove(i));
+            } else {i+=1;}
+        }
+        events.native.insert(key,ticket);
+    }
+    fn ready(&self,key:(i32,i32))->bool {
+        self.events.lock().unwrap_or_else(|e|e.into_inner()).native.get(&key).is_some_and(|t|t.events.iter().any(terminal))
+    }
+    fn take(&self,key:(i32,i32))->Option<Vec<Value>> {
+        let mut events=self.events.lock().unwrap_or_else(|e|e.into_inner());
+        if !events.native.get(&key).is_some_and(|t|t.events.iter().any(terminal)) {return None;}
+        events.native.remove(&key).map(|t|t.events)
+    }
+    fn abandon(&self,key:(i32,i32),cancelled:bool) {
+        let mut events=self.events.lock().unwrap_or_else(|e|e.into_inner());
+        if cancelled {events.native.remove(&key);}
+        else if let Some(ticket)=events.native.get_mut(&key) {ticket.abandoned=true;}
+    }
+    fn abandoned_sessions(&self)->Vec<i32> {
+        let events=self.events.lock().unwrap_or_else(|e|e.into_inner());
+        events.native.iter().filter_map(|((sid,_),ticket)|ticket.abandoned.then_some(*sid)).collect()
+    }
+    fn collect_abandoned(&self,dead:&[i32])->Vec<Value> {
+        let mut events=self.events.lock().unwrap_or_else(|e|e.into_inner());
+        let keys:Vec<_>=events.native.iter().filter_map(|(key,ticket)|
+            (ticket.abandoned && (dead.contains(&key.0) || ticket.events.iter().any(terminal))).then_some(*key)).collect();
+        keys.into_iter().flat_map(|key|events.native.remove(&key).unwrap().events).collect()
+    }
+    fn native_pending(&self)->bool { !self.events.lock().unwrap_or_else(|e|e.into_inner()).native.is_empty() }
 }
 static QUEUE: OnceLock<Queue> = OnceLock::new();
 fn queue() -> &'static Queue {
     QUEUE.get_or_init(Queue::new)
 }
+
+/// Render in an already-open PDF session without diverting its other requests.
+pub(crate) fn render(sid:i32,page:usize)->Option<(i32,i32)> {
+    #[cfg(not(test))]
+    {
+        extern "C" { fn doc_request(sid:i32,op:u32,json:*const c_char,len:usize,fds:*mut i32,nfds:i32,prio:i32,timeout:i32)->i32; }
+        let payload=std::ffi::CString::new(json!({"page":page,"width":520,"rot":0,"invert":false}).to_string()).ok()?;
+        let req=unsafe {doc_request(sid,11,payload.as_ptr(),payload.as_bytes().len(),std::ptr::null_mut(),0,8,30000)};
+        if req<=0 {return None;}
+        let key=(sid,req);queue().register(key);Some(key)
+    }
+    #[cfg(test)] {let _=(sid,page);None}
+}
+pub(crate) fn ready(key:(i32,i32))->bool {queue().ready(key)}
+pub(crate) fn take(key:(i32,i32))->Option<Vec<Value>> {queue().take(key)}
+pub(crate) fn abandon(key:(i32,i32)) {
+    #[cfg(not(test))]
+    let cancelled={extern "C" {fn doc_cancel(sid:i32,req:i32)->i32;} unsafe {doc_cancel(key.0,key.1)!=0}};
+    #[cfg(test)] let cancelled=false;
+    queue().abandon(key,cancelled);
+    if !cancelled {reap();}
+}
+/// Release orphaned buffers outside the queue lock: the producer holds the
+/// document mutex while it calls into this module.
+pub(crate) fn reap() {
+    let sessions=queue().abandoned_sessions();
+    #[cfg(not(test))]
+    let dead:Vec<_>={extern "C" {fn doc_alive(sid:i32)->i32;} sessions.into_iter().filter(|sid|unsafe {doc_alive(*sid)==0}).collect()};
+    #[cfg(test)] let dead:Vec<i32>={let _=sessions;Vec::new()};
+    for event in queue().collect_abandoned(&dead) {release_resources(&event);}
+}
+pub(crate) fn release_resources(event:&Value) {
+    #[cfg(not(test))] unsafe {
+        extern "C" {fn doc_image_release(id:i32);fn doc_blob_release(id:i32);}
+        if let Some(id)=event["image"].as_i64().and_then(|n|i32::try_from(n).ok()).filter(|n|*n>0) {doc_image_release(id);}
+        if let Some(id)=event["blob"].as_i64().and_then(|n|i32::try_from(n).ok()).filter(|n|*n>0) {doc_blob_release(id);}
+    }
+    #[cfg(test)] let _=event;
+}
+pub(crate) fn fallback()->Option<f64> { (queue().fd()<0 && queue().native_pending()).then_some(80.) }
 unsafe fn data(ptr: *const c_char) -> Option<Value> {
     if ptr.is_null() {
         return None;
@@ -163,6 +251,32 @@ mod tests {
         };
         assert!(fd.fd >= 0);
         unsafe { libc::poll(&mut fd, 1, 0) == 1 }
+    }
+    #[test]
+    fn native_requests_share_a_session_without_stealing_compat_events() {
+        let q=Queue::new();
+        // Completion can race registration; JS cannot drain while the compositor registers.
+        q.push(json!({"sid":7,"req":10,"type":"img","image":41}));
+        q.push(json!({"sid":7,"req":11,"type":"done","data":{"value":1}}));
+        q.register((7,10));
+        assert!(q.ready((7,10)));
+        let compat:Value=serde_json::from_str(&q.drain().unwrap()).unwrap();
+        assert_eq!(compat,json!([{"sid":7,"req":11,"type":"done","data":{"value":1}}]));
+        assert_eq!(q.take((7,10)).unwrap()[0]["image"],41);
+        q.register((7,12));
+        q.push(json!({"sid":7,"req":12,"type":"prog"}));
+        assert!(!q.ready((7,12)));
+        q.abandon((7,12),false);
+        q.push(json!({"sid":7,"req":12,"type":"img","image":42}));
+        assert_eq!(q.collect_abandoned(&[])[1]["image"],42);
+        assert!(!q.native_pending());
+        q.register((8,13));q.abandon((8,13),false);
+        assert!(q.collect_abandoned(&[]).is_empty());
+        assert!(q.native_pending());
+        assert!(q.collect_abandoned(&[8]).is_empty());
+        assert!(!q.native_pending());
+        q.register((8,14));q.abandon((8,14),true);
+        assert!(!q.native_pending());
     }
     #[test]
     fn producers_coalesce_without_losing_results_and_rearm() {

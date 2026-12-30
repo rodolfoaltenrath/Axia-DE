@@ -1,10 +1,36 @@
-//! The print preview's page frame and navigation. The adapter still renders the
-//! PDF through the confined helper and owns/releases its returned image handle.
+//! The print preview's page frame, navigation and confined PDF render requests.
+//! The adapter still owns the PDF session and prepares the document.
 use super::NativeApp;
 use serde_json::{json, Value};
 
 #[derive(Default)]
-pub(super) struct Preview { args: Value, tree: Value, index: usize }
+pub(super) struct Preview { args: Value, tree: Value, index: usize, target: Option<(i32,usize)>, pending: Option<(i32,i32)>, image: i32 }
+impl Preview {
+    fn cancel(&mut self) { if let Some(request)=self.pending.take() {crate::doc_events::abandon(request);} }
+    fn release(&mut self) { if self.image>0 {super::release_image(self.image);self.image=0;} }
+    fn render_source(&mut self,args:&Value) -> Value {
+        if args["nativeRender"]!=true {
+            self.cancel();self.release();self.target=None;return args.clone();
+        }
+        let sid=args["sid"].as_i64().and_then(|n|i32::try_from(n).ok()).unwrap_or(0);
+        let target=(sid>0 && count(args)>0).then(||(sid,page(args,self.index)));
+        if target!=self.target {
+            if self.target.map(|t|t.0)!=target.map(|t|t.0) {self.release();}
+            self.cancel();self.target=target;
+            self.pending=target.and_then(|(sid,page)|crate::doc_events::render(sid,page));
+        }
+        if self.pending.is_some_and(crate::doc_events::ready) {
+            let key=self.pending.take().unwrap();
+            for event in crate::doc_events::take(key).unwrap_or_default() {
+                if let Some(image)=event["image"].as_i64().and_then(|n|i32::try_from(n).ok()).filter(|n|*n>0) {
+                    self.release();self.image=image;
+                } else {crate::doc_events::release_resources(&event);}
+            }
+        }
+        let mut effective=args.clone();effective["image"]=json!(self.image);effective
+    }
+}
+impl Drop for Preview { fn drop(&mut self) {self.cancel();self.release();} }
 
 fn count(args: &Value) -> usize {
     args["selection"].as_array().filter(|p|!p.is_empty()).map_or_else(
@@ -39,13 +65,15 @@ fn render(args: &Value, index: usize) -> Value {
             button("next","›",index+1<count)]}]})
 }
 impl NativeApp for Preview {
+    fn invalidated(&self) -> bool {self.pending.is_some_and(crate::doc_events::ready)}
     fn request(&mut self, input: &Value) -> Value {
         match input["cmd"].as_str().unwrap_or("") {
             "sync" => {
                 let args=&input["args"];
                 if args["document"]!=self.args["document"] || args["selection"]!=self.args["selection"] {self.index=0;}
                 self.index=self.index.min(count(args).saturating_sub(1));
-                let tree=render(args,self.index);
+                let effective=self.render_source(args);
+                let tree=render(&effective,self.index);
                 if tree==self.tree {self.args=args.clone();return json!({"same":true});}
                 self.args=args.clone();self.tree=tree.clone();json!({"tree":tree})
             }
